@@ -44,7 +44,7 @@ strip = true
 [dev-dependencies]
 # The README capture of the popup over a real herdr client
 # (`cargo run --example screenshots -- --herdr`).
-vt100 = "0.16"
+vt100 = "0.18"
 # tests/no_comments.rs parses the code to find comments.
 tree-sitter = "0.27"
 tree-sitter-python = "0.25"
