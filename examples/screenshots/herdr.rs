@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -367,7 +368,11 @@ impl Terminal {
         }
         let child = cmd.spawn().map_err(|e| format!("herdr client: {e}"))?;
         drop(slave);
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(ROWS, COLS, 0)));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new(
+            NonZeroU16::new(ROWS).unwrap(),
+            NonZeroU16::new(COLS).unwrap(),
+            0,
+        )));
         let mut reader = master.try_clone().map_err(|e| e.to_string())?;
         let mut replies = master.try_clone().map_err(|e| e.to_string())?;
         let p = parser.clone();
@@ -404,6 +409,7 @@ impl Terminal {
         let parser = self.parser.lock().unwrap();
         let screen = parser.screen();
         let (rows, cols) = screen.size();
+        let (rows, cols) = (rows.get(), cols.get());
         let (fg0, bg0) = ((0xf8, 0xf8, 0xf2), (0x28, 0x2a, 0x36));
         let mut cells = Vec::with_capacity(rows as usize * cols as usize);
         for r in 0..rows {
