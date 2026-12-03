@@ -723,6 +723,10 @@ pub struct Theme {
     pub del_bg: Color,
     pub add_word: Color,
     pub del_word: Color,
+    pub folder: Color,
+    pub document: Color,
+    pub config: Color,
+    pub media: Color,
 }
 
 fn blend(fg: Color, bg: Color, alpha: f32) -> Color {
@@ -769,6 +773,11 @@ impl Theme {
             Some(n) => n,
             None => "catppuccin",
         };
+        let media = if name == "terminal" && p.mauve == Palette::terminal().mauve {
+            Color::Magenta
+        } else {
+            p.mauve
+        };
         Theme {
             name,
             rail,
@@ -791,6 +800,10 @@ impl Theme {
             del_bg,
             add_word,
             del_word,
+            folder: p.blue,
+            document: p.teal,
+            config: p.peach,
+            media,
         }
     }
 
@@ -902,5 +915,40 @@ prefix = "ctrl+b"
         }
         let t = Theme::from_config_text("[theme]\nname = \"terminal\"\n");
         assert_eq!(t.body, Color::Reset);
+    }
+
+    #[test]
+    fn file_kinds_take_blue_teal_peach_and_mauve() {
+        let t = Theme::from_config_text("");
+        let p = Palette::catppuccin();
+        assert_eq!(
+            (t.folder, t.document, t.config, t.media),
+            (p.blue, p.teal, p.peach, p.mauve)
+        );
+        let t = Theme::from_config_text(
+            "[theme]\nname = \"nord\"\n[theme.custom]\nteal = \"#010203\"\n",
+        );
+        assert_eq!(t.document, Color::Rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn terminal_file_kinds_use_distinct_ansi_colours() {
+        let t = Theme::from_config_text("[theme]\nname = \"terminal\"\n");
+        let colours = [t.folder, t.document, t.config, t.media, t.text, t.muted];
+        assert_eq!(
+            colours,
+            [
+                Color::Blue,
+                Color::Cyan,
+                Color::Yellow,
+                Color::Magenta,
+                Color::Reset,
+                Color::White
+            ]
+        );
+        let custom = Theme::from_config_text(
+            "[theme]\nname = \"terminal\"\n[theme.custom]\nmauve = \"lightmagenta\"\n",
+        );
+        assert_eq!(custom.media, Color::LightMagenta);
     }
 }

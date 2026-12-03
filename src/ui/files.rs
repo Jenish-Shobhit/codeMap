@@ -6,7 +6,7 @@ use ratatui::style::Color;
 
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
-use crate::files::{ancestors, human_size, Body, Preview, Row, PREVIEW_BYTES};
+use crate::files::{ancestors, human_size, Body, FileKind, Preview, Row, PREVIEW_BYTES};
 use crate::git::{FileDiff, FileStatus};
 use crate::theme::Theme;
 use crate::util;
@@ -55,6 +55,17 @@ pub(super) fn status_color(t: &Theme, status: FileStatus) -> Color {
         FileStatus::Deleted => t.del,
         FileStatus::Renamed | FileStatus::Copied => t.renamed,
         FileStatus::Modified => t.modified,
+    }
+}
+
+fn kind_color(t: &Theme, kind: FileKind) -> Color {
+    match kind {
+        FileKind::Hidden => t.muted,
+        FileKind::Folder => t.folder,
+        FileKind::Code => t.text,
+        FileKind::Document => t.document,
+        FileKind::Config => t.config,
+        FileKind::Media => t.media,
     }
 }
 
@@ -234,10 +245,9 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
         } else {
             format!("{}  {}", "  ".repeat(row.depth), row.name())
         };
-        let name_style = match (row.dir, selected && focused) {
-            (_, true) => bold(style(t.text, bg)),
-            (true, false) => style(t.text2, bg),
-            (false, false) => style(t.text, bg),
+        let name_style = match selected && focused {
+            true => bold(style(kind_color(&t, row.kind()), bg)),
+            false => style(kind_color(&t, row.kind()), bg),
         };
         let (mark, mark_color) = if row.dir {
             match changed_dirs.contains(row.path.as_str()) {

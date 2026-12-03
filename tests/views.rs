@@ -531,6 +531,97 @@ fn files_filter_finds_a_file_and_reveals_it() {
     );
 }
 
+struct RailCell {
+    fg: Color,
+    bg: Color,
+    bold: bool,
+}
+
+fn rail_cell(app: &mut App, shown: &str) -> RailCell {
+    let buf = draw(app, W, H);
+    let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
+    let frame = ui::buffer_text(&buf);
+    let (row, column) = frame
+        .lines()
+        .enumerate()
+        .skip(rail.y as usize)
+        .take(rail.height as usize)
+        .find_map(|(row, line)| {
+            let in_rail: String = line.chars().take(rail.width as usize).collect();
+            let before = in_rail.find(shown)?;
+            Some((row as u16, in_rail[..before].chars().count() as u16))
+        })
+        .unwrap_or_else(|| panic!("{shown:?} is not in the tree\n{frame}"));
+    let cell = &buf[(column, row)];
+    RailCell {
+        fg: cell.fg,
+        bg: cell.bg,
+        bold: cell.modifier.contains(ratatui::style::Modifier::BOLD),
+    }
+}
+
+#[test]
+fn files_tree_colours_each_name_by_its_kind() {
+    let repo = repo_with(&[
+        (".github/workflows/ci.yml", "on: push\n"),
+        (".gitignore", "target\n"),
+        ("src/main.rs", "fn main() {}\n"),
+        ("build.rs", "fn main() {}\n"),
+        ("README", "hello\n"),
+        ("notes.md", "# notes\n"),
+        ("Cargo.toml", "[package]\n"),
+        ("Makefile", "all:\n"),
+        ("logo.PNG", "not really a picture\n"),
+    ]);
+    let state = TempDir::new("state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    let theme = dracula();
+    app.select_path("Cargo.toml");
+    for (shown, colour) in [
+        ("▸ .github/", theme.muted),
+        ("▸ src/", theme.folder),
+        (".gitignore", theme.muted),
+        ("build.rs", theme.text),
+        ("README", theme.document),
+        ("notes.md", theme.document),
+        ("Makefile", theme.config),
+        ("logo.PNG", theme.media),
+    ] {
+        let cell = rail_cell(&mut app, shown);
+        assert_eq!((cell.fg, cell.bg), (colour, theme.rail), "{shown}");
+    }
+
+    assert_eq!(app.files.focus, Focus::Rail);
+    let selected = rail_cell(&mut app, "Cargo.toml");
+    assert_eq!(
+        (selected.fg, selected.bg, selected.bold),
+        (theme.config, theme.active_row, true)
+    );
+    key(&mut app, KeyCode::Tab);
+    let unfocused = rail_cell(&mut app, "Cargo.toml");
+    assert_eq!(
+        (unfocused.fg, unfocused.bg, unfocused.bold),
+        (theme.config, theme.active_row, false)
+    );
+    key(&mut app, KeyCode::Esc);
+
+    app.select_path("src/main.rs");
+    key(&mut app, KeyCode::Char('k'));
+    let inside = rail_cell(&mut app, "main.rs");
+    assert_eq!((inside.fg, inside.bg), (theme.text, theme.rail));
+    assert_eq!(rail_cell(&mut app, "▾ src/").fg, theme.folder);
+
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "ci.yml");
+    assert_eq!(app.file_rows()[0].path, ".github/workflows/ci.yml");
+    let matched = rail_cell(&mut app, ".github/workflows/ci.yml");
+    assert_eq!(
+        (matched.fg, matched.bg),
+        (theme.config, theme.active_row),
+        "a match takes the colour of its own name, not of the hidden folder"
+    );
+}
+
 #[test]
 fn number_keys_stay_inside_a_popup() {
     let pm = panemorph_repo();

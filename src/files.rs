@@ -24,6 +24,68 @@ impl Row {
     pub fn name(&self) -> &str {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
+
+    pub fn kind(&self) -> FileKind {
+        FileKind::of(self.name(), self.dir)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Hidden,
+    Folder,
+    Code,
+    Document,
+    Config,
+    Media,
+}
+
+const KIND_BY_FILE_NAME: &[(FileKind, &str)] = &[
+    (FileKind::Document, "readme license licence notice"),
+    (FileKind::Document, "changelog authors contributors"),
+    (FileKind::Document, "copying"),
+    (FileKind::Config, "makefile gnumakefile justfile"),
+    (FileKind::Config, "cmakelists.txt go.mod go.sum"),
+    (FileKind::Config, "dockerfile containerfile"),
+    (FileKind::Config, "procfile vagrantfile"),
+    (FileKind::Config, "gemfile rakefile codeowners"),
+];
+
+const KIND_BY_EXTENSION: &[(FileKind, &str)] = &[
+    (FileKind::Document, "md markdown mdx txt text"),
+    (FileKind::Document, "rst adoc asciidoc org tex rtf"),
+    (FileKind::Config, "toml yaml yml json jsonc json5"),
+    (FileKind::Config, "ndjson lock ini cfg conf env"),
+    (FileKind::Config, "properties xml plist csv tsv"),
+    (FileKind::Media, "png jpg jpeg gif svg ico webp"),
+    (FileKind::Media, "bmp tif tiff avif heic psd pdf"),
+    (FileKind::Media, "zip tar gz tgz bz2 xz zst 7z rar"),
+    (FileKind::Media, "jar wasm exe dll so dylib a o bin"),
+    (FileKind::Media, "ttf otf woff woff2 eot"),
+    (FileKind::Media, "mp3 wav flac ogg m4a"),
+    (FileKind::Media, "mp4 mov webm mkv avi"),
+];
+
+impl FileKind {
+    pub fn of(name: &str, is_dir: bool) -> FileKind {
+        if name.starts_with('.') {
+            return FileKind::Hidden;
+        }
+        if is_dir {
+            return FileKind::Folder;
+        }
+        let name = name.to_lowercase();
+        let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+        let listed = |table: &[(FileKind, &str)], key: &str| {
+            table
+                .iter()
+                .find(|(_, words)| words.split_whitespace().any(|word| word == key))
+                .map(|(kind, _)| *kind)
+        };
+        listed(KIND_BY_FILE_NAME, &name)
+            .or_else(|| listed(KIND_BY_EXTENSION, extension))
+            .unwrap_or(FileKind::Code)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -513,6 +575,137 @@ mod tests {
         assert!(ancestors("c.rs").is_empty());
         assert!(in_dir("a/b/c.rs", "a"));
         assert!(!in_dir("ab/c.rs", "a"));
+    }
+
+    fn kinds(names: &[(&str, bool)]) -> Vec<FileKind> {
+        names
+            .iter()
+            .map(|(name, is_dir)| FileKind::of(name, *is_dir))
+            .collect()
+    }
+
+    #[test]
+    fn a_leading_dot_is_hidden_before_anything_else() {
+        assert_eq!(
+            kinds(&[
+                (".git", true),
+                (".github", true),
+                (".gitignore", false),
+                (".env", false),
+                (".config.toml", false),
+                (".README", false),
+            ]),
+            [FileKind::Hidden; 6]
+        );
+    }
+
+    #[test]
+    fn folders_are_folders_whatever_their_name() {
+        assert_eq!(
+            kinds(&[
+                ("src", true),
+                ("docs.md", true),
+                ("assets.png", true),
+                ("README", true)
+            ]),
+            [FileKind::Folder; 4]
+        );
+    }
+
+    #[test]
+    fn exact_file_names_win_over_extensions_in_any_case() {
+        assert_eq!(
+            kinds(&[
+                ("README", false),
+                ("License", false),
+                ("NOTICE", false),
+                ("CHANGELOG", false),
+                ("Makefile", false),
+                ("Dockerfile", false),
+                ("CMakeLists.txt", false),
+                ("go.sum", false),
+            ]),
+            [
+                FileKind::Document,
+                FileKind::Document,
+                FileKind::Document,
+                FileKind::Document,
+                FileKind::Config,
+                FileKind::Config,
+                FileKind::Config,
+                FileKind::Config,
+            ]
+        );
+    }
+
+    #[test]
+    fn extensions_decide_the_rest_in_any_case() {
+        assert_eq!(
+            kinds(&[
+                ("main.rs", false),
+                ("README.md", false),
+                ("notes.TXT", false),
+                ("Cargo.toml", false),
+                ("ci.YML", false),
+                ("Cargo.lock", false),
+                ("logo.PNG", false),
+                ("dist.tar.gz", false),
+                ("Inter.woff2", false),
+            ]),
+            [
+                FileKind::Code,
+                FileKind::Document,
+                FileKind::Document,
+                FileKind::Config,
+                FileKind::Config,
+                FileKind::Config,
+                FileKind::Media,
+                FileKind::Media,
+                FileKind::Media,
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_names_read_as_code() {
+        assert_eq!(
+            kinds(&[
+                ("tool.py", false),
+                ("data.weird", false),
+                ("run", false),
+                ("trailing.", false),
+                ("Ünïcødé", false),
+            ]),
+            [FileKind::Code; 5]
+        );
+    }
+
+    #[test]
+    fn non_ascii_names_are_matched_by_their_extension() {
+        assert_eq!(
+            kinds(&[
+                ("Résumé.MD", false),
+                ("日本語.json", false),
+                ("фото.JPG", false)
+            ]),
+            [FileKind::Document, FileKind::Config, FileKind::Media]
+        );
+    }
+
+    #[test]
+    fn a_row_takes_the_kind_of_its_own_name() {
+        let row = |path: &str, dir: bool| Row {
+            path: path.into(),
+            depth: 0,
+            dir,
+        };
+        assert_eq!(
+            row(".github/workflows/ci.yml", false).kind(),
+            FileKind::Config
+        );
+        assert_eq!(row(".github/workflows", true).kind(), FileKind::Folder);
+        assert_eq!(row("src/.hidden", false).kind(), FileKind::Hidden);
+        assert_eq!(row("docs/assets/files.svg", false).kind(), FileKind::Media);
     }
 
     #[test]
