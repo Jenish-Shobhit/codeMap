@@ -473,7 +473,10 @@ fn hints_line(buf: &mut Buffer, a: &Areas, app: &App) {
         return;
     }
     let mut line = Line::new();
-    for (i, (k, v)) in view_hints(app).into_iter().enumerate() {
+    for (i, (k, v)) in fitted_hints(view_hints(app), r.width as usize)
+        .into_iter()
+        .enumerate()
+    {
         if i > 0 {
             line = line.push("  ", style(t.muted, t.body));
         }
@@ -482,6 +485,41 @@ fn hints_line(buf: &mut Buffer, a: &Areas, app: &App) {
             .push(format!(" {v}"), style(t.muted, t.body));
     }
     line.draw(buf, r.x, r.y, r.width);
+}
+
+const HINT_GAP: usize = 2;
+
+fn hint_width((key, label): &(&str, String)) -> usize {
+    util::width(key) + 1 + util::width(label)
+}
+
+fn hints_width(hints: &[(&str, String)]) -> usize {
+    let gaps = hints.len().saturating_sub(1) * HINT_GAP;
+    hints.iter().map(hint_width).sum::<usize>() + gaps
+}
+
+fn fitted_hints(
+    mut hints: Vec<(&'static str, String)>,
+    width: usize,
+) -> Vec<(&'static str, String)> {
+    if hints_width(&hints) <= width {
+        return hints;
+    }
+    let keys = match hints.last() {
+        Some(last) if last.0 == "?" => hints.pop(),
+        _ => None,
+    };
+    let reserved = keys.as_ref().map_or(0, |k| hint_width(k) + HINT_GAP);
+    let room = width.saturating_sub(reserved);
+    let first = hints.first().cloned();
+    while hints_width(&hints) > room {
+        hints.pop();
+    }
+    if hints.is_empty() && keys.is_none() {
+        hints.extend(first);
+    }
+    hints.extend(keys);
+    hints
 }
 
 pub const KEYS: &[(&str, &[(&str, &str)])] = &[

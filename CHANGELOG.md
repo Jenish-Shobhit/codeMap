@@ -123,6 +123,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The hint line at the bottom of a popup keeps `? keys` when it is too narrow
+  for every hint. It drops whole hints before it, where it used to cut the
+  line in the middle of `? keys`.
 - Two reads of one worktree's index at the same moment, from two popups or
   from two tabs of one, no longer disturb each other. Each read now copies
   the index under a name of its own; they shared one file, and a read could

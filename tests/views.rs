@@ -5810,3 +5810,166 @@ fn a_very_long_line_is_cropped_before_it_is_drawn() {
     assert!(t.contains("x   x"), "{t}");
     assert!(!t.contains("END"), "{t}");
 }
+
+const HINT_ROWS: u16 = 30;
+
+fn hint_area(app: &App, w: u16) -> ratatui::layout::Rect {
+    ui::areas(ratatui::layout::Rect::new(0, 0, w, HINT_ROWS), app.page()).hints
+}
+
+fn hint_line_at(app: &mut App, w: u16) -> String {
+    let buf = draw(app, w, HINT_ROWS);
+    let area = hint_area(app, w);
+    let mut line = String::new();
+    let mut skip = 0;
+    for x in area.x..area.x + area.width {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let symbol = buf[(x, area.y)].symbol();
+        line.push_str(symbol);
+        skip = codemap::util::width(symbol).saturating_sub(1);
+    }
+    line.trim_end().to_string()
+}
+
+fn hints_of(line: &str) -> Vec<&str> {
+    line.split("  ").filter(|h| !h.is_empty()).collect()
+}
+
+fn hints_joined(hints: &[&str]) -> usize {
+    hints.iter().map(|h| codemap::util::width(h)).sum::<usize>() + 2 * hints.len().saturating_sub(1)
+}
+
+fn hint_line_keeps_whole_hints_and_the_keys_hint(name: &str, app: &mut App) {
+    let all = hint_line_at(app, 170);
+    let full = hints_of(&all);
+    assert!(full.len() >= 2, "{name}: {all}");
+    let keys = *full.last().unwrap();
+    assert_eq!(keys, "? keys", "{name}: {all}");
+    for w in 0..=170u16 {
+        let shown_line = hint_line_at(app, w);
+        let room = hint_area(app, w).width as usize;
+        let drawn = w >= 20;
+        assert!(!shown_line.contains('…'), "{name} at {w}: {shown_line}");
+        if !drawn {
+            continue;
+        }
+        if room >= codemap::util::width(keys) {
+            assert!(shown_line.ends_with(keys), "{name} at {w}: {shown_line:?}");
+            let shown = hints_of(&shown_line);
+            let leading = &full[..full.len() - 1];
+            let kept = &shown[..shown.len() - 1];
+            assert_eq!(kept, &leading[..kept.len()], "{name} at {w}: {shown_line}");
+            if kept.len() < leading.len() {
+                let mut one_more: Vec<&str> = kept.to_vec();
+                one_more.push(leading[kept.len()]);
+                one_more.push(keys);
+                assert!(
+                    hints_joined(&one_more) > room,
+                    "{name} at {w} dropped a hint that fits: {shown_line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_hint_line_keeps_whole_hints_and_ends_with_keys_at_every_width() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::Files, true);
+    hint_line_keeps_whole_hints_and_the_keys_hint("files, file row", &mut app);
+    assert!(hint_line_at(&mut app, 170).contains("L history"));
+    app.select_path("panemorph");
+    assert!(!hint_line_at(&mut app, 170).contains("L history"));
+    hint_line_keeps_whole_hints_and_the_keys_hint("files, folder row", &mut app);
+
+    let mut app = app_for(&pm, View::Changes, true);
+    key(&mut app, KeyCode::Char('}'));
+    hint_line_keeps_whole_hints_and_the_keys_hint("review", &mut app);
+
+    let mut app = app_for(&pm, View::History, true);
+    hint_line_keeps_whole_hints_and_the_keys_hint("history list", &mut app);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.history.show_diff);
+    hint_line_keeps_whole_hints_and_the_keys_hint("history diff", &mut app);
+
+    let (tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    hint_line_keeps_whole_hints_and_the_keys_hint("customisations", &mut app);
+    drop(tmp);
+
+    let (repo, state) = file_history_repo();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    select(&mut app, "src/main.rs", false);
+    hint_line_keeps_whole_hints_and_the_keys_hint("status", &mut app);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    assert!(hint_line_at(&mut app, 170).starts_with("⎋ back"));
+    hint_line_keeps_whole_hints_and_the_keys_hint("file history", &mut app);
+
+    let (repo, state) = blame_repo();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    select(&mut app, "src/main.rs", false);
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.page(), View::Blame);
+    key(&mut app, KeyCode::Char('k'));
+    assert!(hint_line_at(&mut app, 170).starts_with("⎋ back"));
+    hint_line_keeps_whole_hints_and_the_keys_hint("blame", &mut app);
+    key(&mut app, KeyCode::Enter);
+    assert!(blame_page(&app).diff.is_some());
+    assert!(hint_line_at(&mut app, 170).starts_with("⌫ blame"));
+    hint_line_keeps_whole_hints_and_the_keys_hint("blame diff", &mut app);
+
+    let mut tab = branches_tab();
+    hint_line_keeps_whole_hints_and_the_keys_hint("branches", &mut tab.app);
+
+    let mut tab = worktrees_tab();
+    hint_line_keeps_whole_hints_and_the_keys_hint("worktrees", &mut tab.app);
+}
+
+#[test]
+fn the_review_hint_line_drops_whole_hints_before_the_keys_hint() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::Changes, true);
+    key(&mut app, KeyCode::Char('}'));
+    let drawn: Vec<(u16, String)> = [130u16, 120, 100, 80, 24]
+        .into_iter()
+        .map(|w| (hint_area(&app, w).width, hint_line_at(&mut app, w)))
+        .collect();
+    let at = |width: u16, line: &str| (width, line.to_string());
+    assert_eq!(
+        drawn,
+        vec![
+            at(
+                89,
+                "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  ? keys"
+            ),
+            at(
+                82,
+                "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  ? keys"
+            ),
+            at(
+                68,
+                "] [ hunk  space reviewed  v select  c comment  P send  ? keys"
+            ),
+            at(50, "] [ hunk  space reviewed  v select  ? keys"),
+            at(22, "] [ hunk  ? keys"),
+        ]
+    );
+}
+
+#[test]
+fn the_review_hint_line_is_unchanged_when_everything_fits() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::Changes, true);
+    key(&mut app, KeyCode::Char('}'));
+    assert_eq!(
+        hint_line_at(&mut app, 170),
+        "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  A blame  ? keys"
+    );
+}
