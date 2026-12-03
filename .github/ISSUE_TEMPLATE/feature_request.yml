@@ -21,8 +21,13 @@ body:
     attributes:
       label: Area
       options:
-        - Changes
+        - Files
+        - Customisations
+        - Status
+        - Review
         - History
+        - Branches
+        - Worktrees
         - herdr integration
         - Other
     validations:
