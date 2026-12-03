@@ -16,7 +16,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/herdr.svg" width="100%" alt="codeMap's popup over an agent's pane in herdr. The Git popup is on its review tab: it lists the agent, claude, and the three files its last turn changed, and shows the diff of open_selector.py, with added lines on a green band and a removed line on a red band. Behind the popup the pane shows git log, and herdr's sidebar shows the workspace and the agent.">
+  <img src="docs/assets/herdr.svg" width="100%" alt="codeMap's Git popup on its review tab over an agent's pane in herdr: the three files the last turn changed, the diff of open_selector.py, and herdr's sidebar with the workspace and the agent.">
   <br>
   <sub>codeMap over an agent's pane, captured from a real herdr client.</sub>
 </p>
@@ -56,6 +56,8 @@ it and points the popup at another. On a file, `L` shows its history and `A`
 blames it. [Usage](docs/usage.md) walks through every popup and tab.
 
 ## Install
+
+You need:
 
 - [herdr](https://herdr.dev) 0.9.0 or newer, on macOS or Linux, and `git`
   (2.23 or newer for the Branches tab).
@@ -103,10 +105,13 @@ command = "dev.codemap.git"
 description = "codeMap: git status of the focused agent's worktree"
 ```
 
-`dev.codemap.open` opens the Git popup on the review of the last turn. ⌃⌥M
-needs the Kitty keyboard protocol; the [FAQ](docs/troubleshooting.md#m-does-nothing-or-arrives-as-)
-has a chord any terminal can send. Inside a popup, `?` lists every key of that
-popup, and [Keybindings](docs/keys.md) has the full table:
+`dev.codemap.open` opens the Git popup on the review of the last turn.
+codeMap declares six actions; `dev.codemap.changes` and `dev.codemap.history`,
+which open the Git popup on Review and on History, are described in
+[Keybindings](docs/keys.md). ⌃⌥M needs the Kitty keyboard protocol; the
+[FAQ](docs/troubleshooting.md#m-does-nothing-or-arrives-as-) has a chord any
+terminal can send. Inside a popup, `?` lists every key of that popup, and
+[Keybindings](docs/keys.md) has the full table:
 
 | Keys | Where | Action |
 | --- | --- | --- |
@@ -115,6 +120,7 @@ popup, and [Keybindings](docs/keys.md) has the full table:
 | `j` `k` | everywhere | move |
 | `tab` | Files, Status, Review | move between the list and the body |
 | `e` / `E` | Files, Customisations, Status, Review | open the file in the editor beside the agent / in VS Code |
+| `b` / `B` | Files, Customisations, Status, Review | open the file in the browser / on GitHub |
 | `/` | Files | find a file by name |
 | `s` | Files, Review | what counts as changed: last turn, session, since `HEAD` |
 | `1` to `5` | Git | Status, Review, History, Branches, Worktrees |
