@@ -80,8 +80,9 @@ jobs:
           name="codemap-${GITHUB_REF_NAME}-${TARGET}"
           # The archive is a ready-to-link plugin directory: the manifest
           # runs target/release/codemap relative to the plugin root.
-          mkdir -p "dist/$name/target/release"
+          mkdir -p "dist/$name/target/release" "dist/$name/docs"
           cp herdr-plugin.toml README.md CHANGELOG.md LICENSE NOTICE "dist/$name/"
+          cp docs/*.md "dist/$name/docs/"
           cp "target/${TARGET}/release/codemap" "dist/$name/target/release/"
           bin="dist/$name/target/release/codemap"
           file "$bin"

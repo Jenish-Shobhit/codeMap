@@ -31,8 +31,13 @@ body:
     attributes:
       label: Where
       options:
-        - Changes
+        - Files
+        - Customisations
+        - Status
+        - Review
         - History
+        - Branches
+        - Worktrees
         - Turn checkpoints (the hook)
         - Install or keybinding
         - Other

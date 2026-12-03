@@ -56,7 +56,7 @@ launches it. What it touches:
   after five seconds and reads what it prints. `B` opens the pull request
   address `gh` printed only when it starts with `https://`.
 - It sends text to an agent's pane only when you press `P` or `S` in the
-  Changes view.
+  Review tab of the Git popup.
 
 Problems in those areas are in scope: a write into a repository without one
 of those keys or beyond the selected file, hunk or branch, a branch deleted
