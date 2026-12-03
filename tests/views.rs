@@ -537,7 +537,7 @@ struct RailCell {
     bold: bool,
 }
 
-fn rail_cell(app: &mut App, shown: &str) -> RailCell {
+fn rail_position(app: &mut App, shown: &str) -> (ratatui::buffer::Buffer, u16, u16, u16) {
     let buf = draw(app, W, H);
     let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
     let frame = ui::buffer_text(&buf);
@@ -552,12 +552,26 @@ fn rail_cell(app: &mut App, shown: &str) -> RailCell {
             Some((row as u16, in_rail[..before].chars().count() as u16))
         })
         .unwrap_or_else(|| panic!("{shown:?} is not in the tree\n{frame}"));
+    (buf, row, column, rail.x + rail.width)
+}
+
+fn rail_cell(app: &mut App, shown: &str) -> RailCell {
+    let (buf, row, column, _) = rail_position(app, shown);
     let cell = &buf[(column, row)];
     RailCell {
         fg: cell.fg,
         bg: cell.bg,
         bold: cell.modifier.contains(ratatui::style::Modifier::BOLD),
     }
+}
+
+fn rail_mark_colour(app: &mut App, shown: &str, mark: &str) -> Color {
+    let (buf, row, column, end) = rail_position(app, shown);
+    (column..end)
+        .map(|x| &buf[(x, row)])
+        .find(|cell| cell.symbol() == mark)
+        .unwrap_or_else(|| panic!("no {mark:?} mark on the row of {shown:?}"))
+        .fg
 }
 
 #[test]
@@ -620,6 +634,27 @@ fn files_tree_colours_each_name_by_its_kind() {
         (theme.config, theme.active_row),
         "a match takes the colour of its own name, not of the hidden folder"
     );
+}
+
+#[test]
+fn files_tree_marks_keep_their_own_colours_beside_coloured_names() {
+    let repo = repo_with(&[
+        ("Cargo.toml", "[package]\n"),
+        ("docs/guide.md", "# guide\n"),
+        ("src/main.rs", "fn main() {}\n"),
+    ]);
+    write(repo.path(), "Cargo.toml", "[package]\nname = \"x\"\n");
+    write(repo.path(), "docs/guide.md", "# guide\nmore\n");
+    let state = TempDir::new("state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    let theme = dracula();
+    assert_eq!(rail_cell(&mut app, "Cargo.toml").fg, theme.config);
+    assert_eq!(
+        rail_mark_colour(&mut app, "Cargo.toml", "M"),
+        theme.modified
+    );
+    assert_eq!(rail_cell(&mut app, "▾ docs/").fg, theme.folder);
+    assert_eq!(rail_mark_colour(&mut app, "▾ docs/", "●"), theme.modified);
 }
 
 #[test]

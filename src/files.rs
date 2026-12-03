@@ -48,7 +48,7 @@ const KIND_BY_FILE_NAME: &[(FileKind, &str)] = &[
     (FileKind::Config, "cmakelists.txt go.mod go.sum"),
     (FileKind::Config, "dockerfile containerfile"),
     (FileKind::Config, "procfile vagrantfile"),
-    (FileKind::Config, "gemfile rakefile codeowners"),
+    (FileKind::Config, "gemfile codeowners"),
 ];
 
 const KIND_BY_EXTENSION: &[(FileKind, &str)] = &[
@@ -62,6 +62,7 @@ const KIND_BY_EXTENSION: &[(FileKind, &str)] = &[
     (FileKind::Media, "zip tar gz tgz bz2 xz zst 7z rar"),
     (FileKind::Media, "jar wasm exe dll so dylib a o bin"),
     (FileKind::Media, "ttf otf woff woff2 eot"),
+    (FileKind::Media, "db sqlite sqlite3 pyc class"),
     (FileKind::Media, "mp3 wav flac ogg m4a"),
     (FileKind::Media, "mp4 mov webm mkv avi"),
 ];
@@ -651,6 +652,8 @@ mod tests {
                 ("logo.PNG", false),
                 ("dist.tar.gz", false),
                 ("Inter.woff2", false),
+                ("app.sqlite", false),
+                ("mod.pyc", false),
             ]),
             [
                 FileKind::Code,
@@ -659,6 +662,8 @@ mod tests {
                 FileKind::Config,
                 FileKind::Config,
                 FileKind::Config,
+                FileKind::Media,
+                FileKind::Media,
                 FileKind::Media,
                 FileKind::Media,
                 FileKind::Media,
@@ -675,8 +680,9 @@ mod tests {
                 ("run", false),
                 ("trailing.", false),
                 ("Ünïcødé", false),
+                ("Rakefile", false),
             ]),
-            [FileKind::Code; 5]
+            [FileKind::Code; 6]
         );
     }
 
