@@ -41,8 +41,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 ```
 
 CI also runs the test suite on Rust 1.90, `cargo deny check` (deny.toml),
-actionlint and zizmor on the workflows, and checks that the README screenshots
-are current. A last job, `CI gate`, passes only when
+actionlint and zizmor on the workflows, and checks that the screenshots in
+`docs/assets/` are current. A last job, `CI gate`, passes only when
 every other job passed; it is the check `main` requires.
 
 ## Tests
@@ -184,6 +184,10 @@ pass. Force pushes and deletion of `main` are blocked, and release tags
   anything a user would notice.
 - Behaviour changes come with a test. UI changes come with updated snapshots
   and screenshots.
+- Keep the documentation true to the code. README.md is a short landing page;
+  the reference lives in `docs/`: install, keys, usage of each popup and tab,
+  how it works with what codeMap writes, and the FAQ. Update the page that
+  describes what you changed.
 - Keep examples, fixtures and screenshots free of private code, paths and
   names.
 - Do not change action ids, pane ids, event hooks or command paths in

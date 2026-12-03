@@ -1,0 +1,264 @@
+# Usage
+
+[README](../README.md) · [Install](install.md) · [Keybindings](keys.md) · **Usage** · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+
+Press ⌃⌥M over an agent's pane. codeMap opens a popup at 94% × 92% on that
+pane's working directory: its foreground cwd, so it follows an agent that
+changed directory, and otherwise its herdr worktree. The header names the
+workspace, tab, branch and turn, as in `○ paneMorph · selector-fix  main  turn 3 · 2m`.
+
+The screenshots show [paneMorph](https://github.com/Jenish-Shobhit/paneMorph)'s
+code with one recorded agent turn. They are rendered from the real UI by
+`cargo run --example screenshots`, and CI checks that they are current. The
+image at the top of the [README](../README.md) is a capture of a real herdr client in a throwaway session
+(`-- --herdr`).
+
+## Files
+
+<img src="assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents on the right with a plus beside every line the turn added.">
+
+The worktree as a tree, with the selected file's contents beside it. Files the
+last turn touched carry `M`, `A` or `R`, their folders a `●`, and the preview
+puts a `+` beside each line the turn added. The popup opens on the first
+changed file. `/` finds a file by name, and a folder shows what changed inside
+it. Ignored files stay out of the tree. Names are coloured by kind from your
+herdr theme: folders, documents, configuration and media each have a colour,
+hidden files are muted, and source code keeps the text colour.
+
+## Customisations
+
+<img src="assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, two skills, an agent, a command, a hook and an MCP server listed with counts, and the selected skill's description, size and first lines on the right.">
+
+What the agent in front of you runs with, read from the files that define it.
+Four scopes, on `1` to `4`:
+
+| Scope | Shows |
+| --- | --- |
+| project | `CLAUDE.md`, settings, skills, agents, commands, hooks, MCP servers and memory of this repository |
+| global | the same from `~/.claude`, with plugins |
+| tools | the configuration of herdr, yazi, neovim, ghostty, kitty, tmux, your shell and git |
+| other agents | `AGENTS.md`, Cursor rules and Copilot instructions in the repository, and Codex, Cursor and Gemini in your home folder |
+
+A kind with nothing in it still shows, with a `0`, so you see what is not set
+up. The popup opens on the project when the repository has a `.claude` folder
+or a `CLAUDE.md`, and on global otherwise. Backup copies such as
+`config.toml.bak` are counted, not listed.
+
+It shows names, descriptions and counts. It never shows the values of
+environment variables, the arguments or addresses of MCP servers beyond the
+host, or any line of a shell or tool configuration file.
+
+## Status
+
+<img src="assets/status.svg" width="100%" alt="The Status tab: two files under staged and two under not staged, one of them untracked and marked with a question mark, and the staged diff of selector.py on the right with added lines on a green band and removed lines on a red band.">
+
+The first tab of the Git popup: what `git status` reports, as two lists.
+**staged** is the index against `HEAD`, and **not staged** is the working tree
+against the index, with untracked files marked `?`. A file that is partly
+staged is in both lists, each time with its own diff. `j` and `k` move through
+both lists, `tab` steps into the selected file's diff and `⎋` comes back. `2`
+to `5` switch to Review, History, Branches and Worktrees.
+
+`space` stages the selected file, or unstages it when it is in the staged
+list. In the diff, `]` and `[` move between hunks, a bar marks the hunk under
+the cursor, and `space` stages or unstages that hunk alone. Where one hunk
+means nothing on its own (an untracked, added, deleted, renamed or binary
+file), `space` takes the whole file.
+
+<img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying two files are staged, and the keys that commit, change field, clear and close.">
+
+`c` opens the commit box for what is staged. Type the subject, press `tab` for
+the body and `⏎` in the subject to commit; your hooks and signing settings
+apply as with any commit. If git refuses, the box shows what git said and
+keeps your text. `⎋` closes the box and keeps the draft until a commit
+succeeds.
+
+`x` discards. It restores the selected file from the index, in the diff it
+takes back the hunk under the cursor, and on an untracked file it deletes the
+file. It always asks first, names what will be lost, and goes ahead only on
+`y`. It leaves staged changes alone: unstage them first.
+
+Status never pushes, pulls, fetches, stashes or amends, and never touches a
+branch other than by the commit you make.
+
+## Review
+
+<img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the first hunk marked reviewed, added lines on a green band, and a comment under line 45 in the draft.">
+
+The agent's last turn, file by file and hunk by hunk, on the `review` tab
+(`dev.codemap.changes`, or `--view changes`). `s` widens the scope to
+the agent's whole session, then to everything since `HEAD`. `space` marks a
+hunk reviewed; the mark stays until the hunk changes. Select lines with `v`,
+press `c`, and write a comment. `P` types the draft into the agent's prompt as
+one message for you to send:
+
+```text
+Review comments from codeMap:
+
+panemorph/actions/open_selector.py:43-45 — this loop has no timeout; stop after a few seconds
+```
+
+`S` submits it straight away through herdr's `agent.prompt`. If the agent is
+waiting on a question, codeMap says so and keeps the draft.
+
+## History
+
+<img src="assets/history.svg" width="100%" alt="The History view: a commit graph with two merged branches and a tag, a header that counts the commits, branches and worktrees, and the selected commit's files on the right.">
+
+The commit graph with branches, tags and `HEAD`. The header counts the
+commits, the branches and the worktrees. `⏎` shows a commit's diff. `B` opens
+the selected commit on GitHub and `y` copies its full sha. Before it opens a
+page, codeMap checks in the local repository that a branch on `origin`
+already holds the commit, and says "this commit is not on origin yet" instead
+of opening a page that does not exist; it does not fetch.
+
+<img src="assets/file-history.svg" width="100%" alt="The history of README.md over the Files popup: a header that says history of README.md and 2 commits, the two commits that touched it listed without a graph, and on the right the selected commit with README.md changed by one line.">
+
+`L` on a file in Files, Status or Review, or on a file inside the repository
+in Customisations, shows the history of that file alone: the commits that
+touched it, following renames, as a plain list, since a path-limited history
+leaves out the commits in between and a graph of it would draw branches that
+are not there. The header names the file. `⏎` shows what the selected commit
+did to that file only, under the name it had in that commit. `⎋` goes back to
+the tab and the selection `L` was pressed on; in the Git popup the number keys
+still switch tabs, so `3` always shows the full history. Over Files and
+Customisations, which have no History tab, the file's history is a page over
+the popup. `e`, `E` and `b` open the file. A file with no commits yet, new or
+untracked, says so.
+
+<img src="assets/blame.svg" width="100%" alt="The blame of open_selector.py over the Review tab: each line with the short commit id, author and date of the commit that last changed it, shown once per run of lines from the same commit, lines the turn added marked as not committed, the selected line marked, and above the lines the selected line's commit and subject.">
+
+`A` on a file, in the same places as `L` and from the history of a file,
+blames the file as it is in the working tree, so the line numbers are the
+editor's. Each line shows the commit that last changed it: its short id,
+author and date, once for each run of lines from the same commit. Lines that
+are not committed yet say so. The page opens on the line `e` would open, in
+Review the line under the cursor, and the strip above the lines names the
+selected line's commit and subject. `⏎` shows what that commit did to the
+file, `B` opens it on GitHub with the same checks as History, `y` copies its
+sha, `e`, `E` and `b` open the file at the line, and `L` shows the file's
+history. A new or untracked file, a deleted one, a binary one, an empty one
+and one over 1 MB say why there is nothing to blame. Blame runs `git blame
+--porcelain` in the background, through a private copy of the index, and only
+the lines on screen are drawn.
+
+## Branches
+
+<img src="assets/branches.svg" width="100%" alt="The Branches tab: four local branches, the current one marked with a dot, one of them two commits ahead of and one behind its upstream, each with its pull request number and a mark for passed, failed or running checks, and a line for the remote with its three branches. On the right the selected branch's upstream, its open pull request with three of four checks passed, and the three commits it has that main does not.">
+
+The fourth tab of the Git popup (`4`, or `--view branches`): the local
+branches, with a `●` on the current one. Beside each name is how far the
+branch is from its upstream (`↑2 ↓1`, nothing when they are in step, `no
+upstream` when it has none), then its pull request and a mark for its checks:
+`✓` passed, `✗` failed, `…` still running. A line under the list counts each
+remote's branches. The right side tells the selected branch in words: whether
+it is the current branch or checked out in another worktree, its upstream, its
+pull request with its state, base branch and how many checks passed, and the
+commits it has that the default branch does not, newest first. The default
+branch is where `origin/HEAD` points, else `main`, else `master`.
+
+`⏎` switches to the selected branch with `git switch`. When the agent in this
+worktree is working, codeMap asks first, because switching moves the files
+under it. If git refuses, because local changes would be overwritten or
+another worktree has the branch, codeMap shows what git said and nothing
+changes.
+
+`n` asks for a name on the bottom line, then creates the branch from the
+current `HEAD` and switches to it. A name git would not accept, or one that is
+taken, creates nothing and says why.
+
+`m` merges the selected branch into the current one with `git merge
+--no-edit`, after a question that names both and says so when the agent is
+working. If the merge stops on conflicts, or a hook refuses the merge commit,
+codeMap leaves it exactly as git left it and says so; the Status tab lists the
+conflicted or staged files. It never aborts, rebases or squashes.
+
+`D` deletes the selected branch with `git branch -D`, after a question. When
+the branch's last commit is also on another local branch or on a
+remote-tracking branch, as it is for a merged or squashed pull request whose
+remote-tracking branch is still there, the question is plain. When it is not,
+the question counts the commits that are on no other local or remote-tracking
+branch and says they would become unreachable. The current branch, and a
+branch checked out in another worktree, are never deleted.
+
+Every question goes ahead only on a plain `y`. Any other key, and any pasted
+text, keeps things as they are.
+
+Pull requests come from your own [`gh`](https://cli.github.com): the first
+time the tab is shown codeMap runs `gh pr list` in the repository, in the
+background, and gives it five seconds. Without `gh`, without a login, offline
+or outside GitHub the tab works the same, and one line says why there is no
+pull request information. `B` opens the selected branch's pull request, or
+else the branch's page on GitHub; `y` copies the branch name.
+
+Branches never pushes, pulls or fetches, never creates, changes or deletes
+anything on a remote, and never stashes, rebases or resets.
+
+## Worktrees
+
+<img src="assets/worktrees.svg" width="100%" alt="The Worktrees tab: two worktrees, the one the popup shows marked with a dot, each with its branch, the agent working in it and a count of its uncommitted files and lines. On the right the selected worktree's branch, its upstream one commit ahead, the agent codex marked as working, one staged file and two that are not staged.">
+
+The fifth tab of the Git popup (`5`, or `--view worktrees`): every worktree of
+the repository, the main one first. Each takes two lines: its path, with a `●`
+on the worktree the popup is showing, then its branch (the short hash when
+`HEAD` is detached), the herdr agents working in it (`●` working, `○` idle)
+and what is uncommitted there, as in `3 files +62 −26`, or `clean`. The right
+side tells the selected worktree in words: its branch, its upstream and how
+far apart they are, each agent and its state, and its changed files under
+**staged** and **not staged** as the Status tab lists them, as many as fit. A
+locked worktree says so with the reason git recorded, and one whose folder is
+gone says that `git worktree prune` forgets it. Outside herdr the tab shows no
+agents.
+
+`⏎` points the whole popup at the selected worktree: Status, Review, History
+and Branches then show that worktree, the header names it, and the tab stays
+on Worktrees, so the worktree you came from is one `⏎` away. When herdr
+reports an agent whose working directory is inside that worktree, the popup
+follows that agent, the first one that is working when there are several:
+Review shows its turns, `P` and `S` send comments to it, and `e` opens the
+editor beside it. With no agent there, Review starts at "since `HEAD`", as it
+does outside herdr. A worktree whose folder is missing cannot be shown.
+
+`y` copies the selected worktree's path, and `e` and `E` open its folder in
+the editor and in VS Code.
+
+Worktrees only reads. It never adds, removes, locks or prunes a worktree, and
+it reads each one's status through a private copy of that worktree's index, so
+looking at six worktrees writes into none of them. The list is read every
+time you enter the tab, on `r`, and after you stage, commit, discard or act on
+a branch from another tab. It stays on screen while it is read again.
+
+## Standalone
+
+The binary runs without herdr:
+
+```sh
+codemap                          # the current directory
+codemap path/to/repo --view files
+codemap doctor                   # where codeMap looks for herdr, its theme and state
+codemap --help
+```
+
+It is `target/release/codemap` in the plugin directory; link it onto your
+`PATH` to use it anywhere. Outside herdr there is no focused agent, so Review
+starts at "since `HEAD`"; turns the hook recorded in that repository are still
+one `s` away. Pinning (`p`, `T`) and sending comments need herdr.
+
+## Configuration and theme
+
+codeMap has no settings file of its own; it follows herdr.
+
+- **Keys:** the `[[keys.command]]` entries in [Keybindings](keys.md).
+- **Theme:** herdr has no theme API, so codeMap reads `[theme]` from herdr's
+  `config.toml` (`name`, `auto_switch` with `dark_name`, `[theme.custom]` and
+  `[theme.custom.dark]`) and resolves it the way herdr does, with herdr's 18
+  built-in palettes. With `auto_switch`, codeMap cannot see the host's
+  appearance and uses the dark theme. The screenshots use `name = "dracula"`
+  with `sidebar_bg = "#21222c"`.
+- **Paths:** herdr's config comes from `HERDR_CONFIG_PATH`, else
+  `$XDG_CONFIG_HOME/herdr/config.toml`, else `~/.config/herdr/config.toml`.
+  Turn checkpoints go to the plugin state directory herdr assigns
+  (`~/.local/state/herdr/plugins/dev.codemap/` by default);
+  `CODEMAP_STATE_DIR` overrides it.
+- **Pull requests:** the Branches tab runs `gh` from your `PATH`.
+  `CODEMAP_GH` names another program to run in its place.

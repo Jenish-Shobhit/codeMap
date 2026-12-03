@@ -1,0 +1,100 @@
+# How it works
+
+[README](../README.md) · [Install](install.md) · [Keybindings](keys.md) · [Usage](usage.md) · **How it works** · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+
+```mermaid
+flowchart LR
+    subgraph read["When the popup opens"]
+        git["git<br/>files, status, log, worktrees"] --> diff["Tree, diffs and commit graph"]
+    end
+    subgraph record["On every agent status change"]
+        event["herdr event<br/>pane.agent_status_changed"] --> hook["codemap hook"]
+        hook --> checkpoint["Turn checkpoint<br/>shadow git store"]
+    end
+    diff --> render["Renderer<br/>ratatui popup"]
+    checkpoint -- "diff of the last turn" --> render
+```
+
+**Reading the repository.** The popup paints its frame first, then worker
+threads ask git for the files it tracks or does not ignore, the diff in scope,
+what is staged and what is not, the commit log, the worktrees and the
+branches. The commit
+graph is laid out in lanes and drawn with box characters. A file's preview
+reads at most its first 512 KB. Hunks are named by the function line git
+prints in each hunk header.
+
+**Recording turns.** herdr runs `codemap hook` on every
+`pane.agent_status_changed` event. A change to `working` starts a turn; a
+change from `working` to `idle`, `done` or `blocked` ends it, and answering a
+question (`blocked` to `working`) continues the same turn. Each boundary
+snapshots the worktree into a shadow git directory, and the diff between the
+two snapshots is the turn. The hook takes about 60 ms, and the last 50 turns
+per agent are kept.
+
+| Measured on an Apple silicon Mac, release build | Time |
+| --- | --- |
+| Process start to first paint | 0.6 ms in process, full frame 5 ms after spawn |
+| History of 2,000 commits | about 20 ms |
+| Hook, per turn boundary | about 60 ms |
+
+## Privacy and safety
+
+**Looking never writes into your repository.** Opening a popup, moving
+through it, reading diffs, reviewing and recording turns add no refs, no
+stash, no index changes and no objects.
+
+- Snapshots go to a shadow git directory in the plugin's state directory
+  (`…/dev.codemap/repos/<repo>/shadow.git`), with its own objects, index and
+  refs, and your worktree as its work tree.
+- Commands that write objects never see your object store, so git cannot
+  "freshen" (touch) objects in it. Read-only diffs borrow it for one process
+  through `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+- The "since `HEAD`" diff, the Status tab, the Worktrees tab and blame read
+  private copies of the index: one for each read, and for the Worktrees tab
+  one for each worktree.
+- The test suite fingerprints every file under `.git` before and after each
+  read, after a walk through the Status tab that opens and cancels the commit
+  box and the discard question, after a walk through the Branches tab that
+  opens and cancels every question and the name prompt, and after a walk
+  through the Worktrees tab that jumps to every worktree and through every
+  tab there, after reading the history of a file and its diffs, and after
+  reading a blame and the diff of a blamed line, and fails on any change in
+  any worktree.
+- codeMap itself opens no network connection. It talks to the local herdr
+  socket, the git commands it runs stay on this machine, and it sends text to
+  an agent only when you press `P` or `S`.
+- One program it runs does use the network: your own `gh`. The first time the
+  Branches tab is shown, and only if `gh` is installed, codeMap runs `gh pr
+  list` once to read this repository's pull requests, and `gh` contacts GitHub
+  with your `gh` login. That command only reads; nothing is created or changed
+  on GitHub. To avoid it, do not open the Branches tab, or have no `gh` on
+  your `PATH`; `CODEMAP_GH` names another program to run in its place, and
+  one that does not exist turns the lookup off.
+
+**codeMap changes your repository only when you press one of seven keys**:
+three in the Status tab, which act on the selected file or hunk, and four in
+the Branches tab, which act on the selected branch. They act in the worktree
+the popup is showing: the agent's, or the one you chose with `⏎` in the
+Worktrees tab, which itself writes nothing.
+
+| Key | Tab | What it writes |
+| --- | --- | --- |
+| `space` | Status | the index, and the objects git stores for what is staged: it stages or unstages the selected file or hunk |
+| `c` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
+| `x` | Status | the working tree, after a question that only `y` confirms: it restores the selected file or hunk from the index, or deletes the selected untracked file. What is staged stays as it is, though git rewrites its index file when it restores a whole file. This cannot be undone |
+| `⏎` | Branches | `HEAD`, the index and the working tree: `git switch` checks out the selected branch. When the agent in this worktree is working, a question that only `y` confirms comes first. When git refuses, nothing changes |
+| `n` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |
+| `m` | Branches | after a question that only `y` confirms, the current branch, the index and the working tree: `git merge --no-edit` of the selected branch, as a fast-forward or a merge commit, with your hooks and signing program. A merge that stops part-way, on conflicts or on a hook that refuses the merge commit, stays as git left it, for you to finish or abort. A merge git refuses before it starts moves no branch and changes no file, though git may still record where `HEAD` was in its own `ORIG_HEAD` |
+| `D` | Branches | after a question that only `y` confirms, the selected local branch, with its reflog and upstream setting: `git branch -D`. The question counts the commits that are on no other local or remote-tracking branch and says they would become unreachable. The current branch and a branch checked out in another worktree are refused |
+
+No other key writes, and nothing pushes, pulls, fetches, stashes, amends,
+rebases or resets, or creates, changes or deletes anything on a remote. Each
+key runs the git command you would type yourself (`git add`, `git restore`,
+`git apply`, `git commit`, `git switch`, `git merge`, `git branch -D`), so
+hooks you have set for those commands run as well. While the Status or the
+Branches tab is open codeMap asks the terminal to mark pasted text; marked
+text goes into the commit box or the branch name being typed, or nowhere, and
+is never read as key presses.
+
+Reviewed marks and unsent comments are stored next to the checkpoints. Delete
+the state directory to forget them.
