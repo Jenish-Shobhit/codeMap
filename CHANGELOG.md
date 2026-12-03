@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contents beside it, opened with `dev.codemap.files` or `--view files`.
   Files the turn touched are marked, and added lines carry a `+`. `/` finds
   a file by name.
+- **Files**: the tree colours each name by its kind, from the herdr theme:
+  folders blue, documents teal, configuration and data peach, media and other
+  binaries mauve, and hidden files and folders muted. Source code keeps the
+  normal text colour.
 - **Customisations**: a popup that lists what the agent runs with, opened
   with `dev.codemap.customisations` or `--view customisations`. Four scopes:
   the project's `CLAUDE.md`, settings, skills, agents, commands, hooks, MCP

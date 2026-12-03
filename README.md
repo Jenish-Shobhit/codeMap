@@ -245,7 +245,9 @@ The worktree as a tree, with the selected file's contents beside it. Files the
 last turn touched carry `M`, `A` or `R`, their folders a `●`, and the preview
 puts a `+` beside each line the turn added. The popup opens on the first
 changed file. `/` finds a file by name, and a folder shows what changed inside
-it. Ignored files stay out of the tree.
+it. Ignored files stay out of the tree. Names are coloured by kind from your
+herdr theme: folders, documents, configuration and media each have a colour,
+hidden files are muted, and source code keeps the text colour.
 
 ### Customisations
 
