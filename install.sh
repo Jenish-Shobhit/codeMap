@@ -5,6 +5,7 @@ set_defaults() {
   repository=Jenish-Shobhit/codeMap
   plugin_id=dev.codemap
   marker_name=.codemap-install
+  keys_doc_url=https://github.com/$repository/blob/main/docs/keys.md
   releases_url=${CODEMAP_RELEASES_URL:-https://github.com/$repository/releases}
   requested_version=${CODEMAP_VERSION:-latest}
   home_dir=${HOME:?HOME is not set}
@@ -12,11 +13,14 @@ set_defaults() {
   add_keys=0
   force=0
   uninstall=0
+  version_flag=0
   work_dir=
   staging_dir=
   replaced_dir=
   final_dir=
+  new_version_moved=0
   created_root=0
+  wrote_marker=0
   plugin_linked=0
   installed_kind=none
   installed_root=
@@ -51,13 +55,13 @@ Options:
   --keys         also add the default key bindings to herdr's config.toml,
                  leaving every key you already use alone
   --force        replace a dev.codemap that this script did not install
-  --uninstall    unlink codeMap from herdr and delete DIR
+  --uninstall    unlink codeMap from herdr and remove what this script put in DIR
   -h, --help     show this help
 
 Environment:
   CODEMAP_VERSION       same as --version
   CODEMAP_INSTALL_DIR   same as --dir
-  CODEMAP_RELEASES_URL  where releases come from, a URL or a local directory
+  CODEMAP_RELEASES_URL  where releases come from, any URL curl reads
                         (default: https://github.com/Jenish-Shobhit/codeMap/releases)
 USAGE
 }
@@ -68,10 +72,12 @@ parse_arguments() {
       --version)
         [ $# -ge 2 ] || die "--version needs a tag, such as --version v0.2.0"
         requested_version=$2
+        version_flag=1
         shift 2
         ;;
       --version=*)
         requested_version=${1#--version=}
+        version_flag=1
         shift
         ;;
       --dir)
@@ -104,21 +110,34 @@ parse_arguments() {
         ;;
     esac
   done
+  if [ "$uninstall" = 1 ] && [ "$add_keys$force$version_flag" != 000 ]; then
+    die "--uninstall takes no --keys, --force or --version (see --help)"
+  fi
+}
+
+without_trailing_slashes() {
+  printf '%s' "${1%"${1##*[!/]}"}"
 }
 
 normalise_urls_and_paths() {
-  releases_url=${releases_url%"${releases_url##*[!/]}"}
-  install_root=${install_root%"${install_root##*[!/]}"}
+  releases_url=$(without_trailing_slashes "$releases_url")
   case $install_root in
     /*) ;;
     *) die "the install directory must be an absolute path, got '$install_root'" ;;
   esac
-  if [ "$install_root" = "$home_dir" ]; then
-    die "the install directory cannot be your home directory"
+  install_root=$(without_trailing_slashes "$install_root")
+  if [ -z "$install_root" ]; then
+    die "refusing to install into /; choose a folder of its own with --dir"
+  fi
+  if [ "$install_root" = "$(without_trailing_slashes "$home_dir")" ]; then
+    die "refusing to install into your home directory; choose a folder of its own with --dir"
   fi
 }
 
 check_install_root_is_ours_or_empty() {
+  if [ -L "$install_root" ] && [ ! -e "$install_root" ]; then
+    die "$install_root is a symbolic link to nothing; choose another directory with --dir"
+  fi
   if [ -e "$install_root" ] && [ ! -d "$install_root" ]; then
     die "$install_root exists and is not a directory"
   fi
@@ -180,9 +199,12 @@ running_under_rosetta() {
   [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]
 }
 
-require_herdr() {
+require_tools() {
   if ! command -v herdr >/dev/null 2>&1; then
     die "herdr is not on your PATH. Install herdr first (https://herdr.dev), then run this again."
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    die "curl is not installed; install it and run this again"
   fi
 }
 
@@ -203,29 +225,30 @@ read_installed_plugin() {
 }
 
 parse_json_listing() {
-  compact_listing=$(printf '%s' "$1" | tr -d '\n\r' | sed 's/" *: */":/g')
+  compact_listing=$(printf '%s' "$1" | tr -d '\n\r' | sed 's/" *: */":/g; s/\[ *\]/[]/g')
   case $compact_listing in
-    *"\"plugin_id\":\"$plugin_id\""*) ;;
+    *'"plugins":[]'*) return 0 ;;
+  esac
+  installed_kind=unknown
+  plugin_count=$(printf '%s\n' "$compact_listing" | awk '{ n += gsub(/"plugin_id":"/, "") } END { print n + 0 }')
+  case $plugin_count:$compact_listing in
+    1:*"\"plugin_id\":\"$plugin_id\""*) ;;
     *) return 0 ;;
   esac
-  plugin_count=$(printf '%s\n' "$compact_listing" | awk '{ n += gsub(/"plugin_id":"/, "") } END { print n + 0 }')
-  if [ "$plugin_count" != 1 ]; then
-    installed_kind=unknown
-    return 0
-  fi
   installed_root=$(printf '%s\n' "$compact_listing" | sed -n 's/.*"plugin_root":"\([^"]*\)".*/\1/p')
   case $compact_listing in
     *'"source":{"kind":"local"'*) installed_kind=local ;;
     *'"source":{"kind":"github"'*) installed_kind=github ;;
-    *) installed_kind=unknown ;;
   esac
 }
 
 parse_text_listing() {
   plugin_line=$(printf '%s\n' "$1" | awk -v id="$plugin_id" 'index($0, "- " id " ") == 1 { print; exit }')
+  installed_kind=unknown
   if [ -z "$plugin_line" ]; then
     case $1 in
-      *"$plugin_id"*) installed_kind=unknown ;;
+      *"$plugin_id"*) ;;
+      'No plugins installed.'* | [0-9]*' installed:'*) installed_kind=none ;;
     esac
     return 0
   fi
@@ -239,7 +262,6 @@ parse_text_listing() {
       installed_kind=github
       installed_root=${plugin_source#github:}
       ;;
-    *) installed_kind=unknown ;;
   esac
 }
 
@@ -288,10 +310,37 @@ refuse_foreign_plugin_unless_forced() {
     if [ "$installed_kind" = unknown ]; then
       printf 'then run this script again.\n'
     else
-      printf 'then run this script again, or run it with --force to have it do that for you.\n'
+      printf 'then run this script again, or run it with --force to replace it.\n'
     fi
   } >&2
   exit 1
+}
+
+set_signal_traps() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+undo_new_version() {
+  if [ "$new_version_moved" = 1 ]; then
+    rm -rf "$final_dir"
+    new_version_moved=0
+  fi
+  if [ -n "$replaced_dir" ] && [ -d "$replaced_dir" ]; then
+    mv "$replaced_dir" "$final_dir"
+  fi
+  replaced_dir=
+}
+
+forget_install_root_if_unused() {
+  if [ "$wrote_marker" = 1 ]; then
+    rmdir "$install_root/versions" 2>/dev/null || true
+    rm -f "$install_root/$marker_name"
+  fi
+  if [ "$created_root" = 1 ]; then
+    rmdir "$install_root" 2>/dev/null || true
+  fi
 }
 
 cleanup() {
@@ -302,63 +351,36 @@ cleanup() {
   if [ -n "$staging_dir" ]; then
     rm -rf "$staging_dir"
   fi
-  if [ -n "$replaced_dir" ] && [ -d "$replaced_dir" ]; then
-    if [ "$plugin_linked" != 1 ] && [ -n "$final_dir" ] && [ ! -e "$final_dir" ]; then
-      mv "$replaced_dir" "$final_dir"
-    else
+  if [ "$plugin_linked" = 1 ]; then
+    if [ -n "$replaced_dir" ]; then
       rm -rf "$replaced_dir"
     fi
-  fi
-  if [ "$plugin_linked" != 1 ] && [ "$created_root" = 1 ]; then
-    rm -rf "$install_root"
+  else
+    undo_new_version
+    forget_install_root_if_unused
   fi
   exit "$exit_status"
 }
 
 make_work_dir() {
   trap cleanup EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  set_signal_traps
   work_dir=$(mktemp -d "${TMPDIR:-/tmp}/codemap-install.XXXXXX") ||
     die "could not create a temporary directory"
 }
 
 fetch() {
-  source_url=$1
-  destination=$2
-  case $source_url in
-    /*)
-      cp -- "$source_url" "$destination" 2>/dev/null
-      return
-      ;;
+  case $1 in
+    https://*) curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1" ;;
+    *) curl -fsSL -o "$2" "$1" ;;
   esac
-  if command -v curl >/dev/null 2>&1; then
-    case $source_url in
-      https://*) curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$destination" "$source_url" ;;
-      *) curl -fsSL -o "$destination" "$source_url" ;;
-    esac
-  elif command -v wget >/dev/null 2>&1; then
-    case $source_url in
-      file://*) cp -- "${source_url#file://}" "$destination" 2>/dev/null ;;
-      *) wget -q -O "$destination" "$source_url" ;;
-    esac
-  else
-    die "neither curl nor wget is installed; install one and run this again"
-  fi
 }
 
 redirect_target() {
-  if command -v curl >/dev/null 2>&1; then
-    case $1 in
-      https://*) curl --proto '=https' --tlsv1.2 -fsSLI -o /dev/null -w '%{url_effective}' "$1" ;;
-      *) curl -fsSLI -o /dev/null -w '%{url_effective}' "$1" ;;
-    esac
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -S --spider "$1" 2>&1 | awk 'tolower($1) == "location:" { location = $2 } END { print location }'
-  else
-    die "neither curl nor wget is installed; install one and run this again"
-  fi
+  case $1 in
+    https://*) curl --proto '=https' --tlsv1.2 -fsSLI -o /dev/null -w '%{url_effective}' "$1" ;;
+    *) curl -fsSLI -o /dev/null -w '%{url_effective}' "$1" ;;
+  esac
 }
 
 resolve_tag() {
@@ -442,14 +464,16 @@ check_archive_listing() {
 }
 
 create_install_root() {
-  if [ ! -d "$install_root" ]; then
+  if [ ! -e "$install_root" ] && [ ! -L "$install_root" ]; then
     created_root=1
   fi
-  mkdir -p "$install_root/versions" || die "could not create $install_root"
+  mkdir -p "$install_root" || die "could not create $install_root"
   if [ ! -f "$install_root/$marker_name" ]; then
+    wrote_marker=1
     printf 'codeMap installed by install.sh. Remove it with: sh install.sh --uninstall\n' \
       >"$install_root/$marker_name"
   fi
+  mkdir -p "$install_root/versions" || die "could not create $install_root/versions"
 }
 
 unpack_into_install_root() {
@@ -458,9 +482,6 @@ unpack_into_install_root() {
   rm -rf "$staging_dir"
   mkdir "$staging_dir"
   tar -xzf "$archive" -C "$staging_dir" || refuse_archive "it could not be extracted"
-  if [ -n "$(find "$staging_dir" -type l -print | head -n 1)" ]; then
-    refuse_archive "it holds a symbolic link"
-  fi
   if [ -n "$(find "$staging_dir" ! -type f ! -type d -print | head -n 1)" ]; then
     refuse_archive "it holds something that is not a file or a folder"
   fi
@@ -477,6 +498,19 @@ unpack_into_install_root() {
 
 manifest_value() {
   sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$2" | head -n 1
+}
+
+manifest_action_ids() {
+  awk '
+    /^[[:space:]]*\[\[actions\]\]/ { in_action = 1; next }
+    /^[[:space:]]*\[/ { in_action = 0; next }
+    in_action && /^[[:space:]]*id[[:space:]]*=[[:space:]]*"/ {
+      value = $0
+      sub(/^[^"]*"/, "", value)
+      sub(/".*$/, "", value)
+      printf "%s ", value
+    }
+  ' "$1"
 }
 
 version_at_least() {
@@ -510,53 +544,41 @@ move_into_place() {
     rm -rf "$replaced_dir"
     mv "$final_dir" "$replaced_dir"
   fi
+  new_version_moved=1
   mv "$unpacked_plugin" "$final_dir"
 }
 
-remove_installed_plugin() {
-  case $installed_kind in
-    local) herdr plugin unlink "$plugin_id" </dev/null || die "herdr plugin unlink $plugin_id failed" ;;
-    github) herdr plugin uninstall "$plugin_id" </dev/null || die "herdr plugin uninstall $plugin_id failed" ;;
-  esac
-}
-
-relink_previous_plugin() {
-  if [ "$installed_kind" = local ] && [ -d "$installed_root" ]; then
-    if herdr plugin link "$installed_root" </dev/null >/dev/null 2>&1; then
-      warn "linked the previous $plugin_id again, from $installed_root"
-      return 0
-    fi
-    warn "could not link the previous $plugin_id again: herdr plugin link $installed_root"
-  elif [ "$installed_kind" = github ]; then
-    warn "the GitHub install of $plugin_id was removed; reinstall it with: herdr plugin install $repository"
+uninstall_github_plugin() {
+  if ! herdr_output=$(herdr plugin uninstall "$plugin_id" </dev/null 2>&1); then
+    die "herdr plugin uninstall $plugin_id failed, so the GitHub install is still there:
+$herdr_output"
   fi
 }
 
 link_plugin() {
-  if [ "$installed_kind" != none ]; then
-    remove_installed_plugin
+  trap '' HUP INT TERM
+  if [ "$installed_kind" = github ]; then
+    uninstall_github_plugin
   fi
-  if herdr plugin link "$final_dir" </dev/null; then
+  if herdr_output=$(herdr plugin link "$final_dir" </dev/null 2>&1); then
     plugin_linked=1
+    set_signal_traps
     return 0
   fi
-  rm -rf "$final_dir"
-  if [ -n "$replaced_dir" ]; then
-    mv "$replaced_dir" "$final_dir"
-    replaced_dir=
-  fi
-  if [ "$installed_kind" != none ]; then
-    relink_previous_plugin
-  fi
-  die "herdr plugin link $final_dir failed"
+  undo_new_version
+  case $installed_kind in
+    local) warn "the previous $plugin_id, $(describe_installed_plugin), is still linked" ;;
+    github) warn "the GitHub install of $plugin_id was removed; reinstall it with: herdr plugin install $repository" ;;
+  esac
+  die "herdr plugin link $final_dir failed:
+$herdr_output"
 }
 
 remove_other_versions() {
-  for leftover in "$install_root"/versions/* "$install_root"/versions/.[!.]* \
-    "$install_root"/.staging-* "$install_root"/.replaced-*; do
-    [ -e "$leftover" ] || continue
-    [ "$leftover" = "$final_dir" ] && continue
-    rm -rf "$leftover"
+  for old_version in "$install_root"/versions/*; do
+    if [ -e "$old_version" ] && [ "$old_version" != "$final_dir" ]; then
+      rm -rf "$old_version"
+    fi
   done
 }
 
@@ -578,21 +600,41 @@ default_bindings() {
     "ctrl+alt+g|git|codeMap: git status of the focused agent's worktree"
 }
 
+select_bindings_for_installed_actions() {
+  declared_actions=" $(manifest_action_ids "$final_dir/herdr-plugin.toml")"
+  bindings=
+  left_out=
+  while IFS='|' read -r chord action description; do
+    case $declared_actions in
+      *" $action "*) bindings="$bindings$chord|$action|$description
+" ;;
+      *) left_out="$left_out $plugin_id.$action" ;;
+    esac
+  done <<BINDINGS
+$(default_bindings)
+BINDINGS
+  if [ -n "$left_out" ]; then
+    say ""
+    say "codeMap $tag has no action for:$left_out; no key is suggested for them."
+  fi
+}
+
 binding_block() {
   printf '[[keys.command]]\nkey = "%s"\ntype = "plugin_action"\ncommand = "%s.%s"\ndescription = "%s"\n' \
     "$1" "$plugin_id" "$2" "$3"
 }
 
-print_default_bindings() {
-  default_bindings >"$work_dir/default-bindings"
-  first_block=1
+print_bindings() {
+  separator=
   while IFS='|' read -r chord action description; do
-    if [ "$first_block" != 1 ]; then
-      printf '\n'
-    fi
-    first_block=0
+    [ -n "$chord" ] || continue
+    printf '%s' "$separator"
     binding_block "$chord" "$action" "$description"
-  done <"$work_dir/default-bindings"
+    separator='
+'
+  done <<BINDINGS
+$1
+BINDINGS
 }
 
 first_config_use() {
@@ -601,10 +643,6 @@ first_config_use() {
       text = tolower(text)
       gsub(/[[:space:]]/, "", text)
       count = split(text, parts, "+")
-      for (i = 1; i <= count; i++) {
-        if (parts[i] == "control") parts[i] = "ctrl"
-        if (parts[i] == "option" || parts[i] == "opt") parts[i] = "alt"
-      }
       for (i = 1; i < count; i++)
         for (j = i + 1; j < count; j++)
           if (parts[j] < parts[i]) { swap = parts[i]; parts[i] = parts[j]; parts[j] = swap }
@@ -644,16 +682,12 @@ ends_without_newline() {
   [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l | tr -d ' ')" = 0 ]
 }
 
-add_default_keys() {
-  config=$(herdr_config_path)
-  say ""
-  say "Adding key bindings to $config"
-  default_bindings >"$work_dir/default-bindings"
-  new_bindings=$work_dir/new-bindings
-  : >"$new_bindings"
+choose_new_bindings() {
+  new_bindings=
   added=0
   skipped=0
   while IFS='|' read -r chord action description; do
+    [ -n "$chord" ] || continue
     if [ -f "$config" ]; then
       action_use=$(first_config_use "$config" "$plugin_id.$action" exact)
       if [ -n "$action_use" ]; then
@@ -667,53 +701,69 @@ add_default_keys() {
         continue
       fi
     fi
-    {
-      printf '\n'
-      binding_block "$chord" "$action" "$description"
-    } >>"$new_bindings"
+    new_bindings="$new_bindings$chord|$action|$description
+"
     added=$((added + 1))
     say "  added    $chord for $plugin_id.$action"
-  done <"$work_dir/default-bindings"
-
+  done <<BINDINGS
+$bindings
+BINDINGS
   if [ "$skipped" != 0 ]; then
-    say "To bind a skipped action, pick a free key for it in $config (see docs/keys.md)."
+    say "To bind a skipped action, pick a free key for it in $config; see $keys_doc_url"
   fi
+}
+
+write_config_addition() {
+  addition=$work_dir/config-addition
+  : >"$addition"
+  if ends_without_newline "$config"; then
+    printf '\n' >>"$addition"
+  fi
+  if [ -s "$config" ]; then
+    printf '\n' >>"$addition"
+  fi
+  print_bindings "$new_bindings" >>"$addition"
+}
+
+add_default_keys() {
+  config=$(herdr_config_path)
+  say ""
+  say "Adding key bindings to $config"
+  choose_new_bindings
   if [ "$added" = 0 ]; then
     say "Nothing to add; $config was not changed."
     return 0
   fi
 
-  if [ -f "$config" ] && ! check_output=$(herdr config check </dev/null 2>&1); then
-    die "herdr config check already reports problems in $config, so it was not changed. Fix them and run this again with --keys:
+  if [ -f "$config" ]; then
+    [ -w "$config" ] || die "$config is not writable, so it was not changed"
+    if ! check_output=$(herdr config check </dev/null 2>&1); then
+      die "herdr config check already reports problems in $config, so it was not changed. Fix them and run this again with --keys:
 $check_output"
+    fi
+  else
+    config_dir=$(dirname "$config")
+    if ! mkdir -p "$config_dir" 2>/dev/null || [ ! -w "$config_dir" ]; then
+      die "$config_dir is not writable, so $config was not created"
+    fi
   fi
 
+  write_config_addition
   backup=
-  created_config=0
+  created_config=1
   if [ -f "$config" ]; then
+    created_config=0
     backup=$config.codemap-backup-$(date +%Y%m%d-%H%M%S)
     if [ -e "$backup" ]; then
       backup=$backup-$$
     fi
-    cp -p "$config" "$backup" || die "could not back up $config; it was not changed"
-  else
-    mkdir -p "$(dirname "$config")" || die "could not create $(dirname "$config")"
-    created_config=1
+    cp -p "$config" "$backup" || die "could not back up $config, so it was not changed"
   fi
 
-  line_break=
-  if ends_without_newline "$config"; then
-    line_break='
-'
+  if ! cat "$addition" >>"$config" 2>/dev/null; then
+    put_config_back
+    die "could not write to $config, so it was not changed"
   fi
-  {
-    printf '%s' "$line_break"
-    if [ "$created_config" = 1 ]; then
-      sed '1d' "$new_bindings"
-    else
-      cat "$new_bindings"
-    fi
-  } >>"$config"
 
   if ! check_output=$(herdr config check </dev/null 2>&1); then
     if [ "$created_config" = 1 ]; then
@@ -737,11 +787,25 @@ $check_output"
   say "  herdr server reload-config"
 }
 
+put_config_back() {
+  if [ "$created_config" = 1 ]; then
+    rm -f "$config"
+  else
+    cp "$backup" "$config" 2>/dev/null || true
+    rm -f "$backup"
+  fi
+}
+
 print_key_instructions() {
+  if [ -z "$bindings" ]; then
+    say ""
+    say "See $keys_doc_url to bind keys to codeMap's actions."
+    return 0
+  fi
   say ""
   say "Next, bind keys to open it. Add these to $(herdr_config_path):"
   say ""
-  print_default_bindings
+  print_bindings "$bindings"
   say ""
   say "Then check the config and load it into a running herdr:"
   say ""
@@ -755,13 +819,13 @@ print_mac_key_names() {
   say ""
   say "On a Mac, ctrl is Control (⌃) and alt is Option (⌥): ctrl+alt+m is ⌃⌥M."
   say "⌃⌥M needs a terminal with the Kitty keyboard protocol, such as Ghostty or kitty."
-  say "More keys: https://github.com/$repository/blob/main/docs/keys.md"
+  say "More keys: $keys_doc_url"
 }
 
 run_install() {
   normalise_requested_version
   detect_target
-  require_herdr
+  require_tools
   read_installed_plugin
   refuse_foreign_plugin_unless_forced
   make_work_dir
@@ -774,6 +838,7 @@ run_install() {
   link_plugin
   remove_other_versions
   say "codeMap $tag is installed in $final_dir and linked into herdr."
+  select_bindings_for_installed_actions
   if [ "$add_keys" = 1 ]; then
     add_default_keys
   else
@@ -782,11 +847,33 @@ run_install() {
   print_mac_key_names
 }
 
+remove_install_files() {
+  if [ ! -f "$install_root/$marker_name" ]; then
+    say "Nothing to remove in $install_root."
+    return 0
+  fi
+  rm -rf "$install_root/versions"
+  for leftover in "$install_root"/.staging-* "$install_root"/.replaced-*; do
+    if [ -e "$leftover" ]; then
+      rm -rf "$leftover"
+    fi
+  done
+  rm -f "$install_root/$marker_name"
+  if rmdir "$install_root" 2>/dev/null; then
+    say "Removed $install_root."
+  else
+    say "Removed codeMap from $install_root; the folder stays because it holds other files."
+  fi
+}
+
 run_uninstall() {
   if command -v herdr >/dev/null 2>&1; then
     read_installed_plugin
     if [ "$installed_ours" = 1 ]; then
-      herdr plugin unlink "$plugin_id" </dev/null || die "herdr plugin unlink $plugin_id failed; nothing was removed"
+      if ! herdr_output=$(herdr plugin unlink "$plugin_id" </dev/null 2>&1); then
+        die "herdr plugin unlink $plugin_id failed, so nothing was removed:
+$herdr_output"
+      fi
       say "Unlinked $plugin_id from herdr."
     elif [ "$installed_kind" = none ]; then
       say "$plugin_id is not installed in herdr."
@@ -796,12 +883,7 @@ run_uninstall() {
   else
     warn "herdr is not on your PATH, so nothing was unlinked"
   fi
-  if [ -f "$install_root/$marker_name" ]; then
-    rm -rf "$install_root"
-    say "Removed $install_root."
-  else
-    say "Nothing to remove in $install_root."
-  fi
+  remove_install_files
   say "Left alone: herdr's config ($(herdr_config_path)) and codeMap's state directory (${XDG_STATE_HOME:-$home_dir/.local/state}/herdr/plugins/$plugin_id)."
 }
 
@@ -817,4 +899,4 @@ main() {
   fi
 }
 
-main "$@"
+{ main "$@"; }

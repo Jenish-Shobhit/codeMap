@@ -43,8 +43,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 CI also runs the test suite on Rust 1.90, `cargo deny check` (deny.toml),
 actionlint and zizmor on the workflows, `shellcheck install.sh`, and checks
 that the screenshots in `docs/assets/` are current. If you change
-`install.sh`, run `shellcheck install.sh` and `cargo test --test install`. A last job, `CI gate`, passes only when
-every other job passed; it is the check `main` requires.
+`install.sh`, run `shellcheck install.sh` and `cargo test --test install`.
+A last job, `CI gate`, passes only when every other job passed; it is the
+check `main` requires.
 
 ## Tests
 
@@ -61,7 +62,7 @@ every other job passed; it is the check `main` requires.
 | `tests/gh.rs` | reading pull requests: fixture JSON, and a fake `gh` that prints it, fails, prints something else or outlives the timeout |
 | `tests/manifest.rs` | `herdr-plugin.toml` against herdr 0.9.0's link rules |
 | `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back |
-| `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign plugins, checksums, unsafe archives, `--keys`, `--uninstall` and a truncated script |
+| `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign and unreadable plugin listings, checksums, unsafe archives, install folders, interrupts during the relink, `--keys`, `--uninstall`, a script cut at every byte of its last line, and that the script has no comments |
 | `tests/no_comments.rs` | no comments anywhere in our Rust or Python code |
 
 No test runs the real `gh` or touches the network. The Branches tab takes the

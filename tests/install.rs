@@ -16,8 +16,13 @@ if [ "$1" = "--version" ]; then
   cat "$state/version" 2>/dev/null || echo "herdr 0.9.5"
   exit 0
 fi
+[ -f "$state/signal-parent-on-$2" ] && kill -INT "$PPID"
 case "$1 $2" in
   "plugin list")
+    if [ -f "$state/list-output" ]; then
+      cat "$state/list-output"
+      exit 0
+    fi
     if [ -f "$state/no-json" ]; then
       case " $* " in
         *" --json "* | *" --plugin "*) echo "error: unexpected argument" >&2; exit 2 ;;
@@ -40,9 +45,10 @@ case "$1 $2" in
     [ -f "$state/link-fails-for-$(basename "$3")" ] && { echo "link refused" >&2; exit 1; }
     printf '%s' "$3" > "$state/root"
     printf 'local' > "$state/kind"
-    echo "linked dev.codemap from $3"
+    printf '{"id":"cli:plugin","result":{"plugin":{"plugin_id":"dev.codemap","plugin_root":"%s"},"type":"plugin_linked"}}\n' "$3"
     ;;
   "plugin unlink" | "plugin uninstall")
+    [ -f "$state/$2-fails" ] && { echo '{"id":"cli:plugin","error":{"code":"server_not_running","message":"no herdr server is running"}}'; exit 1; }
     rm -f "$state/root" "$state/kind"
     ;;
   "config check")
@@ -71,6 +77,10 @@ esac
 
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh")
+}
+
+fn repository_manifest() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("herdr-plugin.toml")
 }
 
 fn write_file(path: &Path, content: &str) {
@@ -236,6 +246,14 @@ impl Sandbox {
         Some((read(&self.fake().join("kind")), PathBuf::from(root)))
     }
 
+    fn flag(&self, name: &str) {
+        write_file(&self.fake().join(name), "");
+    }
+
+    fn set_list_output(&self, output: &str) {
+        write_file(&self.fake().join("list-output"), output);
+    }
+
     fn fail_config_checks(&self, numbers: &str) {
         write_file(&self.fake().join("failing-checks"), numbers);
     }
@@ -259,12 +277,13 @@ impl Sandbox {
     }
 
     fn plugin_tree(&self, tag: &str, top: &str) -> PathBuf {
+        self.plugin_tree_with(tag, top, &read(&repository_manifest()))
+    }
+
+    fn plugin_tree_with(&self, tag: &str, top: &str, manifest: &str) -> PathBuf {
         let build = self.root().join("build").join(tag);
         let plugin = build.join(top);
-        write_file(
-            &plugin.join("herdr-plugin.toml"),
-            "id = \"dev.codemap\"\nname = \"codeMap\"\nmin_herdr_version = \"0.9.0\"\n",
-        );
+        write_file(&plugin.join("herdr-plugin.toml"), manifest);
         write_executable(
             &plugin.join("target/release/codemap"),
             &format!("#!/bin/sh\necho codemap {tag}\n"),
@@ -300,8 +319,12 @@ impl Sandbox {
     }
 
     fn publish(&self, tag: &str) {
+        self.publish_with_manifest(tag, &read(&repository_manifest()));
+    }
+
+    fn publish_with_manifest(&self, tag: &str, manifest: &str) {
         let top = Self::top(tag);
-        let build = self.plugin_tree(tag, &top);
+        let build = self.plugin_tree_with(tag, &top, manifest);
         run_checked(
             Command::new("tar")
                 .arg("-czf")
@@ -647,10 +670,7 @@ fn force_replaces_a_plugin_linked_from_elsewhere_and_keeps_its_files() {
     let linked = sandbox.version_dir("v0.2.0");
     assert_eq!(
         sandbox.mutating_calls(),
-        vec![
-            "plugin unlink dev.codemap".to_string(),
-            format!("plugin link {}", linked.display()),
-        ]
+        vec![format!("plugin link {}", linked.display())]
     );
     assert_eq!(sandbox.installed(), Some(("local".to_string(), linked)));
     assert!(checkout.join("herdr-plugin.toml").is_file());
@@ -699,13 +719,13 @@ fn an_update_replaces_the_earlier_install_of_this_script() {
         sandbox.mutating_calls(),
         vec![
             format!("plugin link {}", old.display()),
-            "plugin unlink dev.codemap".to_string(),
             format!("plugin link {}", new.display()),
         ]
     );
     assert_eq!(sandbox.installed(), Some(("local".to_string(), new)));
     assert!(!old.exists(), "the old version was kept");
     assert!(!run.stderr().contains("--force"), "{}", run.stderr());
+    assert!(!run.stdout().contains("plugin_linked"), "{}", run.stdout());
 }
 
 #[test]
@@ -863,6 +883,12 @@ fn keys_skip_a_chord_that_is_already_taken() {
     );
     assert!(out.contains("line 2"), "{out}");
     assert!(out.contains("pick a free key"), "{out}");
+    assert!(
+        out.contains("free key for it in {}; see https://github.com/Jenish-Shobhit/codeMap/blob/main/docs/keys.md"
+            .replace("{}", &sandbox.config().display().to_string())
+            .as_str()),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1023,13 +1049,20 @@ fn a_truncated_script_does_nothing() {
     let sandbox = Sandbox::new("truncated");
     sandbox.publish("v0.2.0");
     let full = read(&script());
-    for cut in [full.len() / 2, full.len() - "main \"$@\"\n".len()] {
+    let last_line = full.trim_end_matches('\n').rfind('\n').unwrap() + 1;
+    let mut cuts = vec![full.len() / 2];
+    cuts.extend(last_line..full.trim_end_matches('\n').len());
+    for cut in cuts {
         let half = sandbox.root().join(format!("half-{cut}.sh"));
         write_file(&half, &full[..cut]);
 
-        let _ = Sandbox::run_command(sandbox.command("sh", &half, &[]));
+        let _ = Sandbox::run_command(sandbox.command("sh", &half, &["--uninstall"]));
 
-        assert!(sandbox.herdr_calls().is_empty(), "cut at {cut}");
+        assert!(
+            sandbox.herdr_calls().is_empty(),
+            "cut at {cut} ran: {:?}",
+            &full[last_line..cut]
+        );
         sandbox.assert_nothing_installed();
     }
 }
@@ -1087,8 +1120,15 @@ fn an_archive_with_a_symbolic_link_is_refused() {
     std::os::unix::fs::symlink(sandbox.home(), build.join(&top).join("home")).unwrap();
     publish_tarball(&sandbox, tag, &build, &[&top], false);
 
-    sandbox.run(&[]).assert_failed();
+    let run = sandbox.run(&[]);
+    run.assert_failed();
+    assert!(
+        run.stderr().contains("not a file or a folder"),
+        "{}",
+        run.stderr()
+    );
     sandbox.assert_nothing_installed();
+    assert!(!sandbox.home().join("codemap").exists());
 }
 
 #[test]
@@ -1185,4 +1225,339 @@ fn the_script_runs_under_dash() {
     assert_eq!(key_commands(&sandbox.config()).len(), 4);
     Sandbox::run_command(sandbox.command(dash, &script(), &["--uninstall"])).assert_ok();
     assert!(!sandbox.install_root().exists());
+}
+
+fn version_one_manifest() -> String {
+    let mut manifest =
+        String::from("id = \"dev.codemap\"\nname = \"codeMap\"\nmin_herdr_version = \"0.9.0\"\n");
+    for action in ["open", "flow", "changes", "history"] {
+        manifest.push_str(&format!(
+            "\n[[actions]]\nid = \"{action}\"\ntitle = \"codeMap {action}\"\ncommand = [\"target/release/codemap\", \"{action}\"]\n"
+        ));
+    }
+    manifest.push_str("\n[[panes]]\nid = \"ui\"\ncommand = [\"target/release/codemap\", \"ui\"]\n");
+    manifest
+}
+
+#[test]
+fn only_actions_the_release_declares_get_a_binding() {
+    let sandbox = Sandbox::new("declared-actions");
+    sandbox.publish_with_manifest("v0.1.0", &version_one_manifest());
+
+    let run = sandbox.run(&[]);
+    run.assert_ok();
+    let out = run.stdout();
+    assert_eq!(out.matches("[[keys.command]]").count(), 1, "{out}");
+    assert!(out.contains("command = \"dev.codemap.open\""), "{out}");
+    assert!(
+        out.contains("dev.codemap.files dev.codemap.customisations dev.codemap.git"),
+        "{out}"
+    );
+
+    sandbox.run(&["--keys"]).assert_ok();
+    assert_eq!(
+        key_commands(&sandbox.config()),
+        vec![("ctrl+alt+m".to_string(), "dev.codemap.open".to_string())]
+    );
+}
+
+#[test]
+fn uninstall_keeps_files_it_did_not_create_in_a_chosen_folder() {
+    let sandbox = Sandbox::new("uninstall-shared");
+    sandbox.publish("v0.2.0");
+    let shared = sandbox.home().join("bin");
+    fs::create_dir_all(&shared).unwrap();
+    let dir = shared.display().to_string();
+
+    sandbox.run(&["--dir", &dir]).assert_ok();
+    write_file(&shared.join("mytool"), "mine\n");
+    let run = sandbox.run(&["--uninstall", "--dir", &dir]);
+    run.assert_ok();
+
+    assert_eq!(read(&shared.join("mytool")), "mine\n");
+    let left: Vec<String> = fs::read_dir(&shared)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, vec!["mytool".to_string()]);
+    assert!(
+        run.stdout().contains("holds other files"),
+        "{}",
+        run.stdout()
+    );
+}
+
+#[test]
+fn uninstall_of_an_otherwise_empty_chosen_folder_removes_it() {
+    let sandbox = Sandbox::new("uninstall-empty");
+    sandbox.publish("v0.2.0");
+    let chosen = sandbox.home().join("codemap-here");
+    fs::create_dir_all(&chosen).unwrap();
+    let dir = chosen.display().to_string();
+
+    sandbox.run(&["--dir", &dir]).assert_ok();
+    sandbox.run(&["--uninstall", "--dir", &dir]).assert_ok();
+
+    assert!(!chosen.exists());
+}
+
+#[test]
+fn a_failed_first_install_into_an_existing_folder_leaves_it_empty() {
+    let sandbox = Sandbox::new("failed-existing");
+    sandbox.publish("v0.2.0");
+    let chosen = sandbox.home().join("bin");
+    fs::create_dir_all(&chosen).unwrap();
+    sandbox.flag("link-fails-for-v0.2.0");
+
+    sandbox
+        .run(&["--dir", &chosen.display().to_string()])
+        .assert_failed();
+
+    assert!(chosen.is_dir());
+    assert_eq!(fs::read_dir(&chosen).unwrap().count(), 0);
+    assert_eq!(sandbox.installed(), None);
+}
+
+#[test]
+fn a_dangling_symlink_as_the_folder_is_refused_and_kept() {
+    let sandbox = Sandbox::new("dangling");
+    sandbox.publish("v0.2.0");
+    let link = sandbox.home().join("codemap-link");
+    std::os::unix::fs::symlink(sandbox.root().join("nowhere"), &link).unwrap();
+
+    let run = sandbox.run(&["--dir", &link.display().to_string()]);
+    run.assert_failed();
+
+    assert!(
+        fs::symlink_metadata(&link).is_ok(),
+        "the symlink was removed"
+    );
+    assert!(sandbox.mutating_calls().is_empty());
+}
+
+#[test]
+fn unusable_folders_are_refused_with_a_reason() {
+    let sandbox = Sandbox::new("bad-dirs");
+    sandbox.publish("v0.2.0");
+    let home = sandbox.home().display().to_string();
+    let home_slash = format!("{home}/");
+    for (dir, reason) in [
+        ("/", "refusing to install into /"),
+        ("//", "refusing to install into /"),
+        (home.as_str(), "home directory"),
+        (home_slash.as_str(), "home directory"),
+        ("relative/codemap", "absolute path"),
+    ] {
+        let run = sandbox.run(&["--dir", dir]);
+        run.assert_failed();
+        assert!(run.stderr().contains(reason), "{dir}: {}", run.stderr());
+        let run = sandbox.run(&["--uninstall", "--dir", dir]);
+        run.assert_failed();
+    }
+    assert!(sandbox.mutating_calls().is_empty());
+    assert!(fs::read_dir(sandbox.home()).unwrap().next().is_none());
+}
+
+#[test]
+fn uninstall_takes_no_install_options() {
+    let sandbox = Sandbox::new("uninstall-options");
+    sandbox.publish("v0.2.0");
+    sandbox.run(&[]).assert_ok();
+    for extra in [&["--keys"][..], &["--force"], &["--version", "v0.2.0"]] {
+        let mut args = vec!["--uninstall"];
+        args.extend_from_slice(extra);
+        let run = sandbox.run(&args);
+        run.assert_failed();
+        assert!(run.stderr().contains("--uninstall"), "{}", run.stderr());
+    }
+    assert!(sandbox.version_dir("v0.2.0").is_dir());
+    assert_eq!(sandbox.mutating_calls().len(), 1);
+}
+
+#[test]
+fn a_failed_unlink_during_uninstall_removes_nothing() {
+    let sandbox = Sandbox::new("unlink-fails");
+    sandbox.publish("v0.2.0");
+    sandbox.run(&[]).assert_ok();
+    sandbox.flag("unlink-fails");
+
+    let run = sandbox.run(&["--uninstall"]);
+    run.assert_failed();
+
+    assert!(
+        run.stderr().contains("server_not_running"),
+        "{}",
+        run.stderr()
+    );
+    assert!(sandbox.version_dir("v0.2.0").is_dir());
+    assert!(sandbox.installed().is_some());
+}
+
+#[test]
+fn an_update_leaves_the_staging_folder_of_another_run_alone() {
+    let sandbox = Sandbox::new("other-staging");
+    sandbox.publish("v0.1.0");
+    sandbox.run(&[]).assert_ok();
+    let other = sandbox.install_root().join(".staging-1");
+    write_file(&other.join("partial"), "x\n");
+
+    sandbox.publish("v0.2.0");
+    sandbox.run(&[]).assert_ok();
+    assert!(other.join("partial").is_file());
+
+    sandbox.run(&["--uninstall"]).assert_ok();
+    assert!(!sandbox.install_root().exists());
+}
+
+#[test]
+fn interrupting_the_relink_cannot_leave_codemap_unlinked() {
+    for (step, previous) in [("link", "local"), ("uninstall", "github")] {
+        let sandbox = Sandbox::new(&format!("interrupt-{step}"));
+        sandbox.publish("v0.1.0");
+        sandbox.run(&[]).assert_ok();
+        if previous == "github" {
+            sandbox.set_installed("github", &sandbox.root().join("managed"));
+        }
+        sandbox.publish("v0.2.0");
+        sandbox.flag(&format!("signal-parent-on-{step}"));
+
+        let run = sandbox.run(&["--force"]);
+        run.assert_ok();
+
+        let linked = sandbox.version_dir("v0.2.0");
+        assert_eq!(
+            sandbox.installed(),
+            Some(("local".to_string(), linked.clone())),
+            "{step}"
+        );
+        assert!(linked.join("herdr-plugin.toml").is_file(), "{step}");
+    }
+}
+
+#[test]
+fn an_unrecognised_plugin_listing_is_refused_even_with_force() {
+    let other = r#"{"plugin_id":"dev.panemorph","plugin_root":"/p","source":{"kind":"local"}}"#;
+    let ours = r#"{"plugin_id":"dev.codemap","plugin_root":"/c","source":{"kind":"local"}}"#;
+    let two = format!(
+        r#"{{"id":"cli:plugin","result":{{"plugins":[{ours},{other}],"type":"plugin_list"}}}}"#
+    );
+    for listing in [
+        two.as_str(),
+        r#"{"id":"cli:plugin","result":{"type":"plugin_list"}}"#,
+        r#"{"error":{"code":"server_unavailable"}}"#,
+        "",
+    ] {
+        let sandbox = Sandbox::new("listing");
+        sandbox.publish("v0.2.0");
+        sandbox.set_list_output(listing);
+        for args in [&[][..], &["--force"]] {
+            let run = sandbox.run(args);
+            run.assert_failed();
+            assert!(
+                run.stderr().contains("cannot read"),
+                "{listing}: {}",
+                run.stderr()
+            );
+        }
+        sandbox.assert_nothing_installed();
+    }
+}
+
+#[test]
+fn an_empty_or_malformed_checksum_file_installs_nothing() {
+    let short = format!("{}  x\n", "a".repeat(63));
+    for content in ["", "not-a-sum  file\n", short.as_str()] {
+        let sandbox = Sandbox::new("bad-sum");
+        sandbox.publish("v0.2.0");
+        let archive = sandbox.archive("v0.2.0");
+        let name = archive.file_name().unwrap().to_string_lossy().into_owned();
+        write_file(&archive.with_file_name(format!("{name}.sha256")), content);
+
+        let run = sandbox.run(&[]);
+        run.assert_failed();
+        assert!(
+            run.stderr().contains("does not hold a SHA-256 sum"),
+            "{content:?}: {}",
+            run.stderr()
+        );
+        sandbox.assert_nothing_installed();
+    }
+}
+
+#[test]
+fn a_manifest_for_another_plugin_is_refused() {
+    let sandbox = Sandbox::new("other-id");
+    sandbox.publish_with_manifest(
+        "v0.2.0",
+        &read(&repository_manifest()).replace("id = \"dev.codemap\"", "id = \"dev.other\""),
+    );
+
+    let run = sandbox.run(&[]);
+    run.assert_failed();
+    assert!(run.stderr().contains("dev.other"), "{}", run.stderr());
+    sandbox.assert_nothing_installed();
+}
+
+#[test]
+fn keys_leave_a_read_only_config_unchanged() {
+    for shell in ["sh", "/bin/dash", "/usr/bin/dash"] {
+        if shell != "sh" && !Path::new(shell).is_file() {
+            continue;
+        }
+        let sandbox = Sandbox::new("keys-read-only");
+        sandbox.publish("v0.2.0");
+        let original = "[ui]\nsidebar_width = 30\n";
+        write_file(&sandbox.config(), original);
+        fs::set_permissions(sandbox.config(), fs::Permissions::from_mode(0o444)).unwrap();
+
+        let run = Sandbox::run_command(sandbox.command(shell, &script(), &["--keys"]));
+        run.assert_failed();
+
+        assert!(
+            run.stderr().contains("not changed"),
+            "{shell}: {}",
+            run.stderr()
+        );
+        assert!(!run.stdout().contains("Added"), "{shell}: {}", run.stdout());
+        assert_eq!(read(&sandbox.config()), original);
+        assert!(backups(&sandbox).is_empty(), "{shell}");
+    }
+}
+
+#[test]
+fn keys_append_cleanly_to_a_config_without_a_final_newline() {
+    let sandbox = Sandbox::new("keys-no-newline");
+    sandbox.publish("v0.2.0");
+    write_file(&sandbox.config(), "[ui]\nsidebar_width = 30");
+
+    sandbox.run(&["--keys"]).assert_ok();
+
+    let config = read(&sandbox.config());
+    assert!(
+        config.starts_with("[ui]\nsidebar_width = 30\n\n[[keys.command]]"),
+        "{config}"
+    );
+    assert_eq!(key_commands(&sandbox.config()).len(), 4);
+}
+
+#[test]
+fn the_script_has_no_comments() {
+    let text = read(&script());
+    let comments: Vec<String> = text
+        .lines()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, line)| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with('#') || line.contains(" # ") || line.ends_with(" #")
+        })
+        .map(|(number, line)| format!("install.sh:{}: {line}", number + 1))
+        .collect();
+    assert!(text.starts_with("#!/bin/sh\n"));
+    assert!(
+        comments.is_empty(),
+        "Comments are banned in code (CLAUDE.md):\n{}",
+        comments.join("\n")
+    );
 }

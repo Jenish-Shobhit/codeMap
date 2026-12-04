@@ -66,11 +66,13 @@ Branches tab.
 curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
 ```
 
-The script downloads the prebuilt codeMap for your machine, checks its
-SHA-256, keeps it in `~/.local/share/codemap` by default and links it into
-herdr. Then it prints the key bindings to add; `| sh -s -- --keys` adds them
-for you, leaving any key you already use alone. Run it again to update, or
-with `--uninstall` to remove it.
+The installer ships with releases from v0.2.0 on; until the latest release
+has it, that URL gives a 404, so build from source as below. The script
+downloads the prebuilt codeMap for your machine, checks its SHA-256, keeps it
+in `~/.local/share/codemap` by default and links it into herdr. Then it
+prints the key bindings to add; `| sh -s -- --keys` adds them for you,
+leaving any key you already use alone. Run it again to update, or with
+`| sh -s -- --uninstall` to remove it.
 
 Or build from source, which needs Rust 1.90 or newer and its linker (Xcode's
 command line tools, or `gcc` or `clang`):
