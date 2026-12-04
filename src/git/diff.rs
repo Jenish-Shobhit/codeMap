@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::contents::{self, Unread};
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +97,7 @@ pub struct FileDiff {
     pub status: FileStatus,
     pub binary: bool,
     pub hunks: Vec<Hunk>,
+    pub unread: Option<Unread>,
 }
 
 impl FileDiff {
@@ -171,9 +173,24 @@ impl FileDiff {
 }
 
 const ADDED_FILE_LINES: usize = 20_000;
+pub const ADDED_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn not_shown(rel: &str, why: Unread) -> FileDiff {
+    FileDiff {
+        path: rel.to_string(),
+        old_path: None,
+        status: FileStatus::Added,
+        binary: false,
+        hunks: Vec::new(),
+        unread: Some(why),
+    }
+}
 
 pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
-    let bytes = std::fs::read(root.join(rel)).unwrap_or_default();
+    let bytes = match contents::whole(&root.join(rel), ADDED_FILE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(why) => return not_shown(rel, why),
+    };
     let probe = &bytes[..bytes.len().min(8000)];
     let binary = probe.contains(&0);
     let mut hunks = Vec::new();
@@ -211,6 +228,7 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
         status: FileStatus::Added,
         binary,
         hunks,
+        unread: None,
     }
 }
 
@@ -240,6 +258,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 status: FileStatus::Modified,
                 binary: false,
                 hunks: Vec::new(),
+                unread: None,
             });
             continue;
         }

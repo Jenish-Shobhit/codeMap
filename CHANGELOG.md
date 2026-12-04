@@ -195,6 +195,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only the program's own name with a count of its arguments, and only the
   host and port of a URL. Every other value it shows from a file is now
   cleaned of control characters and cut to a fixed length.
+- **Status, Review, Files and Customisations**: a link in a repository to a
+  device such as `/dev/zero` made codeMap read without end, using ever more
+  memory, and a link to a named pipe froze it. codeMap now opens only
+  regular files, reads at most a fixed number of bytes from each, and says
+  `not a regular file` or `too large to show` where it shows nothing.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 

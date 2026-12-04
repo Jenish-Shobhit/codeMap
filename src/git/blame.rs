@@ -5,6 +5,7 @@ use std::path::Path;
 use super::diff::unquote;
 use super::graph::is_object_id;
 use super::{run, GitError, IndexCopy, RepoInfo};
+use crate::contents::Unread;
 
 pub const BLAME_BYTES: u64 = 1024 * 1024;
 const BINARY_PROBE: usize = 8_000;
@@ -160,11 +161,14 @@ fn committed_name<'a>(
     }
 }
 
-fn worth_blaming(full: &Path, size: u64) -> Result<Option<BlameRead>, GitError> {
-    if size > BLAME_BYTES {
-        return Ok(Some(BlameRead::TooLarge(size)));
-    }
-    let bytes = std::fs::read(full).map_err(|e| GitError(e.to_string()))?;
+fn worth_blaming(full: &Path) -> Result<Option<BlameRead>, GitError> {
+    let bytes = match crate::contents::whole(full, BLAME_BYTES) {
+        Ok(bytes) => bytes,
+        Err(Unread::TooLarge(size)) => return Ok(Some(BlameRead::TooLarge(size))),
+        Err(Unread::NotRegular) => return Ok(Some(BlameRead::NotRegular)),
+        Err(Unread::Missing) => return Ok(Some(BlameRead::Deleted)),
+        Err(Unread::Failed(why)) => return Err(GitError(why)),
+    };
     if bytes.is_empty() {
         return Ok(Some(BlameRead::Empty));
     }
@@ -203,7 +207,7 @@ pub fn blame(
         return Ok(BlameRead::NotCommitted);
     }
     if !is_link {
-        if let Some(refused) = worth_blaming(&full, meta.len())? {
+        if let Some(refused) = worth_blaming(&full)? {
             return Ok(refused);
         }
     }

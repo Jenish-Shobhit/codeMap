@@ -2,7 +2,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::contents::{self, Unread};
+use crate::files::human_size;
+
 const EXCERPT_LINES: usize = 8;
+const FILE_BYTES: u64 = 16 * 1024 * 1024;
 const DESC_CHARS: usize = 320;
 const NAME_CHARS: usize = 80;
 const FACT_CHARS: usize = 160;
@@ -143,10 +147,40 @@ fn fit_for_screen(item: Item) -> Item {
     }
 }
 
+fn opened(path: &Path) -> Option<Result<String, Unread>> {
+    match contents::whole_text(path, FILE_BYTES) {
+        Ok(text) => Some(Ok(text)),
+        Err(why @ (Unread::NotRegular | Unread::TooLarge(_))) => Some(Err(why)),
+        Err(Unread::Missing | Unread::Failed(_)) => None,
+    }
+}
+
 fn read(path: &Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
+    opened(path)?.ok()
+}
+
+fn unread_item(path: &Path, kind: String, why: Unread) -> Item {
+    let (hint, desc) = match why {
+        Unread::TooLarge(size) => (
+            "too large to show",
+            format!(
+                "Too large to show ({}), so nothing is read from it.",
+                human_size(size)
+            ),
+        ),
+        _ => (
+            "not a regular file",
+            "Not a regular file, so nothing is read from it.".to_string(),
+        ),
+    };
+    Item {
+        name: file_name(path),
+        hint: hint.to_string(),
+        kind,
+        path: path.to_path_buf(),
+        desc: Some(desc),
+        ..Default::default()
+    }
 }
 
 fn json(path: &Path) -> Option<Value> {
@@ -357,7 +391,10 @@ fn markdown_into(dir: &Path, depth: usize, entries_left: &mut usize, out: &mut V
 }
 
 fn instructions(path: &Path, where_: &str) -> Option<Item> {
-    let text = read(path)?;
+    let text = match opened(path)? {
+        Ok(text) => text,
+        Err(why) => return Some(unread_item(path, format!("instructions · {where_}"), why)),
+    };
     let (_, skip) = frontmatter(&text);
     let sections = headings(&text, skip);
     let mut facts = Vec::new();
@@ -390,7 +427,10 @@ fn instructions(path: &Path, where_: &str) -> Option<Item> {
 }
 
 fn described(path: &Path, kind: &str, name: String, extra: &[(&str, &str)]) -> Option<Item> {
-    let text = read(path)?;
+    let text = match opened(path)? {
+        Ok(text) => text,
+        Err(why) => return Some(unread_item(path, kind.to_string(), why)),
+    };
     let (pairs, skip) = frontmatter(&text);
     let desc = field(&pairs, "description")
         .map(|d| clip(d, DESC_CHARS))
@@ -466,7 +506,10 @@ fn count_of(value: Option<&Value>) -> usize {
 }
 
 fn settings(path: &Path, where_: &str) -> Option<Item> {
-    let text = read(path)?;
+    let text = match opened(path)? {
+        Ok(text) => text,
+        Err(why) => return Some(unread_item(path, format!("settings · {where_}"), why)),
+    };
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return Some(Item {
             name: file_name(path),
@@ -701,7 +744,10 @@ fn memory(roots: &Roots) -> Vec<Item> {
         .into_iter()
         .filter(|p| file_name(p) != "MEMORY.md")
         .filter_map(|p| {
-            let text = read(&p)?;
+            let text = match opened(&p)? {
+                Ok(text) => text,
+                Err(why) => return Some(unread_item(&p, "memory · project".to_string(), why)),
+            };
             let (pairs, skip) = frontmatter(&text);
             let kind = field(&pairs, "metadata.type")
                 .or_else(|| field(&pairs, "type"))
@@ -733,7 +779,7 @@ fn memory(roots: &Roots) -> Vec<Item> {
 }
 
 fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.into_iter().filter(|p| p.is_file()).collect()
+    paths.into_iter().filter(|p| p.exists()).collect()
 }
 
 fn project(roots: &Roots) -> Vec<Group> {
@@ -792,15 +838,21 @@ fn global(roots: &Roots) -> Vec<Group> {
     let user_file = roots.home.join(".claude.json");
     let mut settings_items: Vec<Item> = settings(&settings_file, "global").into_iter().collect();
     let keybindings = dir.join("keybindings.json");
-    if let Some(text) = read(&keybindings) {
-        settings_items.push(Item {
+    match opened(&keybindings) {
+        Some(Ok(text)) => settings_items.push(Item {
             name: "keybindings.json".to_string(),
             hint: "keyboard shortcuts".to_string(),
             kind: "settings · global".to_string(),
             path: keybindings,
             facts: vec![size_fact(&text)],
             ..Default::default()
-        });
+        }),
+        Some(Err(why)) => settings_items.push(unread_item(
+            &keybindings,
+            "settings · global".to_string(),
+            why,
+        )),
+        None => {}
     }
     vec![
         group(
@@ -827,7 +879,10 @@ fn global(roots: &Roots) -> Vec<Group> {
 }
 
 fn config_item(path: &Path, hint: String, facts: Vec<(String, String)>) -> Option<Item> {
-    let text = read(path)?;
+    let text = match opened(path)? {
+        Ok(text) => text,
+        Err(why) => return Some(unread_item(path, "tool config".to_string(), why)),
+    };
     let mut facts = facts;
     facts.push(size_fact(&text));
     Some(with_backups(Item {
@@ -1636,6 +1691,32 @@ mod tests {
         let agent = &named(&agents, "Agents").items[0];
         assert_eq!(agent.name, "evil·]0;title·name");
         assert!(fact_of(agent, "Model").unwrap().ends_with('…'));
+    }
+
+    #[test]
+    fn an_instruction_file_that_is_not_a_regular_file_or_too_large_is_not_read() {
+        let f = Fixture::new("unread");
+        std::fs::create_dir_all(f.0.join("repo/.claude")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", f.0.join("repo/CLAUDE.md")).unwrap();
+        let big = std::fs::File::create(f.0.join("repo/.claude/CLAUDE.md")).unwrap();
+        big.set_len(17 * 1024 * 1024).unwrap();
+        f.write("repo/AGENTS.md", "Run the tests first.\n");
+        std::os::unix::fs::symlink("AGENTS.md", f.0.join("repo/CLAUDE.local.md")).unwrap();
+        let roots = f.roots();
+        let groups = within(move || scan(Scope::Project, &roots));
+        let shown: Vec<(&str, &str)> = named(&groups, "Instructions")
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.hint.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("CLAUDE.md", "not a regular file"),
+                ("CLAUDE.local.md", "instructions"),
+                ("CLAUDE.md", "too large to show")
+            ]
+        );
     }
 
     #[test]

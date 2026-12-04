@@ -1028,6 +1028,28 @@ fn customisations_shows_an_mcp_servers_program_and_host_but_not_its_arguments() 
 }
 
 #[test]
+fn customisations_says_why_it_reads_nothing_from_a_link_to_a_device() {
+    let (tmp, roots) = custom_roots();
+    let claude = roots.repo.join("CLAUDE.md");
+    std::fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", &claude).unwrap();
+    let t = within(move || {
+        let state = TempDir::new("custom-state");
+        let mut app = custom_app(&roots, state.path());
+        text(&mut app)
+    });
+    assert!(
+        t.contains("CLAUDE.md              not a regular file"),
+        "{t}"
+    );
+    assert!(
+        t.contains("Not a regular file, so nothing is read from it."),
+        "{t}"
+    );
+    drop(tmp);
+}
+
+#[test]
 fn customisations_opens_on_global_when_the_project_has_none() {
     let (_tmp, mut roots) = custom_roots();
     let bare = TempDir::new("custom-bare");
@@ -1365,6 +1387,52 @@ fn status_not_a_git_repository_state() {
     assert!(t.contains("not a git repository · "), "{t}");
     assert!(!t.contains("staged ·"), "{t}");
     assert_eq!(key(&mut app, KeyCode::Char('y')), Action::None);
+}
+
+fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the view loads")
+}
+
+#[test]
+fn status_says_why_it_shows_nothing_of_a_pipe_a_device_or_a_huge_file() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let outside = TempDir::new("status-pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(outside.path().join("pipe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink(outside.path().join("pipe"), repo.path().join("pipe.txt")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", repo.path().join("zero")).unwrap();
+    std::fs::File::create(repo.path().join("big.log"))
+        .unwrap()
+        .set_len(codemap::git::ADDED_FILE_BYTES + 1)
+        .unwrap();
+    let root = repo.path().to_path_buf();
+    let frames = within(move || {
+        let state = TempDir::new("status-state");
+        let mut app = app_at(&root, &state, View::Status);
+        ["big.log", "pipe.txt", "zero"].map(|path| {
+            select(&mut app, path, false);
+            text(&mut app)
+        })
+    });
+    assert!(
+        frames[0].contains("too large to show · 4.0 MB"),
+        "{}",
+        frames[0]
+    );
+    assert!(frames[1].contains("not a regular file"), "{}", frames[1]);
+    assert!(frames[2].contains("not a regular file"), "{}", frames[2]);
+    snapshot(
+        "status_not_a_regular_file",
+        &normalize(&frames[1], repo.path()),
+    );
 }
 
 #[test]

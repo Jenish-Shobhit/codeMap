@@ -117,17 +117,23 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         return;
     }
     if f.hunks.is_empty() {
-        let what = match f.status {
-            FileStatus::Renamed => "renamed, content unchanged",
-            FileStatus::Deleted => "deleted",
-            _ => "no text changes",
+        let what = match (&f.unread, f.status) {
+            (Some(why), _) => why.says(),
+            (None, FileStatus::Renamed) => "renamed, content unchanged".to_string(),
+            (None, FileStatus::Deleted) => "deleted".to_string(),
+            (None, _) => "no text changes".to_string(),
+        };
+        let color = if f.unread.is_some() {
+            t.modified
+        } else {
+            t.muted
         };
         put(
             buf,
             body.x,
             body.y + 2,
-            what,
-            style(t.muted, t.body),
+            &what,
+            style(color, t.body),
             body.width,
         );
         return;
