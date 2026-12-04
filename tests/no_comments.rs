@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use tree_sitter::{Language, Node, Parser};
 
+const NOT_OUR_CODE: [&str; 4] = ["fixtures", "target", "corpus", "artifacts"];
+
 fn sources(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -10,7 +12,11 @@ fn sources(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "fixtures") {
+            let ours = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !NOT_OUR_CODE.contains(&name));
+            if ours {
                 sources(&path, ext, out);
             }
         } else if path.extension().is_some_and(|e| e == ext) {
@@ -67,12 +73,16 @@ fn comment_rows(language: &Language, src: &str, python: bool) -> Vec<usize> {
 fn code_has_no_comments() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut rust = Vec::new();
-    for dir in ["src", "tests", "examples"] {
+    for dir in ["src", "tests", "examples", "fuzz"] {
         sources(&root.join(dir), "rs", &mut rust);
     }
     let mut python = Vec::new();
     sources(&root.join("scripts"), "py", &mut python);
     assert!(rust.len() > 25, "sources not found");
+    assert!(
+        rust.iter().any(|path| path.starts_with(root.join("fuzz"))),
+        "fuzz targets not found"
+    );
 
     let rust_grammar: Language = tree_sitter_rust::LANGUAGE.into();
     let python_grammar: Language = tree_sitter_python::LANGUAGE.into();

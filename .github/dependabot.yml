@@ -22,6 +22,22 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
 
+  # The fuzz targets in fuzz/ are a crate of their own with their own lock
+  # file; Cargo.toml at the root does not see them.
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      fuzz:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

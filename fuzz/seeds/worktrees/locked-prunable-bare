@@ -1,0 +1,21 @@
+worktree /a/repo
+HEAD 1111
+branch refs/heads/main
+
+worktree /a/usb
+HEAD 2222
+branch refs/heads/usb
+locked on a removable disk
+
+worktree /a/kept
+HEAD 3333
+detached
+locked
+
+worktree /a/gone
+HEAD 4444
+branch refs/heads/gone
+prunable gitdir file points to non-existent location
+
+worktree /a/bare.git
+bare

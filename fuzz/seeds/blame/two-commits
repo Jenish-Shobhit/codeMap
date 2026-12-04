@@ -1,0 +1,17 @@
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 1 2
+author Ada
+author-mail <ada@example.com>
+author-time 1789000000
+author-tz +0000
+summary first
+filename src/lib.rs
+	fn main() {
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2 2
+	}
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 3 3 1
+author Grace
+author-time 1789000100
+summary second
+previous aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa src/old.rs
+filename src/lib.rs
+	// tail

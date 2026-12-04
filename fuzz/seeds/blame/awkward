@@ -1,0 +1,14 @@
+not-an-id 1 1 1
+author Mallory
+	dropped
+cccccccccccccccccccccccccccccccccccccccc 1 2 1
+author A
+summary s
+filename "x\ty.rs"
+previous --output=z x.rs
+	kept
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee 1 3 1
+author 日本
+summary ⚠️ wide
+filename "\346\227\245.rs"
+	日本語

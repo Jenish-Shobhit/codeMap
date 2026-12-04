@@ -1,0 +1,12 @@
+diff --git "a/sp\303\244ce.py" "b/sp\303\244ce.py"
+new file mode 100644
+--- /dev/null
++++ "b/sp\303\244ce.py"
+@@ -0,0 +1 @@
++x
+diff --git "a/bell\a tab\t cr\r.py" "b/bell\a tab\t cr\r.py"
+--- "a/bell\a tab\t cr\r.py"
++++ "b/bell\a tab\t cr\r.py"
+@@ -1 +1 @@
+-x
++y

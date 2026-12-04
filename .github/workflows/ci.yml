@@ -6,7 +6,8 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    # Weekly, so new RustSec advisories surface without a push.
+    # Weekly, so new RustSec advisories surface without a push, and the
+    # fuzz targets run longer.
     - cron: "23 6 * * 1"
 
 permissions:
@@ -172,10 +173,62 @@ jobs:
           shellcheck --version
           shellcheck install.sh
 
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    # Ten seconds a target on pull requests and pushes, three minutes on the
+    # weekly run.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 75 || 20 }}
+    env:
+      # cargo-fuzz needs a nightly compiler for the sanitizer. Both are pinned
+      # here and in CONTRIBUTING.md; move them together.
+      NIGHTLY: nightly-2026-08-21
+      CARGO_FUZZ_VERSION: 0.13.2
+      SECONDS_EACH: ${{ github.event_name == 'schedule' && '180' || '10' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.NIGHTLY }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo +"$NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
+      - name: Build every target
+        run: cargo +"$NIGHTLY" fuzz build
+      # Each target starts from its committed seeds in fuzz/seeds and fails
+      # the job on a crash, a timeout or a broken invariant.
+      - name: Run every target
+        run: |
+          failed=""
+          for target in $(cargo +"$NIGHTLY" fuzz list); do
+            mkdir -p "fuzz/corpus/$target"
+            echo "::group::$target"
+            if ! cargo +"$NIGHTLY" fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
+                -max_total_time="$SECONDS_EACH" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1; then
+              failed="$failed $target"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Fuzz targets failed:$failed. The inputs are in the fuzz-artifacts upload."
+            exit 1
+          fi
+      - name: Upload the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
   gate:
     name: CI gate
     if: always()
-    needs: [fmt, clippy, test, screenshots, msrv, docs, deny, workflows]
+    needs: [fmt, clippy, test, screenshots, msrv, docs, deny, workflows, fuzz]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

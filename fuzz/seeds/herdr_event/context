@@ -1,0 +1,1 @@
+{"workspace_id":"w1","workspace_label":"repo","workspace_cwd":"/a/repo","worktree":{"repo_key":"k","repo_name":"repo","repo_root":"/a/repo","checkout_path":"/a/wt","is_linked_worktree":true},"tab_id":"t1","focused_pane_id":"p1","focused_pane_cwd":"/a/wt","focused_pane_agent":"claude","focused_pane_status":"working","invocation_source":"keybinding"}

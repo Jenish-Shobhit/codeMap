@@ -1,0 +1,11 @@
+[theme]
+auto_switch = true
+dark_name = "tokyo night"
+light_name = "catppuccin-latte"
+
+[theme.custom.dark]
+accent = "#abc"
+text = "lightcyan"
+
+[theme.custom.light]
+accent = "transparent"
