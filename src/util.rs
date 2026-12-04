@@ -243,6 +243,88 @@ pub fn sanitize_line(s: &str) -> String {
     out
 }
 
+pub const IN_PLACE_OF_HIDDEN: char = '·';
+
+const FORMAT_CHARACTERS: &[(char, char)] = &[
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+const DEFAULT_IGNORABLE_CHARACTERS: &[(char, char)] = &[
+    ('\u{ad}', '\u{ad}'),
+    ('\u{34f}', '\u{34f}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{115f}', '\u{1160}'),
+    ('\u{17b4}', '\u{17b5}'),
+    ('\u{180b}', '\u{180f}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{206f}'),
+    ('\u{3164}', '\u{3164}'),
+    ('\u{fe00}', '\u{fe0f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{ffa0}', '\u{ffa0}'),
+    ('\u{fff0}', '\u{fff8}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0000}', '\u{e0fff}'),
+];
+
+const LINE_AND_PARAGRAPH_SEPARATORS: &[(char, char)] = &[('\u{2028}', '\u{2029}')];
+
+const SHOWN_JOINERS_AND_EMOJI_STYLE: [char; 3] = ['\u{200c}', '\u{200d}', '\u{fe0f}'];
+
+fn in_ranges(ranges: &[(char, char)], c: char) -> bool {
+    ranges
+        .iter()
+        .any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+pub fn is_hidden_or_control(c: char) -> bool {
+    if SHOWN_JOINERS_AND_EMOJI_STYLE.contains(&c) {
+        return false;
+    }
+    c.is_control()
+        || in_ranges(FORMAT_CHARACTERS, c)
+        || in_ranges(DEFAULT_IGNORABLE_CHARACTERS, c)
+        || in_ranges(LINE_AND_PARAGRAPH_SEPARATORS, c)
+}
+
+pub fn plain_line(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if is_hidden_or_control(c) {
+                IN_PLACE_OF_HIDDEN
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+pub fn plain_lines(s: &str) -> String {
+    s.split('\n').map(plain_line).collect::<Vec<_>>().join("\n")
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("{n} {one}")
@@ -358,6 +440,55 @@ mod tests {
     fn a_control_character_counts_as_wide_as_the_layout_measures_it() {
         assert_eq!(char_width('\u{1b}'), width("\u{1b}"));
         assert_eq!(truncate("a\u{1b}bcdef", 4), "a\u{1b}b…");
+    }
+
+    #[test]
+    fn plain_text_keeps_letters_joiners_and_only_its_own_line_breaks() {
+        assert_eq!(plain_line("a\x1b[201~\r\n\t\u{7f}\u{9b}b"), "a·[201~·····b");
+        assert_eq!(
+            plain_line("x\u{202e}y\u{2066}z\u{200b}w\u{feff}"),
+            "x·y·z·w·"
+        );
+        assert_eq!(plain_line("\u{e0041}\u{2028}\u{ad}"), "···");
+        assert_eq!(
+            plain_line("👩\u{200d}💻 café ناصر\u{200c}ی"),
+            "👩\u{200d}💻 café ناصر\u{200c}ی"
+        );
+        assert_eq!(plain_lines("one\r\ntwo\n\x1b"), "one·\ntwo\n·");
+        assert!(!is_hidden_or_control('\u{200d}'));
+        assert!(is_hidden_or_control('\u{85}'));
+    }
+
+    #[test]
+    fn default_ignorable_characters_are_hidden_but_emoji_presentation_is_kept() {
+        let ignorable = [
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{180b}',
+            '\u{180f}',
+            '\u{2065}',
+            '\u{3164}',
+            '\u{fe00}',
+            '\u{fe0e}',
+            '\u{ffa0}',
+            '\u{fff0}',
+            '\u{e0000}',
+            '\u{e0002}',
+            '\u{e0080}',
+            '\u{e0100}',
+            '\u{e01ef}',
+            '\u{e0fff}',
+        ];
+        for c in ignorable {
+            assert!(is_hidden_or_control(c), "U+{:04X}", c as u32);
+        }
+        assert_eq!(plain_line("❤\u{fe0f} a\u{fe00}b"), "❤\u{fe0f} a·b");
+        for kept in ['\u{200c}', '\u{200d}', '\u{fe0f}', 'ㄱ', 'a', ' '] {
+            assert!(!is_hidden_or_control(kept), "U+{:04X}", kept as u32);
+        }
     }
 
     #[test]

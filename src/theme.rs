@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use ratatui::style::Color;
 use serde::Deserialize;
 
+pub const CONFIG_BYTES: u64 = 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub accent: Color,
@@ -819,7 +821,7 @@ impl Theme {
     }
 
     pub fn load_from(path: &Path) -> Theme {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text = crate::contents::whole_text(path, CONFIG_BYTES).unwrap_or_default();
         Theme::from_config_text(&text)
     }
 }
@@ -827,6 +829,28 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_that_is_a_pipe_is_not_opened() {
+        let dir = std::env::temp_dir().join(format!("codemap-theme-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("config.toml");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Theme::load_from(&pipe).name);
+        });
+        let name = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the theme loads");
+        assert_eq!(name, Theme::from_config_text("").name);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const USER_CONFIG: &str = r##"
 onboarding = false

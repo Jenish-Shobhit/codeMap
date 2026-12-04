@@ -157,6 +157,11 @@ fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
             note(buf, at, &t, "empty file");
             return;
         }
+        Body::NotRegular => {
+            let at = Rect::new(body.x, body.y + 2, body.width, 1);
+            note(buf, at, &t, "not a regular file");
+            return;
+        }
         Body::Unreadable(e) => {
             put(
                 buf,

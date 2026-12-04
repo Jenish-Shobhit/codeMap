@@ -4,8 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use codemap::custom::{self, Roots, Scope};
+use codemap::custom::{self, Item, Roots, Scope};
 use libfuzzer_sys::fuzz_target;
+use serde_json::{json, Map, Value};
 
 const FILES: [&str; 20] = [
     "repo/CLAUDE.md",
@@ -30,17 +31,25 @@ const FILES: [&str; 20] = [
     "config/nvim/init.lua",
 ];
 
-fn base() -> &'static Path {
-    static BASE: OnceLock<PathBuf> = OnceLock::new();
-    BASE.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("codemap-fuzz-custom-{}", std::process::id()));
-        fs::create_dir_all(dir.join("repo")).expect("scratch folder");
-        dir
-    })
+const SECRET: char = '§';
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("codemap-fuzz-{name}-{}", std::process::id()));
+    fs::create_dir_all(dir.join("repo")).expect("scratch folder");
+    dir
 }
 
-fn roots() -> Roots {
-    let base = base();
+fn base() -> &'static Path {
+    static BASE: OnceLock<PathBuf> = OnceLock::new();
+    BASE.get_or_init(|| scratch("custom"))
+}
+
+fn mcp_base() -> &'static Path {
+    static BASE: OnceLock<PathBuf> = OnceLock::new();
+    BASE.get_or_init(|| scratch("custom-mcp"))
+}
+
+fn roots_at(base: &Path) -> Roots {
     Roots {
         repo: base.join("repo"),
         home: base.join("home"),
@@ -70,8 +79,105 @@ fn place(path: &Path, text: Option<&[u8]>) {
     }
 }
 
+fn fragment(part: Option<&[u8]>) -> String {
+    String::from_utf8_lossy(part.unwrap_or_default())
+        .chars()
+        .filter(|c| *c != SECRET)
+        .collect()
+}
+
+fn program(part: Option<&[u8]>) -> String {
+    let word: String = fragment(part)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if word.is_empty() {
+        "server".to_string()
+    } else {
+        word
+    }
+}
+
+const SECRET_FORMS: [&str; 9] = [
+    "§§§§", "§/§", "§?§", "§#§", "§\\§", "§@§", "§=§", "§ §", "-§§",
+];
+
+fn without_spaces(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn command(k: usize, program: &str, secret: &str, words: &str) -> String {
+    let word = without_spaces(secret);
+    match k % 3 {
+        0 => format!("TOKEN={word} {program} {secret} {words}"),
+        1 => format!("-{word} {program} {words} --key={secret}"),
+        _ => format!("{program} {secret} {words} --key={secret}"),
+    }
+}
+
+fn servers<'a>(parts: &mut impl Iterator<Item = &'a [u8]>) -> Value {
+    let mut servers = Map::new();
+    for (k, secret) in SECRET_FORMS.iter().enumerate() {
+        let name = format!("{k}{}", fragment(parts.next()));
+        let program = program(parts.next());
+        let words = fragment(parts.next());
+        let host = fragment(parts.next());
+        let mut server = json!({
+            "command": command(k, &program, secret, &words),
+            "args": [secret, words, format!("--token={secret}")],
+            "env": { "TOKEN": secret },
+            "headers": { "Authorization": secret },
+            "url": format!("https://me:{secret}@{host}/{secret}?key={secret}#{secret}"),
+        });
+        if k % 2 == 0 {
+            server["type"] = json!(secret);
+        }
+        servers.insert(name, server);
+    }
+    Value::Object(servers)
+}
+
+fn shown(item: &Item) -> Vec<&str> {
+    let mut out = vec![item.name.as_str(), item.hint.as_str(), item.kind.as_str()];
+    out.extend(item.desc.as_deref());
+    for (key, value) in &item.facts {
+        out.push(key);
+        out.push(value);
+    }
+    out.extend(item.excerpt.iter().map(|(_, line)| line.as_str()));
+    out
+}
+
+fn no_mcp_argument_is_shown<'a>(parts: &mut impl Iterator<Item = &'a [u8]>) {
+    let roots = roots_at(mcp_base());
+    let servers = servers(parts);
+    let repo = roots.repo.to_string_lossy().into_owned();
+    let user = json!({
+        "mcpServers": servers,
+        "projects": { repo: { "mcpServers": servers } },
+    });
+    let project = json!({ "mcpServers": servers });
+    place(
+        &roots.repo.join(".mcp.json"),
+        Some(project.to_string().as_bytes()),
+    );
+    place(
+        &roots.home.join(".claude.json"),
+        Some(user.to_string().as_bytes()),
+    );
+    for scope in [Scope::Project, Scope::Global] {
+        for group in custom::scan(scope, &roots) {
+            for item in &group.items {
+                for text in shown(item) {
+                    assert!(!text.contains(SECRET), "{text:?} in {item:?}");
+                }
+            }
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
-    let roots = roots();
+    let roots = roots_at(base());
     let mut parts = data.split(|b| *b == 0);
     let memory = memory_file(&roots);
     let paths = FILES.iter().map(|rel| base().join(rel)).chain([memory]);
@@ -83,4 +189,5 @@ fuzz_target!(|data: &[u8]| {
             assert!(!group.title.is_empty());
         }
     }
+    no_mcp_argument_is_shown(&mut parts);
 });

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{self, FileDiff, GitError, RepoInfo};
 use crate::util;
 
+const EXCLUDE_BYTES: u64 = 1024 * 1024;
 pub const MAX_TURNS: usize = 50;
 
 #[derive(Debug, Clone)]
@@ -270,9 +271,9 @@ pub fn format_comments(comments: &[Comment]) -> String {
     let mut out = String::from("Review comments from codeMap:\n");
     for c in comments {
         out.push('\n');
-        out.push_str(&c.anchor());
+        out.push_str(&util::plain_line(&c.anchor()));
         out.push_str(" — ");
-        out.push_str(c.text.trim());
+        out.push_str(&util::plain_line(c.text.trim()));
     }
     out
 }
@@ -350,8 +351,11 @@ impl Shadow {
         let _ = fs::remove_file(self.git_dir.join("objects").join("info").join("alternates"));
         let info = self.git_dir.join("info");
         fs::create_dir_all(&info).map_err(|e| GitError(e.to_string()))?;
-        let mut exclude = fs::read_to_string(self.repo_common_dir.join("info").join("exclude"))
-            .unwrap_or_default();
+        let mut exclude = crate::contents::whole_text(
+            &self.repo_common_dir.join("info").join("exclude"),
+            EXCLUDE_BYTES,
+        )
+        .unwrap_or_default();
         exclude.push_str("\n.git\n");
         let _ = fs::write(info.join("exclude"), exclude);
         Ok(())
@@ -511,6 +515,21 @@ mod tests {
         let text = format_comments(&comments);
         assert!(text.contains("src/api.rs:42-48 — use the existing helper"));
         assert!(text.contains("a.py:3 — no timeout"));
+    }
+
+    #[test]
+    fn control_characters_in_a_path_or_a_comment_are_shown_as_dots() {
+        let comments = vec![Comment {
+            path: "notes\x1b[201~\r!touch PWNED\r\u{202e}.md".into(),
+            start: 3,
+            end: 3,
+            text: "see\x1b[A\tthis\u{7f}\u{9b}\nnext".into(),
+            hunk: String::new(),
+        }];
+        assert_eq!(
+            format_comments(&comments),
+            "Review comments from codeMap:\n\nnotes·[201~·!touch PWNED··.md:3 — see·[A·this···next"
+        );
     }
 
     #[test]

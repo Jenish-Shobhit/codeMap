@@ -216,7 +216,10 @@ fn live_hook_checkpoints_and_comment_delivery() {
     }
     std::fs::copy(&example, &dummy).expect("examples/echo_agent");
     client
-        .send_text(&pane, &format!("{}\r", dummy.display()))
+        .call(
+            "pane.send_text",
+            json!({"pane_id": pane, "text": format!("{}\r", dummy.display())}),
+        )
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let ctx: PluginContext = serde_json::from_value(context_for(&client, &pane)).unwrap();
@@ -327,7 +330,9 @@ fn live_hook_checkpoints_and_comment_delivery() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("plugin_not_found"), "{err}");
 
-    client.send_text(&pane, "\x04").ok();
+    client
+        .call("pane.send_text", json!({"pane_id": pane, "text": "\x04"}))
+        .ok();
     client
         .call("workspace.close", json!({"workspace_id": ws_id}))
         .unwrap();

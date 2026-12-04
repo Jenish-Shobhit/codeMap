@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::contents::{self, Unread};
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +97,23 @@ pub struct FileDiff {
     pub status: FileStatus,
     pub binary: bool,
     pub hunks: Vec<Hunk>,
+    pub unread: Option<Unread>,
+    pub cut: Option<Cut>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    FirstLines(usize),
+    OneLongLine,
+}
+
+impl Cut {
+    pub fn note(self) -> String {
+        match self {
+            Cut::FirstLines(n) => format!("… the first {n} lines are shown"),
+            Cut::OneLongLine => "… only the start of one long line is shown".to_string(),
+        }
+    }
 }
 
 impl FileDiff {
@@ -171,15 +189,38 @@ impl FileDiff {
 }
 
 const ADDED_FILE_LINES: usize = 20_000;
+pub const ADDED_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn not_shown(rel: &str, why: Unread) -> FileDiff {
+    FileDiff {
+        path: rel.to_string(),
+        old_path: None,
+        status: FileStatus::Added,
+        binary: false,
+        hunks: Vec::new(),
+        unread: Some(why),
+        cut: None,
+    }
+}
 
 pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
-    let bytes = std::fs::read(root.join(rel)).unwrap_or_default();
+    let head = match contents::head(&root.join(rel), ADDED_FILE_BYTES) {
+        Ok(head) => head,
+        Err(why) => return not_shown(rel, why),
+    };
+    let (bytes, head_cut) = (head.bytes, head.cut);
     let probe = &bytes[..bytes.len().min(8000)];
     let binary = probe.contains(&0);
     let mut hunks = Vec::new();
+    let mut cut = None;
     if !binary && !bytes.is_empty() {
         let text = String::from_utf8_lossy(&bytes);
-        let mut lines: Vec<DiffLine> = text
+        let (complete, one_long_line) = match (head_cut, text.rfind('\n')) {
+            (false, _) => (&text[..], false),
+            (true, Some(end)) => (&text[..=end], false),
+            (true, None) => (text.trim_end_matches('\u{fffd}'), true),
+        };
+        let mut lines: Vec<DiffLine> = complete
             .lines()
             .take(ADDED_FILE_LINES)
             .enumerate()
@@ -191,9 +232,16 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
                 no_newline: false,
             })
             .collect();
-        let whole = text.lines().nth(ADDED_FILE_LINES).is_none();
-        if let Some(last) = lines.last_mut().filter(|_| whole) {
-            last.no_newline = !text.ends_with('\n');
+        let more_lines = complete.lines().nth(ADDED_FILE_LINES).is_some();
+        cut = if one_long_line {
+            Some(Cut::OneLongLine)
+        } else if head_cut || more_lines {
+            Some(Cut::FirstLines(lines.len()))
+        } else {
+            None
+        };
+        if let Some(last) = lines.last_mut().filter(|_| cut.is_none()) {
+            last.no_newline = !complete.ends_with('\n');
         }
         let n = lines.len() as u32;
         hunks.push(Hunk {
@@ -211,6 +259,8 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
         status: FileStatus::Added,
         binary,
         hunks,
+        unread: None,
+        cut,
     }
 }
 
@@ -240,6 +290,8 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 status: FileStatus::Modified,
                 binary: false,
                 hunks: Vec::new(),
+                unread: None,
+                cut: None,
             });
             continue;
         }
@@ -664,6 +716,22 @@ Binary files a/logo.png and b/logo.png differ
         };
         assert_eq!(flags("ends.txt"), [false, false]);
         assert_eq!(flags("stops.txt"), [false, true]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_added_file_over_the_line_limit_says_how_many_lines_are_shown() {
+        let dir = std::env::temp_dir().join(format!("codemap-diff-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("long.txt"), "x\n".repeat(ADDED_FILE_LINES + 1)).unwrap();
+        std::fs::write(dir.join("exact.txt"), "x\n".repeat(ADDED_FILE_LINES)).unwrap();
+        let long = added_file(&dir, "long.txt");
+        assert_eq!(long.cut, Some(Cut::FirstLines(ADDED_FILE_LINES)));
+        assert_eq!(
+            long.cut.unwrap().note(),
+            "… the first 20000 lines are shown"
+        );
+        assert_eq!(added_file(&dir, "exact.txt").cut, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -3,6 +3,7 @@ pub mod ask;
 pub mod blame;
 pub mod branches;
 pub mod commit;
+pub mod contents;
 pub mod custom;
 pub mod files;
 pub mod gh;

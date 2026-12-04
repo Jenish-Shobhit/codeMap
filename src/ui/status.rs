@@ -43,12 +43,16 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
     head.draw(buf, body.x, body.y, body.width);
     if file.hunks.is_empty() {
-        let color = if file.binary { t.modified } else { t.muted };
+        let color = if file.binary || file.unread.is_some() {
+            t.modified
+        } else {
+            t.muted
+        };
         put(
             buf,
             body.x,
             body.y + 2,
-            without_hunks(file),
+            &without_hunks(file),
             style(color, t.body),
             body.width,
         );
@@ -133,11 +137,18 @@ fn heading(file: &FileDiff, staged: bool, t: &Theme) -> Line<'static> {
         (false, FileStatus::Untracked) => "untracked",
         (false, _) => "not staged",
     };
-    counts(head.push("  ", style(t.muted, t.body)), file, t, t.body)
-        .push(format!("    {group}"), style(t.muted, t.body))
+    let head = counts(head.push("  ", style(t.muted, t.body)), file, t, t.body)
+        .push(format!("    {group}"), style(t.muted, t.body));
+    match file.cut {
+        Some(cut) => head.push(format!("    {}", cut.note()), style(t.muted, t.body)),
+        None => head,
+    }
 }
 
-fn without_hunks(file: &FileDiff) -> &'static str {
+fn without_hunks(file: &FileDiff) -> String {
+    if let Some(why) = &file.unread {
+        return why.says();
+    }
     match file.status {
         _ if file.binary => "binary",
         FileStatus::Renamed => "renamed, content unchanged",
@@ -145,6 +156,7 @@ fn without_hunks(file: &FileDiff) -> &'static str {
         FileStatus::Added | FileStatus::Untracked => "empty file",
         FileStatus::Modified | FileStatus::Copied => "no text changes",
     }
+    .to_string()
 }
 
 fn hunk_heading(buf: &mut Buffer, at: Rect, hunk: &Hunk, t: &Theme, cursor: bool) {
@@ -293,6 +305,8 @@ mod tests {
             status: FileStatus::Modified,
             binary: false,
             hunks: Vec::new(),
+            unread: None,
+            cut: None,
         }
     }
 

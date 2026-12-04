@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
 use crate::app::{App, Focus, Location};
+use crate::contents::{self, Unread};
 use crate::git::{FileDiff, LineKind};
 use crate::util;
 
@@ -223,6 +223,7 @@ pub enum Body {
     Text(Vec<String>),
     Binary,
     Empty,
+    NotRegular,
     Unreadable(String),
 }
 
@@ -244,27 +245,30 @@ impl Preview {
     }
 }
 
+fn body_of(bytes: &[u8], truncated: bool) -> Body {
+    if bytes.is_empty() {
+        return Body::Empty;
+    }
+    if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+        return Body::Binary;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if truncated {
+        lines.pop();
+    }
+    Body::Text(lines)
+}
+
 pub fn preview(root: &Path, rel: &str) -> Preview {
     let full = root.join(rel);
-    let meta = std::fs::metadata(&full).ok();
-    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = modified_at(root, rel);
-    let mut bytes = Vec::new();
-    let read =
-        std::fs::File::open(&full).and_then(|f| f.take(PREVIEW_BYTES).read_to_end(&mut bytes));
-    let truncated = size > PREVIEW_BYTES;
-    let body = match read {
-        Err(e) => Body::Unreadable(e.to_string()),
-        Ok(_) if bytes.is_empty() => Body::Empty,
-        Ok(_) if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) => Body::Binary,
-        Ok(_) => {
-            let text = String::from_utf8_lossy(&bytes);
-            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-            if truncated {
-                lines.pop();
-            }
-            Body::Text(lines)
-        }
+    let stat_size = || std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+    let (size, truncated, body) = match contents::head(&full, PREVIEW_BYTES) {
+        Ok(head) => (head.size, head.cut, body_of(&head.bytes, head.cut)),
+        Err(Unread::NotRegular) => (stat_size(), false, Body::NotRegular),
+        Err(Unread::Failed(why)) => (stat_size(), false, Body::Unreadable(why)),
+        Err(why) => (stat_size(), false, Body::Unreadable(why.says())),
     };
     Preview {
         path: rel.to_string(),
@@ -764,6 +768,30 @@ mod tests {
         assert_eq!(preview(&dir, "b.bin").body, Body::Binary);
         assert_eq!(preview(&dir, "c.txt").body, Body::Empty);
         assert!(matches!(preview(&dir, "gone").body, Body::Unreadable(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preview_opens_no_pipe_or_device() {
+        let dir = std::env::temp_dir().join(format!("codemap-preview-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join("pipe"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        std::os::unix::fs::symlink(dir.join("pipe"), dir.join("pipe.txt")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send((preview(&root, "pipe.txt").body, preview(&root, "zero").body));
+        });
+        let (pipe, zero) = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the preview returns");
+        assert_eq!((pipe, zero), (Body::NotRegular, Body::NotRegular));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

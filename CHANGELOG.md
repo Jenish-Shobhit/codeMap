@@ -175,6 +175,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Review**: a file name or a comment holding terminal control characters
+  could end the paste that `P` and `S` send to the agent early, so that the
+  rest arrived as keystrokes, and `y` copied such names unchanged. Text sent
+  to an agent or copied is now plain: control characters, bidi controls and
+  every other invisible character are shown as `·`, except the joiners that
+  emoji and some scripts need. A few invisible characters that are part of
+  some symbols (the text-style emoji selector, the England, Scotland and
+  Wales flags, ideographic variation selectors) are also sent as `·`.
+- **Customisations**: folder links that lead back to their own folder under
+  `.claude/agents`, `.claude/commands` or `.cursor/rules` kept the popup
+  reading forever, using ever more CPU and memory. Each folder is now read
+  at most once per walk, so such loops end at once, and each walk stops at
+  a fixed depth and number of entries. Linked subfolders, such as commands
+  kept in a dotfiles folder, are still listed. The Files tree outside git
+  also stops at a fixed depth and number of folders.
+- **Customisations**: a file or folder in a repository that links to a
+  place outside it, such as your shell configuration, was read and quoted
+  when the popup opened. Customisations now lists such a file with "links
+  outside the repository" and reads nothing from it, and does not follow
+  such a folder. Links in your own `~/.claude` and `~/.config` are followed
+  as before.
+- **Customisations**: the tools scope quoted the first line of your Neovim
+  `init.lua` or `init.vim`, which could hold a token or a private path.
+  Like shell start-up files, Neovim's configuration now shows only its name
+  and size.
+- **Customisations**: an MCP server whose `command` held the whole command
+  line showed its arguments or an environment assignment, which can include
+  an API key; some server URLs showed part of their credentials, path or
+  query as the host; and an unrecognised `type` was shown as written. The
+  popup now shows only a program name that looks like a file name, with a
+  count of everything else; a URL's host and port only when they are a plain
+  host name or address, and `hidden` otherwise; and the transport only when
+  it is `stdio`, `http` or `sse`, and `unknown` otherwise. Every other value
+  it shows from a file is now cleaned of control characters and cut to a
+  fixed length.
+- **Customisations**: a folder of many large Markdown files, or one very
+  large `~/.claude.json`, could make the popup use hundreds of megabytes of
+  memory, and a `~/.claude.json` too large to read made the MCP servers
+  vanish without a word. Markdown files (instructions, skills, agents,
+  commands, memory, rules) over 1 MB are now listed as "too large to show"
+  and not read, and JSON and TOML settings are read up to 16 MB. The
+  Markdown files found by walking the commands, agents, skills, rules and
+  memory folders share 32 MB per scope, counted separately for the
+  repository's files and your own, and any further one is listed by name
+  and size only. Settings, MCP and instruction files are always read, so a
+  repository cannot crowd out its own hooks, and a settings or MCP file
+  that cannot be read leaves a "not read" entry, with the reason, in each
+  list built from it.
+- **Status, Review, Files and Customisations**: a link in a repository to a
+  device such as `/dev/zero` made codeMap read without end, using ever more
+  memory, and a link to a named pipe froze it. codeMap now opens only
+  regular files, reads at most a fixed number of bytes from each, and says
+  `not a regular file` or `too large to show` where it shows nothing. In
+  Status and Review a new or untracked file shows at most its first 20,000
+  lines, and of a file over 4 MB only the lines within its first 4 MB, or
+  the start of its first line if it has no line break there; a note such
+  as "the first 20000 lines are shown" says when the rest is left out.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 
