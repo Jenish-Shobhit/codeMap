@@ -119,6 +119,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Published on every release, so releases/latest/download/install.sh
+      # always serves the installer of the newest release.
+      - name: Add install.sh and its checksum
+        run: |
+          cp install.sh dist/install.sh
+          cd dist
+          sha256sum install.sh > install.sh.sha256
+          cat install.sh.sha256
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -133,13 +141,27 @@ jobs:
 
           ## Install
 
+          One command, no Rust needed, on macOS or Linux (x86_64 or arm64):
+
+          \`\`\`sh
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          It downloads the archive for your platform, checks its SHA-256, keeps it
+          in your data directory (\`~/.local/share/codemap\` by default) and links
+          it into herdr. Add \`-s -- --version ${GITHUB_REF_NAME}\` after \`sh\` to
+          install this release rather than the latest, or \`-s -- --keys\` to also
+          add the default key bindings.
+          [Install](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/install.md)
+          lists every option and shows how to read the script before you run it.
+
           From GitHub (herdr builds it with \`cargo\`, so Rust 1.90+ and a C compiler are needed):
 
           \`\`\`sh
           herdr plugin install Jenish-Shobhit/codeMap --ref ${GITHUB_REF_NAME}
           \`\`\`
 
-          Or, without a Rust toolchain: download the archive for your platform below,
+          Or by hand: download the archive for your platform below,
           check it against its \`.sha256\` file, extract it, and link the extracted
           directory with \`herdr plugin link <dir>\`. The binary inside,
           \`target/release/codemap\`, also runs on its own: \`codemap [path]\`.

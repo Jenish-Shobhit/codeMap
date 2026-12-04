@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **One-command install**: `install.sh`, published with every release from
+  this one on, puts a prebuilt codeMap in `~/.local/share/codemap` and links
+  it into herdr, with no Rust needed:
+  `curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh`.
+  It checks the SHA-256, refuses an unexpected archive, updates its own
+  install but will not replace a `dev.codemap` it did not install without
+  `--force`, prints the key bindings for the actions the release has, adds
+  them with `--keys`, and removes what it installed with `--uninstall`.
 - **Files**: a popup with the worktree as a tree and the selected file's
   contents beside it, opened with `dev.codemap.files` or `--view files`.
   Files the turn touched are marked, and added lines carry a `+`. `/` finds

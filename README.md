@@ -57,22 +57,34 @@ blames it. [Usage](docs/usage.md) walks through every popup and tab.
 
 ## Install
 
-You need:
+You need [herdr](https://herdr.dev) 0.9.0 or newer, on macOS or Linux, and
+`git` (2.23 or newer for the Branches tab). Optional:
+[`gh`](https://cli.github.com), signed in, for pull requests and checks in the
+Branches tab.
 
-- [herdr](https://herdr.dev) 0.9.0 or newer, on macOS or Linux, and `git`
-  (2.23 or newer for the Branches tab).
-- Rust 1.90 or newer and its linker (Xcode's command line tools, or `gcc` or
-  `clang`), since herdr builds codeMap with `cargo`.
-- Optional: [`gh`](https://cli.github.com), signed in, for pull requests and
-  checks in the Branches tab.
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
+```
+
+The installer ships with releases from v0.2.0 on; until the latest release
+has it, that URL gives a 404, so build from source as below. The script
+downloads the prebuilt codeMap for your machine, checks its SHA-256, keeps it
+in `~/.local/share/codemap` by default and links it into herdr. Then it
+prints the key bindings to add; `| sh -s -- --keys` adds them for you,
+leaving any key you already use alone. Run it again to update, or with
+`| sh -s -- --uninstall` to remove it.
+
+Or build from source, which needs Rust 1.90 or newer and its linker (Xcode's
+command line tools, or `gcc` or `clang`):
 
 ```sh
 herdr plugin install Jenish-Shobhit/codeMap
 ```
 
 herdr shows the manifest and its build command before it runs anything.
-[Install](docs/install.md) covers a local checkout, prebuilt binaries that need
-no Rust, updating and removing.
+[Install](docs/install.md) covers every option of the script, how to read it
+before you run it, a local checkout, the archives by hand, updating and
+removing.
 
 ## Keybindings
 
