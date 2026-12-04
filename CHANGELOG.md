@@ -178,8 +178,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Review**: a file name or a comment holding terminal control characters
   could end the paste that `P` and `S` send to the agent early, so that the
   rest arrived as keystrokes, and `y` copied such names unchanged. Text sent
-  to an agent or copied is now plain: control, bidi and other invisible
-  formatting characters are shown as `·`.
+  to an agent or copied is now plain: control characters, bidi controls and
+  every other invisible character are shown as `·`, except the joiners that
+  emoji and some scripts need.
 - **Customisations**: folder links that lead back to their own folder under
   `.claude/agents`, `.claude/commands` or `.cursor/rules` kept the popup
   reading forever, using ever more CPU and memory. Linked folders are no
