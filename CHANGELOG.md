@@ -180,7 +180,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rest arrived as keystrokes, and `y` copied such names unchanged. Text sent
   to an agent or copied is now plain: control characters, bidi controls and
   every other invisible character are shown as `·`, except the joiners that
-  emoji and some scripts need.
+  emoji and some scripts need. A few invisible characters that are part of
+  some symbols (the text-style emoji selector, the England, Scotland and
+  Wales flags, ideographic variation selectors) are also sent as `·`.
 - **Customisations**: folder links that lead back to their own folder under
   `.claude/agents`, `.claude/commands` or `.cursor/rules` kept the popup
   reading forever, using ever more CPU and memory. Each folder is now read
@@ -213,9 +215,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory, and a `~/.claude.json` too large to read made the MCP servers
   vanish without a word. Markdown files (instructions, skills, agents,
   commands, memory, rules) over 1 MB are now listed as "too large to show"
-  and not read; JSON and TOML settings are read up to 16 MB; each scope
-  reads at most 32 MB in all and lists any further file by name and size
-  only; and a settings file that cannot be read is listed with the reason.
+  and not read, and JSON and TOML settings are read up to 16 MB. The
+  Markdown files found by walking the commands, agents, skills, rules and
+  memory folders share 32 MB per scope, counted separately for the
+  repository's files and your own, and any further one is listed by name
+  and size only. Settings, MCP and instruction files are always read, so a
+  repository cannot crowd out its own hooks, and a settings or MCP file
+  that cannot be read leaves a "not read" entry, with the reason, in each
+  list built from it.
 - **Status, Review, Files and Customisations**: a link in a repository to a
   device such as `/dev/zero` made codeMap read without end, using ever more
   memory, and a link to a named pipe froze it. codeMap now opens only
