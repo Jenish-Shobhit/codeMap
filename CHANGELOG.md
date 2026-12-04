@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `codemap --help` opens with what codeMap is today: your agents' files, what
+  they changed, and what they run with.
+
 ## [0.2.0] - 2026-12-04
 
 codeMap becomes three popups over the focused agent's worktree: Files,

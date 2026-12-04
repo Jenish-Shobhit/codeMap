@@ -8,7 +8,7 @@ use codemap::run::{self, Trace};
 use codemap::store::Store;
 use codemap::theme::Theme;
 
-const HELP: &str = "codeMap: your agents' files, what they changed, and the history around it.
+const HELP: &str = "codeMap: your agents' files, what they changed, and what they run with.
 
 usage:
   codemap [PATH] [--view files|customisations|status|changes|history|branches|
