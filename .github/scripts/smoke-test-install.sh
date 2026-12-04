@@ -101,6 +101,10 @@ manifest=$linked/herdr-plugin.toml
 [ -f "$manifest" ] || fail "$linked has no herdr-plugin.toml"
 grep -qx 'id = "dev.codemap"' "$manifest" || fail "$manifest is not for dev.codemap"
 grep -qx "version = \"$version\"" "$manifest" || fail "$manifest is not version $version"
+for shipped in README.md CHANGELOG.md CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md \
+  LICENSE NOTICE docs/install.md docs/keys.md docs/assets/status.svg; do
+  [ -f "$linked/$shipped" ] || fail "$linked has no $shipped, which the README or docs link to"
+done
 binary=$linked/target/release/codemap
 [ -f "$binary" ] && [ -x "$binary" ] || fail "$linked has no executable target/release/codemap"
 grep -q 'dev\.codemap\.open' "$work/config/herdr/config.toml" ||

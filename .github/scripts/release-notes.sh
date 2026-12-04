@@ -74,7 +74,8 @@ gh attestation verify $example -R $repository
 \`\`\`
 
 \`codemap-$tag.intoto.jsonl\`, below, holds the same attestation, to check
-without asking GitHub's API for it:
+without asking GitHub's API for it and to pin the tag (\`--source-ref\`
+needs GitHub CLI 2.68 or newer):
 
 \`\`\`sh
 gh attestation verify $example -R $repository \\

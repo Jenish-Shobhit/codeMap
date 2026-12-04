@@ -3,14 +3,23 @@ name: Release
 # A pushed v* tag builds, tests, attests and publishes the release. Started
 # by hand (gh workflow run release.yml --ref <branch>) it is a dry run: the
 # same builds, install tests and notes for v<Cargo.toml version>, attached to
-# the run as artifacts, and nothing published. Release tags cannot be moved
-# or deleted, so try a change to this file with a dry run first. Uploads
-# overwrite, so that re-running every job of a failed run replaces the
-# artifacts of the earlier attempt.
+# the run as artifacts, with no tag, no release and no attestation. Started on
+# main with -f attest=true it is a rehearsal: a dry run that also signs the
+# attestation and checks it, which leaves a public, permanent attestation
+# that this workflow on main built those files (it can be removed from the
+# repository's list under Actions > Attestations). Release tags cannot be
+# moved or deleted, so try a change to this file with a dry run first.
+# Uploads overwrite, so that re-running every job of a failed run replaces
+# the artifacts of the earlier attempt.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      attest:
+        description: Also sign and check the build provenance (only on main; leaves a public attestation)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +47,8 @@ jobs:
       # section. A dry run takes the tag from Cargo.toml.
       - name: Work out the tag and check the versions
         id: tag
+        env:
+          ATTEST: ${{ inputs.attest }}
         run: sh .github/scripts/release-tag.sh
       - name: Render the release notes
         env:
@@ -126,9 +137,12 @@ jobs:
           name="codemap-${TAG}-${TARGET}"
           # The archive is a ready-to-link plugin directory: the manifest
           # runs target/release/codemap relative to the plugin root.
-          mkdir -p "dist/$name/target/release" "dist/$name/docs"
-          cp herdr-plugin.toml README.md CHANGELOG.md LICENSE NOTICE "dist/$name/"
+          # It also holds every file the README and docs link to.
+          mkdir -p "dist/$name/target/release" "dist/$name/docs/assets"
+          cp herdr-plugin.toml README.md CHANGELOG.md CONTRIBUTING.md \
+            CODE_OF_CONDUCT.md SECURITY.md LICENSE NOTICE "dist/$name/"
           cp docs/*.md "dist/$name/docs/"
+          cp docs/assets/* "dist/$name/docs/assets/"
           cp "target/${TARGET}/release/codemap" "dist/$name/target/release/"
           bin="dist/$name/target/release/codemap"
           file "$bin"
@@ -192,10 +206,12 @@ jobs:
 
   # Signs build provenance for the archives and install.sh before anything is
   # published, and fails closed: if it fails, no release exists and the run
-  # can be re-run. Only on a tag push, never in a dry run.
+  # can be re-run. On a tag push, and in a rehearsal on main (attest=true),
+  # where the bundle stays a run artifact; never in a plain dry run and never
+  # on another branch.
   attest:
     name: Sign build provenance
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (inputs.attest && github.ref == 'refs/heads/main')
     needs: [prepare, smoke-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -224,6 +240,9 @@ jobs:
             dist/install.sh
       # The bundle becomes a release asset whose name OpenSSF Scorecard
       # counts as provenance (*.intoto.jsonl) and gh reads as JSON lines.
+      # GITHUB_REF and GITHUB_WORKFLOW_REF come from the same run as the
+      # signing certificate, so this check is the same in a rehearsal on
+      # main and on a tag.
       - name: Check the bundle verifies every file the way users will
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
@@ -239,8 +258,8 @@ jobs:
             gh attestation verify "$file" \
               --repo "$GITHUB_REPOSITORY" \
               --bundle "$bundle" \
-              --source-ref "refs/tags/$TAG" \
-              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml"
+              --source-ref "$GITHUB_REF" \
+              --signer-workflow "github.com/$GITHUB_WORKFLOW_REF"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

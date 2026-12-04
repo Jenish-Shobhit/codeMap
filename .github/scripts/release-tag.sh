@@ -51,8 +51,17 @@ case ${GITHUB_EVENT_NAME:-} in
     ;;
   workflow_dispatch)
     tag=v$cargo_version
-    heading="Dry run of $tag"
-    note="Nothing is published: no tag, no release, no attestation. The archives, install.sh and the notes are attached to this run as artifacts."
+    if [ "${ATTEST:-false}" = true ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+      heading="Rehearsal of $tag"
+      note="Nothing is published: no tag, no release. This rehearsal signs the build provenance and checks it, which leaves a public, permanent attestation that this workflow on main built these files; it can be removed from the repository's list under Actions > Attestations. The archives, install.sh, the notes and the provenance bundle are attached to this run as artifacts. Tag the commit this run built, ${GITHUB_SHA:-}, not a later main."
+    elif [ "${ATTEST:-false}" = true ]; then
+      heading="Dry run of $tag"
+      note="Nothing is published: no tag, no release, no attestation. attest=true is ignored on ${GITHUB_REF:-this ref}: provenance is only rehearsed on main. The archives, install.sh and the notes are attached to this run as artifacts."
+      echo "::warning::attest=true only rehearses on main; this run signs nothing"
+    else
+      heading="Dry run of $tag"
+      note="Nothing is published: no tag, no release, no attestation. The archives, install.sh and the notes are attached to this run as artifacts."
+    fi
     if has_changelog_section "$cargo_version"; then
       section=$cargo_version
     else

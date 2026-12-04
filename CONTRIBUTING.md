@@ -230,8 +230,18 @@ pass. Force pushes and deletion of `main` are blocked, and release tags
 
 A pushed `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes
 the GitHub release. Release tags cannot be moved or deleted, so a tag that
-goes wrong uses up its version number. Check everything with a dry run
+goes wrong uses up its version number. Rehearse the release on `main`
 before you push one.
+
+To try a change to the release workflow itself, dry-run it on its branch
+before you merge it: `gh workflow run release.yml --ref <branch>`. A dry run
+does everything a release does except publish and sign: it checks that
+`Cargo.toml`, `herdr-plugin.toml` and `Cargo.lock` agree, builds the four
+archives, installs each with `install.sh` on its own platform against a fake
+herdr and runs the binary, and renders the notes into the run's summary. It
+creates no tag, release or attestation, and the archives, `install.sh` and
+the notes are attached to the run as artifacts. (`gh workflow run` needs the
+workflow on `main` with its `workflow_dispatch` trigger.)
 
 1. **Release pull request.** On a branch, set `version` to `X.Y.Z` in
    `Cargo.toml` and `herdr-plugin.toml`, run `cargo update -p codemap` (it
@@ -240,28 +250,31 @@ before you push one.
    `CHANGELOG.md`, leaving `## [Unreleased]` empty above it. Update the
    compare links at the bottom of the changelog. Title the pull request
    `chore(release): vX.Y.Z` and merge it.
-2. **Dry run.** Start the workflow by hand on `main`:
+2. **Rehearsal.** Once the pull request has merged, run the workflow on
+   `main` with the attestation turned on:
 
    ```sh
-   gh workflow run release.yml --ref main
+   gh workflow run release.yml --ref main -f attest=true
    gh run watch
    ```
 
-   It does everything a release does except publish: it checks that
-   `Cargo.toml`, `herdr-plugin.toml` and `Cargo.lock` agree, builds the four
-   archives, installs each with `install.sh` on its own platform against a
-   fake herdr and runs the binary, and renders the notes. It creates no tag,
-   release or attestation. On the run's page, read the notes in the summary
-   (they say if they came from `[Unreleased]` because the dated section is
-   missing, or if `vX.Y.Z` already exists), check that every job is green,
-   and download the artifacts to look at the archives. A dry run also works
-   on any branch before the release pull request merges, and is how to try a
-   change to the release workflow.
-3. **Tag.** From an up-to-date `main`:
+   This is a dry run that also signs build provenance for the archives and
+   `install.sh` and checks it exactly as the tag run will. `prepare`, the
+   four `build` jobs, the four `smoke-test` jobs and `attest` must be green;
+   only `release` is skipped. In the summary, read the notes (they say if
+   `vX.Y.Z` already exists, or if they came from `[Unreleased]` because the
+   dated section is missing) and note the commit the run built; download
+   the artifacts to look at the archives. A rehearsal leaves a public,
+   permanent attestation that this workflow on `main` built those files. It
+   publishes nothing else, and the attestation can be removed from the
+   repository's list under Actions → Attestations. `attest=true` does
+   nothing on any other branch.
+3. **Tag the commit the rehearsal built**, not whatever `main` is by then.
+   If `main` has moved since, rehearse again on the new commit first.
 
    ```sh
-   git switch main && git pull --ff-only
-   git tag -a vX.Y.Z -m "codeMap vX.Y.Z"
+   git fetch origin
+   git tag -a vX.Y.Z <sha> -m "codeMap vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
