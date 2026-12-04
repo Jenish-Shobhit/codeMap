@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{self, FileDiff, GitError, RepoInfo};
 use crate::util;
 
+const EXCLUDE_BYTES: u64 = 1024 * 1024;
 pub const MAX_TURNS: usize = 50;
 
 #[derive(Debug, Clone)]
@@ -350,8 +351,11 @@ impl Shadow {
         let _ = fs::remove_file(self.git_dir.join("objects").join("info").join("alternates"));
         let info = self.git_dir.join("info");
         fs::create_dir_all(&info).map_err(|e| GitError(e.to_string()))?;
-        let mut exclude = fs::read_to_string(self.repo_common_dir.join("info").join("exclude"))
-            .unwrap_or_default();
+        let mut exclude = crate::contents::whole_text(
+            &self.repo_common_dir.join("info").join("exclude"),
+            EXCLUDE_BYTES,
+        )
+        .unwrap_or_default();
         exclude.push_str("\n.git\n");
         let _ = fs::write(info.join("exclude"), exclude);
         Ok(())

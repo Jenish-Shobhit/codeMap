@@ -275,3 +275,29 @@ fn pane_state_round_trips() {
         .panes_for_repo(std::path::Path::new("/other"))
         .is_empty());
 }
+
+#[test]
+fn a_snapshot_does_not_wait_on_an_exclude_file_that_is_a_pipe() {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let exclude = repo.path().join(".git/info/exclude");
+    let _ = std::fs::remove_file(&exclude);
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&exclude)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let state = TempDir::new("state");
+    let root = repo.path().to_path_buf();
+    let base = state.path().to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let info = git::discover(&root).unwrap();
+        let shadow = Store::new(&base).shadow(&info);
+        let _ = tx.send(shadow.snapshot("turn 1 start").map(|_| ()));
+    });
+    let done = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the snapshot is taken in time");
+    assert!(done.is_ok(), "{done:?}");
+}
