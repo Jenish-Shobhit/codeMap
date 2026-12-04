@@ -297,6 +297,7 @@ pub struct FilesState {
     pub loaded: bool,
     pub truncated: bool,
     pub placed: bool,
+    pub user_chose: bool,
     pub open: BTreeSet<String>,
     pub sel: usize,
     pub scroll: usize,
@@ -350,13 +351,42 @@ impl App {
             .filter(|p| self.files.tree.has_file(p))
             .take(REVEAL_LIMIT)
             .collect();
-        for path in &changed {
+        if self.the_user_holds_the_files_selection() {
+            self.open_folders_keeping_the_view(&changed);
+            return;
+        }
+        self.open_folders_of(&changed);
+        if let Some(first) = changed.first() {
+            self.select_path(first);
+        }
+    }
+
+    fn the_user_holds_the_files_selection(&self) -> bool {
+        self.files.user_chose || self.files.focus == Focus::Body
+    }
+
+    fn open_folders_of(&mut self, paths: &[String]) {
+        for path in paths {
             for dir in ancestors(path) {
                 self.files.open.insert(dir.to_string());
             }
         }
-        if let Some(first) = changed.first() {
-            self.select_path(first);
+    }
+
+    fn open_folders_keeping_the_view(&mut self, paths: &[String]) {
+        let path_at = |rows: &[Row], at: usize| rows.get(at).map(|r| r.path.clone());
+        let before = self.file_rows();
+        let selected = path_at(&before, self.files.sel);
+        let top = path_at(&before, self.files.scroll);
+        self.open_folders_of(paths);
+        let after = self.file_rows();
+        let row_of =
+            |path: Option<String>| path.and_then(|p| after.iter().position(|r| r.path == p));
+        if let Some(at) = row_of(selected) {
+            self.files.sel = at;
+        }
+        if let Some(at) = row_of(top) {
+            self.files.scroll = at;
         }
     }
 
@@ -378,6 +408,7 @@ impl App {
         if next != self.files.sel {
             self.files.sel = next;
             self.files.preview_scroll = 0;
+            self.files.user_chose = true;
         }
     }
 
@@ -388,6 +419,7 @@ impl App {
         if !self.files.open.remove(&row.path) {
             self.files.open.insert(row.path);
         }
+        self.files.user_chose = true;
     }
 
     pub fn files_right(&mut self) {
@@ -396,7 +428,9 @@ impl App {
         };
         if !row.dir {
             self.files.focus = Focus::Body;
-        } else if !self.files.open.insert(row.path) {
+        } else if self.files.open.insert(row.path) {
+            self.files.user_chose = true;
+        } else {
             self.files_move(1);
         }
     }
@@ -406,11 +440,13 @@ impl App {
             return;
         };
         if row.dir && self.files.open.remove(&row.path) {
+            self.files.user_chose = true;
             return;
         }
         let parent = util::parent_dir(&row.path).to_string();
         if !parent.is_empty() && self.files.filter.is_none() {
             self.select_path(&parent);
+            self.files.user_chose = true;
         }
     }
 
@@ -418,6 +454,7 @@ impl App {
         self.files.before_filter = self.selected_file_row().map(|r| r.path);
         self.files.filter = Some(String::new());
         self.files.focus = Focus::Rail;
+        self.files.user_chose = true;
     }
 
     pub fn update_filter(&mut self, text: &str) {
