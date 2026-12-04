@@ -167,11 +167,12 @@ jobs:
           advanced-security: false
           persona: regular
       # tests/install.rs runs install.sh against a fake release and a fake
-      # herdr in the test jobs; this checks the script itself.
-      - name: shellcheck install.sh
+      # herdr in the test jobs; this checks the script itself, and the
+      # scripts the release workflow runs.
+      - name: shellcheck install.sh and the release scripts
         run: |
           shellcheck --version
-          shellcheck install.sh
+          shellcheck install.sh .github/scripts/*.sh
 
   fuzz:
     name: fuzz

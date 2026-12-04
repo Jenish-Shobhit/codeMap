@@ -228,8 +228,79 @@ pass. Force pushes and deletion of `main` are blocked, and release tags
 
 ## Releases
 
-Maintainers release by bumping `version` in `Cargo.toml` and
-`herdr-plugin.toml`, moving the Unreleased notes into a dated section of the
-changelog, and pushing a `vX.Y.Z` tag. The release workflow checks that the
-three agree, builds macOS and Linux binaries for x86_64 and aarch64, and
-publishes the GitHub release with that changelog section as its notes.
+A pushed `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes
+the GitHub release. Release tags cannot be moved or deleted, so a tag that
+goes wrong uses up its version number. Rehearse the release on `main`
+before you push one.
+
+To try a change to the release workflow itself, dry-run it on its branch
+before you merge it: `gh workflow run release.yml --ref <branch>`. A dry run
+does everything a release does except publish and sign: it checks that
+`Cargo.toml`, `herdr-plugin.toml` and `Cargo.lock` agree, builds the four
+archives, installs each with `install.sh` on its own platform against a fake
+herdr and runs the binary, and renders the notes into the run's summary. It
+creates no tag, release or attestation, and the archives, `install.sh` and
+the notes are attached to the run as artifacts. (`gh workflow run` needs the
+workflow on `main` with its `workflow_dispatch` trigger.)
+
+1. **Release pull request.** On a branch, set `version` to `X.Y.Z` in
+   `Cargo.toml` and `herdr-plugin.toml`, run `cargo update -p codemap` (it
+   changes only codeMap's own line in `Cargo.lock`), and move the notes under
+   `## [Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section of
+   `CHANGELOG.md`, leaving `## [Unreleased]` empty above it. Update the
+   compare links at the bottom of the changelog. Title the pull request
+   `chore(release): vX.Y.Z` and merge it.
+2. **Rehearsal.** Once the pull request has merged, run the workflow on
+   `main` with the attestation turned on:
+
+   ```sh
+   gh workflow run release.yml --ref main -f attest=true
+   gh run watch
+   ```
+
+   This is a dry run that also signs build provenance for the archives and
+   `install.sh` and checks it exactly as the tag run will. `prepare`, the
+   four `build` jobs, the four `smoke-test` jobs and `attest` must be green;
+   only `release` is skipped. In the summary, read the notes (they say if
+   `vX.Y.Z` already exists, or if they came from `[Unreleased]` because the
+   dated section is missing) and note the commit the run built; download
+   the artifacts to look at the archives. A rehearsal leaves a public,
+   permanent attestation that this workflow on `main` built those files. It
+   publishes nothing else, and the attestation can be removed from the
+   repository's list under Actions → Attestations. `attest=true` does
+   nothing on any other branch.
+3. **Tag the commit the rehearsal built**, not whatever `main` is by then.
+   If `main` has moved since, rehearse again on the new commit first.
+
+   ```sh
+   git fetch origin
+   git tag -a vX.Y.Z <sha> -m "codeMap vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+4. **What the workflow does.** `prepare` checks that the tag equals the
+   version in the three files and that `CHANGELOG.md` has its section, and
+   renders the notes; `build` makes the four archives and their `.sha256`
+   files; `smoke-test` installs each one with `install.sh` as above;
+   `attest` signs build provenance for the archives and `install.sh` and
+   checks that the bundle verifies; only then does `release` publish the
+   release with the archives, the checksums, `install.sh`,
+   `install.sh.sha256` and the bundle `codemap-vX.Y.Z.intoto.jsonl`.
+5. **Check the result.** On the release page, the eleven files are there and
+   the notes read right. Then, in an empty folder:
+
+   ```sh
+   gh release download vX.Y.Z -R Jenish-Shobhit/codeMap
+   shasum -a 256 -c ./*.sha256
+   for f in ./*.tar.gz install.sh; do gh attestation verify "$f" -R Jenish-Shobhit/codeMap; done
+   ```
+
+   and install it on your own machine with the one-command install.
+6. **If a job fails.** Before `release` runs nothing is published: fix the
+   cause, and if it was transient (a runner, the network, Sigstore), use
+   **Re-run failed jobs** on the same run. A re-run uses the workflow file
+   and the code at the tag, so a mistake in either cannot be fixed under
+   that tag: merge the fix, bump to the next patch version and release that
+   instead; the unused tag stays. If `release` itself fails, re-run it: it
+   finds a release that is already there, replaces its files and notes, and
+   publishes it if it was left a draft.
