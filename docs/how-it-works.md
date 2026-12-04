@@ -1,6 +1,6 @@
 # How it works
 
-[README](../README.md) · [Install](install.md) · [Keybindings](keys.md) · [Usage](usage.md) · **How it works** · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keybindings](keys.md) · [Usage](usage.md) · **How it works** · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
 
 ```mermaid
 flowchart LR
@@ -28,14 +28,14 @@ prints in each hunk header.
 change from `working` to `idle`, `done` or `blocked` ends it, and answering a
 question (`blocked` to `working`) continues the same turn. Each boundary
 snapshots the worktree into a shadow git directory, and the diff between the
-two snapshots is the turn. The hook takes about 60 ms, and the last 50 turns
-per agent are kept.
+two snapshots is the turn. The hook takes about a tenth of a second, and the
+last 50 turns per agent are kept.
 
 | Measured on an Apple silicon Mac, release build | Time |
 | --- | --- |
 | Process start to first paint | 0.6 ms in process, full frame 5 ms after spawn |
 | History of 2,000 commits | about 20 ms |
-| Hook, per turn boundary | about 60 ms |
+| Hook, per turn boundary, as herdr's plugin log times it | about 100 ms |
 
 ## Privacy and safety
 

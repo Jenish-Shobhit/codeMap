@@ -595,7 +595,7 @@ herdr_config_path() {
 default_bindings() {
   printf '%s\n' \
     'ctrl+alt+m|open|codeMap: what the focused agent changed' \
-    "ctrl+alt+f|files|codeMap: the focused agent's files" \
+    "ctrl+alt+e|files|codeMap: the focused agent's files" \
     'ctrl+alt+k|customisations|codeMap: what the focused agent runs with' \
     "ctrl+alt+g|git|codeMap: git status of the focused agent's worktree"
 }

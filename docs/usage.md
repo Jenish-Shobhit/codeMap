@@ -1,6 +1,27 @@
 # Usage
 
-[README](../README.md) · [Install](install.md) · [Keybindings](keys.md) · **Usage** · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keybindings](keys.md) · **Usage** · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+
+## First five minutes
+
+This uses the [default keys](keys.md#the-default-keys).
+
+1. When an agent finishes a turn, focus its pane and press ⌃⌥M. The Git popup
+   opens on Review: what the turn changed, file by file. `j` `k` move by line,
+   `]` `[` by hunk and `}` `{` by file.
+2. `space` marks the hunk under the cursor as reviewed.
+3. To ask for a change, press `v` on a line, move with `j` or `k` to select
+   more, then press `c`, type the comment and press `⏎`. `P` types every
+   comment into the agent's prompt and closes the popup; you send it.
+4. Press ⌃⌥E for Files. Changed files carry `M` or `A`. `j` `k` move, `l`
+   opens a folder, `tab` steps into the preview, and `e` opens the file in
+   your editor beside the agent. `q` closes.
+5. Press ⌃⌥G for Status. `j` `k` pick a file, `space` stages it, `c` opens the
+   commit box: type the subject and press `⏎` to commit.
+
+`?` lists every key of the popup you are in.
+
+## Opening a popup
 
 Press ⌃⌥M over an agent's pane. codeMap opens a popup at 94% × 92% on that
 pane's working directory: its foreground cwd, so it follows an agent that
@@ -45,9 +66,11 @@ up. The popup opens on the project when the repository has a `.claude` folder
 or a `CLAUDE.md`, and on global otherwise. Backup copies such as
 `config.toml.bak` are counted, not listed.
 
-It shows names, descriptions and counts. It never shows the values of
-environment variables, the arguments or addresses of MCP servers beyond the
-host, or any line of a shell or tool configuration file.
+It shows names, descriptions and counts, and from tool configuration only a
+few named settings, such as herdr's theme and prefix key or a terminal's font.
+It never shows the values of environment variables, the arguments or
+addresses of MCP servers beyond the host, or any line of a shell or tool
+configuration file.
 
 ## Status
 
@@ -240,8 +263,9 @@ codemap doctor                   # where codeMap looks for herdr, its theme and 
 codemap --help
 ```
 
-It is `target/release/codemap` in the plugin directory; link it onto your
-`PATH` to use it anywhere. Outside herdr there is no focused agent, so Review
+It is `target/release/codemap` in the plugin directory, which is
+`~/.local/share/codemap/versions/<tag>/` after the installer; link it onto
+your `PATH` to use it anywhere. Outside herdr there is no focused agent, so Review
 starts at "since `HEAD`"; turns the hook recorded in that repository are still
 one `s` away. Pinning (`p`, `T`) and sending comments need herdr.
 
