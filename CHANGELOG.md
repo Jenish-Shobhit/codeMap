@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   install but will not replace a `dev.codemap` it did not install without
   `--force`, prints the key bindings for the actions the release has, adds
   them with `--keys`, and removes what it installed with `--uninstall`.
+- **Signed build provenance**: from this release on, every archive and
+  `install.sh` carries a GitHub artifact attestation, signed with Sigstore,
+  that this repository's release workflow built it. Check a download with
+  `gh attestation verify <file> -R Jenish-Shobhit/codeMap`; the attestation
+  is also attached to the release as `codemap-<tag>.intoto.jsonl` for
+  `--bundle`. The release notes show both checks.
 - **Files**: a popup with the worktree as a tree and the selected file's
   contents beside it, opened with `dev.codemap.files` or `--view files`.
   Files the turn touched are marked, and added lines carry a `+`. `/` finds

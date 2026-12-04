@@ -228,8 +228,66 @@ pass. Force pushes and deletion of `main` are blocked, and release tags
 
 ## Releases
 
-Maintainers release by bumping `version` in `Cargo.toml` and
-`herdr-plugin.toml`, moving the Unreleased notes into a dated section of the
-changelog, and pushing a `vX.Y.Z` tag. The release workflow checks that the
-three agree, builds macOS and Linux binaries for x86_64 and aarch64, and
-publishes the GitHub release with that changelog section as its notes.
+A pushed `vX.Y.Z` tag runs `.github/workflows/release.yml`, which publishes
+the GitHub release. Release tags cannot be moved or deleted, so a tag that
+goes wrong uses up its version number. Check everything with a dry run
+before you push one.
+
+1. **Release pull request.** On a branch, set `version` to `X.Y.Z` in
+   `Cargo.toml` and `herdr-plugin.toml`, run `cargo update -p codemap` (it
+   changes only codeMap's own line in `Cargo.lock`), and move the notes under
+   `## [Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section of
+   `CHANGELOG.md`, leaving `## [Unreleased]` empty above it. Update the
+   compare links at the bottom of the changelog. Title the pull request
+   `chore(release): vX.Y.Z` and merge it.
+2. **Dry run.** Start the workflow by hand on `main`:
+
+   ```sh
+   gh workflow run release.yml --ref main
+   gh run watch
+   ```
+
+   It does everything a release does except publish: it checks that
+   `Cargo.toml`, `herdr-plugin.toml` and `Cargo.lock` agree, builds the four
+   archives, installs each with `install.sh` on its own platform against a
+   fake herdr and runs the binary, and renders the notes. It creates no tag,
+   release or attestation. On the run's page, read the notes in the summary
+   (they say if they came from `[Unreleased]` because the dated section is
+   missing, or if `vX.Y.Z` already exists), check that every job is green,
+   and download the artifacts to look at the archives. A dry run also works
+   on any branch before the release pull request merges, and is how to try a
+   change to the release workflow.
+3. **Tag.** From an up-to-date `main`:
+
+   ```sh
+   git switch main && git pull --ff-only
+   git tag -a vX.Y.Z -m "codeMap vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+4. **What the workflow does.** `prepare` checks that the tag equals the
+   version in the three files and that `CHANGELOG.md` has its section, and
+   renders the notes; `build` makes the four archives and their `.sha256`
+   files; `smoke-test` installs each one with `install.sh` as above;
+   `attest` signs build provenance for the archives and `install.sh` and
+   checks that the bundle verifies; only then does `release` publish the
+   release with the archives, the checksums, `install.sh`,
+   `install.sh.sha256` and the bundle `codemap-vX.Y.Z.intoto.jsonl`.
+5. **Check the result.** On the release page, the eleven files are there and
+   the notes read right. Then, in an empty folder:
+
+   ```sh
+   gh release download vX.Y.Z -R Jenish-Shobhit/codeMap
+   shasum -a 256 -c ./*.sha256
+   for f in ./*.tar.gz install.sh; do gh attestation verify "$f" -R Jenish-Shobhit/codeMap; done
+   ```
+
+   and install it on your own machine with the one-command install.
+6. **If a job fails.** Before `release` runs nothing is published: fix the
+   cause, and if it was transient (a runner, the network, Sigstore), use
+   **Re-run failed jobs** on the same run. A re-run uses the workflow file
+   and the code at the tag, so a mistake in either cannot be fixed under
+   that tag: merge the fix, bump to the next patch version and release that
+   instead; the unused tag stays. If `release` itself fails, re-run it: it
+   finds a release that is already there, replaces its files and notes, and
+   publishes it if it was left a draft.
