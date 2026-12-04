@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,9 @@ use crate::contents::{self, Unread};
 use crate::files::human_size;
 
 const EXCERPT_LINES: usize = 8;
-const FILE_BYTES: u64 = 16 * 1024 * 1024;
+const TEXT_BYTES: u64 = 1024 * 1024;
+const DATA_BYTES: u64 = 16 * 1024 * 1024;
+const SCAN_BYTES: u64 = 32 * 1024 * 1024;
 const DESC_CHARS: usize = 320;
 const NAME_CHARS: usize = 80;
 const FACT_CHARS: usize = 160;
@@ -154,6 +157,7 @@ enum NotRead {
     NotRegular,
     TooLarge(u64),
     OutsideRepository,
+    OverBudget(u64),
 }
 
 struct Walk {
@@ -163,17 +167,22 @@ struct Walk {
 
 struct Reader {
     repository: Option<(PathBuf, PathBuf)>,
+    budget_left: Cell<u64>,
 }
 
 impl Reader {
     fn following() -> Reader {
-        Reader { repository: None }
+        Reader {
+            repository: None,
+            budget_left: Cell::new(SCAN_BYTES),
+        }
     }
 
     fn inside(repo: &Path) -> Reader {
         let real = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
         Reader {
             repository: Some((repo.to_path_buf(), real)),
+            budget_left: Cell::new(SCAN_BYTES),
         }
     }
 
@@ -203,29 +212,38 @@ impl Reader {
         }
     }
 
-    fn opened(&self, path: &Path) -> Option<Result<String, NotRead>> {
+    fn opened(&self, path: &Path, cap: u64) -> Option<Result<String, NotRead>> {
         let real = match self.resolved(path)? {
             Ok(real) => real,
             Err(why) => return Some(Err(why)),
         };
-        match contents::whole_text(&real, FILE_BYTES) {
-            Ok(text) => Some(Ok(text)),
+        let meta = std::fs::metadata(&real).ok()?;
+        let left = self.budget_left.get();
+        if meta.is_file() && meta.len() <= cap && meta.len() > left {
+            return Some(Err(NotRead::OverBudget(meta.len())));
+        }
+        match contents::whole_text(&real, cap.min(left.max(1))) {
+            Ok(text) => {
+                self.budget_left.set(left.saturating_sub(text.len() as u64));
+                Some(Ok(text))
+            }
             Err(Unread::NotRegular) => Some(Err(NotRead::NotRegular)),
-            Err(Unread::TooLarge(size)) => Some(Err(NotRead::TooLarge(size))),
+            Err(Unread::TooLarge(size)) if size > cap => Some(Err(NotRead::TooLarge(size))),
+            Err(Unread::TooLarge(size)) => Some(Err(NotRead::OverBudget(size))),
             Err(Unread::Missing | Unread::Failed(_)) => None,
         }
     }
 
     fn read(&self, path: &Path) -> Option<String> {
-        self.opened(path)?.ok()
+        self.opened(path, TEXT_BYTES)?.ok()
     }
 
     fn json(&self, path: &Path) -> Option<Value> {
-        serde_json::from_str(&self.read(path)?).ok()
+        serde_json::from_str(&self.opened(path, DATA_BYTES)?.ok()?).ok()
     }
 
     fn toml_value(&self, path: &Path) -> Option<toml::Value> {
-        toml::from_str(&self.read(path)?).ok()
+        toml::from_str(&self.opened(path, DATA_BYTES)?.ok()?).ok()
     }
 
     fn entries(&self, dir: &Path) -> Vec<PathBuf> {
@@ -273,6 +291,10 @@ impl Reader {
 }
 
 fn unread_item(path: &Path, name: String, kind: String, why: NotRead) -> Item {
+    let facts = match why {
+        NotRead::OverBudget(size) => vec![fact("Size", human_size(size))],
+        _ => Vec::new(),
+    };
     let (hint, desc) = match why {
         NotRead::TooLarge(size) => (
             "too large to show",
@@ -290,6 +312,13 @@ fn unread_item(path: &Path, name: String, kind: String, why: NotRead) -> Item {
             "This file links to a place outside the repository, so nothing is read from it."
                 .to_string(),
         ),
+        NotRead::OverBudget(_) => (
+            "not read",
+            format!(
+                "Listed by name and size only: this scan has already read {} of files.",
+                human_size(SCAN_BYTES)
+            ),
+        ),
     };
     Item {
         name,
@@ -297,6 +326,7 @@ fn unread_item(path: &Path, name: String, kind: String, why: NotRead) -> Item {
         kind,
         path: path.to_path_buf(),
         desc: Some(desc),
+        facts,
         ..Default::default()
     }
 }
@@ -432,7 +462,7 @@ fn headings(text: &str, skip: usize) -> Vec<String> {
     text.lines()
         .skip(skip)
         .filter_map(|l| l.strip_prefix("## "))
-        .map(|h| h.trim().to_string())
+        .map(|h| clip(h, NAME_CHARS))
         .collect()
 }
 
@@ -442,7 +472,7 @@ fn excerpt(text: &str, skip: usize) -> Vec<(usize, String)> {
         .skip(skip)
         .skip_while(|(_, l)| l.trim().is_empty())
         .take(EXCERPT_LINES)
-        .map(|(i, l)| (i + 1, l.to_string()))
+        .map(|(i, l)| (i + 1, l.chars().take(LINE_CHARS).collect()))
         .collect()
 }
 
@@ -474,7 +504,7 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn instructions(r: &Reader, path: &Path, where_: &str) -> Option<Item> {
-    let text = match r.opened(path)? {
+    let text = match r.opened(path, TEXT_BYTES)? {
         Ok(text) => text,
         Err(why) => {
             return Some(unread_item(
@@ -523,7 +553,7 @@ fn described(
     name: String,
     extra: &[(&str, &str)],
 ) -> Option<Item> {
-    let text = match r.opened(path)? {
+    let text = match r.opened(path, TEXT_BYTES)? {
         Ok(text) => text,
         Err(why) => return Some(unread_item(path, name, kind.to_string(), why)),
     };
@@ -604,7 +634,7 @@ fn count_of(value: Option<&Value>) -> usize {
 }
 
 fn settings(r: &Reader, path: &Path, where_: &str) -> Option<Item> {
-    let text = match r.opened(path)? {
+    let text = match r.opened(path, DATA_BYTES)? {
         Ok(text) => text,
         Err(why) => {
             return Some(unread_item(
@@ -841,6 +871,27 @@ fn transport_of(server: &Value, has_url: bool) -> &'static str {
     }
 }
 
+fn mcp_file(
+    r: &Reader,
+    path: &Path,
+    servers_in: impl Fn(&Value) -> Option<&Value>,
+    where_: &str,
+) -> Vec<Item> {
+    match r.opened(path, DATA_BYTES) {
+        None => Vec::new(),
+        Some(Err(why)) => vec![unread_item(
+            path,
+            file_name(path),
+            format!("MCP servers · {where_}"),
+            why,
+        )],
+        Some(Ok(text)) => match serde_json::from_str::<Value>(&text) {
+            Ok(value) => mcp_items(servers_in(&value), path, where_),
+            Err(_) => Vec::new(),
+        },
+    }
+}
+
 fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
     let Some(Value::Object(servers)) = servers else {
         return Vec::new();
@@ -926,7 +977,7 @@ fn memory(r: &Reader, roots: &Roots) -> Vec<Item> {
         .into_iter()
         .filter(|p| file_name(p) != "MEMORY.md")
         .filter_map(|p| {
-            let text = match r.opened(&p)? {
+            let text = match r.opened(&p, TEXT_BYTES)? {
                 Ok(text) => text,
                 Err(why) => {
                     return Some(unread_item(
@@ -978,21 +1029,23 @@ fn project(r: &Reader, roots: &Roots) -> Vec<Group> {
         dir.join("settings.json"),
         dir.join("settings.local.json"),
     ]);
-    let mut servers = mcp_items(
-        r.json(&repo.join(".mcp.json"))
-            .as_ref()
-            .and_then(|v| v.get("mcpServers")),
+    let mut servers = mcp_file(
+        r,
         &repo.join(".mcp.json"),
+        |v| v.get("mcpServers"),
         "project",
     );
-    let user_file = roots.home.join(".claude.json");
-    if let Some(user) = r.json(&user_file) {
-        let local = user
-            .get("projects")
-            .and_then(|p| p.get(repo.to_string_lossy().as_ref()))
-            .and_then(|p| p.get("mcpServers"));
-        servers.extend(mcp_items(local, &user_file, "this project only"));
-    }
+    let key = repo.to_string_lossy().into_owned();
+    servers.extend(mcp_file(
+        r,
+        &roots.home.join(".claude.json"),
+        |v| {
+            v.get("projects")
+                .and_then(|p| p.get(key.as_str()))
+                .and_then(|p| p.get("mcpServers"))
+        },
+        "this project only",
+    ));
     vec![
         group(
             "Instructions",
@@ -1027,7 +1080,7 @@ fn global(r: &Reader, roots: &Roots) -> Vec<Group> {
     let user_file = roots.home.join(".claude.json");
     let mut settings_items: Vec<Item> = settings(r, &settings_file, "global").into_iter().collect();
     let keybindings = dir.join("keybindings.json");
-    match r.opened(&keybindings) {
+    match r.opened(&keybindings, DATA_BYTES) {
         Some(Ok(text)) => settings_items.push(Item {
             name: "keybindings.json".to_string(),
             hint: "keyboard shortcuts".to_string(),
@@ -1059,13 +1112,7 @@ fn global(r: &Reader, roots: &Roots) -> Vec<Group> {
         group("Hooks", hooks(r, &existing(vec![settings_file]), "global")),
         group(
             "MCP servers",
-            mcp_items(
-                r.json(&user_file)
-                    .as_ref()
-                    .and_then(|v| v.get("mcpServers")),
-                &user_file,
-                "global",
-            ),
+            mcp_file(r, &user_file, |v| v.get("mcpServers"), "global"),
         ),
     ]
 }
@@ -1076,7 +1123,17 @@ fn config_item(
     hint: String,
     facts: Vec<(String, String)>,
 ) -> Option<Item> {
-    let text = match r.opened(path)? {
+    capped_config_item(r, path, DATA_BYTES, hint, facts)
+}
+
+fn capped_config_item(
+    r: &Reader,
+    path: &Path,
+    cap: u64,
+    hint: String,
+    facts: Vec<(String, String)>,
+) -> Option<Item> {
+    let text = match r.opened(path, cap)? {
         Ok(text) => text,
         Err(why) => {
             return Some(unread_item(
@@ -1100,7 +1157,7 @@ fn config_item(
 }
 
 fn plain(r: &Reader, path: &Path) -> Option<Item> {
-    config_item(r, path, String::new(), Vec::new())
+    capped_config_item(r, path, TEXT_BYTES, String::new(), Vec::new())
 }
 
 fn setting_lines(
@@ -1277,13 +1334,13 @@ fn tools(r: &Reader, roots: &Roots) -> Vec<Group> {
         group("neovim", neovim),
         group(
             "ghostty",
-            config_item(r, &ghostty_file, ghostty_hint, ghostty_facts)
+            capped_config_item(r, &ghostty_file, TEXT_BYTES, ghostty_hint, ghostty_facts)
                 .into_iter()
                 .collect(),
         ),
         group(
             "kitty",
-            config_item(r, &kitty_file, String::new(), kitty_facts)
+            capped_config_item(r, &kitty_file, TEXT_BYTES, String::new(), kitty_facts)
                 .into_iter()
                 .collect(),
         ),
@@ -2084,6 +2141,69 @@ mod tests {
             named(&global, "Instructions").items[0].hint,
             "not a regular file"
         );
+    }
+
+    #[test]
+    fn a_user_file_over_the_cap_is_listed_with_its_mcp_servers() {
+        let f = Fixture::new("big-user-file");
+        std::fs::create_dir_all(f.0.join("home")).unwrap();
+        let big = std::fs::File::create(f.0.join("home/.claude.json")).unwrap();
+        big.set_len(17 * 1024 * 1024).unwrap();
+        let groups = scan(Scope::Global, &f.roots());
+        let servers: Vec<(&str, &str)> = named(&groups, "MCP servers")
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.hint.as_str()))
+            .collect();
+        assert_eq!(servers, [(".claude.json", "too large to show")]);
+    }
+
+    #[test]
+    fn a_markdown_file_over_one_megabyte_is_not_read() {
+        let f = Fixture::new("big-markdown");
+        f.write(
+            "repo/.claude/agents/big.md",
+            &format!("{}\n", "x".repeat(2 * 1024 * 1024)),
+        );
+        let groups = scan(Scope::Project, &f.roots());
+        let agent = &named(&groups, "Agents").items[0];
+        assert_eq!(
+            (agent.name.as_str(), agent.hint.as_str()),
+            ("big", "too large to show")
+        );
+    }
+
+    #[test]
+    fn lines_are_clipped_as_they_are_read() {
+        let long = "y".repeat(5_000);
+        let text = format!("## {long}\n{long}\n");
+        assert!(headings(&text, 0)[0].chars().count() <= NAME_CHARS);
+        assert!(excerpt(&text, 0)
+            .iter()
+            .all(|(_, line)| line.chars().count() <= LINE_CHARS));
+    }
+
+    #[test]
+    fn a_scan_reads_at_most_its_budget_and_lists_the_rest_by_size() {
+        let f = Fixture::new("budget");
+        let roots = f.roots();
+        let dir = roots
+            .home
+            .join(".claude/projects")
+            .join(project_key(&roots.repo))
+            .join("memory");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..40 {
+            let file = std::fs::File::create(dir.join(format!("note{i:02}.md"))).unwrap();
+            file.set_len(1_000_000).unwrap();
+        }
+        let groups = scan(Scope::Project, &roots);
+        let memory = &named(&groups, "Memory").items;
+        assert_eq!(memory.len(), 40);
+        let unread: Vec<&Item> = memory.iter().filter(|i| i.hint == "not read").collect();
+        assert!(!unread.is_empty() && unread.len() < 40, "{}", unread.len());
+        assert_eq!(fact_of(unread[0], "Size"), Some("976 KB"));
+        assert!(unread[0].excerpt.is_empty());
     }
 
     #[test]

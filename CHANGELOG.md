@@ -208,6 +208,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is `stdio`, `http` or `sse`, and `unknown` otherwise. Every other value
   it shows from a file is now cleaned of control characters and cut to a
   fixed length.
+- **Customisations**: a folder of many large Markdown files, or one very
+  large `~/.claude.json`, could make the popup use hundreds of megabytes of
+  memory, and a `~/.claude.json` too large to read made the MCP servers
+  vanish without a word. Markdown files (instructions, skills, agents,
+  commands, memory, rules) over 1 MB are now listed as "too large to show"
+  and not read; JSON and TOML settings are read up to 16 MB; each scope
+  reads at most 32 MB in all and lists any further file by name and size
+  only; and a settings file that cannot be read is listed with the reason.
 - **Status, Review, Files and Customisations**: a link in a repository to a
   device such as `/dev/zero` made codeMap read without end, using ever more
   memory, and a link to a named pipe froze it. codeMap now opens only
