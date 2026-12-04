@@ -154,6 +154,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not exist, and selecting it ran `git show` with the text after the
   character as an option, which could overwrite a file. History now lists
   only real commit ids and tells git where its options end.
+- A diff of a file renamed to or from a name with accents or other non-ASCII
+  letters, such as `日本`, no longer closes the popup. When git printed both
+  names without quotes, codeMap could cut the header in the middle of a
+  character and crash.
 
 ### Security
 

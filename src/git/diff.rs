@@ -426,19 +426,14 @@ fn split_git_header(rest: &str) -> (String, String) {
 }
 
 fn find_middle_split(body: &str) -> Option<usize> {
-    let len = body.len();
+    let bytes = body.as_bytes();
+    let len = bytes.len();
     if len < 4 || !(len - 3).is_multiple_of(2) {
         return None;
     }
     let half = (len - 3) / 2;
-    if body.is_char_boundary(half)
-        && &body[half..half + 3] == " b/"
-        && body[..half] == body[half + 3..]
-    {
-        Some(half)
-    } else {
-        None
-    }
+    let (a, rest) = bytes.split_at(half);
+    (rest.starts_with(b" b/") && a == &rest[3..]).then_some(half)
 }
 
 pub(super) fn unquote(s: &str) -> String {
@@ -682,6 +677,32 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(find_middle_split("ab b/ab"), Some(2));
         assert_eq!(find_middle_split("ab b/abc"), None);
         assert_eq!(find_middle_split("a b"), None);
+    }
+
+    #[test]
+    fn an_unquoted_header_with_wide_names_splits_without_cutting_a_character() {
+        for header in [
+            "a/xy b/日本",
+            "a/日本 b/xy",
+            "a/é b/日",
+            "a/ab b/éé",
+            "a/x b/ü",
+        ] {
+            let (a, b) = split_git_header(header);
+            assert_eq!(format!("a/{a} b/{b}"), header);
+        }
+        assert_eq!(find_middle_split("xy b/日本"), None);
+        assert_eq!(find_middle_split("日本 b/日本"), Some(6));
+        let renamed = parse(
+            "diff --git a/xy b/日本\nsimilarity index 100%\nrename from xy\nrename to 日本\n",
+        );
+        assert_eq!(renamed[0].path, "日本");
+        assert_eq!(renamed[0].old_path.as_deref(), Some("xy"));
+        let same = parse("diff --git a/日本 b/日本\n--- a/日本\n+++ b/日本\n@@ -1 +1 @@\n-x\n+y\n");
+        assert_eq!(
+            (same[0].path.as_str(), same[0].old_path.as_deref()),
+            ("日本", None)
+        );
     }
 
     #[test]
