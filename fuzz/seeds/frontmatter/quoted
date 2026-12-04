@@ -1,0 +1,5 @@
+---
+name: "quoted"
+model: 'opus'
+tools: Read, Grep
+---

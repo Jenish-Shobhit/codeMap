@@ -84,7 +84,7 @@ impl Hunk {
         if self.new_lines == 0 {
             self.new_start
         } else {
-            self.new_start + self.new_lines - 1
+            self.new_start.saturating_add(self.new_lines - 1)
         }
     }
 }
@@ -147,7 +147,7 @@ impl FileDiff {
             }
             if pending_del {
                 set.insert(last_new.max(1));
-                set.insert(last_new + 1);
+                set.insert(last_new.saturating_add(1));
             }
         }
         set
@@ -266,7 +266,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            new_no += 1;
+            new_no = new_no.saturating_add(1);
         } else if let Some(t) = line.strip_prefix('-') {
             h.lines.push(DiffLine {
                 kind: LineKind::Del,
@@ -275,7 +275,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            old_no += 1;
+            old_no = old_no.saturating_add(1);
         } else if let Some(t) = line.strip_prefix(' ') {
             h.lines.push(DiffLine {
                 kind: LineKind::Context,
@@ -284,8 +284,8 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            old_no += 1;
-            new_no += 1;
+            old_no = old_no.saturating_add(1);
+            new_no = new_no.saturating_add(1);
         } else if line.starts_with('\\') {
             if let Some(last) = h.lines.last_mut() {
                 last.no_newline = true;
@@ -426,19 +426,14 @@ fn split_git_header(rest: &str) -> (String, String) {
 }
 
 fn find_middle_split(body: &str) -> Option<usize> {
-    let len = body.len();
+    let bytes = body.as_bytes();
+    let len = bytes.len();
     if len < 4 || !(len - 3).is_multiple_of(2) {
         return None;
     }
     let half = (len - 3) / 2;
-    if body.is_char_boundary(half)
-        && &body[half..half + 3] == " b/"
-        && body[..half] == body[half + 3..]
-    {
-        Some(half)
-    } else {
-        None
-    }
+    let (a, rest) = bytes.split_at(half);
+    (rest.starts_with(b" b/") && a == &rest[3..]).then_some(half)
 }
 
 pub(super) fn unquote(s: &str) -> String {
@@ -477,8 +472,11 @@ pub(super) fn unquote(s: &str) -> String {
                     i += 2;
                 }
                 b'0'..=b'7' if i + 3 < bytes.len() + 1 => {
-                    let oct = &inner[i + 1..(i + 4).min(inner.len())];
-                    if let Ok(v) = u8::from_str_radix(oct, 8) {
+                    let digits = &bytes[i + 1..(i + 4).min(bytes.len())];
+                    let octal = std::str::from_utf8(digits)
+                        .ok()
+                        .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+                    if let Some(v) = octal {
                         out.push(v);
                         i += 4;
                     } else {
@@ -682,6 +680,57 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(find_middle_split("ab b/ab"), Some(2));
         assert_eq!(find_middle_split("ab b/abc"), None);
         assert_eq!(find_middle_split("a b"), None);
+    }
+
+    #[test]
+    fn an_unquoted_header_with_wide_names_splits_without_cutting_a_character() {
+        for header in [
+            "a/xy b/日本",
+            "a/日本 b/xy",
+            "a/é b/日",
+            "a/ab b/éé",
+            "a/x b/ü",
+        ] {
+            let (a, b) = split_git_header(header);
+            assert_eq!(format!("a/{a} b/{b}"), header);
+        }
+        assert_eq!(find_middle_split("xy b/日本"), None);
+        assert_eq!(find_middle_split("日本 b/日本"), Some(6));
+        let renamed = parse(
+            "diff --git a/xy b/日本\nsimilarity index 100%\nrename from xy\nrename to 日本\n",
+        );
+        assert_eq!(renamed[0].path, "日本");
+        assert_eq!(renamed[0].old_path.as_deref(), Some("xy"));
+        let same = parse("diff --git a/日本 b/日本\n--- a/日本\n+++ b/日本\n@@ -1 +1 @@\n-x\n+y\n");
+        assert_eq!(
+            (same[0].path.as_str(), same[0].old_path.as_deref()),
+            ("日本", None)
+        );
+    }
+
+    #[test]
+    fn a_short_escape_before_a_wide_character_keeps_the_name() {
+        assert_eq!(unquote(r#""\12é""#), "12é");
+        assert_eq!(unquote(r#""\7日""#), "7日");
+        assert_eq!(unquote(r#""sp\303\244ce""#), "späce");
+        let text = "diff --git \"a/\\12é\" \"b/\\12é\"\n--- \"a/\\12é\"\n+++ \"b/\\12é\"\n@@ -1 +1 @@\n-x\n+y\n";
+        assert_eq!(parse(text)[0].path, "12é");
+    }
+
+    #[test]
+    fn line_numbers_at_the_top_of_the_range_stop_there() {
+        let text = "diff --git a/f b/f\n@@ -4294967295 +4294967295,2 @@\n x\n+a\n-b\n+c\n";
+        let file = parse(text).remove(0);
+        let numbers: Vec<(Option<u32>, Option<u32>)> = file.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.old_no, l.new_no))
+            .collect();
+        let top = Some(u32::MAX);
+        assert_eq!(numbers, [(top, top), (None, top), (top, None), (None, top)]);
+        assert_eq!(file.hunks[0].new_end(), u32::MAX);
+        assert!(file.touched_lines().contains(&u32::MAX));
+        assert_eq!(file.mark_for_range(1, 2), None);
     }
 
     #[test]

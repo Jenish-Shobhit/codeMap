@@ -41,11 +41,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 ```
 
 CI also runs the test suite on Rust 1.90, `cargo deny check` (deny.toml),
-actionlint and zizmor on the workflows, `shellcheck install.sh`, and checks
-that the screenshots in `docs/assets/` are current. If you change
-`install.sh`, run `shellcheck install.sh` and `cargo test --test install`.
-A last job, `CI gate`, passes only when every other job passed; it is the
-check `main` requires.
+actionlint and zizmor on the workflows, `shellcheck install.sh`, the fuzz
+targets (see [Fuzzing](#fuzzing)), and checks that the screenshots in
+`docs/assets/` are current. If you change `install.sh`, run
+`shellcheck install.sh` and `cargo test --test install`. A last job,
+`CI gate`, passes only when every other job passed; it is the check `main`
+requires.
 
 ## Tests
 
@@ -63,7 +64,7 @@ check `main` requires.
 | `tests/manifest.rs` | `herdr-plugin.toml` against herdr 0.9.0's link rules |
 | `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back |
 | `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign and unreadable plugin listings, checksums, unsafe archives, install folders, interrupts during the relink, `--keys`, `--uninstall`, a script cut at every byte of its last line, and that the script has no comments |
-| `tests/no_comments.rs` | no comments anywhere in our Rust or Python code |
+| `tests/no_comments.rs` | no comments anywhere in our Rust or Python code, the fuzz targets included |
 
 No test runs the real `gh` or touches the network. The Branches tab takes the
 program to run from `Options::gh`, which only `main` fills from `CODEMAP_GH`.
@@ -121,6 +122,33 @@ cargo test --release --test perf -- --ignored --nocapture        # history of 2,
 CODEMAP_BIN=target/release/codemap \
   cargo test --test pty smoke -- --ignored --nocapture           # codeMap on its own repository
 ```
+
+### Fuzzing
+
+`fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets
+for every parser of text codeMap does not control: the output of `git diff`,
+`git log`, `git blame`, `git for-each-ref` and `git worktree list`, `gh`'s
+JSON and error messages, herdr's config and events, the files the
+Customisations popup reads, file names in the Files tree, and the width
+helpers. It is a crate of its own, outside the root package, and needs a
+nightly compiler. CI pins the same nightly and cargo-fuzz version (the
+`fuzz` job in `.github/workflows/ci.yml`):
+
+```sh
+rustup toolchain install nightly-2026-08-21 --profile minimal
+cargo install cargo-fuzz --version 0.13.2 --locked
+cargo +nightly-2026-08-21 fuzz list
+cargo +nightly-2026-08-21 fuzz run diff fuzz/corpus/diff fuzz/seeds/diff -- -max_total_time=120
+```
+
+`fuzz/seeds/<target>/` is the small committed seed corpus; what the fuzzer
+learns goes into `fuzz/corpus/` and a crash into `fuzz/artifacts/`, both
+ignored by git. CI runs each target for ten seconds on every pull request and
+for three minutes in the weekly run, and uploads the failing inputs. When a
+target finds a crash, fix it with a unit test in the normal suite that uses
+the failing input, so `cargo test` guards it without the fuzzer; replay one
+input with `cargo +nightly-2026-08-21 fuzz run <target> <file>`. Keep the
+seeds free of private code, paths and names.
 
 ### Live tests against herdr
 
@@ -182,7 +210,8 @@ pass. Force pushes and deletion of `main` are blocked, and release tags
   comments or docstrings in Python. Let names, types and tests carry the
   meaning; put explanation in the commit message, the pull request, the docs
   or a project skill. `tests/no_comments.rs` fails the build on any comment in
-  `src/`, `tests/`, `examples/` or `scripts/` (`tests/fixtures/` is exempt).
+  `src/`, `tests/`, `examples/`, `scripts/` or `fuzz/` (`tests/fixtures/` is
+  exempt).
 - Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for
   anything a user would notice.
 - Behaviour changes come with a test. UI changes come with updated snapshots

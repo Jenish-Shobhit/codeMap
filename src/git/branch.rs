@@ -68,7 +68,9 @@ pub fn short_name(refname: &str) -> &str {
 }
 
 pub fn short_sha(sha: &str) -> &str {
-    &sha[..sha.len().min(7)]
+    sha.char_indices()
+        .nth(7)
+        .map_or(sha, |(end, _)| &sha[..end])
 }
 
 fn count_after(track: &str, word: &str) -> usize {
@@ -432,6 +434,13 @@ mod tests {
         assert_eq!(short_name("main"), "main");
         assert_eq!(short_sha("a384f27ac8b1"), "a384f27");
         assert_eq!(short_sha("a38"), "a38");
+    }
+
+    #[test]
+    fn a_tip_that_is_not_hex_is_shortened_by_characters() {
+        assert_eq!(short_sha("日本語のテキスト"), "日本語のテキス");
+        assert_eq!(short_sha("ab日本語のテキスト"), "ab日本語のテ");
+        assert_eq!(short_sha("日本"), "日本");
     }
 
     #[test]

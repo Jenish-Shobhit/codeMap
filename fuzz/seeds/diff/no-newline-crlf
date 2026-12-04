@@ -1,0 +1,8 @@
+diff --git a/l.txt b/l.txt
+--- a/l.txt
++++ b/l.txt
+@@ -1,2 +1,2 @@
+ one
+-café
++naïve
+\ No newline at end of file

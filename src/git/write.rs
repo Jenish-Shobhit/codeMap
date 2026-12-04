@@ -44,7 +44,7 @@ pub fn takes_hunks(file: &FileDiff) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Onto {
+pub enum Onto {
     OldSide,
     NewSide,
 }
@@ -62,7 +62,7 @@ fn after_ranges(hunk_header: &[u8]) -> &[u8] {
         .unwrap_or(b"\n")
 }
 
-fn lone_hunk_patch(raw: &[u8], shown: &Hunk, onto: Onto) -> Option<Vec<u8>> {
+pub fn lone_hunk_patch(raw: &[u8], shown: &Hunk, onto: Onto) -> Option<Vec<u8>> {
     let files = diff::parse(&String::from_utf8_lossy(raw));
     let [file] = files.as_slice() else {
         return None;

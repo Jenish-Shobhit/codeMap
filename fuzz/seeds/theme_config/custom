@@ -1,0 +1,10 @@
+onboarding = false
+
+[theme]
+name = "dracula"
+auto_switch = false
+
+[theme.custom]
+panel_bg = "#000000"
+sidebar_bg = "#000000"
+accent = "rgb(255, 128, 0)"
