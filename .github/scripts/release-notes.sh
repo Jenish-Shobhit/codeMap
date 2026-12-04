@@ -38,10 +38,10 @@ in your data directory (\`~/.local/share/codemap\` by default) and links
 it into herdr. Add \`-s -- --version $tag\` after \`sh\` to
 install this release rather than the latest, or \`-s -- --keys\` to also
 add the default key bindings.
-[Install](https://github.com/$repository/blob/main/docs/install.md)
+[Install](https://github.com/$repository/blob/$tag/docs/install.md)
 lists every option and shows how to read the script before you run it.
 
-From GitHub (herdr builds it with \`cargo\`, so Rust 1.90+ and a C compiler are needed):
+From GitHub (herdr builds it with \`cargo\`, so Rust 1.90+ and a linker are needed):
 
 \`\`\`sh
 herdr plugin install $repository --ref $tag
@@ -52,8 +52,9 @@ check it against its \`.sha256\` file, extract it, and link the extracted
 directory with \`herdr plugin link <dir>\`. The binary inside,
 \`target/release/codemap\`, also runs on its own: \`codemap [path]\`.
 
-Then bind a key to \`dev.codemap.open\`; see
-[Keybindings](https://github.com/$repository#keybindings).
+Then bind keys to codeMap's actions, unless \`--keys\` added them;
+[Keys](https://github.com/$repository/blob/$tag/docs/keys.md) lists the
+default bindings.
 
 ## Verify
 

@@ -7,26 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
+codeMap becomes three popups over the focused agent's worktree: Files,
+Customisations, and a Git popup with five tabs, Status, Review, History,
+Branches and Worktrees. The Map and Flow views of 0.1.0 are gone. Releases
+now ship a one-command installer that needs no Rust, and every archive and
+the installer carry signed build provenance.
+
+### Upgrading from 0.1.0
+
+- A binding to `dev.codemap.flow` no longer works: the action went with the
+  Map and Flow views, as did `--view map` and `--view flow`. Bind
+  `dev.codemap.open` or `dev.codemap.changes` in its place.
+- `dev.codemap.open` opens Review, the Git popup's tab for what the last turn
+  changed, where it opened the Map.
+- Three actions are new: `dev.codemap.files` opens Files,
+  `dev.codemap.customisations` opens Customisations and `dev.codemap.git`
+  opens the Git popup on Status. `install.sh` prints the default bindings and
+  adds them with `--keys`; it will not replace a `dev.codemap` it did not
+  install, such as one from `herdr plugin install`, without `--force`.
+- `1` to `4` no longer switch between Map, Flow, Changes and History: in the
+  Git popup `1` to `5` switch between Status, Review, History, Branches and
+  Worktrees.
+- codeMap now writes into the repository, from seven keys: `space`, `c` and
+  `x` in the Status tab, and `⏎`, `n`, `m` and `D` in the Branches tab.
+  Opening, reading and reviewing still write nothing.
+- The Branches tab runs `gh pr list` when it is first shown and `gh` is
+  installed, and `gh` contacts GitHub with your login. codeMap itself still
+  opens no network connection.
+
 ### Added
 
-- **One-command install**: `install.sh`, published with every release from
-  this one on, puts a prebuilt codeMap in `~/.local/share/codemap` and links
-  it into herdr, with no Rust needed:
-  `curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh`.
-  It checks the SHA-256, refuses an unexpected archive, updates its own
-  install but will not replace a `dev.codemap` it did not install without
-  `--force`, prints the key bindings for the actions the release has, adds
-  them with `--keys`, and removes what it installed with `--uninstall`.
-- **Signed build provenance**: from this release on, every archive and
-  `install.sh` carries a GitHub artifact attestation, signed with Sigstore,
-  that this repository's release workflow built it. Check a download with
-  `gh attestation verify <file> -R Jenish-Shobhit/codeMap`; the attestation
-  is also attached to the release as `codemap-<tag>.intoto.jsonl` for
-  `--bundle`. The release notes show both checks.
 - **Files**: a popup with the worktree as a tree and the selected file's
   contents beside it, opened with `dev.codemap.files` or `--view files`.
   Files the turn touched are marked, and added lines carry a `+`. `/` finds
-  a file by name.
+  a file by name. The popup lands on the first changed file; when the marks
+  arrive after you have moved the selection, opened or closed a folder,
+  started a search or moved to the preview, they are still filled in and the
+  folders that hold changed files still open, but the selected file and the
+  row at the top of the tree stay where they were.
 - **Files**: the tree colours each name by its kind, from the herdr theme:
   folders blue, documents teal, configuration and data peach, media and other
   binaries mauve, and hidden files and folders muted. Source code keeps the
@@ -48,8 +68,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a body; a commit git refuses keeps the box and the text. `x` restores a
   file or a hunk from the index, or deletes an untracked file, after a
   question that only `y` confirms.
-- `E` opens the file in VS Code, `b` in the browser and `B` on GitHub, from
-  Files, Customisations, Status and Review.
 - **Branches**: the fourth tab of the Git popup, on `4` or `--view branches`.
   It lists the local branches with how far each is ahead of and behind its
   upstream, and one line per remote. The selected branch shows its upstream,
@@ -96,13 +114,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its sha, `e`, `E` and `b` open the file at the line and `L` shows its
   history. New, untracked, deleted, binary, empty files, files over 1 MB
   and files that are not regular files say why there is nothing to blame.
+- `E` opens the file in VS Code, `b` in the browser and `B` on GitHub, from
+  Files, Customisations, Status and Review.
+- **One-command install**: `install.sh`, published with every release from
+  this one on, puts a prebuilt codeMap in `~/.local/share/codemap` and links
+  it into herdr, with no Rust needed:
+  `curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh`.
+  It checks the SHA-256, refuses an unexpected archive, updates its own
+  install but will not replace a `dev.codemap` it did not install without
+  `--force`, prints the key bindings for the actions the release has, adds
+  them with `--keys`, and removes what it installed with `--uninstall`.
+- **Signed build provenance**: from this release on, every archive and
+  `install.sh` carries a GitHub artifact attestation, signed with Sigstore,
+  that this repository's release workflow built it. Check a download with
+  `gh attestation verify <file> -R Jenish-Shobhit/codeMap`; the attestation
+  is also attached to the release as `codemap-<tag>.intoto.jsonl` for
+  `--bundle`. The release notes show both checks.
 
 ### Changed
 
-- `?` lists the keys of the popup that is open, no longer every popup's,
-  and `j` `k` scroll the list when it is taller than the window.
-- A renamed file in a diff says the name it was renamed from.
-
+- `dev.codemap.open` opens Review, where it opened the Map.
+- Each popup shows only its own views. The Git popup's tabs are `status`,
+  `review`, `history`, `branches` and `worktrees`, which `1` to `5` switch
+  between; Files and Customisations stand alone. The Changes view is the
+  `review` tab: `--view changes` and the `dev.codemap.changes` action open it
+  as before, and so does `--view review`.
+- `?` lists the keys of the popup that is open, no longer every view's, and
+  `j` `k` scroll the list when it is taller than the window.
+- `e` opens the editor in a herdr split beside the agent's pane and closes
+  the popup. Outside herdr it still takes over the terminal. With `$VISUAL`
+  and `$EDITOR` unset the editor is `nvim` when installed, where it was `vi`.
 - codeMap now writes into the repository, from three keys in the Status tab
   and four in the Branches tab, and nowhere else: `space` the index, `c` a
   commit, `x` the working tree, `⏎` and `n` the checked-out branch, `m` a
@@ -112,40 +153,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `gh pr list` once, when it is first shown and `gh` is installed, and `gh`
   contacts GitHub with your login. codeMap itself still opens no network
   connection.
-- `e` opens the editor in a herdr split beside the agent's pane and closes
-  the popup. Outside herdr it still takes over the terminal. With `$VISUAL`
-  and `$EDITOR` unset the editor is `nvim` when installed, where it was `vi`.
-- Each popup shows only its own views: `1` to `5` switch between Status,
-  Review, History, Branches and Worktrees, and Files stands alone.
 - History no longer lists the worktrees under the graph, now that they have a
   tab of their own. Its header still counts them.
-- The Changes tab is labelled `review`, beside `status`, `history` and
-  `branches`. `--view changes`, `--view review` and the `dev.codemap.changes`
-  action open it as before.
-
-- `dev.codemap.open` opens Review, where it opened the Map.
 - Hunks in Review are named by the function line git prints in the hunk
   header, no longer by a parsed symbol.
+- A renamed file in a diff says the name it was renamed from.
 - Building from source no longer compiles C: the binary has no tree-sitter
   runtime or grammars.
-- Upgraded `toml` from 0.8 to 1.1. herdr's `[theme]` settings resolve as
+- Upgraded `toml` from 0.8 to 1.2. herdr's `[theme]` settings resolve as
   before; `config.toml` files that use TOML 1.1 syntax, such as multi-line
   inline tables, are now read instead of falling back to the default theme.
 
 ### Removed
 
-- The Map and Flow views, and with them symbol search (`/`), the
+- The Map and Flow views, and with them symbol search (`/` in the Map), the
   `dev.codemap.flow` action, `--view map` and `--view flow`, and the `1` key
   in History that opened the Map on a commit. Bind `dev.codemap.open` or
   `dev.codemap.changes` in place of `dev.codemap.flow`.
 
 ### Fixed
 
-- In Files, the selection no longer jumps to the first changed file when the
-  marks arrive after you have moved it, opened or closed a folder, started a
-  search or moved to the preview. The marks are still filled in and the
-  folders that hold changed files still open, but the selected file and the
-  row at the top of the tree stay where they were.
 - The hint line at the bottom of a popup keeps `? keys` when it is too narrow
   for every hint. It drops whole hints before it, where it used to cut the
   line in the middle of `? keys`.
@@ -267,5 +294,6 @@ and codeMorph.
   and its state.
 - Prebuilt binaries for macOS and Linux on x86_64 and aarch64.
 
-[Unreleased]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jenish-Shobhit/codeMap/releases/tag/v0.1.0

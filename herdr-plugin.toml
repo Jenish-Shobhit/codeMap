@@ -1,8 +1,8 @@
 id = "dev.codemap"
 name = "codeMap"
-version = "0.1.0"
+version = "0.2.0"
 min_herdr_version = "0.9.0"
-description = "Review what your agents changed, and the git history around it: changes and history in one popup."
+description = "Your agents' files, what they changed and what they run with, in three popups: Files, Customisations and Git."
 platforms = ["macos", "linux"]
 
 # GitHub installs build the binary. `herdr plugin link` skips build steps,
@@ -15,7 +15,7 @@ command = ["cargo", "build", "--release"]
 # same for pane entrypoints), so these run the binary that cargo built here.
 [[actions]]
 id = "open"
-title = "codeMap: open on the focused agent's worktree"
+title = "codeMap: what the focused agent changed"
 contexts = ["global", "workspace", "tab", "pane"]
 command = ["target/release/codemap", "open"]
 
@@ -45,13 +45,13 @@ command = ["target/release/codemap", "open", "--view", "changes"]
 
 [[actions]]
 id = "history"
-title = "codeMap: git history and worktrees"
+title = "codeMap: git history of the focused agent's worktree"
 contexts = ["global", "workspace", "tab", "pane"]
 command = ["target/release/codemap", "open", "--view", "history"]
 
 # Turn checkpoints: snapshot the agent's worktree into codeMap's own shadow
-# store whenever an agent starts or finishes a turn. Nothing is written to your
-# repository.
+# store whenever an agent starts or finishes a turn. The hook writes nothing to
+# your repository.
 [[events]]
 on = "pane.agent_status_changed"
 command = ["target/release/codemap", "hook"]
@@ -65,7 +65,7 @@ height = "92%"
 command = ["target/release/codemap", "ui"]
 
 # The editor a popup opens beside the agent's pane. `codemap edit` replaces
-# itself with $VISUAL, $EDITOR or neovim on the file the popup names.
+# itself with $VISUAL, $EDITOR, neovim or vi on the file the popup names.
 [[panes]]
 id = "edit"
 title = "codeMap editor"
