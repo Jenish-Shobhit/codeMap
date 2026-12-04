@@ -180,6 +180,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rest arrived as keystrokes, and `y` copied such names unchanged. Text sent
   to an agent or copied is now plain: control, bidi and other invisible
   formatting characters are shown as `·`.
+- **Customisations**: folder links that lead back to their own folder under
+  `.claude/agents`, `.claude/commands` or `.cursor/rules` kept the popup
+  reading forever, using ever more CPU and memory. Linked folders are no
+  longer followed, and every folder walk, the Files tree outside git
+  included, now stops at a fixed depth and number of entries.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 

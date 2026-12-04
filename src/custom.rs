@@ -4,6 +4,8 @@ use serde_json::Value;
 
 const EXCERPT_LINES: usize = 8;
 const DESC_CHARS: usize = 320;
+const WALK_DEPTH: usize = 8;
+const WALK_ENTRIES: usize = 4_000;
 const BACKUP_WORDS: [&str; 5] = [".bak", ".before-", ".backup", ".orig", ".old"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -145,6 +147,7 @@ fn backups_of(path: &Path) -> usize {
         return 0;
     };
     entries
+        .take(WALK_ENTRIES)
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|other| other.len() > name.len() && other.starts_with(&*name) && is_backup(other))
@@ -266,23 +269,44 @@ fn file_name(path: &Path) -> String {
 
 fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .map(|entries| {
+            entries
+                .take(WALK_ENTRIES)
+                .flatten()
+                .map(|e| e.path())
+                .collect()
+        })
         .unwrap_or_default();
     out.retain(|p| !is_backup(&file_name(p)) && !file_name(p).starts_with(".DS_"));
     out.sort();
     out
 }
 
+fn is_folder_not_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
 fn markdown_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let mut entries_left = WALK_ENTRIES;
+    markdown_into(dir, 1, &mut entries_left, &mut out);
+    out
+}
+
+fn markdown_into(dir: &Path, depth: usize, entries_left: &mut usize, out: &mut Vec<PathBuf>) {
     for path in sorted_entries(dir) {
-        if path.is_dir() {
-            out.extend(markdown_under(&path));
+        if *entries_left == 0 {
+            return;
+        }
+        *entries_left -= 1;
+        if is_folder_not_link(&path) {
+            if depth < WALK_DEPTH {
+                markdown_into(&path, depth + 1, entries_left, out);
+            }
         } else if path.extension().is_some_and(|e| e == "md" || e == "mdc") {
             out.push(path);
         }
     }
-    out
 }
 
 fn instructions(path: &Path, where_: &str) -> Option<Item> {
@@ -1409,6 +1433,57 @@ mod tests {
         assert_eq!(fact_of(config, "Model"), Some("gpt-5"));
         assert_eq!(fact_of(config, "MCP servers"), Some("1"));
         assert_eq!(fact_of(config, "Backups"), Some("1 hidden"));
+    }
+
+    fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the scan finishes")
+    }
+
+    fn names(group: &Group) -> Vec<&str> {
+        group.items.iter().map(|i| i.name.as_str()).collect()
+    }
+
+    #[test]
+    fn linked_folders_are_not_followed_so_a_loop_of_links_ends() {
+        let f = Fixture::new("loops");
+        f.write("repo/.claude/agents/one.md", "---\nname: one\n---\nBody\n");
+        f.write("repo/.claude/commands/hello.md", "Say hello.\n");
+        f.write("repo/.cursor/rules/style.mdc", "Prefer small functions.\n");
+        f.write("elsewhere/outside.md", "Not in this repository.\n");
+        for dir in [
+            "repo/.claude/agents",
+            "repo/.claude/commands",
+            "repo/.cursor/rules",
+        ] {
+            let dir = f.0.join(dir);
+            std::os::unix::fs::symlink(".", dir.join("a")).unwrap();
+            std::os::unix::fs::symlink(".", dir.join("b")).unwrap();
+            std::os::unix::fs::symlink(f.0.join("elsewhere"), dir.join("out")).unwrap();
+        }
+        let roots = f.roots();
+        let (project, agents) =
+            within(move || (scan(Scope::Project, &roots), scan(Scope::Agents, &roots)));
+        assert_eq!(names(named(&project, "Agents")), ["one"]);
+        assert_eq!(names(named(&project, "Commands")), ["/hello"]);
+        assert_eq!(
+            names(named(&agents, "In this repository")),
+            [".cursor/rules/style.mdc"]
+        );
+    }
+
+    #[test]
+    fn a_walk_stops_at_its_depth() {
+        let f = Fixture::new("deep");
+        let deep = format!("repo/.claude/commands/{}deep.md", "d/".repeat(WALK_DEPTH));
+        f.write(&deep, "Too deep.\n");
+        f.write("repo/.claude/commands/a/b/near.md", "Near.\n");
+        let groups = scan(Scope::Project, &f.roots());
+        assert_eq!(names(named(&groups, "Commands")), ["/a:b:near"]);
     }
 
     #[test]

@@ -32,6 +32,16 @@ fn not_a_repo_is_reported_as_none() {
 }
 
 #[test]
+fn a_walk_outside_git_follows_no_link_and_stops_at_its_depth() {
+    let t = TempDir::new("plain-walk");
+    write(t.path(), "a.py", "x = 1\n");
+    write(t.path(), &format!("{}deep.py", "d/".repeat(40)), "y = 1\n");
+    std::os::unix::fs::symlink(".", t.path().join("loop")).unwrap();
+    std::os::unix::fs::symlink(".", t.path().join("again")).unwrap();
+    assert_eq!(git::walk_files(t.path(), 100), vec!["a.py"]);
+}
+
+#[test]
 fn turn_diff_shows_only_the_turn() {
     let repo = repo_with(&[
         ("app.py", "def main():\n    return 1\n"),

@@ -188,10 +188,18 @@ const SKIP_DIRS: &[&str] = &[
     ".next",
 ];
 
+const WALK_DEPTH: usize = 32;
+const WALK_FOLDERS: usize = 50_000;
+
 pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut stack = vec![(root.to_path_buf(), 1)];
+    let mut folders_left = WALK_FOLDERS;
+    while let Some((dir, depth)) = stack.pop() {
+        if folders_left == 0 {
+            break;
+        }
+        folders_left -= 1;
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -201,10 +209,13 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_dir() {
-                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
+                if name.starts_with('.')
+                    || SKIP_DIRS.contains(&name.as_str())
+                    || depth >= WALK_DEPTH
+                {
                     continue;
                 }
-                stack.push(entry.path());
+                stack.push((entry.path(), depth + 1));
             } else if ft.is_file() {
                 if let Ok(rel) = entry.path().strip_prefix(root) {
                     out.push(rel.to_string_lossy().into_owned());
