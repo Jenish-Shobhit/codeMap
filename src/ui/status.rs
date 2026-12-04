@@ -139,13 +139,9 @@ fn heading(file: &FileDiff, staged: bool, t: &Theme) -> Line<'static> {
     };
     let head = counts(head.push("  ", style(t.muted, t.body)), file, t, t.body)
         .push(format!("    {group}"), style(t.muted, t.body));
-    if file.cut {
-        head.push(
-            format!("    {}", crate::git::diff::cut_note()),
-            style(t.muted, t.body),
-        )
-    } else {
-        head
+    match file.cut {
+        Some(cut) => head.push(format!("    {}", cut.note()), style(t.muted, t.body)),
+        None => head,
     }
 }
 
@@ -310,7 +306,7 @@ mod tests {
             binary: false,
             hunks: Vec::new(),
             unread: None,
-            cut: false,
+            cut: None,
         }
     }
 

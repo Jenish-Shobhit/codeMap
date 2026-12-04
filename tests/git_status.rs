@@ -450,12 +450,29 @@ fn an_untracked_text_file_past_the_cap_shows_its_first_lines() {
     let big = &status.unstaged[0];
     assert_eq!(big.path, "big.lock");
     assert!(!big.binary && big.unread.is_none(), "{:?}", big.unread);
-    assert!(big.cut);
+    assert_eq!(big.cut, Some(git::Cut::FirstLines(20_000)));
     let shown = added_text(big);
     assert_eq!(shown[0], "line 0000000 of a large lock file");
     assert!(shown.len() > 100_000 / 20, "{}", shown.len());
     assert!(shown.iter().all(|l| l.ends_with(" of a large lock file")));
     assert_eq!(added_text(&status.unstaged[1]), ["one"]);
+}
+
+#[test]
+fn an_untracked_file_of_one_long_line_past_the_cap_shows_the_start_of_it() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let one_line = "a".repeat(git::ADDED_FILE_BYTES as usize + 1024 * 1024);
+    write(repo.path(), "bundle.min.js", &one_line);
+    let status = status_of(repo.path());
+    let big = &status.unstaged[0];
+    assert_eq!(big.path, "bundle.min.js");
+    assert_eq!(big.hunks.len(), 1);
+    assert_eq!(big.hunks[0].lines.len(), 1);
+    assert_eq!(
+        big.hunks[0].lines[0].text.len() as u64,
+        git::ADDED_FILE_BYTES
+    );
+    assert_eq!(big.cut, Some(git::Cut::OneLongLine));
 }
 
 #[test]
@@ -466,7 +483,7 @@ fn an_untracked_binary_file_past_the_cap_is_still_binary() {
     let status = status_of(repo.path());
     let big = &status.unstaged[0];
     assert!(
-        big.binary && big.hunks.is_empty() && big.unread.is_none(),
+        big.binary && big.hunks.is_empty() && big.unread.is_none() && big.cut.is_none(),
         "{big:?}"
     );
 }

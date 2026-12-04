@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use diff::{DiffLine, FileDiff, FileStatus, Hunk, LineKind, ADDED_FILE_BYTES};
+pub use diff::{Cut, DiffLine, FileDiff, FileStatus, Hunk, LineKind, ADDED_FILE_BYTES};
 pub use graph::{Commit, FileCommit, GraphRow};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

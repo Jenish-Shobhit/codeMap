@@ -220,9 +220,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device such as `/dev/zero` made codeMap read without end, using ever more
   memory, and a link to a named pipe froze it. codeMap now opens only
   regular files, reads at most a fixed number of bytes from each, and says
-  `not a regular file` or `too large to show` where it shows nothing. A new
-  or untracked file over 4 MB, such as a large lock file, shows its first
-  4 MB in Status and Review, marked "the first 4.0 MB are shown".
+  `not a regular file` or `too large to show` where it shows nothing. In
+  Status and Review a new or untracked file shows at most its first 20,000
+  lines, and of a file over 4 MB only the lines within its first 4 MB, or
+  the start of its first line if it has no line break there; a note such
+  as "the first 20000 lines are shown" says when the rest is left out.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 
