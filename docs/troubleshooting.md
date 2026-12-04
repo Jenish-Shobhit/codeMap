@@ -42,5 +42,14 @@ the plugin is installed, at the agent's next turn. Until then the scope is
 ## The install fails at `cargo build`
 
 The GitHub install builds from source and needs `cargo` 1.90+ and its linker
-on the `PATH` that herdr sees. Install them, or use a
-[prebuilt binary](install.md#prebuilt-binaries).
+on the `PATH` that herdr sees. Install them, or skip the build with the
+[one-command install](install.md#one-command-install), which links a prebuilt
+binary:
+
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
+```
+
+If herdr already lists a `dev.codemap` from an earlier install, the script
+stops and prints the command that removes it, or replaces it when you run it
+with `| sh -s -- --force`.

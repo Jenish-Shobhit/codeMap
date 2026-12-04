@@ -11,10 +11,106 @@
 - To install from GitHub, herdr builds codeMap with `cargo`, which needs Rust
   1.90 or newer ([rustup](https://rustup.rs)) and the linker it uses: Xcode's
   command line tools on macOS, `gcc` or `clang` on Linux. The
+  [one-command install](#one-command-install) and the
   [prebuilt binaries](#prebuilt-binaries) need neither.
 - For the ⌃⌥M chord, a terminal with the Kitty keyboard protocol, such as
   Ghostty or kitty. Other chords work in any terminal; see the
   [FAQ](troubleshooting.md#m-does-nothing-or-arrives-as-).
+
+## One-command install
+
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
+```
+
+This installs a prebuilt codeMap on macOS (Apple silicon or Intel) or Linux
+(x86_64 or arm64), with no Rust and no compiler. The script:
+
+1. Picks the archive for your machine from `uname -s` and `uname -m`. On any
+   other system it stops and points you at the [GitHub install](#from-github).
+2. Checks that `herdr` is on your `PATH`, and asks `herdr plugin list` whether
+   `dev.codemap` is installed already (see below).
+3. Finds the latest release by following the `releases/latest` redirect: no
+   GitHub API, no token.
+4. Downloads the archive and its `.sha256` file into a temporary directory with
+   `curl`, or `wget` if there is no `curl`, and checks the SHA-256 with
+   `sha256sum` or `shasum`. If the sum is wrong, or neither tool is there, it
+   stops and installs nothing.
+5. Refuses the archive unless it holds exactly one folder,
+   `codemap-<tag>-<target>/`, of plain files and folders with
+   `herdr-plugin.toml` and `target/release/codemap` inside.
+6. Checks `herdr --version` against the manifest's `min_herdr_version`.
+7. Moves the folder to `~/.local/share/codemap/versions/<tag>` (under
+   `$XDG_DATA_HOME` when that is set), links it with `herdr plugin link`, and
+   only then deletes any older version there.
+8. Prints the four default [key bindings](keys.md), where your config is,
+   the commands that check and load it, and the Mac names of the keys. With
+   `--keys` it adds the bindings instead (see below).
+
+It needs no `sudo`, writes nothing outside that folder and its temporary
+directory, and changes your herdr config only with `--keys`. The temporary
+directory is removed when the script exits.
+
+Pass options after `sh -s --`, as in
+`curl -fsSL .../install.sh | sh -s -- --keys`:
+
+| Option | Environment | What it does |
+| --- | --- | --- |
+| `--version v0.1.0` | `CODEMAP_VERSION` | install that release instead of the latest |
+| `--dir DIR` | `CODEMAP_INSTALL_DIR` | install into `DIR` instead of `~/.local/share/codemap`; an absolute path to a new or empty folder, or one this script made |
+| `--keys` | | also add the default key bindings to herdr's config |
+| `--force` | | replace a `dev.codemap` that this script did not install |
+| `--uninstall` | | unlink codeMap from herdr and delete its folder |
+| `--help` | | print the options |
+| | `CODEMAP_RELEASES_URL` | download from another release URL or a local directory (the tests use this) |
+
+**An existing codeMap.** If `herdr plugin list` shows a `dev.codemap` that
+this script linked from its own folder, the script replaces it: that is an
+update. If `dev.codemap` came from `herdr plugin install` or is linked from
+somewhere else, such as a clone you build yourself, the script stops, says
+where it comes from and prints the command that removes it
+(`herdr plugin uninstall dev.codemap` or `herdr plugin unlink dev.codemap`).
+With `--force` it runs that command itself and installs; unlinking leaves the
+other folder's files where they are.
+
+**`--keys`.** The script finds herdr's config the way herdr does
+(`$HERDR_CONFIG_PATH`, else `$XDG_CONFIG_HOME/herdr/config.toml`, else
+`~/.config/herdr/config.toml`) and adds the [four bindings](keys.md) for
+`dev.codemap.open`, `files`, `customisations` and `git`. It skips an action
+that already appears anywhere in the config, and a chord that the config
+already uses, saying which line uses it. If there is nothing to add, it writes
+nothing. Otherwise it runs `herdr config check`, stops if your config already
+has problems, copies the config to `config.toml.codemap-backup-<date>-<time>`,
+appends the new bindings and runs `herdr config check` again; if that fails it
+puts the backup back. Run `herdr server reload-config` afterwards. On a Mac,
+`ctrl` is Control (⌃) and `alt` is Option (⌥).
+
+**Updating.** Run the same command again. The new version is linked before
+the old one is deleted, so an update that fails leaves the old one linked.
+
+**Uninstalling.**
+
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --uninstall
+```
+
+This unlinks `dev.codemap` if this script installed it (a `dev.codemap` from
+anywhere else stays) and deletes `~/.local/share/codemap`. It leaves your
+herdr config, with any bindings in it, and codeMap's state directory,
+`~/.local/state/herdr/plugins/dev.codemap`; delete those yourself if you want
+them gone.
+
+**Reading the script first.** Download it, read it, then run it:
+
+```sh
+curl -fsSLO https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh
+less install.sh
+sh install.sh            # or: sh install.sh --keys
+```
+
+A release that ships `install.sh` also carries `install.sh.sha256`. The
+script is plain POSIX `sh`, and only its last line runs anything, so a
+download cut short does nothing.
 
 ## From GitHub
 

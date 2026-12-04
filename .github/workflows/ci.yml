@@ -165,6 +165,12 @@ jobs:
         with:
           advanced-security: false
           persona: regular
+      # tests/install.rs runs install.sh against a fake release and a fake
+      # herdr in the test jobs; this checks the script itself.
+      - name: shellcheck install.sh
+        run: |
+          shellcheck --version
+          shellcheck install.sh
 
   gate:
     name: CI gate
