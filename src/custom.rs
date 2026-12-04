@@ -4,6 +4,9 @@ use serde_json::Value;
 
 const EXCERPT_LINES: usize = 8;
 const DESC_CHARS: usize = 320;
+const NAME_CHARS: usize = 80;
+const FACT_CHARS: usize = 160;
+const LINE_CHARS: usize = 400;
 const WALK_DEPTH: usize = 8;
 const WALK_ENTRIES: usize = 4_000;
 const BACKUP_WORDS: [&str; 5] = [".bak", ".before-", ".backup", ".orig", ".old"];
@@ -88,11 +91,55 @@ fn group(title: &str, items: Vec<Item>) -> Group {
 }
 
 pub fn scan(scope: Scope, roots: &Roots) -> Vec<Group> {
-    match scope {
+    let groups = match scope {
         Scope::Project => project(roots),
         Scope::Global => global(roots),
         Scope::Tools => tools(roots),
         Scope::Agents => other_agents(roots),
+    };
+    groups
+        .into_iter()
+        .map(|g| Group {
+            items: g.items.into_iter().map(fit_for_screen).collect(),
+            ..g
+        })
+        .collect()
+}
+
+fn on_screen(text: &str, max: usize) -> String {
+    clip(&crate::util::plain_line(text), max)
+}
+
+fn excerpt_line(line: &str) -> String {
+    line.chars()
+        .take(LINE_CHARS)
+        .map(|c| {
+            if c != '\t' && crate::util::is_hidden_or_control(c) {
+                crate::util::IN_PLACE_OF_HIDDEN
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn fit_for_screen(item: Item) -> Item {
+    Item {
+        name: on_screen(&item.name, NAME_CHARS),
+        hint: on_screen(&item.hint, FACT_CHARS),
+        kind: on_screen(&item.kind, NAME_CHARS),
+        desc: item.desc.map(|d| on_screen(&d, DESC_CHARS)),
+        facts: item
+            .facts
+            .into_iter()
+            .map(|(k, v)| (on_screen(&k, NAME_CHARS), on_screen(&v, FACT_CHARS)))
+            .collect(),
+        excerpt: item
+            .excerpt
+            .into_iter()
+            .map(|(n, line)| (n, excerpt_line(&line)))
+            .collect(),
+        ..item
     }
 }
 
@@ -543,10 +590,29 @@ fn hooks(paths: &[PathBuf], where_: &str) -> Vec<Item> {
         .collect()
 }
 
+fn is_scheme(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
 fn host_of(url: &str) -> String {
-    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    host.rsplit('@').next().unwrap_or(host).to_string()
+    let url = url.trim();
+    let rest = match url.split_once("://") {
+        Some((scheme, rest)) if is_scheme(scheme) => rest,
+        _ => url.strip_prefix("//").unwrap_or(url),
+    };
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    authority.rsplit('@').next().unwrap_or_default().to_string()
+}
+
+fn program_and_arguments(command: &str) -> (String, usize) {
+    let mut words = command.split_whitespace();
+    let program = words
+        .next()
+        .and_then(|first| first.rsplit(['/', '\\']).next())
+        .unwrap_or_default();
+    (program.to_string(), words.count())
 }
 
 fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
@@ -564,8 +630,9 @@ fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
                 .unwrap_or(if url.is_some() { "http" } else { "stdio" });
             let mut facts = vec![fact("Transport", transport)];
             if let Some(command) = command {
-                facts.push(fact("Runs", file_name(Path::new(command))));
-                let args = count_of(server.get("args"));
+                let (program, inline) = program_and_arguments(command);
+                facts.push(fact("Runs", program));
+                let args = inline + count_of(server.get("args"));
                 if args > 0 {
                     facts.push(fact("Arguments", args.to_string()));
                 }
@@ -1480,6 +1547,98 @@ mod tests {
     }
 
     #[test]
+    fn an_mcp_server_shows_its_program_and_host_but_never_its_arguments() {
+        let f = Fixture::new("mcp");
+        f.write(
+            "repo/.mcp.json",
+            r#"{"mcpServers":{
+                "acme":{"command":"npx -y @acme/mcp-server --api-key sk-live-SECRET123"},
+                "split":{"command":"/opt/bin/serve --token=sk-live-OTHER","args":["--port","1"]},
+                "odd":{"type":"http","url":"localhost:8080/path?next=https://user@sk-live-HOST"},
+                "path":{"type":"http","url":"https://u:sk-live-PW@mcp.example.com/@sk-live-PATH/x"}}}"#,
+        );
+        let groups = scan(Scope::Project, &f.roots());
+        let servers = &named(&groups, "MCP servers").items;
+        let server = |name: &str| servers.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(fact_of(server("acme"), "Runs"), Some("npx"));
+        assert_eq!(fact_of(server("acme"), "Arguments"), Some("4"));
+        assert_eq!(fact_of(server("split"), "Runs"), Some("serve"));
+        assert_eq!(fact_of(server("split"), "Arguments"), Some("3"));
+        assert_eq!(fact_of(server("odd"), "Host"), Some("localhost:8080"));
+        assert_eq!(fact_of(server("path"), "Host"), Some("mcp.example.com"));
+        let shown = format!("{groups:?}");
+        assert!(!shown.contains("sk-live"), "{shown}");
+    }
+
+    fn every_shown_text(item: &Item) -> Vec<&str> {
+        let mut out = vec![item.name.as_str(), item.hint.as_str(), item.kind.as_str()];
+        out.extend(item.desc.as_deref());
+        for (key, value) in &item.facts {
+            out.push(key);
+            out.push(value);
+        }
+        out
+    }
+
+    #[test]
+    fn every_value_on_screen_is_plain_and_clipped() {
+        let f = Fixture::new("plain");
+        let long = "x".repeat(5_000);
+        f.write(
+            "repo/.claude/agents/evil.md",
+            &format!("---\nname: evil\x1b]0;title\x07name\nmodel: {long}\ntools: Read\u{202e}\n---\nBody\x1b[2J\n"),
+        );
+        f.write(
+            "repo/CLAUDE.md",
+            &format!("# t\n\nFirst\x1b[31m paragraph\n\n## Head\x1b[0m{long}\n"),
+        );
+        f.write(
+            "repo/.claude/settings.json",
+            &format!(
+                r#"{{"model":"m\u001b[1m","permissions":{{"defaultMode":"{long}"}},
+                   "hooks":{{"Pre\u001bUse":[{{"matcher":"Ba\u0007sh","hooks":[{{"type":"command","command":"./x.sh\u001b]52;c;Zm9v\u0007"}}]}}]}}}}"#
+            ),
+        );
+        f.write(
+            "home/.config/herdr/config.toml",
+            "[theme]\nname = \"g\\u001b[5m\"\n[keys]\nprefix = \"ctrl+b\\u009b\"\n",
+        );
+        f.write(
+            "home/.codex/config.toml",
+            "model = \"gpt\\u001b\"\nsandbox_mode = \"\\u202eon\"\n",
+        );
+        let roots = f.roots();
+        let mut seen = 0;
+        for scope in Scope::ALL {
+            for group in scan(scope, &roots) {
+                for item in &group.items {
+                    for text in every_shown_text(item) {
+                        seen += 1;
+                        assert!(
+                            !text.chars().any(crate::util::is_hidden_or_control),
+                            "{text:?} in {item:?}"
+                        );
+                        assert!(text.chars().count() <= DESC_CHARS, "{text:?}");
+                    }
+                    for (_, line) in &item.excerpt {
+                        assert!(
+                            !line
+                                .chars()
+                                .any(|c| c != '\t' && crate::util::is_hidden_or_control(c)),
+                            "{line:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen > 40, "{seen}");
+        let agents = scan(Scope::Project, &roots);
+        let agent = &named(&agents, "Agents").items[0];
+        assert_eq!(agent.name, "evil·]0;title·name");
+        assert!(fact_of(agent, "Model").unwrap().ends_with('…'));
+    }
+
+    #[test]
     fn backup_names_are_recognised() {
         for name in [
             "config.toml.bak",
@@ -1494,10 +1653,21 @@ mod tests {
         for name in ["config.toml", "backup.sh", "before.md"] {
             assert!(!is_backup(name), "{name}");
         }
-        assert_eq!(
-            host_of("https://user:pw@mcp.example.com/v1?key=abc"),
-            "mcp.example.com"
-        );
+        for (url, host) in [
+            (
+                "https://user:pw@mcp.example.com/v1?key=abc",
+                "mcp.example.com",
+            ),
+            ("https://mcp.example.com/@TOKEN/", "mcp.example.com"),
+            ("https://mcp.example.com#@TOKEN", "mcp.example.com"),
+            ("https://mcp.example.com\\@TOKEN", "mcp.example.com"),
+            ("http://127.0.0.1:3845/mcp", "127.0.0.1:3845"),
+            ("localhost:8080/x?next=https://a@TOKEN", "localhost:8080"),
+            ("user:pw@host.example/x", "host.example"),
+            ("//host.example/@TOKEN", "host.example"),
+        ] {
+            assert_eq!(host_of(url), host, "{url}");
+        }
         assert_eq!(
             project_key(Path::new("/Users/dev/My Code/app")),
             "-Users-dev-My-Code-app"

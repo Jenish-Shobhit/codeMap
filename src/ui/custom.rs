@@ -153,7 +153,7 @@ fn detail(buf: &mut Buffer, body: Rect, app: &App, item: &Item) {
         buf,
         body.x,
         body.y + 1,
-        &util::truncate_left(&util::tilde(&item.path), width),
+        &util::truncate_left(&util::plain_line(&util::tilde(&item.path)), width),
         style(t.muted, t.body),
         body.width,
     );

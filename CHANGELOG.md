@@ -189,6 +189,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `init.lua` or `init.vim`, which could hold a token or a private path.
   Like shell start-up files, Neovim's configuration now shows only its name
   and size.
+- **Customisations**: an MCP server whose `command` held the whole command
+  line showed its arguments, which can include an API key, and some server
+  URLs showed part of their path or query as the host. The popup now shows
+  only the program's own name with a count of its arguments, and only the
+  host and port of a URL. Every other value it shows from a file is now
+  cleaned of control characters and cut to a fixed length.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 

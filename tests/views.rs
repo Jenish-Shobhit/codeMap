@@ -996,6 +996,38 @@ fn customisations_scopes_switch_with_numbers_and_arrows() {
 }
 
 #[test]
+fn customisations_shows_an_mcp_servers_program_and_host_but_not_its_arguments() {
+    let (tmp, roots) = custom_roots();
+    write(
+        tmp.path(),
+        "demo/.mcp.json",
+        r#"{"mcpServers":{"acme":{"command":"npx -y @acme/mcp-server --api-key sk-live-SECRET123"},
+                          "docs":{"type":"http","url":"localhost:8080/v1?next=https://me@sk-live-HOST"}}}"#,
+    );
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    let mut frames = Vec::new();
+    for name in ["acme", "docs"] {
+        while app.custom.selected().map(|i| i.name.as_str()) != Some(name) {
+            let before = app.custom.selected_index();
+            key(&mut app, KeyCode::Char('j'));
+            assert_ne!(app.custom.selected_index(), before, "{name} is not listed");
+        }
+        frames.push(text(&mut app));
+    }
+    assert!(frames[0].contains("Runs       npx"), "{}", frames[0]);
+    assert!(frames[0].contains("Arguments  4"), "{}", frames[0]);
+    assert!(
+        frames[1].contains("Host       localhost:8080"),
+        "{}",
+        frames[1]
+    );
+    for frame in &frames {
+        assert!(!frame.contains("sk-live"), "{frame}");
+    }
+}
+
+#[test]
 fn customisations_opens_on_global_when_the_project_has_none() {
     let (_tmp, mut roots) = custom_roots();
     let bare = TempDir::new("custom-bare");
