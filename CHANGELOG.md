@@ -142,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character as an option, which could overwrite a file. History now lists
   only real commit ids and tells git where its options end.
 
+### Security
+
+- `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
+  reached the affected extended-attribute functions.
+
 ## [0.1.0] - 2026-09-27
 
 First public release. codeMap was developed under the working names Loupe
