@@ -556,7 +556,7 @@ pub fn parse_color(s: &str) -> Color {
         _ => {}
     }
     if let Some(hex) = s.strip_prefix('#') {
-        if hex.len() == 6 {
+        if hex.len() == 6 && hex.is_ascii() {
             if let (Ok(r), Ok(g), Ok(b)) = (
                 u8::from_str_radix(&hex[0..2], 16),
                 u8::from_str_radix(&hex[2..4], 16),
@@ -887,6 +887,17 @@ prefix = "ctrl+b"
         assert_eq!(t.del, Color::Rgb(255, 0, 0));
         assert_eq!(parse_color("transparent"), Color::Reset);
         assert_eq!(parse_color("#abc"), Color::Rgb(0xaa, 0xbb, 0xcc));
+    }
+
+    #[test]
+    fn a_colour_with_a_wide_character_where_hex_digits_go_is_no_colour() {
+        assert_eq!(parse_color("#1é234"), Color::Cyan);
+        assert_eq!(parse_color("#é1234"), Color::Cyan);
+        assert_eq!(parse_color("#日本"), Color::Cyan);
+        assert_eq!(
+            Theme::from_config_text("[theme.custom]\naccent = \"#1é234\"\n").name,
+            "catppuccin"
+        );
     }
 
     #[test]

@@ -162,6 +162,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control character, no longer pushes the rest of its row out of line. The
   shortened text and its padding counted such a character narrower than the
   terminal draws it, so a column could come out one or more cells too wide.
+- A colour in herdr's `config.toml` written with an accented or other
+  non-ASCII letter among its hex digits, such as `"#1é234"`, no longer stops
+  codeMap from starting. It is ignored like any other colour codeMap cannot
+  read.
 
 ### Security
 

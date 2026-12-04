@@ -84,7 +84,7 @@ impl Hunk {
         if self.new_lines == 0 {
             self.new_start
         } else {
-            self.new_start + self.new_lines - 1
+            self.new_start.saturating_add(self.new_lines - 1)
         }
     }
 }
@@ -147,7 +147,7 @@ impl FileDiff {
             }
             if pending_del {
                 set.insert(last_new.max(1));
-                set.insert(last_new + 1);
+                set.insert(last_new.saturating_add(1));
             }
         }
         set
@@ -266,7 +266,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            new_no += 1;
+            new_no = new_no.saturating_add(1);
         } else if let Some(t) = line.strip_prefix('-') {
             h.lines.push(DiffLine {
                 kind: LineKind::Del,
@@ -275,7 +275,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            old_no += 1;
+            old_no = old_no.saturating_add(1);
         } else if let Some(t) = line.strip_prefix(' ') {
             h.lines.push(DiffLine {
                 kind: LineKind::Context,
@@ -284,8 +284,8 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 text: t.to_string(),
                 no_newline: false,
             });
-            old_no += 1;
-            new_no += 1;
+            old_no = old_no.saturating_add(1);
+            new_no = new_no.saturating_add(1);
         } else if line.starts_with('\\') {
             if let Some(last) = h.lines.last_mut() {
                 last.no_newline = true;
@@ -472,8 +472,11 @@ pub(super) fn unquote(s: &str) -> String {
                     i += 2;
                 }
                 b'0'..=b'7' if i + 3 < bytes.len() + 1 => {
-                    let oct = &inner[i + 1..(i + 4).min(inner.len())];
-                    if let Ok(v) = u8::from_str_radix(oct, 8) {
+                    let digits = &bytes[i + 1..(i + 4).min(bytes.len())];
+                    let octal = std::str::from_utf8(digits)
+                        .ok()
+                        .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+                    if let Some(v) = octal {
                         out.push(v);
                         i += 4;
                     } else {
@@ -703,6 +706,31 @@ Binary files a/logo.png and b/logo.png differ
             (same[0].path.as_str(), same[0].old_path.as_deref()),
             ("日本", None)
         );
+    }
+
+    #[test]
+    fn a_short_escape_before_a_wide_character_keeps_the_name() {
+        assert_eq!(unquote(r#""\12é""#), "12é");
+        assert_eq!(unquote(r#""\7日""#), "7日");
+        assert_eq!(unquote(r#""sp\303\244ce""#), "späce");
+        let text = "diff --git \"a/\\12é\" \"b/\\12é\"\n--- \"a/\\12é\"\n+++ \"b/\\12é\"\n@@ -1 +1 @@\n-x\n+y\n";
+        assert_eq!(parse(text)[0].path, "12é");
+    }
+
+    #[test]
+    fn line_numbers_at_the_top_of_the_range_stop_there() {
+        let text = "diff --git a/f b/f\n@@ -4294967295 +4294967295,2 @@\n x\n+a\n-b\n+c\n";
+        let file = parse(text).remove(0);
+        let numbers: Vec<(Option<u32>, Option<u32>)> = file.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.old_no, l.new_no))
+            .collect();
+        let top = Some(u32::MAX);
+        assert_eq!(numbers, [(top, top), (None, top), (top, None), (None, top)]);
+        assert_eq!(file.hunks[0].new_end(), u32::MAX);
+        assert!(file.touched_lines().contains(&u32::MAX));
+        assert_eq!(file.mark_for_range(1, 2), None);
     }
 
     #[test]
