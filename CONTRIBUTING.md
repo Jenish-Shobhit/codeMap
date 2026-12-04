@@ -245,7 +245,9 @@ workflow on `main` with its `workflow_dispatch` trigger.)
 
 1. **Release pull request.** On a branch, set `version` to `X.Y.Z` in
    `Cargo.toml` and `herdr-plugin.toml`, run `cargo update -p codemap` (it
-   changes only codeMap's own line in `Cargo.lock`), and move the notes under
+   changes only codeMap's own line in `Cargo.lock`) and
+   `cargo update -p codemap --manifest-path fuzz/Cargo.toml` (the same line
+   in `fuzz/Cargo.lock`), and move the notes under
    `## [Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section of
    `CHANGELOG.md`, leaving `## [Unreleased]` empty above it. Update the
    compare links at the bottom of the changelog. Title the pull request

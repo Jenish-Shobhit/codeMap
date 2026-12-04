@@ -48,6 +48,7 @@ body:
     attributes:
       label: How codeMap is installed
       options:
+        - One-command install (install.sh)
         - herdr plugin install from GitHub
         - herdr plugin link of a local build
         - Release archive
@@ -59,7 +60,7 @@ body:
     attributes:
       label: Versions
       description: Output of `codemap --version` and `herdr --version`.
-      placeholder: codemap 0.1.0, herdr 0.9.1
+      placeholder: codemap 0.2.0, herdr 0.9.1
     validations:
       required: true
   - type: input

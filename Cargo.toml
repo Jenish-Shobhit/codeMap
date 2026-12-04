@@ -1,11 +1,11 @@
 [package]
 name = "codemap"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # Checked by the MSRV job in CI, which runs the tests: the dev-dependency
 # tree-sitter 0.27 needs 1.90.
 rust-version = "1.90"
-description = "herdr plugin that reviews what your agents changed and shows the git history around it"
+description = "herdr plugin that shows your agents' files, what they changed and what they run with"
 authors = ["Jenish Shobhit"]
 license = "MIT"
 repository = "https://github.com/Jenish-Shobhit/codeMap"
