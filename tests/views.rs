@@ -1,6 +1,6 @@
 mod common;
 
-use codemap::app::{App, Focus, InputKind, Location, Options, Scope, View};
+use codemap::app::{App, ChangeSet, Focus, InputKind, Location, Msg, Options, Scope, View};
 use codemap::custom::Scope as CustomScope;
 use codemap::keys::{self, Action};
 use codemap::open::Opener;
@@ -529,6 +529,182 @@ fn files_filter_finds_a_file_and_reveals_it() {
         "panemorph/topology.py",
         "escape puts the selection back"
     );
+}
+
+fn files_with_the_marks_held_back(pm: &PmRepo) -> (App, Msg) {
+    let mut app = app_for(pm, View::Files, true);
+    let late_marks = Msg::Changes(Box::new(ChangeSet {
+        scope: app.scope.clone(),
+        pane_key: app.pane_key.clone(),
+        diffs: Ok(std::mem::take(&mut app.diffs)),
+        info: app.scope_info.clone(),
+        agents: std::mem::take(&mut app.agents),
+    }));
+    app.diffs_loaded = false;
+    app.files = codemap::files::FilesState {
+        focus: Focus::Rail,
+        ..Default::default()
+    };
+    let files = codemap::git::list_files(&pm.root).unwrap();
+    app.apply(Msg::Files {
+        files,
+        truncated: false,
+    });
+    let closed: Vec<String> = app.file_rows().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        closed,
+        ["panemorph", "README.md"],
+        "no marks, no open folder"
+    );
+    (app, late_marks)
+}
+
+fn selected_path(app: &App) -> String {
+    app.selected_file_row().unwrap().path
+}
+
+#[test]
+fn late_marks_on_an_untouched_files_popup_land_on_the_first_changed_file() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    app.apply(late_marks);
+    assert_eq!(selected_path(&app), "panemorph/__init__.py");
+    let at_once = text(&mut app_for(&pm, View::Files, true));
+    assert_eq!(
+        text(&mut app),
+        at_once,
+        "the same as when the marks come first"
+    );
+}
+
+#[test]
+fn a_key_that_moves_nothing_leaves_the_files_popup_untouched() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(selected_path(&app), "panemorph");
+    app.apply(late_marks);
+    assert_eq!(selected_path(&app), "panemorph/__init__.py");
+}
+
+#[test]
+fn switching_scope_before_the_marks_still_places_an_untouched_files_popup() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.scope, Scope::Session);
+    let first_changed = app
+        .diffs
+        .iter()
+        .map(|d| d.path.clone())
+        .find(|p| app.files.tree.has_file(p))
+        .expect("the session changed a file");
+    assert_eq!(selected_path(&app), first_changed);
+    app.apply(late_marks);
+    assert_eq!(
+        app.scope,
+        Scope::Session,
+        "the old scope's marks are dropped"
+    );
+    assert_eq!(selected_path(&app), first_changed);
+}
+
+#[test]
+fn late_marks_open_changed_folders_above_a_moved_selection_without_moving_it() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        (app.files.sel, selected_path(&app).as_str()),
+        (1, "README.md")
+    );
+    app.apply(late_marks);
+    assert_eq!(selected_path(&app), "README.md");
+    assert_eq!(app.file_rows().len(), 13, "panemorph/ and actions/ opened");
+    let t = text(&mut app);
+    assert!(
+        t.contains("▾ panemorph/") && t.contains("▾ actions/"),
+        "{t}"
+    );
+    assert!(
+        t.lines()
+            .any(|l| l.contains("open_selector.py") && l.contains(" M")),
+        "the marks are filled in\n{t}"
+    );
+    assert!(t.contains("README.md   "), "{t}");
+}
+
+#[test]
+fn late_marks_keep_the_selected_row_and_the_top_row_where_they_were_on_screen() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    let short = 10;
+    draw(&mut app, W, short);
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('G'));
+    draw(&mut app, W, short);
+    while app.files.sel > app.files.scroll {
+        key(&mut app, KeyCode::Char('k'));
+        draw(&mut app, W, short);
+    }
+    assert!(app.files.scroll > 0, "the tree is scrolled");
+    let (row, path) = (app.files.sel, selected_path(&app));
+    app.apply(late_marks);
+    draw(&mut app, W, short);
+    assert_eq!(selected_path(&app), path);
+    assert!(app.files.sel > row, "rows opened above the selection");
+    assert_eq!(
+        app.files.scroll, app.files.sel,
+        "the selected row is still the top row on screen"
+    );
+}
+
+#[test]
+fn late_marks_leave_the_selection_alone_while_the_preview_has_focus() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.files.focus, Focus::Body);
+    app.apply(late_marks);
+    assert_eq!(selected_path(&app), "panemorph");
+    assert!(app.files.open.contains("panemorph/actions"));
+}
+
+#[test]
+fn late_marks_leave_a_search_in_progress_alone() {
+    let pm = panemorph_repo();
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "topo");
+    assert_eq!(selected_path(&app), "panemorph/topology.py");
+    app.apply(late_marks);
+    assert_eq!(app.files.filter.as_deref(), Some("topo"));
+    assert_eq!(app.input.as_ref().unwrap().text, "topo");
+    assert_eq!(selected_path(&app), "panemorph/topology.py");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(selected_path(&app), "panemorph", "escape goes back");
+    assert!(app.files.open.contains("panemorph/actions"));
+
+    let (mut app, late_marks) = files_with_the_marks_held_back(&pm);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Down);
+    assert_eq!(selected_path(&app), "README.md");
+    app.apply(late_marks);
+    assert_eq!(
+        selected_path(&app),
+        "README.md",
+        "an empty query shows the tree"
+    );
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(selected_path(&app), "README.md");
 }
 
 struct RailCell {

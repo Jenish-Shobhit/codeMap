@@ -127,6 +127,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In Files, the selection no longer jumps to the first changed file when the
+  marks arrive after you have moved it, opened or closed a folder, started a
+  search or moved to the preview. The marks are still filled in and the
+  folders that hold changed files still open, but the selected file and the
+  row at the top of the tree stay where they were.
 - The hint line at the bottom of a popup keeps `? keys` when it is too narrow
   for every hint. It drops whole hints before it, where it used to cut the
   line in the middle of `? keys`.
