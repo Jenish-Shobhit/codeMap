@@ -98,24 +98,41 @@ fn program(part: Option<&[u8]>) -> String {
     }
 }
 
+const SECRET_FORMS: [&str; 9] = [
+    "§§§§", "§/§", "§?§", "§#§", "§\\§", "§@§", "§=§", "§ §", "-§§",
+];
+
+fn without_spaces(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn command(k: usize, program: &str, secret: &str, words: &str) -> String {
+    let word = without_spaces(secret);
+    match k % 3 {
+        0 => format!("TOKEN={word} {program} {secret} {words}"),
+        1 => format!("-{word} {program} {words} --key={secret}"),
+        _ => format!("{program} {secret} {words} --key={secret}"),
+    }
+}
+
 fn servers<'a>(parts: &mut impl Iterator<Item = &'a [u8]>) -> Value {
-    let secret = SECRET.to_string().repeat(4);
     let mut servers = Map::new();
-    for _ in 0..3 {
-        let name = fragment(parts.next());
+    for (k, secret) in SECRET_FORMS.iter().enumerate() {
+        let name = format!("{k}{}", fragment(parts.next()));
         let program = program(parts.next());
         let words = fragment(parts.next());
         let host = fragment(parts.next());
-        servers.insert(
-            name,
-            json!({
-                "command": format!("{program} {secret} {words} --key={secret}"),
-                "args": [secret, words, format!("--token={secret}")],
-                "env": { "TOKEN": secret },
-                "headers": { "Authorization": secret },
-                "url": format!("https://user:{secret}@{host}/{secret}?key={secret}#{secret}"),
-            }),
-        );
+        let mut server = json!({
+            "command": command(k, &program, secret, &words),
+            "args": [secret, words, format!("--token={secret}")],
+            "env": { "TOKEN": secret },
+            "headers": { "Authorization": secret },
+            "url": format!("https://me:{secret}@{host}/{secret}?key={secret}#{secret}"),
+        });
+        if k % 2 == 0 {
+            server["type"] = json!(secret);
+        }
+        servers.insert(name, server);
     }
     Value::Object(servers)
 }

@@ -191,11 +191,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Like shell start-up files, Neovim's configuration now shows only its name
   and size.
 - **Customisations**: an MCP server whose `command` held the whole command
-  line showed its arguments, which can include an API key, and some server
-  URLs showed part of their path or query as the host. The popup now shows
-  only the program's own name with a count of its arguments, and only the
-  host and port of a URL. Every other value it shows from a file is now
-  cleaned of control characters and cut to a fixed length.
+  line showed its arguments or an environment assignment, which can include
+  an API key; some server URLs showed part of their credentials, path or
+  query as the host; and an unrecognised `type` was shown as written. The
+  popup now shows only a program name that looks like a file name, with a
+  count of everything else; a URL's host and port only when they are a plain
+  host name or address, and `hidden` otherwise; and the transport only when
+  it is `stdio`, `http` or `sse`, and `unknown` otherwise. Every other value
+  it shows from a file is now cleaned of control characters and cut to a
+  fixed length.
 - **Status, Review, Files and Customisations**: a link in a repository to a
   device such as `/dev/zero` made codeMap read without end, using ever more
   memory, and a link to a named pipe froze it. codeMap now opens only

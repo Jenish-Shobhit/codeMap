@@ -1017,11 +1017,7 @@ fn customisations_shows_an_mcp_servers_program_and_host_but_not_its_arguments() 
     }
     assert!(frames[0].contains("Runs       npx"), "{}", frames[0]);
     assert!(frames[0].contains("Arguments  4"), "{}", frames[0]);
-    assert!(
-        frames[1].contains("Host       localhost:8080"),
-        "{}",
-        frames[1]
-    );
+    assert!(frames[1].contains("Host       hidden"), "{}", frames[1]);
     for frame in &frames {
         assert!(!frame.contains("sk-live"), "{frame}");
     }

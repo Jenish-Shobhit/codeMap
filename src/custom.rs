@@ -639,23 +639,101 @@ fn is_scheme(text: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
+const HIDDEN_HOST: &str = "hidden";
+const HOST_CHARS: usize = 253;
+const PROGRAM_CHARS: usize = 64;
+const KNOWN_TRANSPORTS: [&str; 3] = ["stdio", "http", "sse"];
+
+fn is_port(text: &str) -> bool {
+    (1..=5).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_port_or_nothing(text: &str) -> bool {
+    text.is_empty() || text.strip_prefix(':').is_some_and(is_port)
+}
+
+fn is_ipv6_literal(host: &str) -> bool {
+    let Some((address, after)) = host
+        .strip_prefix('[')
+        .and_then(|inside| inside.split_once(']'))
+    else {
+        return false;
+    };
+    !address.is_empty()
+        && address
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        && is_port_or_nothing(after)
+}
+
+fn is_host_name(host: &str) -> bool {
+    let end = host.find(':').unwrap_or(host.len());
+    let (name, after) = host.split_at(end);
+    !name.is_empty()
+        && name.len() <= HOST_CHARS
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && is_port_or_nothing(after)
+}
+
+fn is_plain_host(host: &str) -> bool {
+    is_ipv6_literal(host) || is_host_name(host)
+}
+
 fn host_of(url: &str) -> String {
     let url = url.trim();
     let rest = match url.split_once("://") {
         Some((scheme, rest)) if is_scheme(scheme) => rest,
         _ => url.strip_prefix("//").unwrap_or(url),
     };
-    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
-    authority.rsplit('@').next().unwrap_or_default().to_string()
+    let end = rest
+        .find(|c: char| matches!(c, '/' | '?' | '#' | '\\') || c.is_whitespace())
+        .unwrap_or(rest.len());
+    let (authority, after) = rest.split_at(end);
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    if after.contains('@') || !is_plain_host(host) {
+        return HIDDEN_HOST.to_string();
+    }
+    host.to_string()
 }
 
-fn program_and_arguments(command: &str) -> (String, usize) {
-    let mut words = command.split_whitespace();
-    let program = words
-        .next()
-        .and_then(|first| first.rsplit(['/', '\\']).next())
-        .unwrap_or_default();
-    (program.to_string(), words.count())
+fn is_assignment_or_option(word: &str) -> bool {
+    word.starts_with('-') || word.contains('=')
+}
+
+fn looks_like_a_file_name(name: &str) -> bool {
+    (1..=PROGRAM_CHARS).contains(&name.len())
+        && !name.starts_with(['-', '.'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+}
+
+fn program_and_arguments(command: &str) -> (Option<String>, usize) {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let Some(at) = words.iter().position(|w| !is_assignment_or_option(w)) else {
+        return (None, words.len());
+    };
+    let name = words[at].rsplit(['/', '\\']).next().unwrap_or_default();
+    let program = looks_like_a_file_name(name).then(|| name.to_string());
+    (program, words.len() - 1)
+}
+
+fn transport_of(server: &Value, has_url: bool) -> &'static str {
+    match server.get("type") {
+        None => {
+            if has_url {
+                "http"
+            } else {
+                "stdio"
+            }
+        }
+        Some(value) => KNOWN_TRANSPORTS
+            .into_iter()
+            .find(|known| value.as_str() == Some(*known))
+            .unwrap_or("unknown"),
+    }
 }
 
 fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
@@ -667,14 +745,13 @@ fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
         .map(|(name, server)| {
             let url = server.get("url").and_then(Value::as_str);
             let command = server.get("command").and_then(Value::as_str);
-            let transport = server
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or(if url.is_some() { "http" } else { "stdio" });
+            let transport = transport_of(server, url.is_some());
             let mut facts = vec![fact("Transport", transport)];
             if let Some(command) = command {
                 let (program, inline) = program_and_arguments(command);
-                facts.push(fact("Runs", program));
+                if let Some(program) = program {
+                    facts.push(fact("Runs", program));
+                }
                 let args = inline + count_of(server.get("args"));
                 if args > 0 {
                     facts.push(fact("Arguments", args.to_string()));
@@ -1619,10 +1696,52 @@ mod tests {
         assert_eq!(fact_of(server("acme"), "Arguments"), Some("4"));
         assert_eq!(fact_of(server("split"), "Runs"), Some("serve"));
         assert_eq!(fact_of(server("split"), "Arguments"), Some("3"));
-        assert_eq!(fact_of(server("odd"), "Host"), Some("localhost:8080"));
-        assert_eq!(fact_of(server("path"), "Host"), Some("mcp.example.com"));
+        assert_eq!(fact_of(server("odd"), "Host"), Some("hidden"));
+        assert_eq!(fact_of(server("path"), "Host"), Some("hidden"));
         let shown = format!("{groups:?}");
         assert!(!shown.contains("sk-live"), "{shown}");
+    }
+
+    #[test]
+    fn an_mcp_command_shows_only_a_program_name_and_the_type_only_when_known() {
+        let f = Fixture::new("mcp-words");
+        f.write(
+            "repo/.mcp.json",
+            r#"{"mcpServers":{
+                "assign":{"command":"API_KEY=SECRET03 OTHER=x npx server"},
+                "option":{"command":"--api-key=SECRET19 npx"},
+                "dash":{"command":"-SECRET20"},
+                "odd":{"command":"SEC?RET21/serve%x --flag"},
+                "long":{"command":"/bin/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "typed":{"type":"SECRET15","command":"node"},
+                "sse":{"type":"sse","url":"https://events.example/sse"}}}"#,
+        );
+        let groups = scan(Scope::Project, &f.roots());
+        let servers = &named(&groups, "MCP servers").items;
+        let server = |name: &str| servers.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(fact_of(server("assign"), "Runs"), Some("npx"));
+        assert_eq!(fact_of(server("assign"), "Arguments"), Some("3"));
+        assert_eq!(fact_of(server("option"), "Runs"), Some("npx"));
+        assert_eq!(fact_of(server("option"), "Arguments"), Some("1"));
+        assert_eq!(fact_of(server("dash"), "Runs"), None);
+        assert_eq!(fact_of(server("dash"), "Arguments"), Some("1"));
+        assert_eq!(fact_of(server("odd"), "Runs"), None);
+        assert_eq!(fact_of(server("long"), "Runs"), None);
+        assert_eq!(fact_of(server("typed"), "Transport"), Some("unknown"));
+        assert_eq!(server("typed").hint, "unknown");
+        assert_eq!(fact_of(server("sse"), "Transport"), Some("sse"));
+        let shown = format!("{groups:?}");
+        assert!(
+            !shown.contains("SECRET") && !shown.contains("SEC?"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn credentials_with_delimiters_never_show_as_the_host() {
+        assert_eq!(host_of("https://me:SECRET10/x@host.example/"), "hidden");
+        assert_eq!(host_of("https://me:SEC#RET11@host.example/"), "hidden");
+        assert_eq!(host_of("https://host.example SECRET24"), "host.example");
     }
 
     fn every_shown_text(item: &Item) -> Vec<&str> {
@@ -1739,13 +1858,25 @@ mod tests {
                 "https://user:pw@mcp.example.com/v1?key=abc",
                 "mcp.example.com",
             ),
-            ("https://mcp.example.com/@TOKEN/", "mcp.example.com"),
-            ("https://mcp.example.com#@TOKEN", "mcp.example.com"),
-            ("https://mcp.example.com\\@TOKEN", "mcp.example.com"),
+            ("https://mcp.example.com/@TOKEN/", "hidden"),
+            ("https://mcp.example.com#@TOKEN", "hidden"),
+            ("https://mcp.example.com\\@TOKEN", "hidden"),
             ("http://127.0.0.1:3845/mcp", "127.0.0.1:3845"),
-            ("localhost:8080/x?next=https://a@TOKEN", "localhost:8080"),
+            ("http://[::1]:3845/mcp", "[::1]:3845"),
+            ("http://[::1]junk/mcp", "hidden"),
+            ("http://[::1]/mcp", "[::1]"),
+            ("http://host:/mcp", "hidden"),
+            ("localhost:8080/x?next=https://a@TOKEN", "hidden"),
             ("user:pw@host.example/x", "host.example"),
-            ("//host.example/@TOKEN", "host.example"),
+            ("//host.example/x", "host.example"),
+            ("https://me:SECRET10/x@host.example/", "hidden"),
+            ("https://me:12345/x@host.example/", "hidden"),
+            ("https://me:SEC#RET11@host.example/", "hidden"),
+            ("https://me:SEC?RET@host.example/", "hidden"),
+            ("https://host.example SECRET24", "host.example"),
+            ("https://host.example:80x", "hidden"),
+            ("https://ho%73t.example/", "hidden"),
+            ("https://", "hidden"),
         ] {
             assert_eq!(host_of(url), host, "{url}");
         }
