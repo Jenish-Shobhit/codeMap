@@ -1,69 +1,253 @@
 # Security policy
 
-## Supported versions
-
-Security fixes land on `main` and ship in the next release. Only the latest
-release is supported.
-
-| Version | Supported |
-| --- | --- |
-| 0.1.x | Yes |
+codeMap reads your repositories and agent configuration, and seven keys
+write to them. Here is what could go wrong, what stops it, how to check a
+download and how to report a problem.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem.
+Do not open a public issue. Report privately through GitHub's
+[private vulnerability reporting](https://github.com/Jenish-Shobhit/codeMap/security/advisories/new),
+with the codeMap and herdr versions, your operating system, what an attacker
+can do and the steps, best as a script that builds a repository showing it.
 
-Report it privately through GitHub's
-[private vulnerability reporting](https://github.com/Jenish-Shobhit/codeMap/security/advisories/new)
-for this repository. Include:
+You get a first answer within a week; if not, reply in the same advisory.
+With one maintainer a fix may take longer; you will hear how it goes. The
+fix ships in a release, then the advisory is published on GitHub with credit
+to you unless you prefer otherwise. Please keep details private until a fix
+is released or for 90 days, whichever comes first.
 
-- the codeMap version (`codemap --version`) and herdr version (`herdr --version`);
-- your operating system;
-- what an attacker can do, and the steps or a minimal repository that shows it.
+## Supported versions
 
-Leave out private code, repository paths and terminal output that you would
-not want disclosed. You should get a first response within a week. Once a fix
-is ready, it is released and the advisory is published with credit to you,
-unless you prefer otherwise.
+codeMap runs on macOS and Linux. Fixes go to the latest release line, 0.2.x;
+0.1.x gets none.
+
+## What codeMap trusts and what it does not
+
+Trusted: you at the keyboard, your configuration and environment, and the
+programs codeMap runs from your `PATH` (`git`, `gh`, your editor, `code`,
+`open` or `xdg-open`, a clipboard program). herdr is trusted; what it relays
+from agents (working directories, agent names) is not.
+
+Hostile: anything a repository or an agent controls: file names and
+contents, commit messages, author, branch and tag names, diffs, blame output,
+what `gh` prints, herdr's event and context JSON, and the files
+Customisations reads.
+
+## What codeMap promises
+
+### Looking writes nothing
+
+Reading and recording turns write no file and run no writing git command in
+the repository: reads that compare with the index use a private copy, and
+snapshots go to a separate git directory. Tests fingerprint the repository
+before and after (`walking_the_status_tab_writes_nothing`). The exception is
+git's fsmonitor daemon, if your config turns it on ([known limits](#known-limits)).
+Elsewhere codeMap writes only its [state directory](#turn-checkpoints-and-other-state)
+and the file `CODEMAP_TRACE_FILE` names, if set.
+
+### Seven keys write
+
+Only these change the repository the popup shows: files and index only in
+its worktree; commits, merges and deleted branches in refs all worktrees share.
+
+- Status: `space` stages or unstages the selected file or hunk (a hunk that
+  changed since it was read is refused); `c` opens the commit box, where `⏎`
+  on the subject runs `git commit`; `x` asks, then restores the file or hunk
+  from the index, or deletes the untracked file: one file, never a folder,
+  and a link, not its target.
+- Branches: `⏎` runs `git switch --no-guess`, asking only while the agent
+  works; `n` runs `git switch -c` with the name you typed; `m` asks, then
+  runs `git merge --no-edit`; `D` asks, counting the commits that would
+  become unreachable, then runs `git branch -D`, and is refused for the
+  current branch, one checked out elsewhere, or one that moved since.
+
+Only a plain `y` answers yes; any other key or a paste is no
+(`only_y_discards`). In these tabs, with bracketed paste, a paste is never
+read as keys. The only git commands that write to the repository are, from
+these keys: `add -A`, `restore --staged`, `restore --worktree`,
+`rm --cached`, `apply` (`--cached`, `--reverse` or both), `commit -m`,
+`switch --no-guess`, `switch -c`, `merge --no-edit`, `branch -D`. Every other
+git command only reads, or writes only the state directory. Nothing pushes,
+pulls, fetches, stashes, rebases or resets.
+
+### Untrusted text is never an option or a command
+
+- No shell runs: every program starts from `Command::new` with an argument
+  list; `grep -rn '"sh"' src` finds nothing.
+- File names go after `--` with `--literal-pathspecs`, so `-x` or `*.rs` is
+  that one file (`awkward_names_are_passed_to_git_literally`). Diffs run with
+  `--no-ext-diff --no-textconv`, blame with `--no-textconv`.
+- A commit id from git output is kept only if it is 40 or 64 hex digits
+  (`is_object_id`) and goes after `--end-of-options`.
+- A branch name is refused when it starts with `-`
+  (`a_name_that_starts_with_a_dash_is_never_passed_to_git`), and a new one
+  when `git check-ref-format --branch` rejects it; otherwise it goes after
+  `--` or inside a longer argument.
+
+### No network connection of its own
+
+codeMap links no networking library (see `cargo tree`) and talks only to
+herdr's local socket. The first time a popup shows the Branches tab, if the
+repository has a remote, it runs your `gh pr list` once, with no input and
+prompts off, stops it after five seconds, reads at most 8 MiB and parses it
+as JSON (`src/gh.rs`). `CODEMAP_GH` names another program, or a missing one
+to turn this off. The `B` keys open only `https://github.com/` addresses
+built from `origin`, or a pull request address from `gh` that starts with
+`https://` and holds no space or control character.
+
+### Reads take only regular files
+
+codeMap reads a file for display only if the path, links followed, is a
+regular file; it opens it without blocking, checks it again once open, and
+never reads a pipe, device, socket or folder (`src/contents.rs`). The Files
+preview shows at most 512 KiB; Status and Review a new file's first 20,000
+lines within its first 4 MiB, noting when the rest is left out; blame refuses
+files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
+TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
+(repository and other files apart), then is listed by name and size. An
+unreadable source shows "not read" and why; `.git/info/exclude` is capped too.
+
+### Customisations shows names, not secrets
+
+Every value is cleaned of control and invisible characters and cut to 80 to
+400 characters (`src/custom.rs`). Shown:
+
+- instruction, skill, agent, command and memory files: first line of text,
+  first four `## ` headings, size, first 8 lines, frontmatter `name`,
+  `description`, `model`, `tools`, `argument-hint`, `allowed-tools`;
+- settings: `model`, `permissions.defaultMode`, counts of rules, hooks and
+  plugins, environment variable names; each hook's event, `matcher` and
+  command or prompt (320 characters, as written: a secret in it shows);
+- MCP servers: name, transport (`stdio`, `http`, `sse` or "unknown"), the
+  program's file name if it is a plain name of up to 64 characters (other
+  words and `args` are only counted), the URL's host and port if they are a
+  plain host name or IPv6 literal (else "hidden"), environment variable names;
+- plugin ids; herdr theme, prefix key and plugin names; yazi openers; Ghostty
+  theme and font; kitty font; Codex `model`, `approval_policy`,
+  `sandbox_mode`; MCP server counts; for Neovim, tmux, shell, git and other
+  configs, name and size only.
+
+Never shown: an argument, an environment or header value, a URL beyond host
+and port. The `customisations` fuzz target plants a marker in each of these,
+in `type` and in a leading assignment or option word, and fails if one shows.
+In the Project and Other agents scopes, a file or folder in the repository
+whose resolved path leaves it is listed as "links outside the repository"
+and not read; Global and Tools follow links. Walks enter each folder at most
+once and stop at 8 levels and 4,000 entries. The Files popup shows any file.
+
+### Text reaches an agent only on `P` or `S`
+
+Only `P` (paste) and `S` (submit) in Review send your draft comments to an
+agent (`send_draft`, the only caller of `pane.send_text` and `agent.prompt`).
+What they send, and what `y` copies, has every Unicode control (Cc) and
+format (Cf) character, default-ignorable code point and line or paragraph
+separator, but U+200C, U+200D and U+FE0F, replaced by `·`, in file names as
+in your text (`plain_line` in `src/util.rs`). Left are only the line feeds
+codeMap puts between lines and, for `P`, the bracketed-paste markers at the
+ends; herdr's client takes only text built this way (`herdr::Outgoing`).
+Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
+
+### Control characters never reach the terminal
+
+Nothing codeMap draws carries a control character (`ESC` and the other C0
+and C1 controls, `DEL`): ratatui drops them, and most views first show them
+as `·`. Outside Customisations, bidi and other format characters are drawn as
+they are, so a file name can show reordered. codeMap writes one sequence
+itself: the clipboard escape (OSC 52) with base64 of the cleaned text, when
+no clipboard program runs. A panic message is printed after the screen is
+restored and can quote text as is.
+
+### Turn checkpoints and other state
+
+At each agent turn's start and end, codeMap's hook snapshots the repository
+the agent's working directory is in, whatever its size. State lives in
+`CODEMAP_STATE_DIR`, else `HERDR_PLUGIN_STATE_DIR`, else
+`herdr/plugins/dev.codemap` under `$XDG_STATE_HOME`, `~/.local/state`, or
+the system temporary directory if `HOME` is unset. It holds
+`repos/<name>-<hash>/shadow.git` (every file git does not ignore, untracked
+ones too) with short-lived index copies, `panes/*.json` (turn logs with
+repository paths and agent names), `reviews/` and `drafts/`. Refs are kept
+for the last 50 turns of each pane and agent; data stays until you delete
+it. Names there use only letters, digits, `.`, `-` and `_`, so a name from
+herdr cannot point elsewhere. The folder is as private as your umask makes
+it. To forget a repository, delete its folder under `repos/` and its files
+in `reviews/` and `drafts/`.
+
+## Verifying a release
+
+From v0.2.0 each release has, per platform, `codemap-<tag>-<target>.tar.gz`
+and its `.sha256`, plus `install.sh`, `install.sh.sha256` and
+`codemap-<tag>.intoto.jsonl`; v0.1.0 has archives and checksums only.
+`shasum -a 256 -c <file>.sha256` (`sha256sum -c` on Linux) catches a broken
+download, not a replaced release. Each archive and `install.sh` also has a
+GitHub artifact attestation, signed with Sigstore and logged publicly. Check
+it with GitHub CLI 2.68 or newer, pinning the tag and the release workflow:
+
+    gh attestation verify codemap-v0.2.0-aarch64-apple-darwin.tar.gz \
+      -R Jenish-Shobhit/codeMap --source-ref refs/tags/v0.2.0 \
+      --signer-workflow github.com/Jenish-Shobhit/codeMap/.github/workflows/release.yml
+
+Without the last two flags it proves only that some workflow of this
+repository built the file (a rehearsal on `main` also makes attestations).
+`--bundle codemap-v0.2.0.intoto.jsonl` checks without GitHub's API. Tags
+cannot be moved or deleted, but the owner could replace release files
+(immutable releases are off); a replaced file fails this check. Provenance
+proves where and from which commit a file was built, not that it has no bugs.
+
+`install.sh` verifies the same way; download it, read it, then run it. It
+uses HTTPS only by default, checks the SHA-256 before unpacking, refuses an
+archive that is not one folder of plain files and folders, checks the
+manifest is `dev.codemap`'s, and replaces a `dev.codemap` it did not install
+only with `--force`. It does not check the attestation.
+
+## How the project protects itself
+
+- `main` changes only through pull requests that pass `CI gate` and
+  `PR title` and are up to date; force-pushes and deletion are blocked.
+  Release tags (`v*`) cannot be moved or deleted. Neither ruleset has a bypass.
+- CI runs tests on macOS, Linux and Rust 1.90, clippy, `cargo deny`,
+  `actionlint`, `zizmor`, `shellcheck`, and 16 fuzz targets over the parsers
+  of outside text and the text codeMap sends.
+- CodeQL scans the workflows; actions are pinned to commit SHAs; jobs hold
+  only the token permissions they use; secret scanning blocks pushed secrets;
+  Dependabot waits seven days before proposing an update;
+  [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/Jenish-Shobhit/codeMap)
+  runs on pushes to `main` and weekly.
+- Limits: one maintainer, so no second reviewer; no independent audit; the
+  owner can change the rulesets.
+
+## Known limits
+
+- codeMap runs with your full permissions and no sandbox. A hostile `git`,
+  `gh`, editor or herdr is beyond what it can defend.
+- The keys that write run your hooks and signing program as git would:
+  `commit`, `merge`, `switch`, and `reference-transaction` on every ref
+  change, `D` included; a global `core.hooksPath` also applies to each
+  turn's snapshot `update-ref`. Hooks kept in the repository (as husky sets
+  `core.hooksPath`) are its code. Reads, snapshots and writes run the clean
+  and smudge filters `.gitattributes` names, if your config defines them.
+- Reads run git in the repository, so its `.git/config` applies, as when you
+  type git. A clone never copies it; an unpacked archive can. git refuses
+  repositories you do not own. With `core.fsmonitor=true` in your config, a
+  read starts git's fsmonitor daemon, which creates `.git/fsmonitor--daemon/`
+  and an `.ipc` entry in the repository.
+- `e`, `E` and `b` hand the file to your editor, VS Code or browser (an HTML
+  file runs its scripts there). `gh` uses your GitHub login.
+- The popups show file contents, secrets included. The Files preview and
+  untracked contents in Status and Review follow a link in the repository to
+  a regular file outside it; blame does not follow links.
+- Customisations resolves a path, then opens it: someone writing to the
+  repository during a scan could race that. Hard links look like any file.
+- Outside Status and Branches, or without bracketed paste, a paste arrives as
+  key presses; in Review a pasted `P` sends the draft.
 
 ## Scope
 
-codeMap runs as your user, with the permissions of the herdr plugin that
-launches it. What it touches:
-
-- It reads the files and git metadata of the repository you open. The
-  Worktrees tab also reads the status of that repository's other worktrees,
-  wherever their folders are, and writes into none of them.
-- To read, and to record turns, it runs `git` with a private `GIT_DIR` and
-  index in its plugin state directory (by default
-  `~/.local/state/herdr/plugins/dev.codemap/`). Reading and recording never
-  write objects, refs or index entries into your repository.
-- It writes into your repository only from three keys in the Status tab and
-  four in the Branches tab. In Status, `space` changes the index, `c` runs
-  `git commit` and with it your hooks and signing program, and `x`, after you
-  confirm with `y`, restores or deletes files in the working tree. In
-  Branches, `⏎` runs `git switch`, `n` runs `git switch -c` with the name you
-  typed, and `m` and `D`, each after you confirm with `y`, run `git merge
-  --no-edit` and `git branch -D` on the selected branch.
-- It never pushes, pulls or fetches, and never creates, changes or deletes
-  anything on a remote.
-- It connects to the herdr socket named by `HERDR_SOCKET_PATH` and reads
-  herdr's `config.toml` for the theme. codeMap itself opens no network
-  connection.
-- When the Branches tab is first shown it runs `gh pr list` in the
-  repository, if `gh`, or the program `CODEMAP_GH` names, is installed. `gh`
-  contacts GitHub with your `gh` login; codeMap gives it no input, stops it
-  after five seconds and reads what it prints. `B` opens the pull request
-  address `gh` printed only when it starts with `https://`.
-- It sends text to an agent's pane only when you press `P` or `S` in the
-  Review tab of the Git popup.
-
-Problems in those areas are in scope: a write into a repository without one
-of those keys or beyond the selected file, hunk or branch, a branch deleted
-when the question said nothing would be lost, command or argument injection
-through file names, branch names, diffs, commit messages or what `gh` prints,
-`gh` running before the Branches tab is shown, reading outside the opened
-repository, or text reaching an agent without a keypress.
-
-Vulnerabilities in herdr itself belong to
+In scope: a break of any promise above, plus a crash, hang or runaway memory
+from repository content, or a hole in `install.sh` or the release
+provenance. Out of scope: the known limits above; attacks that need a
+hostile program on your `PATH`, a hostile herdr, or write access to your
+configuration or state directory; bugs in git, `gh` or a dependency that
+codeMap does not make worse. Vulnerabilities in herdr itself go to
 [herdr's security process](https://github.com/herdrdev/herdr/security).
