@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::Outgoing;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,17 +164,20 @@ impl Client {
             .unwrap_or_default())
     }
 
-    pub fn send_text(&self, pane_id: &str, text: &str) -> Result<(), HerdrError> {
+    pub fn send_text(&self, pane_id: &str, text: &Outgoing) -> Result<(), HerdrError> {
         self.call(
             "pane.send_text",
-            json!({ "pane_id": pane_id, "text": text }),
+            json!({ "pane_id": pane_id, "text": text.as_str() }),
         )
         .map(|_| ())
     }
 
-    pub fn agent_prompt(&self, target: &str, text: &str) -> Result<(), HerdrError> {
-        self.call("agent.prompt", json!({ "target": target, "text": text }))
-            .map(|_| ())
+    pub fn agent_prompt(&self, target: &str, text: &Outgoing) -> Result<(), HerdrError> {
+        self.call(
+            "agent.prompt",
+            json!({ "target": target, "text": text.as_str() }),
+        )
+        .map(|_| ())
     }
 
     pub fn pane_focus(&self, pane_id: &str) -> Result<(), HerdrError> {
@@ -329,7 +334,9 @@ mod tests {
             json!({ "error": { "code": "agent_blocked", "message": "agent is blocked" } }),
         );
         let client = Client::new(&sock);
-        let err = client.agent_prompt("w1:p1", "hi").unwrap_err();
+        let err = client
+            .agent_prompt("w1:p1", &Outgoing::prompt("hi"))
+            .unwrap_err();
         assert_eq!(err.code, "agent_blocked");
         let _ = std::fs::remove_dir_all(dir);
     }

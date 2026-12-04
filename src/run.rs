@@ -301,8 +301,17 @@ fn open_outside(app: &App, opener: Opener, at: &Location) -> Result<String, Stri
     }
 }
 
+fn clipboard_text(text: &str) -> String {
+    crate::util::plain_line(text)
+}
+
+fn osc52(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", base64(clipboard_text(text).as_bytes()))
+}
+
 fn copy(text: &str) -> bool {
     use std::process::{Command, Stdio};
+    let text = clipboard_text(text);
     for (prog, args) in [
         ("pbcopy", vec![]),
         ("wl-copy", vec![]),
@@ -323,9 +332,8 @@ fn copy(text: &str) -> bool {
             }
         }
     }
-    let b64 = base64(text.as_bytes());
     let mut out = io::stdout();
-    let _ = write!(out, "\x1b]52;c;{b64}\x07");
+    let _ = write!(out, "{}", osc52(&text));
     let _ = out.flush();
     true
 }
@@ -376,6 +384,17 @@ mod tests {
         assert_eq!(
             editor_directory(root, &at("/code/repo-docs", true)),
             Path::new("/code/repo-docs")
+        );
+    }
+
+    #[test]
+    fn a_copied_name_cannot_type_keys() {
+        let name = "notes\x1b[201~\r!touch PWNED\r\t.md";
+        let plain = "notes·[201~·!touch PWNED··.md";
+        assert_eq!(clipboard_text(name), plain);
+        assert_eq!(
+            osc52(name),
+            format!("\x1b]52;c;{}\x07", base64(plain.as_bytes()))
         );
     }
 

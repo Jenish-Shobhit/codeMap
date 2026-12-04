@@ -121,3 +121,10 @@ path = "fuzz_targets/text.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "outgoing"
+path = "fuzz_targets/outgoing.rs"
+test = false
+doc = false
+bench = false

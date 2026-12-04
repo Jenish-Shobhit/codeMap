@@ -1072,9 +1072,9 @@ impl App {
         };
         let text = crate::store::format_comments(&self.drafts);
         let result = if submit {
-            client.agent_prompt(&pane, &text)
+            client.agent_prompt(&pane, &crate::herdr::Outgoing::prompt(&text))
         } else {
-            client.send_text(&pane, &crate::herdr::paste_payload(&text))
+            client.send_text(&pane, &crate::herdr::Outgoing::paste(&text))
         };
         match result {
             Ok(()) => {

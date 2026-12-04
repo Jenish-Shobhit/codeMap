@@ -175,6 +175,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Review**: a file name or a comment holding terminal control characters
+  could end the paste that `P` and `S` send to the agent early, so that the
+  rest arrived as keystrokes, and `y` copied such names unchanged. Text sent
+  to an agent or copied is now plain: control, bidi and other invisible
+  formatting characters are shown as `·`.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 

@@ -270,9 +270,9 @@ pub fn format_comments(comments: &[Comment]) -> String {
     let mut out = String::from("Review comments from codeMap:\n");
     for c in comments {
         out.push('\n');
-        out.push_str(&c.anchor());
+        out.push_str(&util::plain_line(&c.anchor()));
         out.push_str(" — ");
-        out.push_str(c.text.trim());
+        out.push_str(&util::plain_line(c.text.trim()));
     }
     out
 }
@@ -511,6 +511,21 @@ mod tests {
         let text = format_comments(&comments);
         assert!(text.contains("src/api.rs:42-48 — use the existing helper"));
         assert!(text.contains("a.py:3 — no timeout"));
+    }
+
+    #[test]
+    fn control_characters_in_a_path_or_a_comment_are_shown_as_dots() {
+        let comments = vec![Comment {
+            path: "notes\x1b[201~\r!touch PWNED\r\u{202e}.md".into(),
+            start: 3,
+            end: 3,
+            text: "see\x1b[A\tthis\u{7f}\u{9b}\nnext".into(),
+            hunk: String::new(),
+        }];
+        assert_eq!(
+            format_comments(&comments),
+            "Review comments from codeMap:\n\nnotes·[201~·!touch PWNED··.md:3 — see·[A·this···next"
+        );
     }
 
     #[test]

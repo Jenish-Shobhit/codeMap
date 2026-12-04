@@ -551,11 +551,16 @@ pub fn untouched(worktrees: &Worktrees) -> impl PartialEq + std::fmt::Debug {
 
 pub struct FakeHerdr {
     pub socket: PathBuf,
+    sent: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
 }
 
 impl FakeHerdr {
     pub fn client(&self) -> codemap::herdr::Client {
         codemap::herdr::Client::new(&self.socket)
+    }
+
+    pub fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
     }
 }
 
@@ -594,6 +599,8 @@ pub fn fake_herdr_where_panes_are(
     ));
     let _ = std::fs::remove_file(&socket);
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = sent.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut asked = String::new();
@@ -606,6 +613,14 @@ pub fn fake_herdr_where_panes_are(
                 .iter()
                 .find(|pane| pane["pane_id"] == request["params"]["pane_id"]);
             let reply = match (request["method"].as_str(), pane) {
+                (Some(method @ ("pane.send_text" | "agent.prompt")), _) => {
+                    let text = request["params"]["text"].as_str().unwrap_or_default();
+                    record
+                        .lock()
+                        .unwrap()
+                        .push((method.to_string(), text.to_string()));
+                    serde_json::json!({"result": {}})
+                }
                 (Some("agent.list"), _) => serde_json::json!({"result": {"agents": agents}}),
                 (Some("pane.get"), Some(pane)) => serde_json::json!({"result": {"pane": pane}}),
                 _ => serde_json::json!({"error": {"code": "unsupported", "message": "fake"}}),
@@ -616,5 +631,5 @@ pub fn fake_herdr_where_panes_are(
             let _ = writeln!(stream, "{reply}");
         }
     });
-    FakeHerdr { socket }
+    FakeHerdr { socket, sent }
 }
