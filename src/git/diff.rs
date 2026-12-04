@@ -98,6 +98,7 @@ pub struct FileDiff {
     pub binary: bool,
     pub hunks: Vec<Hunk>,
     pub unread: Option<Unread>,
+    pub cut: bool,
 }
 
 impl FileDiff {
@@ -175,6 +176,13 @@ impl FileDiff {
 const ADDED_FILE_LINES: usize = 20_000;
 pub const ADDED_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
+pub fn cut_note() -> String {
+    format!(
+        "… the first {} are shown",
+        crate::files::human_size(ADDED_FILE_BYTES)
+    )
+}
+
 fn not_shown(rel: &str, why: Unread) -> FileDiff {
     FileDiff {
         path: rel.to_string(),
@@ -183,20 +191,27 @@ fn not_shown(rel: &str, why: Unread) -> FileDiff {
         binary: false,
         hunks: Vec::new(),
         unread: Some(why),
+        cut: false,
     }
 }
 
 pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
-    let bytes = match contents::whole(&root.join(rel), ADDED_FILE_BYTES) {
-        Ok(bytes) => bytes,
+    let head = match contents::head(&root.join(rel), ADDED_FILE_BYTES) {
+        Ok(head) => head,
         Err(why) => return not_shown(rel, why),
     };
+    let (bytes, cut) = (head.bytes, head.cut);
     let probe = &bytes[..bytes.len().min(8000)];
     let binary = probe.contains(&0);
     let mut hunks = Vec::new();
     if !binary && !bytes.is_empty() {
         let text = String::from_utf8_lossy(&bytes);
-        let mut lines: Vec<DiffLine> = text
+        let complete = if cut {
+            text.rfind('\n').map_or("", |end| &text[..=end])
+        } else {
+            &text
+        };
+        let mut lines: Vec<DiffLine> = complete
             .lines()
             .take(ADDED_FILE_LINES)
             .enumerate()
@@ -208,9 +223,9 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
                 no_newline: false,
             })
             .collect();
-        let whole = text.lines().nth(ADDED_FILE_LINES).is_none();
+        let whole = !cut && complete.lines().nth(ADDED_FILE_LINES).is_none();
         if let Some(last) = lines.last_mut().filter(|_| whole) {
-            last.no_newline = !text.ends_with('\n');
+            last.no_newline = !complete.ends_with('\n');
         }
         let n = lines.len() as u32;
         hunks.push(Hunk {
@@ -229,6 +244,7 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
         binary,
         hunks,
         unread: None,
+        cut,
     }
 }
 
@@ -259,6 +275,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 binary: false,
                 hunks: Vec::new(),
                 unread: None,
+                cut: false,
             });
             continue;
         }

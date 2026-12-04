@@ -1416,7 +1416,7 @@ fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
 }
 
 #[test]
-fn status_says_why_it_shows_nothing_of_a_pipe_a_device_or_a_huge_file() {
+fn status_says_why_it_shows_nothing_of_a_pipe_or_a_device_and_cuts_a_huge_file() {
     let repo = repo_with(&[("a.py", "x = 1\n")]);
     let outside = TempDir::new("status-pipe");
     let made = std::process::Command::new("mkfifo")
@@ -1426,10 +1426,9 @@ fn status_says_why_it_shows_nothing_of_a_pipe_a_device_or_a_huge_file() {
     assert!(made.success());
     std::os::unix::fs::symlink(outside.path().join("pipe"), repo.path().join("pipe.txt")).unwrap();
     std::os::unix::fs::symlink("/dev/zero", repo.path().join("zero")).unwrap();
-    std::fs::File::create(repo.path().join("big.log"))
-        .unwrap()
-        .set_len(codemap::git::ADDED_FILE_BYTES + 1)
-        .unwrap();
+    let line = "lockfile-entry 0123456789 abcdef\n";
+    let lines = codemap::git::ADDED_FILE_BYTES as usize / line.len() + 10;
+    write(repo.path(), "big.log", &line.repeat(lines));
     let root = repo.path().to_path_buf();
     let frames = within(move || {
         let state = TempDir::new("status-state");
@@ -1440,15 +1439,21 @@ fn status_says_why_it_shows_nothing_of_a_pipe_a_device_or_a_huge_file() {
         })
     });
     assert!(
-        frames[0].contains("too large to show · 4.0 MB"),
+        frames[0].contains("the first 4.0 MB are shown"),
+        "{}",
+        frames[0]
+    );
+    assert!(
+        frames[0].contains("lockfile-entry 0123456789"),
         "{}",
         frames[0]
     );
     assert!(frames[1].contains("not a regular file"), "{}", frames[1]);
     assert!(frames[2].contains("not a regular file"), "{}", frames[2]);
+    let below_the_header: Vec<&str> = frames[1].lines().skip(1).collect();
     snapshot(
         "status_not_a_regular_file",
-        &normalize(&frames[1], repo.path()),
+        &normalize(&below_the_header.join("\n"), repo.path()),
     );
 }
 

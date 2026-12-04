@@ -137,8 +137,16 @@ fn heading(file: &FileDiff, staged: bool, t: &Theme) -> Line<'static> {
         (false, FileStatus::Untracked) => "untracked",
         (false, _) => "not staged",
     };
-    counts(head.push("  ", style(t.muted, t.body)), file, t, t.body)
-        .push(format!("    {group}"), style(t.muted, t.body))
+    let head = counts(head.push("  ", style(t.muted, t.body)), file, t, t.body)
+        .push(format!("    {group}"), style(t.muted, t.body));
+    if file.cut {
+        head.push(
+            format!("    {}", crate::git::diff::cut_note()),
+            style(t.muted, t.body),
+        )
+    } else {
+        head
+    }
 }
 
 fn without_hunks(file: &FileDiff) -> String {
@@ -302,6 +310,7 @@ mod tests {
             binary: false,
             hunks: Vec::new(),
             unread: None,
+            cut: false,
         }
     }
 

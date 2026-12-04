@@ -1,10 +1,9 @@
-  status   review   history   branches   worktrees    <tmp> …
 
  staged · 0                               pipe.txt      untracked
 
  not staged · 3                           not a regular file
  ./
- ? big.log
+ ? big.log              +20000
  ? pipe.txt
  ? zero
 

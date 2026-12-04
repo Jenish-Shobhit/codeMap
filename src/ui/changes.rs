@@ -101,6 +101,12 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         };
         head = head.push(format!("    ✓ {done} of {total}"), st);
     }
+    if f.cut {
+        head = head.push(
+            format!("    {}", crate::git::diff::cut_note()),
+            style(t.muted, t.body),
+        );
+    }
     head.draw(buf, body.x, body.y, body.width);
     if f.binary {
         let size = std::fs::metadata(app.root.join(&f.path))

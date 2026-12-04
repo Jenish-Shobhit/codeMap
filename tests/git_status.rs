@@ -427,19 +427,46 @@ fn an_untracked_link_to_a_device_or_a_pipe_is_listed_without_reading_it() {
     );
 }
 
+fn numbered_lines(bytes: u64) -> String {
+    let mut text = String::new();
+    let mut n = 0;
+    while (text.len() as u64) < bytes {
+        text.push_str(&format!("line {n:07} of a large lock file\n"));
+        n += 1;
+    }
+    text
+}
+
 #[test]
-fn an_untracked_file_past_the_cap_is_not_read() {
+fn an_untracked_text_file_past_the_cap_shows_its_first_lines() {
     let repo = repo_with(&[("a.py", "x = 1\n")]);
-    let big = std::fs::File::create(repo.path().join("big.log")).unwrap();
-    big.set_len(git::ADDED_FILE_BYTES + 1).unwrap();
+    write(
+        repo.path(),
+        "big.lock",
+        &numbered_lines(git::ADDED_FILE_BYTES + 4096),
+    );
     write(repo.path(), "small.txt", "one\n");
     let status = status_of(repo.path());
     let big = &status.unstaged[0];
-    assert_eq!(big.path, "big.log");
-    assert!(!big.binary && big.hunks.is_empty(), "{big:?}");
-    assert_eq!(
-        big.unread,
-        Some(Unread::TooLarge(git::ADDED_FILE_BYTES + 1))
-    );
+    assert_eq!(big.path, "big.lock");
+    assert!(!big.binary && big.unread.is_none(), "{:?}", big.unread);
+    assert!(big.cut);
+    let shown = added_text(big);
+    assert_eq!(shown[0], "line 0000000 of a large lock file");
+    assert!(shown.len() > 100_000 / 20, "{}", shown.len());
+    assert!(shown.iter().all(|l| l.ends_with(" of a large lock file")));
     assert_eq!(added_text(&status.unstaged[1]), ["one"]);
+}
+
+#[test]
+fn an_untracked_binary_file_past_the_cap_is_still_binary() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let big = std::fs::File::create(repo.path().join("big.bin")).unwrap();
+    big.set_len(git::ADDED_FILE_BYTES + 1).unwrap();
+    let status = status_of(repo.path());
+    let big = &status.unstaged[0];
+    assert!(
+        big.binary && big.hunks.is_empty() && big.unread.is_none(),
+        "{big:?}"
+    );
 }
