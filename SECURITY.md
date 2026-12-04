@@ -101,12 +101,12 @@ built from `origin`, or a pull request address from `gh` that starts with
 codeMap reads a file for display only if the path, links followed, is a
 regular file; it opens it without blocking, checks it again once open, and
 never reads a pipe, device, socket or folder (`src/contents.rs`). The Files
-preview shows at most the first 512 KiB, and a new or untracked file in
-Status or Review the complete lines of its first 4 MiB, marked as cut.
-Blame refuses files over 1 MiB. Customisations reads Markdown and text files
-up to 1 MiB and JSON or TOML up to 16 MiB, at most 32 MiB per scope, and
-lists anything beyond by name and size. The repository's `.git/info/exclude`
-goes through the same capped reader.
+preview shows at most 512 KiB; Status and Review a new file's first 20,000
+lines within its first 4 MiB, noting when the rest is left out; blame refuses
+files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
+TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
+(repository and other files apart), then is listed by name and size. An
+unreadable source shows "not read" and why; `.git/info/exclude` is capped too.
 
 ### Customisations shows names, not secrets
 
