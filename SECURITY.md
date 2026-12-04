@@ -101,9 +101,12 @@ built from `origin`, or a pull request address from `gh` that starts with
 codeMap reads a file for display only if the path, links followed, is a
 regular file; it opens it without blocking, checks it again once open, and
 never reads a pipe, device, socket or folder (`src/contents.rs`). The Files
-preview shows at most the first 512 KiB; elsewhere a larger file is refused:
-over 4 MiB for a new file in Status or Review, 1 MiB for blame, 16 MiB for a
-Customisations file. The popup says why instead.
+preview shows at most the first 512 KiB, and a new or untracked file in
+Status or Review the complete lines of its first 4 MiB, marked as cut.
+Blame refuses files over 1 MiB. Customisations reads Markdown and text files
+up to 1 MiB and JSON or TOML up to 16 MiB, at most 32 MiB per scope, and
+lists anything beyond by name and size. The repository's `.git/info/exclude`
+goes through the same capped reader.
 
 ### Customisations shows names, not secrets
 
@@ -116,26 +119,31 @@ Every value is cleaned of control and invisible characters and cut to 80 to
 - settings: `model`, `permissions.defaultMode`, counts of rules, hooks and
   plugins, environment variable names; each hook's event, `matcher` and
   command or prompt (320 characters, as written: a secret in it shows);
-- MCP servers: name, transport, the program's file name, number of
-  arguments, the URL's host and port, environment variable names;
+- MCP servers: name, transport (`stdio`, `http`, `sse` or "unknown"), the
+  program's file name if it is a plain name of up to 64 characters (other
+  words and `args` are only counted), the URL's host and port if they are a
+  plain host name or IPv6 literal (else "hidden"), environment variable names;
 - plugin ids; herdr theme, prefix key and plugin names; yazi openers; Ghostty
   theme and font; kitty font; Codex `model`, `approval_policy`,
   `sandbox_mode`; MCP server counts; for Neovim, tmux, shell, git and other
   configs, name and size only.
 
 Never shown: an argument, an environment or header value, a URL beyond host
-and port (the `customisations` fuzz target fails if a planted one appears).
-Folder walks never enter a linked folder and stop at 8 levels and 4,000
-entries. The Files popup shows any file.
+and port. The `customisations` fuzz target plants a marker in each of these,
+in `type` and in a leading assignment or option word, and fails if one shows.
+In the Project and Other agents scopes, a file or folder in the repository
+whose resolved path leaves it is listed as "links outside the repository"
+and not read; Global and Tools follow links. Walks enter each folder at most
+once and stop at 8 levels and 4,000 entries. The Files popup shows any file.
 
 ### Text reaches an agent only on `P` or `S`
 
 Only `P` (paste) and `S` (submit) in Review send your draft comments to an
 agent (`send_draft`, the only caller of `pane.send_text` and `agent.prompt`).
-What they send, and what `y` copies, has every control character, bidi
-control, line or paragraph separator and other invisible format character
-(but the joiners U+200C and U+200D) replaced by `·`, in file names as in
-your text (`plain_line` in `src/util.rs`). Left are only the line feeds
+What they send, and what `y` copies, has every Unicode control (Cc) and
+format (Cf) character, default-ignorable code point and line or paragraph
+separator, but U+200C, U+200D and U+FE0F, replaced by `·`, in file names as
+in your text (`plain_line` in `src/util.rs`). Left are only the line feeds
 codeMap puts between lines and, for `P`, the bracketed-paste markers at the
 ends; herdr's client takes only text built this way (`herdr::Outgoing`).
 Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
@@ -226,9 +234,11 @@ only with `--force`. It does not check the attestation.
   and an `.ipc` entry in the repository.
 - `e`, `E` and `b` hand the file to your editor, VS Code or browser (an HTML
   file runs its scripts there). `gh` uses your GitHub login.
-- The popups show file contents, secrets included. A link in the repository
-  to a regular file outside it is followed and shown in the Files preview,
-  untracked contents and Customisations; blame does not follow links.
+- The popups show file contents, secrets included. The Files preview and
+  untracked contents in Status and Review follow a link in the repository to
+  a regular file outside it; blame does not follow links.
+- Customisations resolves a path, then opens it: someone writing to the
+  repository during a scan could race that. Hard links look like any file.
 - Outside Status and Branches, or without bracketed paste, a paste arrives as
   key presses; in Review a pasted `P` sends the draft.
 
