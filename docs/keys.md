@@ -1,11 +1,32 @@
-# Keybindings
+# Keys
 
-[README](../README.md) · [Docs](README.md) · [Install](install.md) · **Keybindings** · [Usage](usage.md) · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · **Keys** · [Usage](usage.md) · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
 
-## The default keys
+On this page a key is what you press, and a binding is the entry in herdr's
+config that ties a key to one of codeMap's actions.
 
-codeMap declares six herdr actions. These are the bindings `install.sh`
-prints, and adds with `--keys`. To add them by hand, put them in
+## Key names
+
+| Key | Symbol | In herdr's config | Mac key |
+| --- | --- | --- | --- |
+| Control | ⌃ | `ctrl` | Control |
+| Alt | ⌥ | `alt` | Option |
+| Shift | ⇧ | `shift` | Shift |
+| Command | ⌘ | `cmd` or `super` | Command |
+| Return | ⏎ | `enter` | Return |
+| Escape | ⎋ | `esc` | Escape |
+| Backspace | ⌫ | | Delete |
+| Tab | ⇥ | `tab` | Tab |
+
+herdr's config writes a key as `ctrl+alt+m`; this page writes the same key as
+⌃⌥M. The tables below write Tab as `tab`, and an uppercase letter means
+Shift with that letter: `A` is ⇧A. On Linux and other keyboards, ⌥ is the Alt
+key.
+
+## The default bindings
+
+codeMap declares six herdr actions. `install.sh` prints the following
+bindings for four of them, and adds them with `--keys`. To add them by hand, put them in
 `~/.config/herdr/config.toml`:
 
 ```toml
@@ -41,54 +62,38 @@ herdr config check
 herdr server reload-config
 ```
 
-| On a Mac | herdr chord | Action | Opens |
-| --- | --- | --- | --- |
-| ⌃⌥M | `ctrl+alt+m` | `dev.codemap.open` | Git popup, Review |
-| ⌃⌥E | `ctrl+alt+e` | `dev.codemap.files` | Files |
-| ⌃⌥K | `ctrl+alt+k` | `dev.codemap.customisations` | Customisations |
-| ⌃⌥G | `ctrl+alt+g` | `dev.codemap.git` | Git popup, Status |
+| Key | Action | Opens |
+| --- | --- | --- |
+| ⌃⌥M | `dev.codemap.open` | Git popup, Review |
+| ⌃⌥E | `dev.codemap.files` | Files |
+| ⌃⌥K | `dev.codemap.customisations` | Customisations |
+| ⌃⌥G | `dev.codemap.git` | Git popup, Status |
 
-Two more actions have no default key: `dev.codemap.changes` opens the Git
-popup on Review, as `dev.codemap.open` does, and `dev.codemap.history` on
-History. Inside the Git popup, `4` shows the branches and `5` the worktrees.
+Two more actions have no binding: `dev.codemap.changes` opens the Git popup on
+Review, as `dev.codemap.open` does, and `dev.codemap.history` on History. The
+tab called Review is `changes` in the code: `dev.codemap.changes` and
+`codemap --view changes` both open it.
 
-Any free chord works. herdr's own example of prefix-free keys uses
-`ctrl+alt+k` for `focus_pane_up`; if you use that, give Customisations
-another key.
+Any free key works. herdr's own example of prefix-free bindings uses ⌃⌥K for
+`focus_pane_up`; if you use that, bind Customisations to another key.
 
 ## On a Mac
 
-herdr's config and this page name the keys like this:
-
-| Mac key | Symbol | In herdr's config | On this page |
-| --- | --- | --- | --- |
-| Control | ⌃ | `ctrl` | `⌃` |
-| Option | ⌥ | `alt` | `⌥` |
-| Shift | ⇧ | `shift` | an uppercase letter: `A` is ⇧A |
-| Command | ⌘ | `cmd` or `super` | not used |
-| Return | ⏎ | `enter` | `⏎` |
-| Escape | ⎋ | `esc` | `⎋` |
-| Delete | ⌫ | | `⌫` |
-| Tab | ⇥ | `tab` | `tab` |
-
-So `ctrl+alt+m` is Control+Option+M, written ⌃⌥M.
-
 ### Option as Alt
 
-herdr's [Keyboard](https://herdr.dev/tui/docs/keyboard/) page says `ctrl+alt`
-chords are not affected by the way macOS turns Option and a letter into a
-special character, which blocks plain `alt` chords. If a ⌃⌥ chord still types
-a character or does nothing, or you bind plain `alt` chords, set your terminal
-to send Option as Alt:
+herdr's [Keyboard](https://herdr.dev/tui/docs/keyboard/) page says ⌃⌥ keys
+are not affected by the way macOS turns Option and a letter into a special
+character, which blocks plain ⌥ keys. If a ⌃⌥ key still types a character or
+does nothing, or you bind plain ⌥ keys, set your terminal to send Option as
+Alt:
 
 - **Ghostty:** `macos-option-as-alt = true` in the config file, or `left` or
   `right` for one Option key. The default depends on the keyboard layout:
   `true` for U.S. Standard and U.S. International, `false` for the others.
-  Ghostty treats an Option chord that gives no printable character, such as
+  Ghostty treats an Option key that gives no printable character, such as
   `alt+ctrl+a`, as Alt whatever this setting says.
 - **iTerm2:** in the profile's Keys settings, set Left Option Key (and Right
-  Option Key, if you want) to "+Esc". The documentation does not give the
-  default.
+  Option Key, if you want) to "+Esc".
 - **Terminal.app:** Terminal > Settings > Profiles, choose the profile, then
   Keyboard, and select "Use Option as Meta key".
 - **kitty:** `macos_option_as_alt both` in `kitty.conf`, or `left` or
@@ -96,27 +101,28 @@ to send Option as Alt:
   change this setting.
 - **WezTerm:** by default the left Option key is Alt and the right one types
   special characters. For both as Alt, set
-  `config.send_composed_key_when_right_alt_is_pressed = false`
-  (`config.send_composed_key_when_left_alt_is_pressed` is `false` already).
+  `config.send_composed_key_when_right_alt_is_pressed = false`.
 - **Alacritty:** `option_as_alt = "Both"` under `[window]`, or `"OnlyLeft"` or
   `"OnlyRight"`. The default is `"None"`.
 
-### ctrl+alt+m and the Kitty keyboard protocol
+## ⌃⌥M and the Kitty keyboard protocol
 
 In the old terminal encoding, ⌃M is the same byte as Return, and ⌥ puts an
 Escape in front of the key. So without the Kitty keyboard protocol, ⌃⌥M
-reaches herdr as ⌥⏎ and does not open codeMap. ⌃⌥E, ⌃⌥K and ⌃⌥G do not have
-this problem.
+reaches herdr as ⌥⏎. No herdr binding uses ⌥⏎ by default, so herdr passes it
+on to the pane, and codeMap does not open. ⌃⌥E, ⌃⌥K and ⌃⌥G do not have this
+problem.
 
 The [protocol's page](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
-lists the terminals that support it, among them Ghostty, kitty, iTerm2,
-WezTerm and Alacritty. ⌃⌥M is known to work in Ghostty. WezTerm needs
-`enable_kitty_keyboard = true`, which is `false` by default. In iTerm2,
-programs can change how keys are reported only while "Apps can change how
+lists the terminals that implement it, among them Ghostty, kitty, iTerm2,
+WezTerm and Alacritty. Two of these need a setting: WezTerm uses the protocol
+only with `enable_kitty_keyboard = true` (the default is `false`), and iTerm2
+lets programs change how keys are reported only while "Apps can change how
 keys are reported" is on. Terminal.app is not on the list.
 
-In a terminal without the protocol, bind `dev.codemap.open` to a chord any
-terminal can send, such as `prefix+m`:
+In a terminal that cannot send ⌃⌥M, press ⌃⌥G and then `2` for the same
+Review, or bind `dev.codemap.open` to a key every terminal can send, such as
+`prefix+m`:
 
 ```toml
 [[keys.command]]
@@ -126,67 +132,182 @@ command = "dev.codemap.open"
 description = "codeMap: what the focused agent changed"
 ```
 
+`prefix` is herdr's prefix key, ⌃B unless you changed it: press it, let go,
+then press `m`. Run `herdr config check` and `herdr server reload-config`
+after the change. The ⌃⌥M binding can stay for the terminals that send it.
+
 ## Inside a popup
 
 The popup takes every key while it is open: nothing reaches herdr or the agent
 until it closes. `?` lists the keys of the popup that is open.
 
-| Keys | Where | Action |
-| --- | --- | --- |
-| `?` | everywhere | show the keys of this popup; `j` `k` scroll them, `?`, `q`, `⎋` or `⏎` hide them |
-| `q` | everywhere | close |
-| `⎋` | everywhere | step back: out of a commit diff, a blame or a file's history, a line selection in Review, or the body of Files or Status; otherwise close |
-| `⌃C` | everywhere | close, even while you type |
-| `tab` | Files, Status, Review | move between the list and the body |
-| `g` `G`, `⌃D` `⌃U` | lists, Review | to the first or the last row, down or up 15 rows (10 in Customisations) |
-| `e` / `E` | Files, Customisations, Status, Review | open the file at the line in the editor, in a split beside the agent / in VS Code |
-| `b` / `B` | Files, Customisations, Status, Review | open the file in the browser / on GitHub |
-| `y` | Files, Customisations, Status, Review | copy `path:line`, or the path when there is no line |
-| `L` | Files, Customisations, Status, Review | the history of the selected file, following renames; `⎋` comes back. In Customisations, only for a file inside the repository |
-| `A` | Files, Customisations, Status, Review, history of a file | blame the selected file as it is in the working tree, on the line `e` would open; `⎋` comes back. In Customisations, only for a file inside the repository |
-| `s` / `a` | Files, Review | what counts as changed: last turn, the agent's session, since `HEAD` / the next agent with turns in this repository |
-| `p` / `T` | inside herdr | pin codeMap as a split that follows the focused pane / open it in its own tab |
-| `j` `k` | Files | move through the tree |
-| `l` / `h` | Files | open a folder, or step into the preview of a file / close a folder, or go to its parent |
-| `⏎` | Files | open or close a folder, or open a file in the editor |
-| `j` `k`, `space`, `h` or `⌫` | Files, in the preview | scroll, page down, back to the tree |
-| `/` | Files | find a file by name; `↑` `↓` pick, `⏎` go, `⎋` cancel |
-| `1` `2` `3` `4` | Customisations | project, global, tools, other agents |
-| `j` `k`, `h` `l`, `⏎` | Customisations | move through the list, change scope, open the file in the editor |
-| `1` `2` `3` `4` `5` | Status, Review, History, Branches, Worktrees | Status, Review, History, Branches, Worktrees |
-| `j` `k`, `tab`, `⎋` | Status | move through the staged and not staged files, read the selected file's diff, go back to the files |
-| `]` `[` | Status, in the diff | next or previous hunk |
-| `space` | Status | stage the selected file, or unstage it; in the diff, the hunk under the cursor |
-| `c` | Status | open the commit box for what is staged |
-| `x` | Status | discard the selected file's changes or the hunk under the cursor, or delete an untracked file, after a question only `y` confirms |
-| `⏎`, `tab`, `⌃U`, `⎋` | commit box | commit (in the subject; in the body it starts a new line), switch between subject and body, clear the field, close and keep the draft |
-| `j` `k`, `]` `[`, `}` `{` | Review | next or previous line, hunk, file |
-| `j` `k`, `⏎` | Review, in the file list | move between files, go to the diff |
-| `space` | Review | mark the hunk reviewed (kept until the hunk changes) |
-| `v`, `c`, `x` | Review | select lines (`v` again or `⎋` drops the selection), comment on them, delete the comment under the cursor |
-| `P` / `S` | Review | type the comments into the agent's prompt / submit them through herdr's `agent.prompt`; then the popup closes, and a pinned codeMap stays |
-| `⏎` / `⎋`, `⌃U` | comment, branch name, find | save / cancel, clear the text |
-| `j` `k`, `⏎` or `→` | History | move between commits, show the selected commit's diff |
-| `j` `k`, `space`, `⏎` `⌫` `←` or `⎋` | History, in a diff | scroll, page down, back to the commits |
-| `B` / `y` | History | open the selected commit on GitHub, once a branch on `origin` has it / copy its full sha |
-| `⎋`, `e` / `E`, `b` | History of a file | go back to where `L` was pressed, open the file in the editor / in VS Code, in the browser |
-| `j` `k`, `g` `G` | Blame | move by line, to the first or the last |
-| `⏎`, `⌫` | Blame | show what the selected line's commit did to the file, go back to the same line |
-| `B` / `y` | Blame | open the line's commit on GitHub, once a branch on `origin` has it / copy its full sha |
-| `e` / `E`, `b`, `L`, `⎋` | Blame | open the file at the selected line in the editor / in VS Code, in the browser, show the file's history, go back (`⎋` closes a commit diff first) |
-| `j` `k` | Branches | move between the local branches |
-| `⏎` | Branches | switch to the selected branch; asks first when the agent is working in this worktree |
-| `n` | Branches | name a new branch: `⏎` creates it from `HEAD` and switches to it, `⎋` cancels |
-| `m` | Branches | merge the selected branch into the current one, after a question only `y` confirms |
-| `D` | Branches | delete the selected branch, after a question that says what would be lost and only `y` confirms |
-| `B` / `y` | Branches | open the branch's pull request, or else its page on GitHub / copy the branch name |
-| `j` `k` | Worktrees | move between the worktrees |
-| `⏎` | Worktrees | show the selected worktree in every tab, and follow the agent working in it |
-| `r` | Worktrees | read the worktrees again |
-| `e` / `E`, `y` | Worktrees | open the worktree's folder in the editor / in VS Code, copy its path |
+### Every popup
+
+| Key | Action |
+| --- | --- |
+| `?` | show the keys of this popup; `j` `k` scroll them, `?` `q` `⎋` `⏎` hide them |
+| `q` | close |
+| `⎋` | step back, see below; with nothing to step back from, close |
+| ⌃C | close, even while you type |
+| `tab` or ⇧`tab` | in Files, Status and Review: switch between the list and the body |
+| `p` | inside herdr: pin codeMap as a split that follows the focused pane |
+| `T` | inside herdr: open codeMap in its own tab |
+
+`⎋` steps back, in this order: out of a commit diff, out of a blame or a
+file's history, out of a line selection in Review, out of the preview in
+Files or the diff in Status.
+
+### Moving
+
+| Key | Action |
+| --- | --- |
+| `j` or `↓` | down one row |
+| `k` or `↑` | up one row |
+| ⌃D / ⌃U | down / up 15 rows; 10 in Customisations |
+| `PgDn` / `PgUp` | down / up 30 rows |
+| `g` or `Home` | to the first row |
+| `G` or `End` | to the last row |
+| `space` | in the Files preview and in a commit diff in History or blame: down 30 rows |
+
+These work in every list and diff, with four exceptions: Customisations has
+no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓` and `⏎`; a
+commit diff in History has no `g` `G` `Home` `End`; a commit diff in blame has
+`g` and `Home` but no `G` or `End`.
+
+### On a file
+
+These work on the selected file in Files, Customisations, Status and Review.
+`e`, `E` and `b` also work in a file's history and in blame.
+
+| Key | Action |
+| --- | --- |
+| `e` | open the file at the line in your editor; inside herdr in a split beside the agent, and the popup closes |
+| `E` | open it in VS Code with `code -g path:line`; needs `code` on your `PATH` |
+| `b` | open it in the browser |
+| `B` | open it on GitHub; only a file inside the repository |
+| `y` | copy `path:line`, or the path when there is no line |
+| `L` | the file's history, following renames; only a file inside the repository |
+| `A` | blame the file as it is in the working tree, on the line `e` would open; only a file inside the repository |
+
+### Files
+
+| Key | Action |
+| --- | --- |
+| `l` or `→` | open a folder; on a file, step into the preview |
+| `h` or `←` | close an open folder; otherwise go to the parent folder |
+| `⏎` | open or close a folder; on a file, open it in the editor |
+| `/` | find a file by name: `↑` `↓` pick, `⏎` go, `⎋` cancel, ⌃U clear |
+| `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
+| `a` | the next agent with turns in this repository |
+| `h`, `←` or `⌫` | in the preview: back to the tree |
+
+### Customisations
+
+| Key | Action |
+| --- | --- |
+| `1` `2` `3` `4` | project, global, tools, other agents |
+| `h` `l` or `←` `→` | previous, next scope |
+| `⏎` | open the file in the editor |
+
+### Git popup
+
+| Key | Action |
+| --- | --- |
+| `1` | Status |
+| `2` | Review |
+| `3` | History |
+| `4` | Branches |
+| `5` | Worktrees |
+
+### Status
+
+| Key | Action |
+| --- | --- |
+| `space` | stage the selected file, or unstage it; in the diff, the hunk under the cursor |
+| `]` / `[` | in the diff: next / previous hunk |
+| `c` | open the commit box for what is staged |
+| `x` | discard: see below |
+
+`x` discards what is not staged: the selected file's changes, the hunk under
+the cursor, or an untracked file, which it deletes. It asks first, and only
+`y` goes ahead. On a staged row it refuses and says to unstage with `space`
+first; on a file that is new to the index it refuses, since there is nothing
+to restore it from.
+
+In the commit box:
+
+| Key | Action |
+| --- | --- |
+| `⏎` | in the subject: commit; in the body: a new line |
+| `tab` or ⇧`tab` | switch between subject and body |
+| `⌫` | delete a character |
+| ⌃U | clear the field |
+| `⎋` | close the box and keep the draft |
+
+### Review
+
+| Key | Action |
+| --- | --- |
+| `]` / `[` | next / previous hunk |
+| `}` / `{` | next / previous file |
+| `space` | mark the hunk reviewed and go to the next hunk; on a reviewed hunk, remove the mark |
+| `v` | start a line selection; `v` again or `⎋` drops it |
+| `c` | comment on the selected lines, or on the line under the cursor: `⏎` saves, `⎋` cancels, ⌃U clears |
+| `x` | delete the comment under the cursor |
+| `P` | type the comments into the agent's prompt, for you to send |
+| `S` | submit the comments through herdr's `agent.prompt` |
+| `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
+| `a` | the next agent with turns in this repository |
+
+After `P` or `S` the popup closes; a pinned codeMap stays. In the file list
+(`tab`), `j` `k` pick a file and `⏎` goes to its diff.
+
+### History and a file's history
+
+| Key | Action |
+| --- | --- |
+| `⏎` or `→` | show the selected commit's diff |
+| `⏎`, `⌫`, `←` or `⎋` | in the diff: back to the commits |
+| `B` | open the commit on GitHub, once a branch on `origin` has it |
+| `y` | copy the commit's full sha |
+| `A` | in a file's history: blame the file |
+| `⎋` | in a file's history: back to where `L` was pressed |
+
+### Blame
+
+| Key | Action |
+| --- | --- |
+| `⏎` or `→` | show what the selected line's commit did to the file |
+| `⏎`, `⌫` or `←` | in that diff: back to the same line |
+| `B` | open the line's commit on GitHub, once a branch on `origin` has it |
+| `y` | copy the commit's full sha |
+| `L` | the file's history |
+| `⎋` | close the commit diff, or else go back to where `A` was pressed |
+
+### Branches
+
+| Key | Action |
+| --- | --- |
+| `⏎` | switch to the selected branch; asks first when the agent in this worktree is working |
+| `n` | name a new branch: `⏎` creates it from `HEAD` and switches to it, `⎋` cancels, ⌃U clears |
+| `m` | merge the selected branch into the current one, after a question |
+| `D` | delete the selected branch, after a question that says what would be lost |
+| `B` | open the branch's pull request, or else its page on GitHub |
+| `y` | copy the branch name |
+
+### Worktrees
+
+| Key | Action |
+| --- | --- |
+| `⏎` | show the selected worktree in every tab, and follow the agent working in it |
+| `r` | read the worktrees again |
+| `e` / `E` | open the worktree's folder in the editor / in VS Code |
+| `y` | copy its path |
 
 A question goes ahead only on a plain `y`; any other key, and any pasted text,
 answers no.
+
+## The editor, the browser and copying
 
 **The editor** is `$VISUAL`, else `$EDITOR`, else `nvim` when it is on your
 `PATH`, else `vi`. Inside herdr it opens in a split beside the agent's pane

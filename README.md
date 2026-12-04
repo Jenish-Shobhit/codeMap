@@ -33,36 +33,41 @@ You need herdr 0.9.0 or newer on macOS or Linux, `git`, and optionally
 
 **1. Install** the prebuilt codeMap. The script picks the build for your
 machine, checks its SHA-256 and links it into herdr; `--keys` also adds the
-key bindings of step 2.
+bindings of step 2.
 
 ```sh
 curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --keys
 ```
 
-The installer ships with releases from v0.2.0 on. To build from source with
-`herdr plugin install`, or to install an archive by hand, see
-[Install](docs/install.md).
+It prints `codeMap v… is installed in … and linked into herdr.` and one
+`added` line per key. A `skipped` line means that key is already bound in
+herdr's config: bind that action to another key, as [Keys](docs/keys.md#the-default-bindings)
+shows. The installer ships with releases from v0.2.0 on.
+[Install](docs/install.md) covers building from source and archives.
 
-**2. Bind the keys.** `--keys` adds these and skips any key you already use:
+**2. Load the keys** into the running herdr:
 
-| On a Mac | herdr chord | Opens |
+```sh
+herdr server reload-config
+```
+
+| Key on a Mac | In herdr's config | Opens |
 | --- | --- | --- |
 | ⌃⌥M (Control+Option+M) | `ctrl+alt+m` | Git popup, review of the last turn |
 | ⌃⌥E (Control+Option+E) | `ctrl+alt+e` | Files |
 | ⌃⌥K (Control+Option+K) | `ctrl+alt+k` | Customisations |
 | ⌃⌥G (Control+Option+G) | `ctrl+alt+g` | Git popup, status |
 
-On Linux and other keyboards, press Ctrl+Alt with the letter. To bind them by
-hand, copy the block in [Keys](docs/keys.md#the-default-keys) into
-`~/.config/herdr/config.toml` and run `herdr config check`. Either way, run
-`herdr server reload-config` to load them into the running herdr. ⌃⌥M needs a
-terminal with the [Kitty keyboard protocol](docs/keys.md#ctrlaltm-and-the-kitty-keyboard-protocol),
-such as Ghostty or kitty.
+On Linux and other keyboards, press Ctrl+Alt with the letter.
 
-**3. Press the key over an agent.** Focus an agent's pane and press ⌃⌥M. The
-popup shows what the agent's last turn changed; until codeMap has recorded a
-turn, it shows the changes since `HEAD`. `?` lists the keys of the popup and
-`q` closes it.
+**3. Press ⌃⌥M.** The popup opens on the pane that has focus and shows that
+pane's worktree: over an agent, what its last turn changed. Turns and sending
+comments need an agent in the pane. Until codeMap has recorded a turn it shows
+the changes since `HEAD`, and a clean worktree says `no changes since HEAD`,
+which is not an error. If nothing opens, your terminal cannot send ⌃⌥M (it
+needs the [Kitty keyboard protocol](docs/keys.md#m-and-the-kitty-keyboard-protocol)):
+press ⌃⌥G and then `2` for the same view, or bind another key. `?` lists the
+keys of the popup and `q` closes it.
 
 ## Three popups
 
@@ -90,7 +95,7 @@ switch, create, merge and delete branches; look at every worktree.
 | Key | Where | What it does |
 | --- | --- | --- |
 | `?` | everywhere | list the keys of this popup |
-| `q` or `⎋` | everywhere | close; `⎋` first steps back out of a diff or a page |
+| `q` or Escape | everywhere | close; Escape first steps back out of a diff, a blame or a file's history |
 | `j` `k` | everywhere | move |
 | `tab` | Files, Status, Review | switch between the list and the body |
 | `e` | on a file | open it in your editor, beside the agent |
@@ -104,19 +109,20 @@ switch, create, merge and delete branches; look at every worktree.
 
 Looking writes nothing: opening, reading, reviewing and recording turns leave
 your repository as it was, and turn checkpoints live in codeMap's own state
-directory. Only seven keys write: `space`, `c` and `x` in the Status tab, and
-`⏎`, `n`, `m` and `D` in the Branches tab; `x`, `m` and `D` ask first.
-Nothing pushes, pulls, fetches, stashes, amends, rebases or resets. codeMap
-opens no network connection of its own; the Branches tab runs your `gh` to
-read pull requests. [How it works](docs/how-it-works.md#privacy-and-safety)
-has the detail.
+directory. Only seven actions write: in the Status tab, staging (`space`),
+committing (`c`, then Return) and discarding (`x`); in the Branches tab,
+switching (Return), creating (`n`, then Return), merging (`m`) and deleting
+(`D`). Discarding, merging and deleting always ask first, and switching asks
+when the agent in that worktree is working. Nothing pushes, pulls, fetches,
+stashes, amends, rebases or resets. codeMap opens no network connection of its
+own; the Branches tab runs your `gh` to read pull requests.
+[How it works](docs/how-it-works.md#privacy-and-safety) has the detail.
 
 ## Documentation
 
-[Install](docs/install.md) · [Keys](docs/keys.md) · [Usage](docs/usage.md) ·
-[How it works](docs/how-it-works.md) · [Troubleshooting](docs/troubleshooting.md) ·
-[Roadmap](docs/roadmap.md). [docs/README.md](docs/README.md) says what each
-page covers.
+[docs/README.md](docs/README.md) lists the pages: [Install](docs/install.md),
+[Keys](docs/keys.md), [Usage](docs/usage.md), [How it works](docs/how-it-works.md),
+[Troubleshooting](docs/troubleshooting.md) and [Roadmap](docs/roadmap.md).
 
 ## Contributing, security and license
 

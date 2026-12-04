@@ -1,6 +1,6 @@
 # How it works
 
-[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keybindings](keys.md) · [Usage](usage.md) · **How it works** · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keys](keys.md) · [Usage](usage.md) · **How it works** · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
 
 ```mermaid
 flowchart LR
@@ -71,19 +71,20 @@ stash, no index changes and no objects.
   your `PATH`; `CODEMAP_GH` names another program to run in its place, and
   one that does not exist turns the lookup off.
 
-**codeMap changes your repository only when you press one of seven keys**:
-three in the Status tab, which act on the selected file or hunk, and four in
-the Branches tab, which act on the selected branch. They act in the worktree
+**codeMap changes your repository only through seven actions**: three in
+the Status tab, which act on the selected file or hunk, and four in the
+Branches tab, which act on the selected branch. `c` and `n` only open a box;
+the write happens on `⏎` there. They act in the worktree
 the popup is showing: the agent's, or the one you chose with `⏎` in the
 Worktrees tab, which itself writes nothing.
 
 | Key | Tab | What it writes |
 | --- | --- | --- |
 | `space` | Status | the index, and the objects git stores for what is staged: it stages or unstages the selected file or hunk |
-| `c` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
+| `c`, then `⏎` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
 | `x` | Status | the working tree, after a question that only `y` confirms: it restores the selected file or hunk from the index, or deletes the selected untracked file. What is staged stays as it is, though git rewrites its index file when it restores a whole file. This cannot be undone |
 | `⏎` | Branches | `HEAD`, the index and the working tree: `git switch` checks out the selected branch. When the agent in this worktree is working, a question that only `y` confirms comes first. When git refuses, nothing changes |
-| `n` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |
+| `n`, then `⏎` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |
 | `m` | Branches | after a question that only `y` confirms, the current branch, the index and the working tree: `git merge --no-edit` of the selected branch, as a fast-forward or a merge commit, with your hooks and signing program. A merge that stops part-way, on conflicts or on a hook that refuses the merge commit, stays as git left it, for you to finish or abort. A merge git refuses before it starts moves no branch and changes no file, though git may still record where `HEAD` was in its own `ORIG_HEAD` |
 | `D` | Branches | after a question that only `y` confirms, the selected local branch, with its reflog and upstream setting: `git branch -D`. The question counts the commits that are on no other local or remote-tracking branch and says they would become unreachable. The current branch and a branch checked out in another worktree are refused |
 

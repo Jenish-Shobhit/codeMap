@@ -99,8 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The suggested key for Files is `ctrl+alt+e` (⌃⌥E), in `install.sh` and the
-  docs, since `ctrl+alt+f` is the key paneMorph suggests for its own action.
 - `?` lists the keys of the popup that is open, no longer every popup's,
   and `j` `k` scroll the list when it is taller than the window.
 - A renamed file in a diff says the name it was renamed from.

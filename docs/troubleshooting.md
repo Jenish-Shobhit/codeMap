@@ -1,6 +1,6 @@
 # Troubleshooting and FAQ
 
-[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keybindings](keys.md) · [Usage](usage.md) · [How it works](how-it-works.md) · **Troubleshooting** · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keys](keys.md) · [Usage](usage.md) · [How it works](how-it-works.md) · **Troubleshooting** · [Roadmap](roadmap.md)
 
 ## Where to look first
 
@@ -9,18 +9,31 @@ Three commands show most problems:
 ```sh
 herdr plugin list                                     # is dev.codemap there, and enabled?
 herdr plugin log list --plugin dev.codemap --limit 5  # what herdr ran, with its output
-codemap doctor                                        # what codeMap sees
 ```
 
 `herdr plugin list` shows each plugin with `enabled` or `disabled`, where it
 comes from (`[local:/path]` for a linked folder) and any manifest warnings.
 The log lists each action and hook run as JSON, with its exit code, `stdout`
-and `stderr`. `codemap doctor` prints codeMap's version, whether it runs
-inside herdr, the herdr socket and server version, herdr's config file, the
-theme, the editor, the state directory, and how many agents have turns in the
-current repository. `codemap` is `target/release/codemap` in the plugin
-folder that `herdr plugin list` shows; after the installer, that is
-`~/.local/share/codemap/versions/<tag>/target/release/codemap`.
+and `stderr`.
+
+The third is `codemap doctor`. `codemap` is not on your `PATH`; it is
+`target/release/codemap` in the plugin folder. After the installer, run:
+
+```sh
+~/.local/share/codemap/versions/*/target/release/codemap doctor
+```
+
+For any kind of install, ask herdr for the folder:
+
+```sh
+root=$(herdr plugin list --plugin dev.codemap --json | sed -n 's/.*"plugin_root":"\([^"]*\)".*/\1/p')
+"$root/target/release/codemap" doctor
+```
+
+It prints codeMap's version, whether it runs inside herdr, the herdr socket
+and server version, herdr's config file, the theme, the editor, the state
+directory, and how many agents have turns in the current repository. The
+pages below call it `codemap doctor`.
 
 ## The key does nothing
 
@@ -34,7 +47,7 @@ If it says `disabled`, run `herdr plugin enable dev.codemap`.
 Check with `grep -n dev.codemap ~/.config/herdr/config.toml` (`codemap doctor`
 prints the config path if yours is elsewhere). If nothing is there, run the
 installer again with `--keys`, or copy the block in
-[Keybindings](keys.md#the-default-keys).
+[Keys](keys.md#the-default-bindings).
 
 **herdr has not loaded the key.** After any change to the config, run
 `herdr config check`, then `herdr server reload-config`. The installer's
@@ -47,16 +60,14 @@ herdr plugin action invoke dev.codemap.open
 ```
 
 If that opens the popup, codeMap works and the key is the problem. herdr's
-[Keyboard](https://herdr.dev/tui/docs/keyboard/) page says a chord that does
+[Keyboard](https://herdr.dev/tui/docs/keyboard/) page says a key that does
 nothing was taken by the terminal or the desktop before herdr saw it; free it
-there, or bind another chord. Also search your config for the chord, for
-example `grep -n 'ctrl+alt+k' ~/.config/herdr/config.toml`: herdr's own
-example of prefix-free keys uses `ctrl+alt+k` to move between panes.
+there, or bind another key. Also search your config for a second binding of
+the same key, for example `grep -n 'ctrl+alt+k' ~/.config/herdr/config.toml`:
+herdr's own example of prefix-free bindings uses ⌃⌥K to move between panes.
 
-**Only ⌃⌥M does nothing.** Without the Kitty keyboard protocol, ⌃⌥M reaches
-herdr as ⌥⏎. See [ctrl+alt+m and the Kitty keyboard
-protocol](keys.md#ctrlaltm-and-the-kitty-keyboard-protocol) for the
-terminals that send it, and bind `prefix+m` in the others.
+**Only ⌃⌥M does nothing.** Your terminal cannot send it; see
+[⌃⌥M and the Kitty keyboard protocol](keys.md#m-and-the-kitty-keyboard-protocol).
 
 ## ⌥ types a special character instead
 
@@ -104,10 +115,6 @@ xattr -dr com.apple.quarantine codemap-v0.2.0-aarch64-apple-darwin
 Each message starts with `codemap install: error:`. It installs nothing when
 it stops before linking.
 
-- **`curl: (22)` or `(56)` `The requested URL returned error: 404`**, and
-  nothing else happens: the latest release is older than v0.2.0 and has no
-  `install.sh`. Use `herdr plugin install Jenish-Shobhit/codeMap` instead
-  ([Install](install.md#from-github)).
 - **`the SHA-256 of ... is ..., but ... .sha256 says ...`**: the download is
   not the file the release published. Run the command again; if it fails
   again, do not work around it, and open an issue.
@@ -138,12 +145,21 @@ codeMap has no turn recorded for this agent in this repository. herdr runs
 starts a turn and a change back to `idle`, `done` or `blocked` ends it. So the
 first turn is recorded once the agent works after codeMap is installed.
 
-Check that the hook runs: `herdr plugin log list --plugin dev.codemap
---limit 10` shows entries with `"event":"pane.agent_status_changed"` and
-`stdout` such as `start <pane> turn 3 <commit>` or `end ...`. The hook
-records nothing when the agent's folder is not in a git repository. Outside
-herdr, Review always starts at "since `HEAD`". `s` switches between last
-turn, session and since `HEAD`.
+Check, in order:
+
+- **herdr reports no status for the agent.** The hook runs only when herdr
+  sees the agent's status change. `herdr agent list` lists the agents herdr
+  knows, each with its `agent_status`; if the pane is not there, herdr does
+  not see an agent in it, and `herdr agent explain` says why.
+- **The hook does not run, or fails.** `herdr plugin log list --plugin
+  dev.codemap --limit 10` shows entries with
+  `"event":"pane.agent_status_changed"` and `stdout` such as
+  `start <key> turn 3 <commit>` or `end <key> turn 3 <commit>`.
+- **The agent works outside a git repository.** The hook records nothing
+  there.
+
+Outside herdr, Review always starts at "since `HEAD`". `s` switches between
+last turn, session and since `HEAD`.
 
 ## Files shows no `M` or `A` marks
 
@@ -175,24 +191,35 @@ prints the theme it uses. It shows `catppuccin` when:
 
 - `name` is not one of herdr's 18 built-in themes;
 - the config does not parse as TOML (`herdr config check` shows where);
-- `auto_switch` is on and `dark_name` is not set. With `auto_switch`, codeMap
-  always uses the dark theme, since it cannot see the system appearance.
+- `auto_switch` is on and `dark_name` is not set. herdr then uses the dark
+  sibling of `name`, but codeMap does not. Set `dark_name` in `[theme]`.
+
+With `auto_switch`, codeMap always uses `dark_name`, since it cannot see the
+system's light or dark appearance.
 
 ## The editor does not open, or the wrong one opens
 
-`e` runs `$VISUAL`, else `$EDITOR`, else `nvim` when it is on the `PATH`,
-else `vi`. `codemap doctor` prints the one it would pick in your shell. The
-popup gets its environment from herdr, so set `VISUAL` or `EDITOR` where herdr
-starts (your shell profile) and start herdr again. Inside herdr the editor
-opens in a split beside the agent; outside herdr, or when codeMap is pinned,
-it takes over the terminal.
+[Keys](keys.md#the-editor-the-browser-and-copying) gives the order in which
+codeMap looks for an editor. `codemap doctor` prints the one it picks in the
+environment you run it in.
+
+Inside herdr, the popup and the editor split take their environment from the
+herdr server, not from your shell: herdr's
+[CLI reference](https://herdr.dev/tui/docs/cli-reference/) says new panes keep
+the server's environment rather than the attaching client's. So a `VISUAL` or
+`EDITOR` you set after the server started does not reach codeMap, and running
+`herdr` again only attaches to the same server. It takes effect once the
+server starts again with it set. Stopping the server (`herdr server stop`)
+ends every pane and agent in it; herdr restores the layout afterwards, not
+the running programs. codeMap has no setting of its own for the editor.
 
 ## `b` opens the wrong browser
 
-On macOS `b` tries Google Chrome, then Safari. Set `CODEMAP_BROWSER` to an
-application name, such as `CODEMAP_BROWSER=Firefox`. On Linux it uses
-`CODEMAP_BROWSER`, else `$BROWSER`, else `xdg-open`. `B` and the other GitHub
-links always use the system's default browser.
+Set `CODEMAP_BROWSER`: on macOS to an application name, such as `Firefox`, and
+on Linux to a program. [Keys](keys.md#the-editor-the-browser-and-copying)
+gives the order codeMap tries without it. `B` and the other GitHub links
+always use the system's default browser. Like `VISUAL`, the variable comes
+from the herdr server's environment (see above).
 
 ## The install fails at `cargo build`
 
@@ -202,22 +229,5 @@ its linker on the `PATH` that herdr sees. Install them, or use the
 
 ## Removing everything
 
-1. Remove the plugin. If the installer put it there:
-
-   ```sh
-   curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --uninstall
-   ```
-
-   Otherwise run `herdr plugin uninstall dev.codemap` for a GitHub install or
-   `herdr plugin unlink dev.codemap` for a linked folder, and delete the
-   folder yourself.
-2. Delete the `[[keys.command]]` blocks for `dev.codemap.*` from herdr's
-   config, and any `config.toml.codemap-backup-*` files beside it, then run
-   `herdr server reload-config`.
-3. Delete codeMap's state directory, which holds the turn checkpoints,
-   reviewed marks and unsent comments. It is
-   `~/.local/state/herdr/plugins/dev.codemap` by default; `codemap doctor`
-   prints it as `state dir`.
-4. herdr keeps a config folder for each plugin, here
-   `~/.config/herdr/plugins/config/dev.codemap`, after the plugin is removed.
-   codeMap writes nothing in it; delete it if you like.
+[Install](install.md#removing-everything) lists every step, including where
+the state directory is.
