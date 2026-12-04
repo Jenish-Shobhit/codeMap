@@ -183,9 +183,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   emoji and some scripts need.
 - **Customisations**: folder links that lead back to their own folder under
   `.claude/agents`, `.claude/commands` or `.cursor/rules` kept the popup
-  reading forever, using ever more CPU and memory. Linked folders are no
-  longer followed, and every folder walk, the Files tree outside git
-  included, now stops at a fixed depth and number of entries.
+  reading forever, using ever more CPU and memory. Each folder is now read
+  at most once per walk, so such loops end at once, and each walk stops at
+  a fixed depth and number of entries. Linked subfolders, such as commands
+  kept in a dotfiles folder, are still listed. The Files tree outside git
+  also stops at a fixed depth and number of folders.
+- **Customisations**: a file or folder in a repository that links to a
+  place outside it, such as your shell configuration, was read and quoted
+  when the popup opened. Customisations now lists such a file with "links
+  outside the repository" and reads nothing from it, and does not follow
+  such a folder. Links in your own `~/.claude` and `~/.config` are followed
+  as before.
 - **Customisations**: the tools scope quoted the first line of your Neovim
   `init.lua` or `init.vim`, which could hold a token or a private path.
   Like shell start-up files, Neovim's configuration now shows only its name

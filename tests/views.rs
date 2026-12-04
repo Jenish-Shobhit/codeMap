@@ -1024,11 +1024,15 @@ fn customisations_shows_an_mcp_servers_program_and_host_but_not_its_arguments() 
 }
 
 #[test]
-fn customisations_says_why_it_reads_nothing_from_a_link_to_a_device() {
+fn customisations_says_why_it_reads_nothing_from_a_pipe() {
     let (tmp, roots) = custom_roots();
     let claude = roots.repo.join("CLAUDE.md");
     std::fs::remove_file(&claude).unwrap();
-    std::os::unix::fs::symlink("/dev/zero", &claude).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&claude)
+        .status()
+        .unwrap();
+    assert!(made.success());
     let t = within(move || {
         let state = TempDir::new("custom-state");
         let mut app = custom_app(&roots, state.path());
@@ -1043,6 +1047,23 @@ fn customisations_says_why_it_reads_nothing_from_a_link_to_a_device() {
         "{t}"
     );
     drop(tmp);
+}
+
+#[test]
+fn customisations_reads_nothing_through_a_link_that_leaves_the_repository() {
+    let (tmp, roots) = custom_roots();
+    write(tmp.path(), "home/.zshrc", "export TOKEN=abc123\n");
+    let claude = roots.repo.join("CLAUDE.md");
+    std::fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink("../home/.zshrc", &claude).unwrap();
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    let t = text(&mut app);
+    assert!(
+        t.contains("CLAUDE.md              links outside the rep"),
+        "{t}"
+    );
+    assert!(!t.contains("TOKEN") && !t.contains("abc123"), "{t}");
 }
 
 #[test]

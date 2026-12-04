@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -96,10 +98,10 @@ fn group(title: &str, items: Vec<Item>) -> Group {
 
 pub fn scan(scope: Scope, roots: &Roots) -> Vec<Group> {
     let groups = match scope {
-        Scope::Project => project(roots),
-        Scope::Global => global(roots),
-        Scope::Tools => tools(roots),
-        Scope::Agents => other_agents(roots),
+        Scope::Project => project(&Reader::inside(&roots.repo), roots),
+        Scope::Global => global(&Reader::following(), roots),
+        Scope::Tools => tools(&Reader::following(), roots),
+        Scope::Agents => other_agents(&Reader::inside(&roots.repo), roots),
     };
     groups
         .into_iter()
@@ -147,48 +149,156 @@ fn fit_for_screen(item: Item) -> Item {
     }
 }
 
-fn opened(path: &Path) -> Option<Result<String, Unread>> {
-    match contents::whole_text(path, FILE_BYTES) {
-        Ok(text) => Some(Ok(text)),
-        Err(why @ (Unread::NotRegular | Unread::TooLarge(_))) => Some(Err(why)),
-        Err(Unread::Missing | Unread::Failed(_)) => None,
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NotRead {
+    NotRegular,
+    TooLarge(u64),
+    OutsideRepository,
+}
+
+struct Walk {
+    entries_left: usize,
+    seen: HashSet<(u64, u64)>,
+}
+
+struct Reader {
+    repository: Option<(PathBuf, PathBuf)>,
+}
+
+impl Reader {
+    fn following() -> Reader {
+        Reader { repository: None }
+    }
+
+    fn inside(repo: &Path) -> Reader {
+        let real = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+        Reader {
+            repository: Some((repo.to_path_buf(), real)),
+        }
+    }
+
+    fn contained(&self, path: &Path) -> Option<&Path> {
+        match &self.repository {
+            Some((lexical, real)) if path.starts_with(lexical) => Some(real),
+            _ => None,
+        }
+    }
+
+    fn resolved(&self, path: &Path) -> Option<Result<PathBuf, NotRead>> {
+        let Some(repo) = self.contained(path) else {
+            return Some(Ok(path.to_path_buf()));
+        };
+        let real = std::fs::canonicalize(path).ok()?;
+        if real.starts_with(repo) {
+            Some(Ok(real))
+        } else {
+            Some(Err(NotRead::OutsideRepository))
+        }
+    }
+
+    fn may_enter(&self, dir: &Path) -> bool {
+        match self.contained(dir) {
+            Some(repo) => std::fs::canonicalize(dir).is_ok_and(|real| real.starts_with(repo)),
+            None => true,
+        }
+    }
+
+    fn opened(&self, path: &Path) -> Option<Result<String, NotRead>> {
+        let real = match self.resolved(path)? {
+            Ok(real) => real,
+            Err(why) => return Some(Err(why)),
+        };
+        match contents::whole_text(&real, FILE_BYTES) {
+            Ok(text) => Some(Ok(text)),
+            Err(Unread::NotRegular) => Some(Err(NotRead::NotRegular)),
+            Err(Unread::TooLarge(size)) => Some(Err(NotRead::TooLarge(size))),
+            Err(Unread::Missing | Unread::Failed(_)) => None,
+        }
+    }
+
+    fn read(&self, path: &Path) -> Option<String> {
+        self.opened(path)?.ok()
+    }
+
+    fn json(&self, path: &Path) -> Option<Value> {
+        serde_json::from_str(&self.read(path)?).ok()
+    }
+
+    fn toml_value(&self, path: &Path) -> Option<toml::Value> {
+        toml::from_str(&self.read(path)?).ok()
+    }
+
+    fn entries(&self, dir: &Path) -> Vec<PathBuf> {
+        if self.may_enter(dir) {
+            sorted_entries(dir)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn markdown_under(&self, dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut walk = Walk {
+            entries_left: WALK_ENTRIES,
+            seen: HashSet::new(),
+        };
+        self.markdown_into(dir, 1, &mut walk, &mut out);
+        out
+    }
+
+    fn markdown_into(&self, dir: &Path, depth: usize, walk: &mut Walk, out: &mut Vec<PathBuf>) {
+        if !self.may_enter(dir) {
+            return;
+        }
+        let Ok(meta) = std::fs::metadata(dir) else {
+            return;
+        };
+        if !meta.is_dir() || !walk.seen.insert((meta.dev(), meta.ino())) {
+            return;
+        }
+        for path in sorted_entries(dir) {
+            if walk.entries_left == 0 {
+                return;
+            }
+            walk.entries_left -= 1;
+            if std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+                if depth < WALK_DEPTH {
+                    self.markdown_into(&path, depth + 1, walk, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "md" || e == "mdc") {
+                out.push(path);
+            }
+        }
     }
 }
 
-fn read(path: &Path) -> Option<String> {
-    opened(path)?.ok()
-}
-
-fn unread_item(path: &Path, kind: String, why: Unread) -> Item {
+fn unread_item(path: &Path, name: String, kind: String, why: NotRead) -> Item {
     let (hint, desc) = match why {
-        Unread::TooLarge(size) => (
+        NotRead::TooLarge(size) => (
             "too large to show",
             format!(
                 "Too large to show ({}), so nothing is read from it.",
                 human_size(size)
             ),
         ),
-        _ => (
+        NotRead::NotRegular => (
             "not a regular file",
             "Not a regular file, so nothing is read from it.".to_string(),
         ),
+        NotRead::OutsideRepository => (
+            "links outside the repository",
+            "This file links to a place outside the repository, so nothing is read from it."
+                .to_string(),
+        ),
     };
     Item {
-        name: file_name(path),
+        name,
         hint: hint.to_string(),
         kind,
         path: path.to_path_buf(),
         desc: Some(desc),
         ..Default::default()
     }
-}
-
-fn json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&read(path)?).ok()
-}
-
-fn toml_value(path: &Path) -> Option<toml::Value> {
-    toml::from_str(&read(path)?).ok()
 }
 
 fn size_fact(text: &str) -> (String, String) {
@@ -363,37 +473,17 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn is_folder_not_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
-}
-
-fn markdown_under(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut entries_left = WALK_ENTRIES;
-    markdown_into(dir, 1, &mut entries_left, &mut out);
-    out
-}
-
-fn markdown_into(dir: &Path, depth: usize, entries_left: &mut usize, out: &mut Vec<PathBuf>) {
-    for path in sorted_entries(dir) {
-        if *entries_left == 0 {
-            return;
-        }
-        *entries_left -= 1;
-        if is_folder_not_link(&path) {
-            if depth < WALK_DEPTH {
-                markdown_into(&path, depth + 1, entries_left, out);
-            }
-        } else if path.extension().is_some_and(|e| e == "md" || e == "mdc") {
-            out.push(path);
-        }
-    }
-}
-
-fn instructions(path: &Path, where_: &str) -> Option<Item> {
-    let text = match opened(path)? {
+fn instructions(r: &Reader, path: &Path, where_: &str) -> Option<Item> {
+    let text = match r.opened(path)? {
         Ok(text) => text,
-        Err(why) => return Some(unread_item(path, format!("instructions · {where_}"), why)),
+        Err(why) => {
+            return Some(unread_item(
+                path,
+                file_name(path),
+                format!("instructions · {where_}"),
+                why,
+            ))
+        }
     };
     let (_, skip) = frontmatter(&text);
     let sections = headings(&text, skip);
@@ -426,10 +516,16 @@ fn instructions(path: &Path, where_: &str) -> Option<Item> {
     }))
 }
 
-fn described(path: &Path, kind: &str, name: String, extra: &[(&str, &str)]) -> Option<Item> {
-    let text = match opened(path)? {
+fn described(
+    r: &Reader,
+    path: &Path,
+    kind: &str,
+    name: String,
+    extra: &[(&str, &str)],
+) -> Option<Item> {
+    let text = match r.opened(path)? {
         Ok(text) => text,
-        Err(why) => return Some(unread_item(path, kind.to_string(), why)),
+        Err(why) => return Some(unread_item(path, name, kind.to_string(), why)),
     };
     let (pairs, skip) = frontmatter(&text);
     let desc = field(&pairs, "description")
@@ -454,21 +550,22 @@ fn described(path: &Path, kind: &str, name: String, extra: &[(&str, &str)]) -> O
     })
 }
 
-fn skills(dir: &Path, where_: &str) -> Vec<Item> {
-    sorted_entries(&dir.join("skills"))
+fn skills(r: &Reader, dir: &Path, where_: &str) -> Vec<Item> {
+    r.entries(&dir.join("skills"))
         .into_iter()
         .filter_map(|d| {
             let file = d.join("SKILL.md");
-            described(&file, &format!("skill · {where_}"), file_name(&d), &[])
+            described(r, &file, &format!("skill · {where_}"), file_name(&d), &[])
         })
         .collect()
 }
 
-fn agents(dir: &Path, where_: &str) -> Vec<Item> {
-    markdown_under(&dir.join("agents"))
+fn agents(r: &Reader, dir: &Path, where_: &str) -> Vec<Item> {
+    r.markdown_under(&dir.join("agents"))
         .into_iter()
         .filter_map(|p| {
             described(
+                r,
                 &p,
                 &format!("agent · {where_}"),
                 stem(&p),
@@ -478,14 +575,15 @@ fn agents(dir: &Path, where_: &str) -> Vec<Item> {
         .collect()
 }
 
-fn commands(dir: &Path, where_: &str) -> Vec<Item> {
+fn commands(r: &Reader, dir: &Path, where_: &str) -> Vec<Item> {
     let base = dir.join("commands");
-    markdown_under(&base)
+    r.markdown_under(&base)
         .into_iter()
         .filter_map(|p| {
             let rel = p.strip_prefix(&base).unwrap_or(&p).with_extension("");
             let name = format!("/{}", rel.to_string_lossy().replace('/', ":"));
             let mut item = described(
+                r,
                 &p,
                 &format!("command · {where_}"),
                 name.clone(),
@@ -505,10 +603,17 @@ fn count_of(value: Option<&Value>) -> usize {
     }
 }
 
-fn settings(path: &Path, where_: &str) -> Option<Item> {
-    let text = match opened(path)? {
+fn settings(r: &Reader, path: &Path, where_: &str) -> Option<Item> {
+    let text = match r.opened(path)? {
         Ok(text) => text,
-        Err(why) => return Some(unread_item(path, format!("settings · {where_}"), why)),
+        Err(why) => {
+            return Some(unread_item(
+                path,
+                file_name(path),
+                format!("settings · {where_}"),
+                why,
+            ))
+        }
     };
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
         return Some(Item {
@@ -625,10 +730,10 @@ fn hook_items(settings: &Value, path: &Path, where_: &str) -> Vec<Item> {
     out
 }
 
-fn hooks(paths: &[PathBuf], where_: &str) -> Vec<Item> {
+fn hooks(r: &Reader, paths: &[PathBuf], where_: &str) -> Vec<Item> {
     paths
         .iter()
-        .filter_map(|p| Some((json(p)?, p)))
+        .filter_map(|p| Some((r.json(p)?, p)))
         .flat_map(|(value, p)| hook_items(&value, p, where_))
         .collect()
 }
@@ -776,8 +881,8 @@ fn mcp_items(servers: Option<&Value>, path: &Path, where_: &str) -> Vec<Item> {
         .collect()
 }
 
-fn plugins(settings_path: &Path) -> Vec<Item> {
-    let Some(value) = json(settings_path) else {
+fn plugins(r: &Reader, settings_path: &Path) -> Vec<Item> {
+    let Some(value) = r.json(settings_path) else {
         return Vec::new();
     };
     let Some(Value::Object(plugins)) = value.get("enabledPlugins") else {
@@ -811,19 +916,26 @@ pub fn project_key(repo: &Path) -> String {
         .collect()
 }
 
-fn memory(roots: &Roots) -> Vec<Item> {
+fn memory(r: &Reader, roots: &Roots) -> Vec<Item> {
     let dir = roots
         .home
         .join(".claude/projects")
         .join(project_key(&roots.repo))
         .join("memory");
-    markdown_under(&dir)
+    r.markdown_under(&dir)
         .into_iter()
         .filter(|p| file_name(p) != "MEMORY.md")
         .filter_map(|p| {
-            let text = match opened(&p)? {
+            let text = match r.opened(&p)? {
                 Ok(text) => text,
-                Err(why) => return Some(unread_item(&p, "memory · project".to_string(), why)),
+                Err(why) => {
+                    return Some(unread_item(
+                        &p,
+                        stem(&p),
+                        "memory · project".to_string(),
+                        why,
+                    ))
+                }
             };
             let (pairs, skip) = frontmatter(&text);
             let kind = field(&pairs, "metadata.type")
@@ -859,7 +971,7 @@ fn existing(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| p.exists()).collect()
 }
 
-fn project(roots: &Roots) -> Vec<Group> {
+fn project(r: &Reader, roots: &Roots) -> Vec<Group> {
     let repo = &roots.repo;
     let dir = repo.join(".claude");
     let settings_files = existing(vec![
@@ -867,14 +979,14 @@ fn project(roots: &Roots) -> Vec<Group> {
         dir.join("settings.local.json"),
     ]);
     let mut servers = mcp_items(
-        json(&repo.join(".mcp.json"))
+        r.json(&repo.join(".mcp.json"))
             .as_ref()
             .and_then(|v| v.get("mcpServers")),
         &repo.join(".mcp.json"),
         "project",
     );
     let user_file = roots.home.join(".claude.json");
-    if let Some(user) = json(&user_file) {
+    if let Some(user) = r.json(&user_file) {
         let local = user
             .get("projects")
             .and_then(|p| p.get(repo.to_string_lossy().as_ref()))
@@ -890,32 +1002,32 @@ fn project(roots: &Roots) -> Vec<Group> {
                 dir.join("CLAUDE.md"),
             ]
             .iter()
-            .filter_map(|p| instructions(p, "project"))
+            .filter_map(|p| instructions(r, p, "project"))
             .collect(),
         ),
         group(
             "Settings",
             settings_files
                 .iter()
-                .filter_map(|p| settings(p, "project"))
+                .filter_map(|p| settings(r, p, "project"))
                 .collect(),
         ),
-        group("Skills", skills(&dir, "project")),
-        group("Agents", agents(&dir, "project")),
-        group("Commands", commands(&dir, "project")),
-        group("Hooks", hooks(&settings_files, "project")),
+        group("Skills", skills(r, &dir, "project")),
+        group("Agents", agents(r, &dir, "project")),
+        group("Commands", commands(r, &dir, "project")),
+        group("Hooks", hooks(r, &settings_files, "project")),
         group("MCP servers", servers),
-        group("Memory", memory(roots)),
+        group("Memory", memory(r, roots)),
     ]
 }
 
-fn global(roots: &Roots) -> Vec<Group> {
+fn global(r: &Reader, roots: &Roots) -> Vec<Group> {
     let dir = roots.home.join(".claude");
     let settings_file = dir.join("settings.json");
     let user_file = roots.home.join(".claude.json");
-    let mut settings_items: Vec<Item> = settings(&settings_file, "global").into_iter().collect();
+    let mut settings_items: Vec<Item> = settings(r, &settings_file, "global").into_iter().collect();
     let keybindings = dir.join("keybindings.json");
-    match opened(&keybindings) {
+    match r.opened(&keybindings) {
         Some(Ok(text)) => settings_items.push(Item {
             name: "keybindings.json".to_string(),
             hint: "keyboard shortcuts".to_string(),
@@ -926,6 +1038,7 @@ fn global(roots: &Roots) -> Vec<Group> {
         }),
         Some(Err(why)) => settings_items.push(unread_item(
             &keybindings,
+            "keybindings.json".to_string(),
             "settings · global".to_string(),
             why,
         )),
@@ -934,20 +1047,22 @@ fn global(roots: &Roots) -> Vec<Group> {
     vec![
         group(
             "Instructions",
-            instructions(&dir.join("CLAUDE.md"), "global")
+            instructions(r, &dir.join("CLAUDE.md"), "global")
                 .into_iter()
                 .collect(),
         ),
         group("Settings", settings_items),
-        group("Plugins", plugins(&settings_file)),
-        group("Skills", skills(&dir, "global")),
-        group("Agents", agents(&dir, "global")),
-        group("Commands", commands(&dir, "global")),
-        group("Hooks", hooks(&existing(vec![settings_file]), "global")),
+        group("Plugins", plugins(r, &settings_file)),
+        group("Skills", skills(r, &dir, "global")),
+        group("Agents", agents(r, &dir, "global")),
+        group("Commands", commands(r, &dir, "global")),
+        group("Hooks", hooks(r, &existing(vec![settings_file]), "global")),
         group(
             "MCP servers",
             mcp_items(
-                json(&user_file).as_ref().and_then(|v| v.get("mcpServers")),
+                r.json(&user_file)
+                    .as_ref()
+                    .and_then(|v| v.get("mcpServers")),
                 &user_file,
                 "global",
             ),
@@ -955,10 +1070,22 @@ fn global(roots: &Roots) -> Vec<Group> {
     ]
 }
 
-fn config_item(path: &Path, hint: String, facts: Vec<(String, String)>) -> Option<Item> {
-    let text = match opened(path)? {
+fn config_item(
+    r: &Reader,
+    path: &Path,
+    hint: String,
+    facts: Vec<(String, String)>,
+) -> Option<Item> {
+    let text = match r.opened(path)? {
         Ok(text) => text,
-        Err(why) => return Some(unread_item(path, "tool config".to_string(), why)),
+        Err(why) => {
+            return Some(unread_item(
+                path,
+                file_name(path),
+                "tool config".to_string(),
+                why,
+            ))
+        }
     };
     let mut facts = facts;
     facts.push(size_fact(&text));
@@ -972,12 +1099,17 @@ fn config_item(path: &Path, hint: String, facts: Vec<(String, String)>) -> Optio
     }))
 }
 
-fn plain(path: &Path) -> Option<Item> {
-    config_item(path, String::new(), Vec::new())
+fn plain(r: &Reader, path: &Path) -> Option<Item> {
+    config_item(r, path, String::new(), Vec::new())
 }
 
-fn setting_lines(path: &Path, separator: char, keys: &[(&str, &str)]) -> Vec<(String, String)> {
-    let Some(text) = read(path) else {
+fn setting_lines(
+    r: &Reader,
+    path: &Path,
+    separator: char,
+    keys: &[(&str, &str)],
+) -> Vec<(String, String)> {
+    let Some(text) = r.read(path) else {
         return Vec::new();
     };
     let mut facts = Vec::new();
@@ -1008,13 +1140,13 @@ fn toml_len(value: &toml::Value, path: &[&str]) -> usize {
     }
 }
 
-fn herdr(config: &Path) -> Vec<Item> {
+fn herdr(r: &Reader, config: &Path) -> Vec<Item> {
     let dir = config.join("herdr");
     let file = dir.join("config.toml");
     let mut out = Vec::new();
     let mut facts = Vec::new();
     let mut hint = String::new();
-    if let Some(v) = toml_value(&file) {
+    if let Some(v) = r.toml_value(&file) {
         if let Some(theme) = toml_str(&v, &["theme", "name"]) {
             let accent = toml_str(&v, &["theme", "custom", "accent"]);
             let custom = accent
@@ -1031,14 +1163,15 @@ fn herdr(config: &Path) -> Vec<Item> {
             facts.push(fact("Key commands", commands.to_string()));
         }
     }
-    out.extend(config_item(&file, hint, facts));
+    out.extend(config_item(r, &file, hint, facts));
     let registry = dir.join("plugins.json");
-    if let Some(Value::Array(list)) = json(&registry) {
+    if let Some(Value::Array(list)) = r.json(&registry) {
         let names: Vec<&str> = list
             .iter()
             .filter_map(|p| p.get("name").and_then(Value::as_str))
             .collect();
         out.extend(config_item(
+            r,
             &registry,
             format!("{} plugins", names.len()),
             vec![fact("Plugins", clip(&names.join(", "), 160))],
@@ -1047,12 +1180,12 @@ fn herdr(config: &Path) -> Vec<Item> {
     out
 }
 
-fn yazi(config: &Path) -> Vec<Item> {
+fn yazi(r: &Reader, config: &Path) -> Vec<Item> {
     let dir = config.join("yazi");
     let mut out = Vec::new();
     let main = dir.join("yazi.toml");
     let mut facts = Vec::new();
-    if let Some(v) = toml_value(&main) {
+    if let Some(v) = r.toml_value(&main) {
         if let Some(toml::Value::Table(openers)) = v.get("opener") {
             let names: Vec<&str> = openers.keys().map(String::as_str).collect();
             facts.push(fact("Openers", names.join(", ")));
@@ -1066,18 +1199,20 @@ fn yazi(config: &Path) -> Vec<Item> {
         .first()
         .map(|(_, v)| format!("opens with {v}"))
         .unwrap_or_default();
-    out.extend(config_item(&main, hint, facts));
+    out.extend(config_item(r, &main, hint, facts));
     let keymap = dir.join("keymap.toml");
-    let keys = toml_value(&keymap)
+    let keys = r
+        .toml_value(&keymap)
         .map(|v| toml_len(&v, &["mgr", "prepend_keymap"]))
         .unwrap_or(0);
     out.extend(config_item(
+        r,
         &keymap,
         format!("{keys} keys"),
         vec![fact("Added keys", keys.to_string())],
     ));
     for name in ["theme.toml", "init.lua", "package.toml"] {
-        out.extend(plain(&dir.join(name)));
+        out.extend(plain(r, &dir.join(name)));
     }
     let plugin_dir = dir.join("plugins");
     let plugin_names: Vec<String> = sorted_entries(&plugin_dir)
@@ -1099,14 +1234,15 @@ fn yazi(config: &Path) -> Vec<Item> {
     out
 }
 
-fn tools(roots: &Roots) -> Vec<Group> {
+fn tools(r: &Reader, roots: &Roots) -> Vec<Group> {
     let (home, config) = (&roots.home, &roots.config);
     let neovim: Vec<Item> = ["init.lua", "init.vim"]
         .iter()
-        .filter_map(|name| plain(&config.join("nvim").join(name)))
+        .filter_map(|name| plain(r, &config.join("nvim").join(name)))
         .collect();
     let ghostty_file = config.join("ghostty/config");
     let ghostty_facts = setting_lines(
+        r,
         &ghostty_file,
         '=',
         &[
@@ -1121,6 +1257,7 @@ fn tools(roots: &Roots) -> Vec<Group> {
         .unwrap_or_default();
     let kitty_file = config.join("kitty/kitty.conf");
     let kitty_facts = setting_lines(
+        r,
         &kitty_file,
         ' ',
         &[("font_family", "Font"), ("font_size", "Font size")],
@@ -1132,21 +1269,21 @@ fn tools(roots: &Roots) -> Vec<Group> {
         config.join("fish/config.fish"),
     ]
     .iter()
-    .filter_map(|p| plain(p))
+    .filter_map(|p| plain(r, p))
     .collect();
     let groups = vec![
-        group("herdr", herdr(config)),
-        group("yazi", yazi(config)),
+        group("herdr", herdr(r, config)),
+        group("yazi", yazi(r, config)),
         group("neovim", neovim),
         group(
             "ghostty",
-            config_item(&ghostty_file, ghostty_hint, ghostty_facts)
+            config_item(r, &ghostty_file, ghostty_hint, ghostty_facts)
                 .into_iter()
                 .collect(),
         ),
         group(
             "kitty",
-            config_item(&kitty_file, String::new(), kitty_facts)
+            config_item(r, &kitty_file, String::new(), kitty_facts)
                 .into_iter()
                 .collect(),
         ),
@@ -1154,7 +1291,7 @@ fn tools(roots: &Roots) -> Vec<Group> {
             "tmux",
             [home.join(".tmux.conf"), config.join("tmux/tmux.conf")]
                 .iter()
-                .filter_map(|p| plain(p))
+                .filter_map(|p| plain(r, p))
                 .collect(),
         ),
         group("shell", shell),
@@ -1162,26 +1299,26 @@ fn tools(roots: &Roots) -> Vec<Group> {
             "git",
             [home.join(".gitconfig"), config.join("git/config")]
                 .iter()
-                .filter_map(|p| plain(p))
+                .filter_map(|p| plain(r, p))
                 .collect(),
         ),
     ];
     groups.into_iter().filter(|g| !g.items.is_empty()).collect()
 }
 
-fn agent_file(path: &Path, kind: &str) -> Option<Item> {
+fn agent_file(r: &Reader, path: &Path, kind: &str) -> Option<Item> {
     if path.extension().is_some_and(|e| e == "md" || e == "mdc") || file_name(path).starts_with('.')
     {
-        let mut item = instructions(path, kind)?;
+        let mut item = instructions(r, path, kind)?;
         item.kind = kind.to_string();
         return Some(item);
     }
-    let mut item = plain(path)?;
+    let mut item = plain(r, path)?;
     item.kind = kind.to_string();
     Some(item)
 }
 
-fn other_agents(roots: &Roots) -> Vec<Group> {
+fn other_agents(r: &Reader, roots: &Roots) -> Vec<Group> {
     let (repo, home) = (&roots.repo, &roots.home);
     let mut here: Vec<PathBuf> = vec![
         repo.join("AGENTS.md"),
@@ -1191,12 +1328,12 @@ fn other_agents(roots: &Roots) -> Vec<Group> {
         repo.join(".github/copilot-instructions.md"),
         repo.join(".codex/config.toml"),
     ];
-    here.extend(markdown_under(&repo.join(".cursor/rules")));
+    here.extend(r.markdown_under(&repo.join(".cursor/rules")));
     let mut groups = vec![group(
         "In this repository",
         here.iter()
             .filter_map(|p| {
-                let mut item = agent_file(p, "instructions · this repository")?;
+                let mut item = agent_file(r, p, "instructions · this repository")?;
                 item.name = p
                     .strip_prefix(repo)
                     .unwrap_or(p)
@@ -1208,12 +1345,12 @@ fn other_agents(roots: &Roots) -> Vec<Group> {
     )];
     let codex = home.join(".codex");
     if codex.is_dir() {
-        let mut items: Vec<Item> = agent_file(&codex.join("AGENTS.md"), "instructions · Codex")
+        let mut items: Vec<Item> = agent_file(r, &codex.join("AGENTS.md"), "instructions · Codex")
             .into_iter()
             .collect();
         let config = codex.join("config.toml");
         let mut facts = Vec::new();
-        if let Some(v) = toml_value(&config) {
+        if let Some(v) = r.toml_value(&config) {
             for (key, label) in [
                 ("model", "Model"),
                 ("approval_policy", "Approvals"),
@@ -1229,7 +1366,7 @@ fn other_agents(roots: &Roots) -> Vec<Group> {
             }
         }
         let hint = facts.first().map(|(_, v)| v.clone()).unwrap_or_default();
-        if let Some(mut item) = config_item(&config, hint, facts) {
+        if let Some(mut item) = config_item(r, &config, hint, facts) {
             item.kind = "settings · Codex".to_string();
             items.push(item);
         }
@@ -1239,9 +1376,10 @@ fn other_agents(roots: &Roots) -> Vec<Group> {
     if cursor.is_dir() {
         let mut items = Vec::new();
         let mcp = cursor.join("mcp.json");
-        if let Some(v) = json(&mcp) {
+        if let Some(v) = r.json(&mcp) {
             let servers = count_of(v.get("mcpServers"));
             if let Some(mut item) = config_item(
+                r,
                 &mcp,
                 format!("{servers} servers"),
                 vec![fact("MCP servers", servers.to_string())],
@@ -1251,18 +1389,19 @@ fn other_agents(roots: &Roots) -> Vec<Group> {
             }
         }
         items.extend(
-            markdown_under(&cursor.join("rules"))
+            r.markdown_under(&cursor.join("rules"))
                 .iter()
-                .filter_map(|p| agent_file(p, "instructions · Cursor")),
+                .filter_map(|p| agent_file(r, p, "instructions · Cursor")),
         );
         groups.push(group("Cursor", items));
     }
     let gemini = home.join(".gemini");
     if gemini.is_dir() {
-        let mut items: Vec<Item> = agent_file(&gemini.join("GEMINI.md"), "instructions · Gemini")
-            .into_iter()
-            .collect();
-        if let Some(mut item) = plain(&gemini.join("settings.json")) {
+        let mut items: Vec<Item> =
+            agent_file(r, &gemini.join("GEMINI.md"), "instructions · Gemini")
+                .into_iter()
+                .collect();
+        if let Some(mut item) = plain(r, &gemini.join("settings.json")) {
             item.kind = "settings · Gemini".to_string();
             items.push(item);
         }
@@ -1641,7 +1780,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_folders_are_not_followed_so_a_loop_of_links_ends() {
+    fn a_loop_of_links_ends_and_a_folder_link_out_of_the_repository_is_not_followed() {
         let f = Fixture::new("loops");
         f.write("repo/.claude/agents/one.md", "---\nname: one\n---\nBody\n");
         f.write("repo/.claude/commands/hello.md", "Say hello.\n");
@@ -1665,6 +1804,104 @@ mod tests {
         assert_eq!(
             names(named(&agents, "In this repository")),
             [".cursor/rules/style.mdc"]
+        );
+    }
+
+    #[test]
+    fn a_loop_of_links_in_the_home_folder_ends_and_a_linked_subfolder_is_listed() {
+        let f = Fixture::new("home-links");
+        f.write("home/.claude/commands/own.md", "Own.\n");
+        f.write("home/dotfiles/team-commands/deploy.md", "Deploy.\n");
+        let commands = f.0.join("home/.claude/commands");
+        std::os::unix::fs::symlink(
+            f.0.join("home/dotfiles/team-commands"),
+            commands.join("team"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(".", commands.join("a")).unwrap();
+        std::os::unix::fs::symlink(".", commands.join("b")).unwrap();
+        let roots = f.roots();
+        let global = within(move || scan(Scope::Global, &roots));
+        assert_eq!(names(named(&global, "Commands")), ["/own", "/team:deploy"]);
+    }
+
+    #[test]
+    fn a_folder_link_inside_the_repository_is_followed() {
+        let f = Fixture::new("repo-link-inside");
+        f.write("repo/shared/review.md", "Review.\n");
+        std::fs::create_dir_all(f.0.join("repo/.claude/commands")).unwrap();
+        std::os::unix::fs::symlink("../../shared", f.0.join("repo/.claude/commands/shared"))
+            .unwrap();
+        let roots = f.roots();
+        let project = within(move || scan(Scope::Project, &roots));
+        assert_eq!(names(named(&project, "Commands")), ["/shared:review"]);
+    }
+
+    #[test]
+    fn repository_files_that_link_outside_it_are_listed_but_never_read() {
+        let f = Fixture::new("link-out");
+        f.write("home/.zshrc", "export TOKEN=abc123\n");
+        f.write("repo/inside.md", "# Inside\n\nKept.\n");
+        f.write("repo/.claude/skills/real/SKILL.md", "Real skill.\n");
+        f.write("home/SKILL.md", "export TOKEN=abc123\n");
+        f.write("home/dotfiles/CLAUDE.md", "# Mine\n\nFollowed at home.\n");
+        std::fs::create_dir_all(f.0.join("repo/.claude/commands")).unwrap();
+        std::fs::create_dir_all(f.0.join("home/.claude")).unwrap();
+        let link = |target: &str, at: &str| {
+            std::os::unix::fs::symlink(target, f.0.join(at)).unwrap();
+        };
+        link("../home/.zshrc", "repo/AGENTS.md");
+        link("../home/.zshrc", "repo/CLAUDE.md");
+        link("inside.md", "repo/CLAUDE.local.md");
+        link("../../../home/.zshrc", "repo/.claude/commands/notes.md");
+        link("../../home/.zshrc", "repo/.claude/settings.json");
+        link("../../../home", "repo/.claude/skills/home");
+        link("../dotfiles/CLAUDE.md", "home/.claude/CLAUDE.md");
+        let roots = f.roots();
+        let (project, agents, global) = within(move || {
+            (
+                scan(Scope::Project, &roots),
+                scan(Scope::Agents, &roots),
+                scan(Scope::Global, &roots),
+            )
+        });
+        let hints = |groups: &[Group], title: &str| -> Vec<(String, String)> {
+            named(groups, title)
+                .items
+                .iter()
+                .map(|i| (i.name.clone(), i.hint.clone()))
+                .collect()
+        };
+        let outside = "links outside the repository".to_string();
+        assert_eq!(
+            hints(&project, "Instructions"),
+            [
+                ("CLAUDE.md".to_string(), outside.clone()),
+                ("CLAUDE.local.md".to_string(), "instructions".to_string())
+            ]
+        );
+        assert_eq!(
+            hints(&project, "Commands"),
+            [("/notes".to_string(), outside.clone())]
+        );
+        assert_eq!(
+            hints(&project, "Settings"),
+            [("settings.json".to_string(), outside.clone())]
+        );
+        assert_eq!(names(named(&project, "Skills")), ["home", "real"]);
+        assert_eq!(named(&project, "Skills").items[0].hint, outside);
+        assert_eq!(
+            hints(&agents, "In this repository"),
+            [("AGENTS.md".to_string(), outside.clone())]
+        );
+        let shown = format!("{project:?}{agents:?}");
+        assert!(
+            !shown.contains("abc123") && !shown.contains("TOKEN"),
+            "{shown}"
+        );
+        assert_eq!(
+            named(&global, "Instructions").items[0].desc.as_deref(),
+            Some("Followed at home.")
         );
     }
 
@@ -1816,13 +2053,20 @@ mod tests {
     fn an_instruction_file_that_is_not_a_regular_file_or_too_large_is_not_read() {
         let f = Fixture::new("unread");
         std::fs::create_dir_all(f.0.join("repo/.claude")).unwrap();
-        std::os::unix::fs::symlink("/dev/zero", f.0.join("repo/CLAUDE.md")).unwrap();
+        std::fs::create_dir_all(f.0.join("home/.claude")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(f.0.join("repo/CLAUDE.md"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        std::os::unix::fs::symlink("/dev/zero", f.0.join("home/.claude/CLAUDE.md")).unwrap();
         let big = std::fs::File::create(f.0.join("repo/.claude/CLAUDE.md")).unwrap();
         big.set_len(17 * 1024 * 1024).unwrap();
         f.write("repo/AGENTS.md", "Run the tests first.\n");
         std::os::unix::fs::symlink("AGENTS.md", f.0.join("repo/CLAUDE.local.md")).unwrap();
         let roots = f.roots();
-        let groups = within(move || scan(Scope::Project, &roots));
+        let (groups, global) =
+            within(move || (scan(Scope::Project, &roots), scan(Scope::Global, &roots)));
         let shown: Vec<(&str, &str)> = named(&groups, "Instructions")
             .items
             .iter()
@@ -1835,6 +2079,10 @@ mod tests {
                 ("CLAUDE.local.md", "instructions"),
                 ("CLAUDE.md", "too large to show")
             ]
+        );
+        assert_eq!(
+            named(&global, "Instructions").items[0].hint,
+            "not a regular file"
         );
     }
 
