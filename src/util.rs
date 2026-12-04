@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use unicode_width::UnicodeWidthChar;
 use unicode_width::UnicodeWidthStr;
 
 pub fn fnv64(bytes: &[u8]) -> u64 {
@@ -136,7 +135,28 @@ pub fn width(s: &str) -> usize {
 }
 
 pub fn char_width(c: char) -> usize {
-    UnicodeWidthChar::width(c).unwrap_or(0)
+    width(c.encode_utf8(&mut [0; 4]))
+}
+
+fn ended_with_ellipsis(mut kept: String, max: usize) -> String {
+    loop {
+        kept.push('…');
+        if width(&kept) <= max {
+            return kept;
+        }
+        kept.pop();
+        kept.pop();
+    }
+}
+
+fn begun_with_ellipsis(s: &str, mut start: usize, max: usize) -> String {
+    loop {
+        let shown = format!("…{}", &s[start..]);
+        if width(&shown) <= max {
+            return shown;
+        }
+        start += s[start..].chars().next().map_or(0, char::len_utf8);
+    }
 }
 
 pub fn truncate(s: &str, max: usize) -> String {
@@ -146,18 +166,17 @@ pub fn truncate(s: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
-    let mut out = String::new();
+    let mut kept = String::new();
     let mut used = 0;
     for c in s.chars() {
         let w = char_width(c);
-        if used + w > max.saturating_sub(1) {
+        if used + w > max - 1 {
             break;
         }
-        out.push(c);
+        kept.push(c);
         used += w;
     }
-    out.push('…');
-    out
+    ended_with_ellipsis(kept, max)
 }
 
 pub fn truncate_left(s: &str, max: usize) -> String {
@@ -167,21 +186,17 @@ pub fn truncate_left(s: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
-    let chars: Vec<char> = s.chars().collect();
-    let mut out: Vec<char> = Vec::new();
+    let mut start = s.len();
     let mut used = 0;
-    for c in chars.iter().rev() {
-        let w = char_width(*c);
-        if used + w > max.saturating_sub(1) {
+    for (at, c) in s.char_indices().rev() {
+        let w = char_width(c);
+        if used + w > max - 1 {
             break;
         }
-        out.push(*c);
+        start = at;
         used += w;
     }
-    out.reverse();
-    let mut s = String::from("…");
-    s.extend(out);
-    s
+    begun_with_ellipsis(s, start, max)
 }
 
 pub fn pad(s: &str, w: usize) -> String {
@@ -292,6 +307,57 @@ mod tests {
         assert_eq!(width(&pad("ab", 4)), 4);
         assert_eq!(truncate_left("src/very/long/path.rs", 10), "…g/path.rs");
         assert!(width(&truncate_left("src/very/long/path.rs", 10)) <= 10);
+    }
+
+    const AWKWARD: [&str; 14] = [
+        "⚠️ fix the build",
+        "fix ⚠️",
+        "✔️✔️✔️✔️✔️✔️",
+        "1️⃣ first",
+        "日本語のテキスト",
+        "👩‍👩‍👧 family",
+        "👍🏽 ok",
+        "🇯🇵🇺🇸🇫🇷",
+        "⌚︎ text style",
+        "e\u{301}te\u{301}",
+        "a\r\nb\r\nc",
+        "\u{1b}[31mred\u{1b}[0m",
+        "\u{0}\u{7f}\u{9f} control",
+        "لا لا لا",
+    ];
+
+    #[test]
+    fn truncated_and_padded_text_fits_the_width_it_is_measured_with() {
+        for s in AWKWARD {
+            for max in 0..=width(s) + 2 {
+                let cut = truncate(s, max);
+                let left = truncate_left(s, max);
+                let padded = pad(s, max);
+                assert!(width(&cut) <= max, "truncate({s:?}, {max}) = {cut:?}");
+                assert!(
+                    width(&left) <= max,
+                    "truncate_left({s:?}, {max}) = {left:?}"
+                );
+                assert_eq!(width(&padded), max, "pad({s:?}, {max}) = {padded:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_emoji_with_its_presentation_selector_counts_two_columns() {
+        assert_eq!(width("⚠️ fix"), 6);
+        assert_eq!(truncate("⚠️ fix", 4), "⚠️ …");
+        assert_eq!(truncate("⚠️ fix", 3), "⚠️…");
+        assert_eq!(truncate("⚠️ fix", 2), "⚠…");
+        assert_eq!(truncate_left("fix ⚠️", 3), "…⚠️");
+        assert_eq!(pad("⚠️ fix", 4), "⚠️ …");
+        assert_eq!(pad("⚠️", 3), "⚠️ ");
+    }
+
+    #[test]
+    fn a_control_character_counts_as_wide_as_the_layout_measures_it() {
+        assert_eq!(char_width('\u{1b}'), width("\u{1b}"));
+        assert_eq!(truncate("a\u{1b}bcdef", 4), "a\u{1b}b…");
     }
 
     #[test]

@@ -158,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   letters, such as `日本`, no longer closes the popup. When git printed both
   names without quotes, codeMap could cut the header in the middle of a
   character and crash.
+- A commit subject, branch or file name with an emoji such as `⚠️`, or with a
+  control character, no longer pushes the rest of its row out of line. The
+  shortened text and its padding counted such a character narrower than the
+  terminal draws it, so a column could come out one or more cells too wide.
 
 ### Security
 
