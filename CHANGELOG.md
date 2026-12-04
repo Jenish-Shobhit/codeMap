@@ -185,6 +185,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reading forever, using ever more CPU and memory. Linked folders are no
   longer followed, and every folder walk, the Files tree outside git
   included, now stops at a fixed depth and number of entries.
+- **Customisations**: the tools scope quoted the first line of your Neovim
+  `init.lua` or `init.vim`, which could hold a token or a private path.
+  Like shell start-up files, Neovim's configuration now shows only its name
+  and size.
 - `rustix` is updated to 1.1.6, past RUSTSEC-2026-0486. codeMap never
   reached the affected extended-attribute functions.
 

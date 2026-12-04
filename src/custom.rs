@@ -904,16 +904,7 @@ fn tools(roots: &Roots) -> Vec<Group> {
     let (home, config) = (&roots.home, &roots.config);
     let neovim: Vec<Item> = ["init.lua", "init.vim"]
         .iter()
-        .filter_map(|name| {
-            let path = config.join("nvim").join(name);
-            let first = read(&path)?
-                .lines()
-                .map(|l| l.trim_start_matches(['-', '"', ' ']).trim().to_string())
-                .find(|l| l.chars().any(char::is_alphanumeric));
-            let mut item = plain(&path)?;
-            item.desc = first.map(|l| clip(&l, DESC_CHARS));
-            Some(item)
-        })
+        .filter_map(|name| plain(&config.join("nvim").join(name)))
         .collect();
     let ghostty_file = config.join("ghostty/config");
     let ghostty_facts = setting_lines(
@@ -1400,16 +1391,18 @@ mod tests {
         assert_eq!(fact_of(plugins, "Plugins"), Some("git"));
 
         assert_eq!(named(&groups, "ghostty").items[0].hint, "Catppuccin Mocha");
-        assert_eq!(
-            named(&groups, "neovim").items[0].desc.as_deref(),
-            Some("tuned for watching an agent")
-        );
+        let neovim = &named(&groups, "neovim").items[0];
+        assert!(neovim.excerpt.is_empty() && neovim.desc.is_none());
+        assert_eq!(fact_of(neovim, "Size"), Some("3 lines"));
         let shell = &named(&groups, "shell").items[0];
         assert!(shell.excerpt.is_empty() && shell.desc.is_none());
-        assert!(
-            !format!("{groups:?}").contains("abc"),
-            "shell files are never quoted"
-        );
+        let shown = format!("{groups:?}");
+        for line in ["abc", "tuned for watching", "mapleader"] {
+            assert!(
+                !shown.contains(line),
+                "{line}: tool configs are never quoted"
+            );
+        }
     }
 
     #[test]

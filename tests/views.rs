@@ -976,6 +976,13 @@ fn customisations_scopes_switch_with_numbers_and_arrows() {
     }
     assert!(!t.contains("config.toml.bak"), "backups stay hidden\n{t}");
     snapshot("custom_tools", &normalize(&t, tmp.path()));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    let t = text(&mut app);
+    assert!(t.contains("Size  2 lines"), "{t}");
+    for line in ["tuned for watching an agent", "mapleader"] {
+        assert!(!t.contains(line), "neovim's config is never quoted\n{t}");
+    }
     key(&mut app, KeyCode::Char('4'));
     let t = text(&mut app);
     assert!(t.contains("In this repository"), "{t}");
