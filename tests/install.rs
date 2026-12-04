@@ -797,7 +797,7 @@ fn keys_add_the_four_bindings_to_a_missing_config() {
         key_commands(&sandbox.config()),
         vec![
             ("ctrl+alt+m".to_string(), "dev.codemap.open".to_string()),
-            ("ctrl+alt+f".to_string(), "dev.codemap.files".to_string()),
+            ("ctrl+alt+e".to_string(), "dev.codemap.files".to_string()),
             (
                 "ctrl+alt+k".to_string(),
                 "dev.codemap.customisations".to_string()
@@ -851,7 +851,7 @@ fn keys_skip_an_action_that_is_already_bound() {
             .count(),
         1
     );
-    assert!(!commands.iter().any(|(key, _)| key == "ctrl+alt+f"));
+    assert!(!commands.iter().any(|(key, _)| key == "ctrl+alt+e"));
     assert!(
         run.stdout().contains("dev.codemap.files: already bound"),
         "{}",

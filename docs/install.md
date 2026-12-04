@@ -1,6 +1,19 @@
 # Install
 
-[README](../README.md) · **Install** · [Keybindings](keys.md) · [Usage](usage.md) · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · **Install** · [Keys](keys.md) · [Usage](usage.md) · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+
+## Quick path
+
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --keys
+herdr server reload-config
+```
+
+The first line installs the prebuilt codeMap and adds the
+[default bindings](keys.md#the-default-bindings) to herdr's config; the
+second loads them into the running herdr. Then focus an agent's pane and
+press ⌃⌥M (Control+Option+M on a Mac, Ctrl+Alt+M elsewhere). The rest of this
+page explains what the script does and the other ways to install.
 
 ## Requirements
 
@@ -13,15 +26,12 @@
   command line tools on macOS, `gcc` or `clang` on Linux. The
   [one-command install](#one-command-install) and the
   [prebuilt binaries](#prebuilt-binaries) need neither.
-- For the ⌃⌥M chord, a terminal with the Kitty keyboard protocol, such as
-  Ghostty or kitty. Other chords work in any terminal; see the
-  [FAQ](troubleshooting.md#m-does-nothing-or-arrives-as-).
+- For the ⌃⌥M key, a terminal that sends it; see
+  [⌃⌥M and the Kitty keyboard protocol](keys.md#m-and-the-kitty-keyboard-protocol).
 
 ## One-command install
 
-The installer ships with codeMap's releases from v0.2.0 on. While the latest
-release is older than that, the command below gets a 404: `curl` prints the
-error and nothing is installed, so use the [GitHub install](#from-github).
+The installer ships with codeMap's releases from v0.2.0 on.
 
 ```sh
 curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
@@ -88,18 +98,18 @@ nothing, even with `--force`.
 
 **`--keys`.** The script finds herdr's config the way herdr does
 (`$HERDR_CONFIG_PATH`, else `$XDG_CONFIG_HOME/herdr/config.toml`, else
-`~/.config/herdr/config.toml`) and adds the [default bindings](keys.md),
-`ctrl+alt+m`, `ctrl+alt+f`, `ctrl+alt+k` and `ctrl+alt+g` for
-`dev.codemap.open`, `files`, `customisations` and `git`, for those actions the
+`~/.config/herdr/config.toml`) and adds the
+[default bindings](keys.md#the-default-bindings) for those actions the
 installed version declares. It skips an action that already appears anywhere
-in the config, and a chord that the config already uses, saying which line
-uses it. If there is nothing to add, it writes nothing. Otherwise it stops
+in the config, and a key that the config already binds, saying which line
+binds it. It sees only what is written in that file. It prints `added`,
+`kept` or `skipped` for each action, and for a skipped one the hint to pick a
+free key. If there is nothing to add, it writes nothing. Otherwise it stops
 without a change if the config is not writable or `herdr config check`
 already reports problems, copies the config to
 `config.toml.codemap-backup-<date>-<time>`, appends the new bindings and runs
 `herdr config check` again; if that fails it puts the backup back. Run
-`herdr server reload-config` afterwards. On a Mac, `ctrl` is Control (⌃) and
-`alt` is Option (⌥).
+`herdr server reload-config` afterwards.
 
 **Updating.** Run the same command again. The download, the checks and the
 unpacking happen before herdr is touched. Then one `herdr plugin link`
@@ -109,20 +119,13 @@ Ctrl-C while it runs. If herdr refuses the new version, the script removes it
 and the old one stays linked. Older versions are deleted only after the new
 one is linked.
 
-**Uninstalling.**
-
-```sh
-curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --uninstall
-```
-
-This unlinks `dev.codemap` if this script installed it (a `dev.codemap` from
-anywhere else stays), then removes `versions/` and the `.codemap-install`
-marker from the install folder, and deletes the folder if nothing else is
-left in it. Add `--dir DIR` if you installed with one. `herdr plugin unlink`
-needs a running herdr; if it fails, the script removes nothing and shows
-herdr's message. It leaves your herdr config, with any bindings in it, and
-codeMap's state directory, `~/.local/state/herdr/plugins/dev.codemap`; delete
-those yourself if you want them gone.
+**Uninstalling.** `--uninstall` unlinks `dev.codemap` if this script
+installed it (a `dev.codemap` from anywhere else stays), then removes
+`versions/` and the `.codemap-install` marker from the install folder, and
+deletes the folder if nothing else is left in it. Add `--dir DIR` if you
+installed with one. If `herdr plugin unlink` fails, the script removes
+nothing and shows herdr's message. It leaves your herdr config and codeMap's
+state directory; [Removing everything](#removing-everything) covers those.
 
 **Reading the script first.** Download it, read it, then run it:
 
@@ -144,16 +147,18 @@ herdr plugin install Jenish-Shobhit/codeMap
 ```
 
 herdr previews the manifest and its build command (`cargo build --release`)
-before it runs anything. Add `--ref v0.1.0` to pin a release, or `--yes` to
-skip the prompt. Then [bind a key](keys.md) and check the plugin:
+before it runs anything. Add `--ref v0.2.0` to pin a release, or `--yes` to
+skip the prompt. herdr refuses to install over a linked `dev.codemap`;
+unlink it first. Then [bind the keys](keys.md#the-default-bindings) and
+check the plugin:
 
 ```sh
 herdr plugin list                               # dev.codemap, enabled
-herdr plugin action list --plugin dev.codemap   # open, files, customisations, git, changes, history
+herdr plugin action list --plugin dev.codemap   # one line of JSON with the six actions
 ```
 
-To update, run the install command again; herdr replaces its checkout. To
-remove codeMap, run `herdr plugin uninstall dev.codemap`.
+To update, run `herdr plugin update dev.codemap`, or the install command
+again.
 
 ## From a local checkout
 
@@ -165,8 +170,7 @@ herdr plugin link "$PWD"
 ```
 
 The manifest runs `target/release/codemap` from the plugin directory, so
-rebuild after you pull. `herdr plugin unlink dev.codemap` removes the plugin
-and leaves the files.
+rebuild after you pull.
 
 ## Prebuilt binaries
 
@@ -177,10 +181,36 @@ Each archive is a ready-to-link plugin directory. Extract it somewhere
 permanent, since herdr runs the binary from there:
 
 ```sh
-v=v0.1.0 t=aarch64-apple-darwin      # or x86_64-apple-darwin, *-unknown-linux-musl
+v=v0.2.0 t=aarch64-apple-darwin      # or x86_64-apple-darwin, *-unknown-linux-musl
 u=https://github.com/Jenish-Shobhit/codeMap/releases/download/$v
 curl -LO "$u/codemap-$v-$t.tar.gz" -LO "$u/codemap-$v-$t.tar.gz.sha256"
 shasum -a 256 -c "codemap-$v-$t.tar.gz.sha256"   # sha256sum -c on Linux
 tar -xzf "codemap-$v-$t.tar.gz"
 herdr plugin link "$PWD/codemap-$v-$t"
 ```
+
+An archive downloaded with a browser carries macOS's quarantine flag; see
+[Troubleshooting](troubleshooting.md#macos-will-not-open-a-downloaded-codemap).
+
+## Removing everything
+
+1. Remove the plugin. If the installer put it there:
+
+   ```sh
+   curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --uninstall
+   ```
+
+   For a GitHub install run `herdr plugin uninstall dev.codemap`. For a
+   linked folder run `herdr plugin unlink dev.codemap`, which leaves the
+   files, and delete the folder yourself.
+2. Delete the `[[keys.command]]` blocks for `dev.codemap.*` from herdr's
+   config, and any `config.toml.codemap-backup-*` files beside it, then run
+   `herdr server reload-config`.
+3. Delete codeMap's state directory, which holds the turn checkpoints,
+   reviewed marks and unsent comments. It is
+   `~/.local/state/herdr/plugins/dev.codemap` by default;
+   [`codemap doctor`](troubleshooting.md#where-to-look-first) prints it as
+   `state dir`.
+4. herdr keeps a config folder for each plugin after the plugin is removed,
+   here `~/.config/herdr/plugins/config/dev.codemap`. codeMap writes nothing
+   in it; delete it if you like.

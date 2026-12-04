@@ -11,7 +11,7 @@
 [![herdr ≥ 0.9.0](https://img.shields.io/badge/herdr-%E2%89%A5%200.9.0-ff79c6)](https://herdr.dev)
 [![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-ffb86c?logo=rust)](https://www.rust-lang.org)
 
-[Install](#install) · [Keybindings](#keybindings) · [Usage](docs/usage.md) · [How it works](docs/how-it-works.md) · [FAQ](docs/troubleshooting.md) · [Docs](#documentation) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Keys](docs/keys.md) · [Usage](docs/usage.md) · [Troubleshooting](docs/troubleshooting.md) · [Docs](docs/README.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -21,166 +21,116 @@
   <sub>codeMap over an agent's pane, captured from a real herdr client.</sub>
 </p>
 
-Coding agents change more code in a turn than anyone reads line by line.
-codeMap is a [herdr](https://herdr.dev) plugin that opens over the agent you
-are watching and shows its files, what its last turn changed and what it runs
-with, so you can answer what just changed without leaving the terminal.
-`codemap [path]` opens the same popups in any terminal.
+codeMap is a plugin for [herdr](https://herdr.dev), a terminal workspace for
+coding agents. Press a key over an agent and a popup shows its files, what its
+last turn changed and what it runs with. It is for people who let agents write
+code and want to check the work without leaving the terminal.
+
+## Quick start
+
+You need herdr 0.9.0 or newer on macOS or Linux, `git`, and optionally
+[`gh`](https://cli.github.com) for pull requests in the Branches tab.
+
+**1. Install** the prebuilt codeMap. The script picks the build for your
+machine, checks its SHA-256 and links it into herdr; `--keys` also adds the
+bindings of step 2.
+
+```sh
+curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh -s -- --keys
+```
+
+It prints `codeMap v… is installed in … and linked into herdr.` and one
+`added` line per key. A `skipped` line means that key is already bound in
+herdr's config: bind that action to another key, as [Keys](docs/keys.md#the-default-bindings)
+shows. The installer ships with releases from v0.2.0 on.
+[Install](docs/install.md) covers building from source and archives.
+
+**2. Load the keys** into the running herdr:
+
+```sh
+herdr server reload-config
+```
+
+| Key on a Mac | In herdr's config | Opens |
+| --- | --- | --- |
+| ⌃⌥M (Control+Option+M) | `ctrl+alt+m` | Git popup, review of the last turn |
+| ⌃⌥E (Control+Option+E) | `ctrl+alt+e` | Files |
+| ⌃⌥K (Control+Option+K) | `ctrl+alt+k` | Customisations |
+| ⌃⌥G (Control+Option+G) | `ctrl+alt+g` | Git popup, status |
+
+On Linux and other keyboards, press Ctrl+Alt with the letter.
+
+**3. Press ⌃⌥M.** The popup opens on the pane that has focus and shows that
+pane's worktree: over an agent, what its last turn changed. Turns and sending
+comments need an agent in the pane. Until codeMap has recorded a turn it shows
+the changes since `HEAD`, and a clean worktree says `no changes since HEAD`,
+which is not an error. If nothing opens, your terminal cannot send ⌃⌥M (it
+needs the [Kitty keyboard protocol](docs/keys.md#m-and-the-kitty-keyboard-protocol)):
+press ⌃⌥G and then `2` for the same view, or bind another key. `?` lists the
+keys of the popup and `q` closes it.
 
 ## Three popups
 
 <img src="docs/assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents on the right with a plus beside every line the turn added.">
 
-**Files** shows the worktree as a tree, with the selected file's contents
-beside it. Files the last turn touched carry `M`, `A` or `R`, their folders a
-`●`, and the preview puts a `+` beside each line the turn added. Names are
-coloured by kind from your herdr theme. `/` finds a file by name.
+**Files** shows the worktree as a tree, with the selected file beside it.
+Files the last turn touched carry `M`, `A` or `R`, and each line the turn
+added has a `+`. `/` finds a file by name.
 
-<img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, two skills, an agent, a command, a hook and an MCP server listed with counts, and the selected skill's description, size and first lines on the right.">
+<img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, skills, an agent, a command, a hook and an MCP server with counts, and the selected skill's description and first lines.">
 
-**Customisations** shows what the agent runs with: instructions, settings,
-skills, agents, commands, hooks, MCP servers and memory, in four scopes: this
-repository, `~/.claude`, your tools' configuration and other agents' files. It
-shows names, descriptions and counts, never the values of environment
-variables, the arguments of MCP servers or a line of a shell or tool config.
+**Customisations** lists what the agent runs with: instructions, settings,
+skills, agents, commands, hooks, MCP servers and memory, for this repository,
+`~/.claude`, your tools and other agents. It never shows the values of
+environment variables or the arguments of MCP servers.
 
-<img src="docs/assets/status.svg" width="100%" alt="The Status tab: two files under staged and two under not staged, one of them untracked and marked with a question mark, and the staged diff of selector.py on the right with added lines on a green band and removed lines on a red band.">
+<img src="docs/assets/status.svg" width="100%" alt="The Status tab: two staged files, two not staged, one of them untracked, and the staged diff of selector.py with added lines on green and removed lines on red.">
 
-**Git** has five tabs. *status* stages or unstages a file or a single hunk,
-commits what is staged and discards after asking. *review* walks through the
-last turn hunk by hunk, with reviewed marks and comments you send to the
-agent's prompt. *history* draws the commit graph. *branches* lists the local
-branches with their upstream, pull request and checks, and switches, creates,
-merges and deletes them. *worktrees* lists every worktree with the agents in
-it and points the popup at another. On a file, `L` shows its history and `A`
-blames it. [Usage](docs/usage.md) walks through every popup and tab.
+**Git** has five tabs. Stage a file or a hunk and commit; walk through the
+last turn hunk by hunk and send comments to the agent; read the commit graph;
+switch, create, merge and delete branches; look at every worktree.
 
-## Install
+## Keys inside a popup
 
-You need [herdr](https://herdr.dev) 0.9.0 or newer, on macOS or Linux, and
-`git` (2.23 or newer for the Branches tab). Optional:
-[`gh`](https://cli.github.com), signed in, for pull requests and checks in the
-Branches tab.
-
-```sh
-curl -fsSL https://github.com/Jenish-Shobhit/codeMap/releases/latest/download/install.sh | sh
-```
-
-The installer ships with releases from v0.2.0 on; until the latest release
-has it, that URL gives a 404, so build from source as below. The script
-downloads the prebuilt codeMap for your machine, checks its SHA-256, keeps it
-in `~/.local/share/codemap` by default and links it into herdr. Then it
-prints the key bindings to add; `| sh -s -- --keys` adds them for you,
-leaving any key you already use alone. Run it again to update, or with
-`| sh -s -- --uninstall` to remove it.
-
-Or build from source, which needs Rust 1.90 or newer and its linker (Xcode's
-command line tools, or `gcc` or `clang`):
-
-```sh
-herdr plugin install Jenish-Shobhit/codeMap
-```
-
-herdr shows the manifest and its build command before it runs anything.
-[Install](docs/install.md) covers every option of the script, how to read it
-before you run it, a local checkout, the archives by hand, updating and
-removing.
-
-## Keybindings
-
-Bind the actions you want in `~/.config/herdr/config.toml`, then run
-`herdr config check` and `herdr server reload-config`:
-
-```toml
-[[keys.command]]
-key = "ctrl+alt+m"
-type = "plugin_action"
-command = "dev.codemap.open"
-description = "codeMap: what the focused agent changed"
-
-[[keys.command]]
-key = "ctrl+alt+f"
-type = "plugin_action"
-command = "dev.codemap.files"
-description = "codeMap: the focused agent's files"
-
-[[keys.command]]
-key = "ctrl+alt+k"
-type = "plugin_action"
-command = "dev.codemap.customisations"
-description = "codeMap: what the focused agent runs with"
-
-[[keys.command]]
-key = "ctrl+alt+g"
-type = "plugin_action"
-command = "dev.codemap.git"
-description = "codeMap: git status of the focused agent's worktree"
-```
-
-`dev.codemap.open` opens the Git popup on the review of the last turn.
-codeMap declares six actions; `dev.codemap.changes` and `dev.codemap.history`,
-which open the Git popup on Review and on History, are described in
-[Keybindings](docs/keys.md). ⌃⌥M needs the Kitty keyboard protocol; the
-[FAQ](docs/troubleshooting.md#m-does-nothing-or-arrives-as-) has a chord any
-terminal can send. Inside a popup, `?` lists every key of that popup, and
-[Keybindings](docs/keys.md) has the full table:
-
-| Keys | Where | Action |
+| Key | Where | What it does |
 | --- | --- | --- |
-| `?` | everywhere | every key of this popup |
-| `q` or `⎋` | everywhere | close; `⎋` first steps back out of a diff or a page |
+| `?` | everywhere | list the keys of this popup |
+| `q` or Escape | everywhere | close; Escape first steps back out of a diff, a blame or a file's history |
 | `j` `k` | everywhere | move |
-| `tab` | Files, Status, Review | move between the list and the body |
-| `e` / `E` | Files, Customisations, Status, Review | open the file in the editor beside the agent / in VS Code |
-| `b` / `B` | Files, Customisations, Status, Review | open the file in the browser / on GitHub |
-| `/` | Files | find a file by name |
-| `s` | Files, Review | what counts as changed: last turn, session, since `HEAD` |
-| `1` to `5` | Git | Status, Review, History, Branches, Worktrees |
-| `space` / `c` | Status | stage or unstage the file or hunk / commit what is staged |
-| `space` | Review | mark the hunk reviewed |
-| `v`, `c`, `P` | Review | select lines, comment on them, type the comments into the agent's prompt |
-| `L` / `A` | Files, Customisations, Status, Review | the history of the file / its blame |
+| `tab` | Files, Status, Review | switch between the list and the body |
+| `e` | on a file | open it in your editor, beside the agent |
+| `1` to `5` | Git | status, review, history, branches, worktrees |
+| `space` / `c` | Status | stage or unstage / commit what is staged |
+| `v` `c` `P` | Review | select lines, comment, type the comments into the agent's prompt |
+
+[Keys](docs/keys.md#inside-a-popup) has every key.
 
 ## What it writes
 
 Looking writes nothing: opening, reading, reviewing and recording turns leave
 your repository as it was, and turn checkpoints live in codeMap's own state
-directory. Only seven keys write: `space`, `c` and `x` in the Status tab, and
-`⏎`, `n`, `m` and `D` in the Branches tab; `x`, `m` and `D` ask first. Nothing
-pushes, pulls, fetches, stashes, amends, rebases or resets. codeMap opens no
-network connection; the Branches tab runs your own `gh` to read pull requests.
-The detail is in [Privacy and safety](docs/how-it-works.md#privacy-and-safety)
-and [SECURITY.md](SECURITY.md).
+directory. Only seven actions write: in the Status tab, staging (`space`),
+committing (`c`, then Return) and discarding (`x`); in the Branches tab,
+switching (Return), creating (`n`, then Return), merging (`m`) and deleting
+(`D`). Discarding, merging and deleting always ask first, and switching asks
+when the agent in that worktree is working. Nothing pushes, pulls, fetches,
+stashes, amends, rebases or resets. codeMap opens no network connection of its
+own; the Branches tab runs your `gh` to read pull requests.
+[How it works](docs/how-it-works.md#privacy-and-safety) has the detail.
 
 ## Documentation
 
-- [Install](docs/install.md): requirements, GitHub, a local checkout, prebuilt binaries, updating and removing.
-- [Keybindings](docs/keys.md): the herdr actions and every key of every popup.
-- [Usage](docs/usage.md): each popup and tab, codeMap outside herdr, configuration and theme.
-- [How it works](docs/how-it-works.md): reading the repository, recording turns, timings, and what codeMap writes.
-- [Troubleshooting and FAQ](docs/troubleshooting.md): keys that do not arrive, slow first launch, where to look.
-- [Roadmap](docs/roadmap.md): ideas under consideration.
+[docs/README.md](docs/README.md) lists the pages: [Install](docs/install.md),
+[Keys](docs/keys.md), [Usage](docs/usage.md), [How it works](docs/how-it-works.md),
+[Troubleshooting](docs/troubleshooting.md) and [Roadmap](docs/roadmap.md).
 
-## Contributing
+## Contributing, security and license
 
-Bug reports and fixes are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
-the setup, the checks CI runs, the snapshot tests and how to run the live
-tests against a throwaway herdr server. `main` changes only through pull
-requests that pass CI. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-## Security
-
-Please report vulnerabilities privately through
-[GitHub's private vulnerability reporting](https://github.com/Jenish-Shobhit/codeMap/security/advisories/new);
-see [SECURITY.md](SECURITY.md).
-
-## License
-
-codeMap is released under the [MIT License](LICENSE). Copyright (c) 2026
-Jenish Shobhit.
-
-[NOTICE](NOTICE) lists third-party material: the colour palettes ported from
-herdr (Apache-2.0) and the Rust crates the binaries include.
+Bug reports and fixes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and
+the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately,
+as [SECURITY.md](SECURITY.md) explains. codeMap is released under the
+[MIT License](LICENSE), Copyright (c) 2026 Jenish Shobhit; [NOTICE](NOTICE)
+lists third-party material.
 
 ---
 

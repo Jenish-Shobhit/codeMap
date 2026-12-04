@@ -1,6 +1,29 @@
 # Usage
 
-[README](../README.md) · [Install](install.md) · [Keybindings](keys.md) · **Usage** · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+[README](../README.md) · [Docs](README.md) · [Install](install.md) · [Keys](keys.md) · **Usage** · [How it works](how-it-works.md) · [Troubleshooting](troubleshooting.md) · [Roadmap](roadmap.md)
+
+## First five minutes
+
+This uses the [default bindings](keys.md#the-default-bindings).
+
+1. When an agent finishes a turn, focus its pane and press ⌃⌥M. The Git popup
+   opens on Review: what the turn changed, file by file. `j` `k` move by line,
+   `]` `[` by hunk and `}` `{` by file.
+2. `space` marks the hunk under the cursor as reviewed and moves to the next
+   hunk.
+3. To ask for a change, press `v` on a line, move with `j` or `k` to select
+   more, then press `c`, type the comment and press `⏎`. `P` types every
+   comment into the agent's prompt and closes the popup; you send it.
+4. Press `q` to close, then ⌃⌥E for Files. Changed files carry a mark such
+   as `M`, `A` or `R`. `j` `k` move, `l` opens a folder and `tab` steps into
+   the preview. `e` opens the file in your editor beside the agent and closes
+   the popup.
+5. Press ⌃⌥G for Status. `j` `k` pick a file, `space` stages it, `c` opens the
+   commit box: type the subject and press `⏎` to commit.
+
+`?` lists every key of the popup you are in.
+
+## Opening a popup
 
 Press ⌃⌥M over an agent's pane. codeMap opens a popup at 94% × 92% on that
 pane's working directory: its foreground cwd, so it follows an agent that
@@ -46,8 +69,13 @@ or a `CLAUDE.md`, and on global otherwise. Backup copies such as
 `config.toml.bak` are counted, not listed.
 
 It shows names, descriptions and counts. It never shows the values of
-environment variables, the arguments or addresses of MCP servers beyond the
-host, or any line of a shell or tool configuration file.
+environment variables, or the arguments or addresses of MCP servers beyond the
+host. From tool configuration it shows each file's name and size and a few
+chosen values: herdr's theme, prefix key, number of key bindings and plugin
+names; yazi's opener names and counts of rules and keys; the theme and font
+of Ghostty and the font of kitty; and the first line with text of neovim's
+`init.lua` or `init.vim`. Of shell, tmux and git configuration it shows only
+the name and size.
 
 ## Status
 
@@ -86,10 +114,11 @@ branch other than by the commit you make.
 
 <img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the first hunk marked reviewed, added lines on a green band, and a comment under line 45 in the draft.">
 
-The agent's last turn, file by file and hunk by hunk, on the `review` tab
-(`dev.codemap.changes`, or `--view changes`). `s` widens the scope to
+The agent's last turn, file by file and hunk by hunk, on the `review` tab.
+`s` widens the scope to
 the agent's whole session, then to everything since `HEAD`. `space` marks a
-hunk reviewed; the mark stays until the hunk changes. Select lines with `v`,
+hunk reviewed and moves to the next one; the mark stays until the hunk
+changes, and `space` on a reviewed hunk removes it. Select lines with `v`,
 press `c`, and write a comment. `P` types the draft into the agent's prompt as
 one message for you to send:
 
@@ -240,8 +269,9 @@ codemap doctor                   # where codeMap looks for herdr, its theme and 
 codemap --help
 ```
 
-It is `target/release/codemap` in the plugin directory; link it onto your
-`PATH` to use it anywhere. Outside herdr there is no focused agent, so Review
+It is `target/release/codemap` in the plugin directory, which is
+`~/.local/share/codemap/versions/<tag>/` after the installer; link it onto
+your `PATH` to use it anywhere. Outside herdr there is no focused agent, so Review
 starts at "since `HEAD`"; turns the hook recorded in that repository are still
 one `s` away. Pinning (`p`, `T`) and sending comments need herdr.
 
@@ -249,12 +279,13 @@ one `s` away. Pinning (`p`, `T`) and sending comments need herdr.
 
 codeMap has no settings file of its own; it follows herdr.
 
-- **Keys:** the `[[keys.command]]` entries in [Keybindings](keys.md).
-- **Theme:** herdr has no theme API, so codeMap reads `[theme]` from herdr's
-  `config.toml` (`name`, `auto_switch` with `dark_name`, `[theme.custom]` and
-  `[theme.custom.dark]`) and resolves it the way herdr does, with herdr's 18
-  built-in palettes. With `auto_switch`, codeMap cannot see the host's
-  appearance and uses the dark theme. The screenshots use `name = "dracula"`
+- **Keys:** the `[[keys.command]]` entries in [Keys](keys.md).
+- **Theme:** codeMap reads `[theme]` from herdr's `config.toml` (`name`,
+  `auto_switch` with `dark_name`, `[theme.custom]` and `[theme.custom.dark]`)
+  and uses the same 18 built-in palettes as herdr. With `auto_switch`, codeMap
+  cannot see the host's appearance and always uses `dark_name`, or
+  `catppuccin` when it is not set, where herdr would use the dark sibling of
+  `name`. A name codeMap does not know also gives `catppuccin`. The screenshots use `name = "dracula"`
   with `sidebar_bg = "#21222c"`.
 - **Paths:** herdr's config comes from `HERDR_CONFIG_PATH`, else
   `$XDG_CONFIG_HOME/herdr/config.toml`, else `~/.config/herdr/config.toml`.
