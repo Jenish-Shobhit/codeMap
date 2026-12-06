@@ -332,6 +332,104 @@ pub fn commit_file(repo: &Path, rel: &str, content: &str, subject: &str) {
     git(repo, &["commit", "-q", "-m", subject]);
 }
 
+pub struct KeysRepo {
+    pub tmp: TempDir,
+    pub root: PathBuf,
+    pub side: PathBuf,
+    pub state: TempDir,
+}
+
+pub const LONG_SOURCE: &str = "src/long.rs";
+pub const SECOND_COMMIT: &str = "feat: change three long lines";
+
+fn long_source(changed: &[(usize, &str)]) -> String {
+    let past_the_edge = "a long line that goes on past the edge of the pane ".repeat(4);
+    (1..=120)
+        .map(|n| {
+            let tag = changed
+                .iter()
+                .find(|(at, _)| *at == n)
+                .map_or("first", |(_, tag)| *tag);
+            match n % 10 {
+                0 => format!("    let line_{n} = \"{tag} {past_the_edge}\";\n"),
+                _ => format!("    let line_{n} = \"{tag}\";\n"),
+            }
+        })
+        .collect()
+}
+
+fn guide(words: &str) -> String {
+    let paragraph = format!("{words} ").repeat(30);
+    (1..=12)
+        .map(|n| format!("## Part {n}\n\n{paragraph}\n\n"))
+        .collect()
+}
+
+pub fn keys_repo() -> KeysRepo {
+    let tmp = TempDir::new("keys");
+    let root = tmp.path().join("work");
+    let side = tmp.path().join("side");
+    std::fs::create_dir_all(&root).unwrap();
+    let p = root.as_path();
+    git(p, &["init", "-q"]);
+    commits_as_test(p);
+    write(p, LONG_SOURCE, &long_source(&[]));
+    write(p, "src/small.rs", "pub fn small() {}\n");
+    write(p, "docs/guide.md", &guide("Read the guide."));
+    write(p, "README.md", "# keys\n");
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "feat: write the first lines"]);
+    let second = [(10, "second"), (50, "second"), (100, "second")];
+    write(p, LONG_SOURCE, &long_source(&second));
+    write(
+        p,
+        "src/small.rs",
+        "pub fn small() {}\npub fn smaller() {}\n",
+    );
+    git(p, &["commit", "-qam", SECOND_COMMIT]);
+    let third = [second.as_slice(), &[(70, "third")]].concat();
+    write(p, LONG_SOURCE, &long_source(&third));
+    git(p, &["commit", "-qam", "fix: change one more long line"]);
+    commit_file(
+        p,
+        "README.md",
+        "# keys\n\nEvery key.\n",
+        "docs: say what it is",
+    );
+    git(p, &["branch", "merged"]);
+    let side_path = side.to_str().unwrap();
+    git(
+        p,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/side",
+            side_path,
+            "HEAD~2",
+        ],
+    );
+    let working = [(20, "working"), (40, "working"), (60, "working")];
+    let working = [
+        third.as_slice(),
+        &working,
+        &[(90, "working"), (110, "working")],
+    ]
+    .concat();
+    write(p, LONG_SOURCE, &long_source(&working));
+    write(p, "src/small.rs", "pub fn small() -> u8 {\n    1\n}\n");
+    git(p, &["add", "src/small.rs"]);
+    write(p, "docs/guide.md", &guide("Read the guide twice."));
+    write(p, "notes.txt", "one\ntwo\n");
+    KeysRepo {
+        tmp,
+        root,
+        side,
+        state: TempDir::new("keys-state"),
+    }
+}
+
 pub struct Remoted {
     pub tmp: TempDir,
     pub root: PathBuf,

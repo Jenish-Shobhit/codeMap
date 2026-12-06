@@ -134,6 +134,7 @@ pub struct WorktreesState {
     pub scroll: usize,
     pub asks: u64,
     pub outdated: bool,
+    pub asked_again: bool,
 }
 
 impl WorktreesState {
@@ -194,6 +195,13 @@ impl WorktreesState {
 
 const NAMED_IN_A_MESSAGE: usize = 40;
 
+fn read_again(found: usize) -> String {
+    match found {
+        1 => "read 1 worktree again".to_string(),
+        n => format!("read {n} worktrees again"),
+    }
+}
+
 pub fn shown_path(path: &Path) -> String {
     util::sanitize_line(&util::tilde(path))
 }
@@ -234,6 +242,15 @@ impl App {
         }
         let showing = self.root.clone();
         self.worktrees.load(read, &showing);
+        if std::mem::take(&mut self.worktrees.asked_again) && self.worktrees.error.is_none() {
+            self.message = Some(read_again(self.worktrees.entries.len()));
+        }
+    }
+
+    pub fn read_worktrees_again(&mut self) {
+        self.worktrees.asked_again = true;
+        self.worktrees_entered();
+        self.drain_if_sync();
     }
 
     pub fn worktrees_move(&mut self, delta: i32) {
@@ -242,6 +259,15 @@ impl App {
 
     pub fn shows(&self, checkout: &Checkout) -> bool {
         checkout.path == self.root
+    }
+
+    pub fn missing_worktree(&self) -> Option<String> {
+        if self.page() != View::Worktrees {
+            return None;
+        }
+        let checkout = &self.worktrees.selected()?.checkout;
+        let gone = checkout.is_missing() || !checkout.path.is_dir();
+        gone.then(|| format!("{} is missing · nothing to open", named(&checkout.path)))
     }
 
     pub fn show_selected_worktree(&mut self) {

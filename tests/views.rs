@@ -4281,7 +4281,7 @@ fn branches_selection_moves_and_stops_at_both_ends() {
         text(app).contains("no commits that main does not have"),
         "the detail follows the selection"
     );
-    assert_eq!(key(app, KeyCode::Tab), Action::Redraw);
+    assert_eq!(key(app, KeyCode::Tab), Action::None);
     assert_eq!(on_branch(app), "merged");
     assert_eq!(key(app, KeyCode::Char('s')), Action::None);
     assert_eq!(key(app, KeyCode::Esc), Action::Quit);
@@ -5827,8 +5827,13 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
     for absent in ["staged ·", "enter show", "working tree clean"] {
         assert!(!t.contains(absent), "{absent:?} for a missing folder\n{t}");
     }
-    for nothing_to_open in ['e', 'E'] {
-        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::None);
+    for nothing_to_open in ['e', 'E', 'o'] {
+        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::Redraw);
+        let said = app.message.clone().unwrap_or_default();
+        assert!(
+            said.ends_with("/gone is missing · nothing to open"),
+            "{said}"
+        );
     }
     assert_eq!(
         colour_at(app, "the folder is missing"),
@@ -5868,7 +5873,7 @@ fn worktrees_selection_moves_and_stops_at_both_ends() {
     assert_eq!(on_worktree(app), repo.pinned);
     key(app, KeyCode::PageUp);
     assert_eq!(on_worktree(app), repo.main);
-    assert_eq!(key(app, KeyCode::Tab), Action::Redraw);
+    assert_eq!(key(app, KeyCode::Tab), Action::None);
     assert_eq!(app.focus(), Focus::Rail, "one list, nothing to step into");
     assert_eq!(key(app, KeyCode::Char('x')), Action::None);
 }
@@ -6150,6 +6155,62 @@ fn r_reads_the_worktrees_again_without_leaving_the_tab() {
     assert!(app.worktrees.loaded, "the list stays while it is read");
     let summary = docs_summary(app, repo);
     assert!(summary.contains("3 files +6"), "{summary}");
+    assert_eq!(app.message.as_deref(), Some("read 4 worktrees again"));
+}
+
+#[test]
+fn delete_steps_back_wherever_backspace_does() {
+    let repo = keys_repo();
+    let mut files = keys_app(&repo, View::Files);
+    files.select_path(LONG_SOURCE);
+    key(&mut files, KeyCode::Tab);
+    assert_eq!(files.files.focus, Focus::Body);
+    assert_eq!(key(&mut files, KeyCode::Delete), Action::Redraw);
+    assert_eq!(files.files.focus, Focus::Rail);
+
+    let mut commit = keys_commit_open(&repo);
+    key(&mut commit, KeyCode::Delete);
+    assert!(!commit.commit_is_open());
+
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-delete-state");
+    let mut custom = custom_app(&roots, state.path());
+    key(&mut custom, KeyCode::Tab);
+    assert!(custom.custom.inside);
+    key(&mut custom, KeyCode::Delete);
+    assert!(!custom.custom.inside);
+}
+
+#[test]
+fn digits_do_nothing_in_the_files_popup_which_has_one_tab() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::Files);
+    app.select_path(LONG_SOURCE);
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.page(), View::Blame);
+    for digit in '1'..='9' {
+        assert_eq!(key(&mut app, KeyCode::Char(digit)), Action::None);
+        assert_eq!(app.page(), View::Blame);
+    }
+}
+
+#[test]
+fn the_moving_keys_move_through_the_file_list_of_review() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::Changes);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.changes.focus, Focus::Rail);
+    let last = app.diffs.len() - 1;
+    assert!(last >= 2, "{last}");
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.changes.file, last);
+    key(&mut app, KeyCode::Home);
+    assert_eq!(app.changes.file, 0);
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.changes.file, last);
+    ctrl(&mut app, 'u');
+    assert_eq!(app.changes.file, 0);
+    assert_eq!(app.changes.focus, Focus::Rail);
 }
 
 #[test]
@@ -6504,8 +6565,17 @@ fn a_worktree_whose_folder_is_missing_cannot_be_shown() {
     assert_eq!(on_worktree(app), gone);
     assert_eq!(app.worktrees.asks, 1, "nothing was read again");
     assert!(text(app).contains("/gone is missing · nothing to show"));
-    for nothing in ['e', 'E', 'b', 'B'] {
-        assert_eq!(key(app, KeyCode::Char(nothing)), Action::None);
+    for nothing_to_open in ['e', 'E', 'o'] {
+        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::Redraw);
+        let said = app.message.clone().unwrap_or_default();
+        assert!(
+            said.ends_with("/gone is missing · nothing to open"),
+            "{said}"
+        );
+    }
+    app.message = None;
+    for not_on_this_tab in ['b', 'B'] {
+        assert_eq!(key(app, KeyCode::Char(not_on_this_tab)), Action::None);
     }
     assert_eq!(
         key(app, KeyCode::Char('y')),
@@ -8916,6 +8986,395 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     );
 }
 
+const KEYS_W: u16 = 100;
+const KEYS_H: u16 = 30;
+
+#[derive(Debug, PartialEq)]
+struct WhereKeysGo {
+    view: View,
+    page: View,
+    pane: ui::help::Pane,
+    file_history: bool,
+    commit_open: bool,
+    blame_diff: bool,
+    help: bool,
+    asking: bool,
+    committing: bool,
+    typing: bool,
+    closing: bool,
+}
+
+fn where_keys_go(app: &App) -> WhereKeysGo {
+    WhereKeysGo {
+        view: app.view,
+        page: app.page(),
+        pane: ui::help::pane(app),
+        file_history: app.file_history.is_some(),
+        commit_open: app.commit_is_open(),
+        blame_diff: app.blame.as_ref().is_some_and(|page| page.diff.is_some()),
+        help: app.show_help,
+        asking: app.confirm.is_some(),
+        committing: app.commit.open,
+        typing: app.input.is_some(),
+        closing: app.outcome.is_some(),
+    }
+}
+
+fn press_and_see(app: &mut App, pressed: KeyEvent) -> bool {
+    app.message = None;
+    let before = draw(app, KEYS_W, KEYS_H);
+    let action = keys::handle(app, pressed);
+    let after = draw(app, KEYS_W, KEYS_H);
+    !matches!(action, Action::None | Action::Redraw) || before != after
+}
+
+struct Walk(u64);
+
+impl Walk {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % below as u64) as usize
+    }
+}
+
+const STEPS_OF_A_WALK: usize = 800;
+const STEPS_BEFORE_STARTING_AGAIN: usize = 40;
+
+fn tab_or_scope_shown(app: &App) -> Option<KeyEvent> {
+    let at = match app.view {
+        View::Custom => CustomScope::ALL.iter().position(|s| *s == app.custom.scope),
+        view => view.tabs().iter().position(|v| *v == view),
+    }?;
+    let digit = char::from_digit(at as u32 + 1, 10)?;
+    Some(KeyEvent::new(KeyCode::Char(digit), KeyModifiers::NONE))
+}
+
+fn named(keys: &[KeyEvent]) -> Vec<String> {
+    keys.iter()
+        .map(|k| match k.modifiers.contains(KeyModifiers::CONTROL) {
+            true => format!("ctrl {:?}", k.code),
+            false => format!("{:?}", k.code),
+        })
+        .collect()
+}
+
+fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) {
+    let mut app = open();
+    let start = where_keys_go(&app);
+    let shown = tab_or_scope_shown(&app);
+    let mut pending: Vec<KeyEvent> = ui::help::keys_here(&app)
+        .into_iter()
+        .filter(|k| Some(*k) != shown)
+        .collect();
+    assert!(!pending.is_empty(), "{name}: the box lists no keys");
+    let mut pool = pending.clone();
+    for pressed in pending.clone() {
+        if press_and_see(&mut app, pressed) {
+            pending.retain(|k| *k != pressed);
+            if where_keys_go(&app) != start {
+                pool.retain(|k| *k != pressed);
+            }
+            app = open();
+        }
+    }
+    let mut walk = Walk(name.len() as u64);
+    for step in 1..=STEPS_OF_A_WALK {
+        if pending.is_empty() || pool.is_empty() {
+            break;
+        }
+        let pressed = pool[walk.next(pool.len())];
+        if press_and_see(&mut app, pressed) {
+            pending.retain(|k| *k != pressed);
+        }
+        if where_keys_go(&app) != start {
+            pool.retain(|k| *k != pressed || pending.contains(k));
+            app = open();
+        } else if step % STEPS_BEFORE_STARTING_AGAIN == 0 {
+            app = open();
+        }
+    }
+    assert!(
+        pending.is_empty(),
+        "{name}: the box lists {:?}, which did nothing",
+        named(&pending)
+    );
+}
+
+fn every_key() -> Vec<KeyEvent> {
+    let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let held = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let mut every: Vec<KeyEvent> = (' '..='~')
+        .filter_map(|c| ui::help::named_key(&c.to_string()).or(Some(plain(KeyCode::Char(c)))))
+        .collect();
+    every.extend(
+        [
+            KeyCode::Enter,
+            KeyCode::Esc,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::Insert,
+        ]
+        .map(plain),
+    );
+    every.extend((1..=12).map(|n| plain(KeyCode::F(n))));
+    every.extend(['d', 'u', 'c'].map(held));
+    every
+}
+
+fn as_listed(pressed: KeyEvent) -> KeyEvent {
+    let code = match pressed.code {
+        KeyCode::BackTab => KeyCode::Tab,
+        KeyCode::Delete => KeyCode::Backspace,
+        code => code,
+    };
+    KeyEvent::new(code, pressed.modifiers - KeyModifiers::SHIFT)
+}
+
+fn listed_as(listed: &[KeyEvent], pressed: KeyEvent) -> bool {
+    listed.iter().any(|k| as_listed(*k) == as_listed(pressed))
+}
+
+fn keys_the_box_does_not_list_do_nothing(name: &str, open: &dyn Fn() -> App) {
+    let mut app = open();
+    let listed = ui::help::keys_here(&app);
+    let mut acted = Vec::new();
+    for pressed in every_key() {
+        if listed_as(&listed, pressed) {
+            continue;
+        }
+        if press_and_see(&mut app, pressed) {
+            acted.push(pressed);
+            app = open();
+        }
+    }
+    assert!(
+        acted.is_empty(),
+        "{name}: keys the box does not list did something: {:?}",
+        named(&acted)
+    );
+}
+
+fn the_box_is_exact(name: &str, open: &dyn Fn() -> App) {
+    every_listed_key_does_something(name, open);
+    keys_the_box_does_not_list_do_nothing(name, open);
+}
+
+fn keys_app(repo: &KeysRepo, view: View) -> App {
+    loaded(Options {
+        context: None,
+        ..git_options(&repo.root, &repo.state, view, no_gh())
+    })
+}
+
+fn keys_status_on_the_long_source(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::Status);
+    let staged = app.status.staged.iter().any(|f| f.path == LONG_SOURCE);
+    select(&mut app, LONG_SOURCE, staged);
+    app
+}
+
+fn keys_review_on_a_comment(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::Changes);
+    if app.drafts.is_empty() {
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Char('c'));
+        chars(&mut app, "check this line");
+        key(&mut app, KeyCode::Enter);
+    }
+    let rows = app.change_rows(app.changes.file);
+    app.changes.row = rows
+        .iter()
+        .position(|row| matches!(row, codemap::app::CRow::Comment(_)))
+        .expect("a comment row");
+    app
+}
+
+#[test]
+fn the_keys_box_of_files_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("files, the tree", &|| keys_app(&repo, View::Files));
+    the_box_is_exact("files, the preview", &|| {
+        let mut app = keys_app(&repo, View::Files);
+        app.select_path(LONG_SOURCE);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.files.focus, Focus::Body);
+        app
+    });
+    let on_the_long_source = || {
+        let mut app = keys_app(&repo, View::Files);
+        app.select_path(LONG_SOURCE);
+        app
+    };
+    the_box_is_exact("files, blame", &|| {
+        opened_with(on_the_long_source(), 'A', View::Blame)
+    });
+    the_box_is_exact("files, history of a file", &|| {
+        opened_with(on_the_long_source(), 'L', View::History)
+    });
+}
+
+fn keys_custom_roots() -> (TempDir, codemap::custom::Roots) {
+    let (tmp, roots) = custom_roots();
+    let wide = "Run the tests first, then read the diff, then read it again. ".repeat(4);
+    let rules: String = (1..=60).map(|n| format!("- rule {n}: {wide}\n")).collect();
+    let in_the_repo = |args: &[&str]| run_in(&roots.repo, args);
+    in_the_repo(&["init", "-q"]);
+    commits_as_test(&roots.repo);
+    in_the_repo(&["add", "-A"]);
+    in_the_repo(&["commit", "-q", "-m", "docs: the first rules"]);
+    write(&roots.repo, "CLAUDE.md", &format!("# demo\n\n{rules}"));
+    in_the_repo(&["commit", "-qam", "docs: every rule"]);
+    (tmp, roots)
+}
+
+fn run_in(folder: &std::path::Path, args: &[&str]) {
+    common::git(folder, args);
+}
+
+fn opened_with(mut app: App, pressed: char, page: View) -> App {
+    key(&mut app, KeyCode::Char(pressed));
+    assert_eq!(app.page(), page, "{:?}", app.message);
+    app
+}
+
+#[test]
+fn the_keys_box_of_customisations_is_exact() {
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-state");
+    the_box_is_exact("customisations, the list", &|| {
+        custom_app(&roots, state.path())
+    });
+    the_box_is_exact("customisations, a file", &|| {
+        let mut app = custom_app(&roots, state.path());
+        key(&mut app, KeyCode::Tab);
+        assert!(app.custom.inside, "{:?}", app.message);
+        app
+    });
+    the_box_is_exact("customisations, blame", &|| {
+        opened_with(custom_app(&roots, state.path()), 'A', View::Blame)
+    });
+    the_box_is_exact("customisations, history of a file", &|| {
+        opened_with(custom_app(&roots, state.path()), 'L', View::History)
+    });
+}
+
+#[test]
+fn the_keys_box_of_status_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("status, the list", &|| keys_app(&repo, View::Status));
+    the_box_is_exact("status, the diff", &|| {
+        let mut app = keys_status_on_the_long_source(&repo);
+        key(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.status.focus, Focus::Body);
+        app
+    });
+}
+
+#[test]
+fn the_keys_box_of_review_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("review, the diff", &|| {
+        let app = keys_review_on_a_comment(&repo);
+        assert_eq!(app.changes.focus, Focus::Body);
+        app
+    });
+    the_box_is_exact("review, the file list", &|| {
+        let mut app = keys_app(&repo, View::Changes);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.changes.focus, Focus::Rail);
+        app
+    });
+}
+
+fn keys_commit_open(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::History);
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == SECOND_COMMIT)
+        .expect("the second commit is listed");
+    app.select_commit(at);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    app
+}
+
+#[test]
+fn the_keys_box_of_history_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("history", &|| keys_app(&repo, View::History));
+    the_box_is_exact("a commit, its files", &|| keys_commit_open(&repo));
+    the_box_is_exact("a commit, a diff", &|| {
+        let mut app = keys_commit_open(&repo);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.history.focus, Focus::Body);
+        app
+    });
+}
+
+fn keys_file_history(repo: &KeysRepo) -> App {
+    let mut app = keys_status_on_the_long_source(repo);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    app
+}
+
+#[test]
+fn the_keys_box_of_the_history_of_a_file_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("history of a file, the commits", &|| {
+        keys_file_history(&repo)
+    });
+    the_box_is_exact("history of a file, a diff", &|| {
+        let mut app = keys_file_history(&repo);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.shown_history().show_diff);
+        app
+    });
+}
+
+fn keys_blame(repo: &KeysRepo) -> App {
+    let mut app = keys_status_on_the_long_source(repo);
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.page(), View::Blame);
+    app
+}
+
+#[test]
+fn the_keys_box_of_blame_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("blame", &|| keys_blame(&repo));
+    the_box_is_exact("blame, the commit of a line", &|| {
+        let mut app = keys_blame(&repo);
+        key(&mut app, KeyCode::Char('g'));
+        key(&mut app, KeyCode::Enter);
+        assert!(blame_page(&app).diff.is_some());
+        draw(&mut app, KEYS_W, KEYS_H);
+        app
+    });
+}
+
+#[test]
+fn the_keys_box_of_branches_and_worktrees_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("branches", &|| keys_app(&repo, View::Branches));
+    the_box_is_exact("worktrees", &|| keys_app(&repo, View::Worktrees));
+}
+
 fn header_of(app: &mut App) -> String {
     text(app).lines().next().unwrap_or_default().to_string()
 }
@@ -9853,8 +10312,13 @@ fn o_works_on_status_review_customisations_and_worktrees() {
     select_worktree(app, &gone);
     assert_eq!(
         key(app, KeyCode::Char('o')),
-        Action::None,
+        Action::Redraw,
         "a missing worktree has nothing to open, as with e"
+    );
+    let said = app.message.clone().unwrap_or_default();
+    assert!(
+        said.ends_with("/gone is missing · nothing to open"),
+        "{said}"
     );
 }
 
