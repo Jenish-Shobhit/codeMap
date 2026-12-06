@@ -1,12 +1,17 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::graph::{self, Commit, LOG_FORMAT};
+use super::worktree::Change;
 use super::write::{as_typed, said};
-use super::{run, GitError};
+use super::{run, FileStatus, GitError};
 use crate::util;
 
-const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)";
+const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)%00%(authordate:unix)%00%(authorname)";
+const REMOTE_FIELDS: &str = "--format=%(refname)%00%(symref)";
 const LOCAL: &str = "refs/heads/";
 const REMOTE: &str = "refs/remotes/";
+const REMOTE_HEAD: &str = "HEAD";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstream {
@@ -23,12 +28,14 @@ pub struct Branch {
     pub current: bool,
     pub elsewhere: Option<PathBuf>,
     pub upstream: Option<Upstream>,
+    pub time: i64,
+    pub author: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
     pub name: String,
-    pub branches: usize,
+    pub branches: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,10 +45,23 @@ pub struct Branches {
     pub default: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unique {
     pub total: usize,
-    pub commits: Vec<(String, String)>,
+    pub behind: usize,
+    pub commits: Vec<Commit>,
+    pub files: Result<Vec<Change>, String>,
+}
+
+impl Default for Unique {
+    fn default() -> Self {
+        Unique {
+            total: 0,
+            behind: 0,
+            commits: Vec::new(),
+            files: Ok(Vec::new()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +109,8 @@ fn parse_branch(line: &str) -> Option<Branch> {
     let track = fields.next()?;
     let current = fields.next()? == "*";
     let worktree = fields.next().unwrap_or_default();
+    let time = fields.next().and_then(|t| t.trim().parse().ok());
+    let author = fields.next().unwrap_or_default();
     Some(Branch {
         name,
         tip,
@@ -100,11 +122,118 @@ fn parse_branch(line: &str) -> Option<Branch> {
             behind: count_after(track, "behind "),
             gone: track == "gone",
         }),
+        time: time.unwrap_or(0),
+        author: author.to_string(),
     })
 }
 
 pub fn parse_branches(out: &str) -> Vec<Branch> {
     out.lines().filter_map(parse_branch).collect()
+}
+
+pub fn parse_remotes(names: &str, refs: &str) -> Vec<Remote> {
+    let listed: Vec<(&str, &str)> = refs
+        .lines()
+        .map(|line| line.split_once('\0').unwrap_or((line, "")))
+        .collect();
+    names
+        .lines()
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            let prefix = format!("{REMOTE}{name}/");
+            let head = listed
+                .iter()
+                .find(|(refname, _)| refname.strip_prefix(&prefix) == Some(REMOTE_HEAD))
+                .and_then(|(_, target)| target.strip_prefix(&prefix));
+            let mut branches: Vec<String> = listed
+                .iter()
+                .filter_map(|(refname, _)| refname.strip_prefix(&prefix))
+                .filter(|branch| *branch != REMOTE_HEAD && !branch.is_empty())
+                .map(str::to_string)
+                .collect();
+            branches.sort_by_key(|branch| Some(branch.as_str()) != head);
+            Remote {
+                name: name.to_string(),
+                branches,
+            }
+        })
+        .collect()
+}
+
+fn status_of(raw: &str) -> Option<FileStatus> {
+    let letter = raw.rsplit(' ').next()?.chars().next()?;
+    Some(match letter {
+        'A' => FileStatus::Added,
+        'D' => FileStatus::Deleted,
+        'R' => FileStatus::Renamed,
+        'C' => FileStatus::Copied,
+        _ => FileStatus::Modified,
+    })
+}
+
+struct Counted {
+    adds: usize,
+    dels: usize,
+    binary: bool,
+}
+
+fn counted(adds: &str, dels: &str) -> Counted {
+    Counted {
+        adds: adds.parse().unwrap_or(0),
+        dels: dels.parse().unwrap_or(0),
+        binary: adds == "-" && dels == "-",
+    }
+}
+
+pub fn parse_files_differ(out: &str) -> Vec<Change> {
+    let mut fields = out.split('\0').peekable();
+    let mut named: Vec<(FileStatus, String)> = Vec::new();
+    while let Some(raw) = fields.next_if(|field| field.starts_with(':')) {
+        let Some(status) = status_of(raw) else {
+            continue;
+        };
+        if matches!(status, FileStatus::Renamed | FileStatus::Copied) {
+            fields.next();
+        }
+        let Some(path) = fields.next() else {
+            break;
+        };
+        named.push((status, path.to_string()));
+    }
+    let mut counts: BTreeMap<String, Counted> = BTreeMap::new();
+    while let Some(stat) = fields.next() {
+        let mut parts = stat.splitn(3, '\t');
+        let (Some(adds), Some(dels), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = match path {
+            "" => {
+                fields.next();
+                fields.next().unwrap_or_default()
+            }
+            path => path,
+        };
+        counts.insert(path.to_string(), counted(adds, dels));
+    }
+    let mut changes: Vec<Change> = named
+        .into_iter()
+        .map(|(status, path)| {
+            let found = counts.get(&path);
+            Change {
+                status,
+                adds: found.map_or(0, |c| c.adds),
+                dels: found.map_or(0, |c| c.dels),
+                binary: found.is_some_and(|c| c.binary),
+                path,
+            }
+        })
+        .collect();
+    changes.sort_by(|a, b| {
+        let size = |c: &Change| c.adds.saturating_add(c.dels);
+        size(b).cmp(&size(a)).then_with(|| a.path.cmp(&b.path))
+    });
+    changes
 }
 
 fn exists(root: &Path, refname: &str) -> bool {
@@ -128,26 +257,8 @@ pub fn default_branch(root: &Path) -> Option<String> {
 
 fn remotes(root: &Path) -> Result<Vec<Remote>, GitError> {
     let names = run(root, &["remote"])?;
-    let refs = run(
-        root,
-        &["for-each-ref", "--format=%(refname)", "refs/remotes"],
-    )?;
-    Ok(names
-        .lines()
-        .filter(|name| !name.is_empty())
-        .map(|name| {
-            let prefix = format!("{REMOTE}{name}/");
-            let branches = refs
-                .lines()
-                .filter_map(|refname| refname.strip_prefix(&prefix))
-                .filter(|branch| *branch != "HEAD")
-                .count();
-            Remote {
-                name: name.to_string(),
-                branches,
-            }
-        })
-        .collect())
+    let refs = run(root, &["for-each-ref", REMOTE_FIELDS, "refs/remotes"])?;
+    Ok(parse_remotes(&names, &refs))
 }
 
 pub fn local(root: &Path) -> Result<Vec<Branch>, GitError> {
@@ -179,22 +290,88 @@ fn count(root: &Path, revisions: &[&str]) -> Result<usize, GitError> {
         .map_err(|_| GitError("git rev-list printed no count".into()))
 }
 
+fn behind_and_ahead(root: &Path, both_sides: &str) -> Result<(usize, usize), GitError> {
+    let out = run(
+        root,
+        &[
+            "rev-list",
+            "--left-right",
+            "--count",
+            "--end-of-options",
+            both_sides,
+            "--",
+        ],
+    )?;
+    let mut counts = out.split_whitespace().map(str::parse::<usize>);
+    match (counts.next(), counts.next()) {
+        (Some(Ok(behind)), Some(Ok(ahead))) => Ok((behind, ahead)),
+        _ => Err(GitError("git rev-list printed no count".into())),
+    }
+}
+
+fn commits_in(root: &Path, range: &str, shown: usize) -> Result<Vec<Commit>, GitError> {
+    let most = format!("-n{shown}");
+    let out = run(
+        root,
+        &[
+            "log",
+            &most,
+            "--no-show-signature",
+            LOG_FORMAT,
+            "--end-of-options",
+            range,
+            "--",
+        ],
+    )?;
+    Ok(graph::parse_log(&out)
+        .into_iter()
+        .map(|commit| Commit {
+            refs: Vec::new(),
+            ..commit
+        })
+        .collect())
+}
+
+pub fn files_differ(root: &Path, both_sides: &str) -> Result<Vec<Change>, GitError> {
+    let out = run(
+        root,
+        &[
+            "diff",
+            "--raw",
+            "--numstat",
+            "-z",
+            "-M",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+            both_sides,
+            "--",
+        ],
+    )?;
+    Ok(parse_files_differ(&out))
+}
+
 pub fn unique_commits(
     root: &Path,
     branch: &str,
     base: &str,
     shown: usize,
 ) -> Result<Unique, GitError> {
-    let range = format!("{base}..{LOCAL}{branch}");
-    let total = count(root, &[&range])?;
-    let most = format!("-n{shown}");
-    let out = run(root, &["log", &most, "--format=%H%x1f%s", &range, "--"])?;
-    let commits = out
-        .lines()
-        .filter_map(|line| line.split_once('\u{1f}'))
-        .map(|(sha, subject)| (short_sha(sha).to_string(), subject.to_string()))
-        .collect();
-    Ok(Unique { total, commits })
+    let tip = format!("{LOCAL}{branch}");
+    let both_sides = format!("{base}...{tip}");
+    let (behind, total) = behind_and_ahead(root, &both_sides)?;
+    let commits = commits_in(root, &format!("{base}..{tip}"), shown)?;
+    let files = match total {
+        0 => Ok(Vec::new()),
+        _ => files_differ(root, &both_sides).map_err(|e| e.0),
+    };
+    Ok(Unique {
+        total,
+        behind,
+        commits,
+        files,
+    })
 }
 
 pub fn only_here(root: &Path, branch: &str) -> Result<usize, GitError> {
@@ -359,22 +536,24 @@ pub fn delete(root: &Path, asked: &Deletion) -> Result<(), GitError> {
 mod tests {
     use super::*;
 
-    fn line(fields: [&str; 6]) -> String {
+    fn line(fields: &[&str]) -> String {
         fields.join("\0")
     }
 
     #[test]
     fn a_branch_line_gives_its_name_tip_upstream_and_where_it_is_checked_out() {
         let out = [
-            line([
+            line(&[
                 "refs/heads/feat/x",
                 "a384f27ac8b1",
                 "refs/remotes/origin/feat/x",
                 "ahead 2, behind 1",
                 " ",
                 "",
+                "1790027040",
+                "Jenish Shobhit",
             ]),
-            line([
+            line(&[
                 "refs/heads/main",
                 "6c4772177b2b",
                 "refs/remotes/origin/main",
@@ -382,8 +561,8 @@ mod tests {
                 "*",
                 "/code/repo",
             ]),
-            line(["refs/heads/topic", "6c4772177b2b", "", "", " ", "/code/wt"]),
-            line([
+            line(&["refs/heads/topic", "6c4772177b2b", "", "", " ", "/code/wt"]),
+            line(&[
                 "refs/heads/old",
                 "1111111",
                 "refs/remotes/origin/old",
@@ -391,7 +570,7 @@ mod tests {
                 " ",
                 "",
             ]),
-            line([
+            line(&[
                 "refs/heads/local",
                 "2222222",
                 "refs/heads/main",
@@ -424,6 +603,94 @@ mod tests {
         assert_eq!(
             (upstream(4).name.as_str(), upstream(4).behind),
             ("main", 12)
+        );
+        assert_eq!(
+            (branches[0].time, branches[0].author.as_str()),
+            (1_790_027_040, "Jenish Shobhit")
+        );
+        assert_eq!((branches[1].time, branches[1].author.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn remote_branches_are_named_with_the_one_origin_head_points_at_first() {
+        let refs = [
+            "refs/remotes/origin/HEAD\0refs/remotes/origin/main",
+            "refs/remotes/origin/chore/release",
+            "refs/remotes/origin/docs/keys",
+            "refs/remotes/origin/main",
+            "refs/remotes/fork/topic",
+            "refs/remotes/originals/x",
+            "garbage",
+        ]
+        .join("\n");
+        let remotes = parse_remotes("origin\nfork\nempty\n", &refs);
+        let named = |at: usize| (remotes[at].name.as_str(), remotes[at].branches.clone());
+        assert_eq!(
+            named(0),
+            (
+                "origin",
+                vec!["main".into(), "chore/release".into(), "docs/keys".into()]
+            )
+        );
+        assert_eq!(named(1), ("fork", vec!["topic".into()]));
+        assert_eq!(named(2), ("empty", Vec::<String>::new()));
+        assert!(parse_remotes("", &refs).is_empty());
+    }
+
+    fn told(changes: &[Change]) -> Vec<String> {
+        changes
+            .iter()
+            .map(|c| {
+                let counts = match c.binary {
+                    true => "binary".to_string(),
+                    false => format!("+{} -{}", c.adds, c.dels),
+                };
+                format!("{} {} {counts}", c.status.letter(), c.path)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_files_that_differ_take_their_letter_from_raw_and_their_counts_from_numstat() {
+        let out = [
+            ":000000 100644 0000000 bdc955b A",
+            "bin.dat",
+            ":100644 000000 587be6b 0000000 D",
+            "gone.txt",
+            ":100644 100644 f9d9a01 007f726 M",
+            "keep.txt",
+            ":100644 100644 b3c5a95 b3c5a95 R100",
+            "old.txt",
+            "new.txt",
+            ":100644 100755 1111111 1111111 T",
+            "tool.sh",
+            "-\t-\tbin.dat",
+            "0\t1\tgone.txt",
+            "2\t1\tkeep.txt",
+            "0\t0\t",
+            "old.txt",
+            "new.txt",
+            "0\t0\ttool.sh",
+            "",
+        ]
+        .join("\0");
+        assert_eq!(
+            told(&parse_files_differ(&out)),
+            [
+                "M keep.txt +2 -1",
+                "D gone.txt +0 -1",
+                "A bin.dat binary",
+                "R new.txt +0 -0",
+                "M tool.sh +0 -0",
+            ],
+            "the biggest change first"
+        );
+        assert!(parse_files_differ("").is_empty());
+        assert!(parse_files_differ(":garbage").is_empty());
+        assert_eq!(
+            told(&parse_files_differ(":100644 100644 a b M\0a.py\0")),
+            ["M a.py +0 -0"],
+            "a file without counts"
         );
     }
 

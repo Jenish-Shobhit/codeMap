@@ -123,7 +123,7 @@ impl Reach {
     }
 }
 
-const LOG_FORMAT: &str = "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s%x00%b%x00";
+pub const LOG_FORMAT: &str = "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s%x00%b%x00";
 const LOG_FIELDS: usize = 7;
 
 pub fn log(root: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {

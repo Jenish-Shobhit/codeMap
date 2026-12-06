@@ -1,16 +1,16 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
- local · 5                                                main    current branch
-   feat/ahead  ↑2           #14 ✓
-   feat/both   ↑2 ↓1        #12 ✗                         upstream      origin/main · in step
-   local-only  no upstream  #9 …                          pull request  none
- ● main
-   merged      no upstream  #8 ✓                          main is the default branch
-
+ local · 5                                                main   current branch
+   feat/ahead    ↑2                        #14 ✓     2m
+   feat/both     ↑2 ↓1                     #12 ✗     2m   upstream      origin/main · in step
+   local-only    no upstream               #9 …      2m   pull request  none
+ ● main          in step                             2m   last commit   66fbaa6 · Test · 2 minutes ago
+   merged        no upstream               #8 ✓      2m
+                                                          main is the default branch
  origin · 3 branches
-
-
-
+   origin/main
+   origin/feat/ahead
+   origin/feat/both
 
 
 

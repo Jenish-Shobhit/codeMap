@@ -1,20 +1,20 @@
   status   review   history   branches   worktrees                                                                            ● paneMorph · selector-fix   main
 
  local · 5                                                feat/ahead
-   feat/ahead  ↑2           #14 ✓
-   feat/both   ↑2 ↓1        #12 ✗                         upstream      origin/feat/ahead · 2 commits ahead
-   local-only  no upstream  #9 …                          pull request  #14 feat: count ahead of the remote
- ● main                                                                 open · into main · 3 of 3 checks passed ✓
-   merged      no upstream  #8 ✓
-                                                          3 commits not on main
- origin · 3 branches                                      2be5078 feat: count to three
-                                                          2dd06cc feat: count to two
-                                                          6420f9a feat: start counting
+   feat/ahead    ↑2                        #14 ✓     2m
+   feat/both     ↑2 ↓1                     #12 ✗     2m   upstream      origin/feat/ahead · 2 commits ahead
+   local-only    no upstream               #9 …      2m   against main  ↑3 ██████████ │ ↓0
+ ● main          in step                             2m   pull request  #14 feat: count ahead of the remote
+   merged        no upstream               #8 ✓      2m                 open · into main · 3 of 3 checks passed ✓
+                                                          last commit   2be5078 · Test · 2 minutes ago
+ origin · 3 branches
+   origin/main                                            3 commits not on main
+   origin/feat/ahead                                      ● 2be5078 feat: count to three                                                       Test         2m
+   origin/feat/both                                       ● 2dd06cc feat: count to two                                                         Test         2m
+                                                          ● 6420f9a feat: start counting                                                       Test         2m
 
-
-
-
-
+                                                          1 file differs from main   +1
+                                                          A ahead.py                  +1         █████
 
 
 

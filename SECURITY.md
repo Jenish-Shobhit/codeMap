@@ -208,9 +208,11 @@ Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
 
 Nothing codeMap draws carries a control character (`ESC` and the other C0
 and C1 controls, `DEL`): ratatui drops them, and most views first show them
-as `·`. Customisations, and History's commit subjects, messages, authors,
-branch and tag names and file names, show bidi and other format characters as
-`·` too; elsewhere they are drawn as they are, so a file name can show
+as `·`. Customisations, History's commit subjects, messages, authors,
+branch and tag names and file names, and in Branches and Worktrees the branch
+and remote names, pull request titles, commit subjects, authors, agent names
+and file names, show bidi and other format characters as `·` too; elsewhere
+they are drawn as they are, so a file name or a worktree's path can show
 reordered. The Files preview colours a file after this cleaning and changes
 only the colour of what it draws, never the characters. codeMap writes one
 sequence

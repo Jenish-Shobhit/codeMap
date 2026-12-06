@@ -2,18 +2,18 @@
 
  worktrees · 4                                            <tmp>/work
  ● <tmp>/work                                             every tab shows this worktree
-     main  ○ claude  2 files +5 −2
+      main   ○ claude   2 files +5 −2
    <tmp>/docs                                             branch        main
-     docs  ○ pi  ● codex  2 files +4                      upstream      origin/main · in step
+      docs   ○ pi  ● codex   2 files +4                   upstream      origin/main · in step
    <tmp>/gone                                             agents        ○ claude  idle
-     gone  folder missing
-   <tmp>/pinned                                           staged · 1
-     66fbaa6  clean  locked                               M app.py   +1 −1
+      gone   no agent · folder missing                    last commit   66fbaa6 · initial · 2 minutes ago
+   <tmp>/pinned
+      66fbaa6   no agent · clean · locked                 staged · 1
+                                                          M app.py                    +1 −1      █████
 
                                                           not staged · 2
-                                                          M app.py   +1 −1
-                                                          ? notes.md +3
-
+                                                          M app.py                    +1 −1      █████
+                                                          ? notes.md                  +3
 
 
 

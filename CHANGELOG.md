@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   left, the chosen file's diff on the right, `tab` between them and `]` `[`
   between hunks. `/` finds a commit by words, author or sha, and `a` shows
   only the current branch. A file's history uses the same rows.
+- Branches lines up each branch's upstream, its pull request as a chip
+  coloured by its checks, and how long ago its last commit was, and names the
+  remote branches under the list. The side adds a bar for how far the branch
+  is ahead of and behind main, its last commit, the commits not on main with
+  their author and age, and the files that differ from main with a bar each.
+  Worktrees shows each branch as a chip, says `no agent` where none works,
+  and adds the last commit and a bar beside each changed file (#57).
 
 ### Fixed
 

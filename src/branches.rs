@@ -347,6 +347,8 @@ mod tests {
             current,
             elsewhere: None,
             upstream: None,
+            time: 0,
+            author: String::new(),
         }
     }
 

@@ -1,20 +1,20 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
  local · 5                                                feat/both
-   feat/ahead  ↑2           #14 ✓
-   feat/both   ↑2 ↓1        #12 ✗                         upstream      origin/feat/both · 2 commits ahead, 1 behind
-   local-only  no upstream  #9 …                          pull request  #12 fix: keep both sides of the selector
- ● main                                                                 open · into main · 1 of 3 checks passed ✗
-   merged      no upstream  #8 ✓
-                                                          3 commits not on main
- origin · 3 branches                                      2fa6af8 fix: the second local step
-                                                          80dce50 fix: the first local step
-                                                          a0d9548 fix: the shared start
+   feat/ahead    ↑2                        #14 ✓     2m
+   feat/both     ↑2 ↓1                     #12 ✗     2m   upstream      origin/feat/both · 2 commits ahead, 1 behind
+   local-only    no upstream               #9 …      2m   against main  ↑3 ██████████ │ ↓0
+ ● main          in step                             2m   pull request  #12 fix: keep both sides of the selector
+   merged        no upstream               #8 ✓      2m                 open · into main · 1 of 3 checks passed ✗
+                                                          last commit   2fa6af8 · Test · 2 minutes ago
+ origin · 3 branches
+   origin/main                                            3 commits not on main
+   origin/feat/ahead                                      ● 2fa6af8 fix: the second local step                                                 Test         2m
+   origin/feat/both                                       ● 80dce50 fix: the first local step                                                  Test         2m
+                                                          ● a0d9548 fix: the shared start                                                      Test         2m
 
-
-
-
-
+                                                          1 file differs from main   +1
+                                                          A both.py                   +1         █████
 
 
 

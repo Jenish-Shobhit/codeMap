@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::branch::{self, short_sha, Upstream};
-use super::{discover, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree};
+use super::graph::{self, is_object_id, Commit, LOG_FORMAT};
+use super::{discover, run, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -70,6 +71,7 @@ pub struct Checkout {
     pub locked: Option<String>,
     pub prunable: Option<String>,
     pub changes: Changes,
+    pub last: Option<Commit>,
 }
 
 impl Checkout {
@@ -106,24 +108,31 @@ fn changes_in(folder: &Path, scratch: Scratch) -> Changes {
     }
 }
 
-fn born(head: Option<String>) -> Option<String> {
-    head.filter(|sha| sha.bytes().any(|digit| digit != b'0'))
+fn is_born(sha: &str) -> bool {
+    sha.bytes().any(|digit| digit != b'0')
 }
 
-fn checkout(
-    listed: Worktree,
-    upstreams: &BTreeMap<String, Option<Upstream>>,
-    scratch: Scratch,
-) -> Checkout {
+fn born(head: Option<String>) -> Option<String> {
+    head.filter(|sha| is_born(sha))
+}
+
+struct Known {
+    upstreams: BTreeMap<String, Option<Upstream>>,
+    last: BTreeMap<String, Commit>,
+}
+
+fn checkout(listed: Worktree, known: &Known, scratch: Scratch) -> Checkout {
     let path = listed.path.canonicalize().unwrap_or(listed.path);
     let upstream = listed
         .branch
         .as_ref()
-        .and_then(|name| upstreams.get(name).cloned().flatten());
+        .and_then(|name| known.upstreams.get(name).cloned().flatten());
+    let head = born(listed.head);
     Checkout {
         changes: changes_in(&path, scratch),
         path,
-        head: born(listed.head),
+        last: head.as_ref().and_then(|sha| known.last.get(sha)).cloned(),
+        head,
         branch: listed.branch,
         upstream,
         locked: listed.locked,
@@ -131,17 +140,57 @@ fn checkout(
     }
 }
 
-pub fn read(root: &Path, scratch: Scratch) -> Result<Vec<Checkout>, GitError> {
-    let listed = worktrees(root)?;
-    let upstreams: BTreeMap<String, Option<Upstream>> = branch::local(root)
+pub fn last_commits(root: &Path, heads: &[&str]) -> BTreeMap<String, Commit> {
+    let shas: BTreeSet<&str> = heads
+        .iter()
+        .copied()
+        .filter(|sha| is_object_id(sha) && is_born(sha))
+        .collect();
+    if shas.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut args = vec![
+        "log",
+        "--no-walk=unsorted",
+        "--no-show-signature",
+        LOG_FORMAT,
+        "--end-of-options",
+    ];
+    args.extend(shas);
+    args.push("--");
+    run(root, &args)
+        .map(|out| graph::parse_log(&out))
         .unwrap_or_default()
         .into_iter()
-        .map(|branch| (branch.name, branch.upstream))
-        .collect();
-    Ok(listed
+        .map(|commit| {
+            let sha = commit.sha.clone();
+            let last = Commit {
+                refs: Vec::new(),
+                body: String::new(),
+                ..commit
+            };
+            (sha, last)
+        })
+        .collect()
+}
+
+pub fn read(root: &Path, scratch: Scratch) -> Result<Vec<Checkout>, GitError> {
+    let listed: Vec<Worktree> = worktrees(root)?
         .into_iter()
         .filter(|worktree| !worktree.bare)
-        .map(|worktree| checkout(worktree, &upstreams, scratch))
+        .collect();
+    let heads: Vec<&str> = listed.iter().filter_map(|w| w.head.as_deref()).collect();
+    let known = Known {
+        upstreams: branch::local(root)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|branch| (branch.name, branch.upstream))
+            .collect(),
+        last: last_commits(root, &heads),
+    };
+    Ok(listed
+        .into_iter()
+        .map(|worktree| checkout(worktree, &known, scratch))
         .collect())
 }
 
@@ -189,6 +238,7 @@ mod tests {
             locked: None,
             prunable: None,
             changes: Changes::Missing,
+            last: None,
         };
         assert_eq!(
             on(Some("feat/x"), Some("a384f27ac8b1")).head_label(),

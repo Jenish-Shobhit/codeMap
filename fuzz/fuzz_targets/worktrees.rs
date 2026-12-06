@@ -15,6 +15,7 @@ fn checkout(found: Worktree) -> Checkout {
         locked: found.locked,
         prunable: found.prunable,
         changes: Changes::Missing,
+        last: None,
     }
 }
 

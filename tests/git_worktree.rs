@@ -81,6 +81,47 @@ fn every_worktree_is_listed_with_its_branch_or_detached_head() {
 }
 
 #[test]
+fn each_worktree_knows_the_last_commit_of_its_head() {
+    let repo = worktrees_repo();
+    let state = TempDir::new("worktree-last-state");
+    let checkouts = read(&repo.main, &state);
+    let last = |folder: &Path| {
+        let commit = at(&checkouts, folder).last.clone().unwrap();
+        (commit.sha, commit.subject, commit.author, commit.time > 0)
+    };
+    let head = |revision: &str| git(&repo.main, &["rev-parse", revision]).trim().to_string();
+    let initial = (
+        head("main"),
+        "initial".to_string(),
+        "Test".to_string(),
+        true,
+    );
+    assert_eq!(last(&repo.main), initial);
+    assert_eq!(last(&repo.pinned), initial, "a detached head too");
+    assert_eq!(last(&repo.gone), initial, "and one whose folder is gone");
+    assert_eq!(
+        last(&repo.docs),
+        (
+            head("docs"),
+            "docs: start the guide".into(),
+            "Test".into(),
+            true
+        )
+    );
+    let docs = at(&checkouts, &repo.docs).last.clone().unwrap();
+    assert!(docs.refs.is_empty() && docs.body.is_empty());
+    assert!(worktree::last_commits(&repo.main, &[]).is_empty());
+    let refused = worktree::last_commits(
+        &repo.main,
+        &["--all", "HEAD", "0000000000000000000000000000000000000000"],
+    );
+    assert!(
+        refused.is_empty(),
+        "only object ids that name a commit are asked about"
+    );
+}
+
+#[test]
 fn a_worktree_tells_its_upstream_and_how_far_apart_they_are() {
     let repo = worktrees_repo();
     let state = TempDir::new("worktree-upstream-state");
@@ -261,6 +302,7 @@ fn a_repository_with_no_commits_is_one_worktree_without_a_head() {
     let checkouts = read(unborn.path(), &state);
     assert_eq!(checkouts.len(), 1);
     assert_eq!(checkouts[0].head, None);
+    assert_eq!(checkouts[0].last, None);
     assert_eq!(checkouts[0].branch.as_deref(), Some("main"));
     assert_eq!(
         shown(&uncommitted(&checkouts[0]).unstaged),

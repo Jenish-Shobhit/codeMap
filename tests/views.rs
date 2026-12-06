@@ -3149,6 +3149,7 @@ fn git_options(
 }
 
 fn loaded(options: Options) -> App {
+    codemap::util::freeze_time(NOW);
     let mut app = App::new(options);
     app.load_blocking();
     app
@@ -3225,6 +3226,16 @@ fn colour_of(app: &mut App, symbol: &str) -> Option<Color> {
         .map(|at| buf[at].fg)
 }
 
+fn cell_at(app: &mut App, shown: &str) -> Option<(Color, Color, (u16, u16))> {
+    let buf = draw(app, W, H);
+    let frame = ui::buffer_text(&buf);
+    frame.lines().enumerate().find_map(|(row, line)| {
+        let before = line.find(shown)?;
+        let at = (line[..before].chars().count() as u16, row as u16);
+        Some((buf[at].fg, buf[at].bg, at))
+    })
+}
+
 #[test]
 fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
     let mut tab = branches_tab();
@@ -3242,30 +3253,72 @@ fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
     );
     for needle in [
         " local · 5",
-        "   feat/ahead  ↑2           #14 ✓",
-        "   feat/both   ↑2 ↓1        #12 ✗",
-        "   local-only  no upstream  #9 …",
-        " ● main",
-        "   merged      no upstream  #8 ✓",
+        "   feat/ahead    ↑2                        #14 ✓     2m",
+        "   feat/both     ↑2 ↓1                     #12 ✗     2m",
+        "   local-only    no upstream               #9 …      2m",
+        " ● main          in step                             2m",
+        "   merged        no upstream               #8 ✓      2m",
         " origin · 3 branches",
-        "main    current branch",
+        "   origin/main",
+        "   origin/feat/ahead",
+        "   origin/feat/both",
+        "main   current branch",
         "upstream      origin/main · in step",
         "pull request  none",
+        "last commit   66fbaa6 · Test · 2 minutes ago",
         "main is the default branch",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    for gone in ["j k branch", "copy name", "? keys"] {
-        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
+    for gone in ["j k branch", "copy name", "? keys", "against main"] {
+        assert!(!t.contains(gone), "{gone:?} is on screen\n{t}");
     }
     snapshot("branches", &t);
 
     let theme = dracula();
     assert_eq!(colour_of(app, "●"), Some(theme.add));
-    assert_eq!(colour_of(app, "✓"), Some(theme.add));
-    assert_eq!(colour_of(app, "✗"), Some(theme.del));
-    assert_eq!(colour_of(app, "…"), Some(theme.modified));
+    let chip = |app: &mut App, shown: &str| cell_at(app, shown).map(|(fg, bg, _)| (fg, bg));
+    assert_eq!(chip(app, "#14 ✓"), Some((theme.on_accent, theme.add)));
+    assert_eq!(chip(app, "#12 ✗"), Some((theme.on_accent, theme.del)));
+    assert_eq!(chip(app, "#9 …"), Some((theme.on_accent, theme.modified)));
+    assert_eq!(
+        chip(app, "#8 ✓"),
+        Some((theme.on_accent, theme.branch)),
+        "a merged pull request"
+    );
+    let fg = |app: &mut App, shown: &str| cell_at(app, shown).map(|(fg, _, _)| fg);
+    assert_eq!(fg(app, "↑2 ↓1"), Some(theme.add));
+    assert_eq!(fg(app, "↓1"), Some(theme.del));
+    assert_eq!(fg(app, "in step  "), Some(theme.muted));
+    assert_eq!(fg(app, "no upstream"), Some(theme.muted));
+    assert_eq!(fg(app, "origin/feat/ahead"), Some(theme.muted));
+    assert_eq!(fg(app, "2m"), Some(theme.muted));
     let buf = draw(app, W, H);
+    let frame = ui::buffer_text(&buf);
+    let column = |shown: &str| -> Vec<usize> {
+        frame
+            .lines()
+            .filter_map(|line| line.find(shown).map(|at| line[..at].chars().count()))
+            .collect()
+    };
+    let chips: Vec<usize> = ["#14", "#12", "#9 ", "#8 "]
+        .iter()
+        .flat_map(|chip| column(chip))
+        .collect();
+    assert!(
+        chips.windows(2).all(|pair| pair[0] == pair[1]),
+        "{chips:?}\n{frame}"
+    );
+    let ages: Vec<usize> = frame
+        .lines()
+        .skip(3)
+        .take(5)
+        .map(|line| line[..line.find("2m").unwrap() + 2].chars().count())
+        .collect();
+    assert_eq!(
+        ages, [55; 5],
+        "the ages end at the right edge of the rail\n{frame}"
+    );
     let current_tab: String = (0..W)
         .filter(|&x| buf[(x, 0)].bg == theme.accent)
         .map(|x| buf[(x, 0)].symbol().to_string())
@@ -3276,12 +3329,15 @@ fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
     let t = text(app);
     for needle in [
         "upstream      origin/feat/both · 2 commits ahead, 1 behind",
+        "against main  ↑3 ██████████ │ ↓0",
         "pull request  #12 fix: keep both sides of the selector",
         "              open · into main · 1 of 3 checks passed ✗",
         "3 commits not on main",
         " fix: the second local step",
         " fix: the first local step",
         " fix: the shared start",
+        "1 file differs from main   +1",
+        "A both.py                   +1         █████",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -3291,7 +3347,26 @@ fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
     );
     let newest = t.find("the second local step").unwrap();
     assert!(newest < t.find("the shared start").unwrap(), "newest first");
+    let short = &commit_at(&tab.remoted.root, "feat/both")[..7];
+    let first_row = t
+        .lines()
+        .find(|line| line.contains("the second local step"))
+        .unwrap();
+    assert!(first_row.contains(&format!("● {short} fix: the second local step")));
+    assert!(first_row.ends_with("Test         2m"), "{first_row:?}");
     snapshot("branches_pull_request", &t);
+    let app = &mut tab.app;
+    assert_eq!(fg(app, "↑3 █"), Some(theme.add));
+    assert_eq!(fg(app, "█ │"), Some(theme.add));
+    assert_eq!(fg(app, "│ ↓0"), Some(theme.rule));
+    assert_eq!(fg(app, "↓0"), Some(theme.muted));
+    assert_eq!(
+        fg(app, "fix: the second"),
+        Some(theme.del),
+        "the commit kind"
+    );
+    assert_eq!(fg(app, "A both.py"), Some(theme.add));
+    assert_eq!(fg(app, "█████"), Some(theme.add));
 }
 
 #[test]
@@ -3351,7 +3426,7 @@ fn a_branch_in_another_worktree_names_where_it_is_checked_out() {
     let t = text(&mut app);
     let heading = t
         .lines()
-        .find(|l| l.contains("merged    checked out in "))
+        .find(|l| l.contains("merged   checked out in "))
         .unwrap_or_else(|| panic!("the worktree is not named\n{t}"));
     assert!(heading.ends_with("/elsewhere"), "{heading}");
     assert!(t.contains(" local · 5") && t.contains(" ● main"), "{t}");
@@ -3419,6 +3494,141 @@ fn a_long_list_scrolls_with_the_selection_and_keeps_the_remotes_in_view() {
     key(&mut app, KeyCode::Char('g'));
     let t = frame(&mut app);
     assert!(t.contains(" local · 41") && t.contains(" ● main"), "{t}");
+}
+
+#[test]
+fn the_remote_branches_are_named_as_room_allows_and_the_rest_counted() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    for n in 0..6 {
+        let topic = format!("topic/{n}");
+        git(p, &["branch", "-q", &topic]);
+        git(p, &["push", "-q", "origin", &topic]);
+    }
+    let state = TempDir::new("branches-remote-names-state");
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    let tall = ui::buffer_text(&draw(&mut app, 120, 30));
+    let named: Vec<String> = tall
+        .lines()
+        .map(|line| line.chars().take(40).collect::<String>().trim().to_string())
+        .filter(|left| left.starts_with("origin/"))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "origin/main",
+            "origin/topic/0",
+            "origin/topic/1",
+            "origin/topic/2",
+            "origin/topic/3",
+            "origin/topic/4",
+            "origin/topic/5"
+        ],
+        "the branch origin/HEAD names first\n{tall}"
+    );
+    assert!(tall.contains(" origin · 7 branches"), "{tall}");
+    assert!(!tall.contains(" more"), "{tall}");
+
+    let short = ui::buffer_text(&draw(&mut app, 120, 16));
+    let shown = short
+        .lines()
+        .filter(|line| line.starts_with("   origin/"))
+        .count();
+    let more = short
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("and ")?.strip_suffix(" more"))
+        .unwrap_or_else(|| panic!("the rest are not counted\n{short}"));
+    assert!(shown > 0, "{short}");
+    assert_eq!(shown + more.parse::<usize>().unwrap(), 7, "{short}");
+    assert_eq!(short.lines().count(), 16);
+
+    let buf = draw(&mut app, 120, 30);
+    let row = tall
+        .lines()
+        .position(|line| line.contains("origin/topic/0"))
+        .unwrap();
+    let column = tall.lines().nth(row).unwrap().find("origin/").unwrap();
+    assert_eq!(buf[(column as u16, row as u16)].fg, dracula().muted);
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(
+        on_branch(&app),
+        "topic/5",
+        "a remote branch is never selected"
+    );
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(on_branch(&app), "topic/5");
+}
+
+fn small_frames(app: &mut App) -> Vec<String> {
+    [(60u16, 12u16), (40, 8)]
+        .into_iter()
+        .map(|(w, h)| {
+            let frame = ui::buffer_text(&draw(app, w, h));
+            assert_eq!(frame.lines().count(), h as usize, "{frame}");
+            for line in frame.lines() {
+                assert!(codemap::util::width(line) <= w as usize, "{line:?}");
+            }
+            frame
+        })
+        .collect()
+}
+
+#[test]
+fn a_branch_with_a_pull_request_fits_60_by_12_and_40_by_8() {
+    let mut tab = branches_tab();
+    let app = &mut tab.app;
+    select_branch(app, "feat/both");
+    let frames = small_frames(app);
+    let [wide, narrow] = &frames[..] else {
+        unreachable!()
+    };
+    for needle in [
+        "feat/both",
+        "upstream      origin/feat/both · 2 commits ahead, 1 behind",
+        "against main  ↑3 ██████████ │ ↓0",
+        "pull request  #12 fix: keep both sides of the selector",
+        "3 commits not on main",
+        " fix: the second local step",
+    ] {
+        assert!(wide.contains(needle), "missing {needle:?}\n{wide}");
+    }
+    assert!(!wide.contains(" more"), "the title counts them\n{wide}");
+    let against = narrow
+        .lines()
+        .find(|line| line.contains("against main  ↑3 █"))
+        .unwrap_or_else(|| panic!("the bars do not fit\n{narrow}"));
+    assert!(against.ends_with("█ │ ↓0"), "{against:?}");
+    assert!(narrow.contains("pull request  #12 fix: keep both side…"));
+    key(app, KeyCode::Char('?'));
+    small_frames(app);
+}
+
+#[test]
+fn a_worktree_fits_60_by_12_and_40_by_8() {
+    let mut tab = worktrees_tab();
+    let app = &mut tab.app;
+    let frames = small_frames(app);
+    let [wide, narrow] = &frames[..] else {
+        unreachable!()
+    };
+    let short = &commit_at(&tab.repo.main, "refs/heads/main")[..7];
+    for needle in [
+        "branch        main".to_string(),
+        format!("last commit   {short} · initial · 2 minutes ago"),
+    ] {
+        assert!(wide.contains(&needle), "missing {needle:?}\n{wide}");
+    }
+    assert!(narrow.contains("branch        main"), "{narrow}");
+    let narrow_but_tall = ui::buffer_text(&draw(app, 40, 20));
+    assert!(
+        narrow_but_tall.contains(&format!("last commit   {short} · 2 minutes ago")),
+        "the subject gives way first\n{narrow_but_tall}"
+    );
+    assert!(narrow_but_tall.contains("M app.py"), "{narrow_but_tall}");
+    select_worktree(app, &tab.repo.pinned);
+    small_frames(app);
+    select_worktree(app, &tab.repo.gone);
+    small_frames(app);
 }
 
 #[test]
@@ -3517,8 +3727,8 @@ fn branches_of_a_repository_with_one_branch_and_no_remote() {
     let t = text(&mut app);
     for needle in [
         " local · 1",
-        " ● main  no upstream",
-        "main    current branch",
+        " ● main    no upstream",
+        "main   current branch",
         "upstream      none",
         "no pull request information · this repository has no remote",
         "main is the default branch",
@@ -3626,9 +3836,9 @@ fn enter_switches_to_the_selected_branch_and_reads_everything_again() {
         "{header}"
     );
     for needle in [
-        " ● feat/ahead  ↑2",
+        " ● feat/ahead    ↑2",
         "   main ",
-        "feat/ahead    current branch",
+        "feat/ahead   current branch",
         "switched to feat/ahead",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
@@ -3697,7 +3907,7 @@ fn a_switch_git_refuses_shows_what_git_said_and_changes_nothing() {
     assert_eq!(checked_out(&p), "main");
     assert_eq!(before, (fingerprint(&p), tree_bytes(&p)));
     assert!(
-        text(app).contains("merged    checked out in "),
+        text(app).contains("merged   checked out in "),
         "the list is read again"
     );
 }
@@ -3787,8 +3997,8 @@ fn n_names_a_new_branch_from_head_and_switches_to_it() {
     let t = text(app);
     for needle in [
         " local · 6",
-        " ● fix/query-y1  no upstream",
-        "fix/query-y1    current branch",
+        " ● fix/query-y1    no upstream",
+        "fix/query-y1   current branch",
         "no commits that main does not have",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
@@ -3883,7 +4093,7 @@ fn m_asks_then_merges_the_selected_branch_into_the_current_one() {
     assert_eq!(on_branch(app), "local-only");
     let t = text(app);
     assert!(t.contains("no commits that main does not have"), "{t}");
-    assert!(t.contains(" ● main        ↑3"), "main is ahead now\n{t}");
+    assert!(t.contains(" ● main          ↑3"), "main is ahead now\n{t}");
 
     select_branch(app, "feat/ahead");
     key(app, KeyCode::Char('m'));
@@ -4317,7 +4527,7 @@ fn the_tab_works_without_pull_request_information() {
     select_branch(&mut app, "feat/both");
     let t = text(&mut app);
     for needle in [
-        "   feat/both   ↑2 ↓1",
+        "   feat/both     ↑2 ↓1",
         "no pull request information · gh is not installed",
         "3 commits not on main",
     ] {
@@ -4674,21 +4884,22 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
     for needle in [
         " worktrees · 4",
         " ● <tmp>/work",
-        "     main  ○ claude  2 files +5 −2",
+        "      main   ○ claude   2 files +5 −2",
         "   <tmp>/docs",
-        "     docs  ○ pi  ● codex  2 files +4",
+        "      docs   ○ pi  ● codex   2 files +4",
         "   <tmp>/gone",
-        "     gone  folder missing",
+        "      gone   no agent · folder missing",
         "   <tmp>/pinned",
-        "  clean  locked",
+        "clean · locked",
         "every tab shows this worktree",
         "branch        main",
         "upstream      origin/main · in step",
         "agents        ○ claude  idle",
+        "last commit   66fbaa6 · initial · 2 minutes ago",
         "staged · 1",
-        "M app.py   +1 −1",
+        "M app.py                    +1 −1      █████",
         "not staged · 2",
-        "? notes.md +3",
+        "? notes.md                  +3",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -4700,15 +4911,45 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
 
     let theme = dracula();
     assert_eq!(colour_at(app, "● "), Some(theme.add));
-    assert_eq!(colour_at(app, "○ claude  2 files"), Some(theme.muted));
+    assert_eq!(colour_at(app, "○ claude   2 files"), Some(theme.muted));
     assert_eq!(colour_at(app, "● codex"), Some(theme.add));
-    assert_eq!(colour_at(app, "main  ○ claude"), Some(theme.branch));
+    let chip = |app: &mut App, shown: &str| cell_at(app, shown).map(|(fg, bg, _)| (fg, bg));
+    assert_eq!(
+        chip(app, "main   ○ claude"),
+        Some((theme.on_accent, theme.branch)),
+        "the shown worktree's branch"
+    );
+    let (docs_fg, docs_fill) = chip(app, "docs   ○ pi").unwrap();
+    assert_eq!(docs_fg, theme.on_accent);
+    assert!(
+        [theme.renamed, theme.config, theme.modified].contains(&docs_fill),
+        "another branch has a steady colour of its own: {docs_fill:?}"
+    );
+    let short = &commit_at(&tab.repo.main, "refs/heads/main")[..7];
+    assert_eq!(
+        chip(app, &format!("{short}   no agent")),
+        Some((theme.on_accent, theme.muted)),
+        "a detached head"
+    );
+    let (_, chip_bg, (x, y)) = cell_at(app, "main   ○ claude").unwrap();
+    let buf = draw(app, W, H);
+    assert_eq!(
+        buf[(x - 1, y)].bg,
+        chip_bg,
+        "the chip is padded on the left"
+    );
+    assert_eq!(buf[(x + 4, y)].bg, chip_bg, "and on the right");
+    assert_eq!(buf[(x + 5, y)].bg, theme.active_row);
     assert_eq!(colour_at(app, "+5 −2"), Some(theme.add));
     assert_eq!(colour_at(app, "−2"), Some(theme.del));
     assert_eq!(colour_at(app, "M app.py"), Some(theme.modified));
+    assert_eq!(colour_at(app, "█████"), Some(theme.add));
     assert_eq!(colour_at(app, "? notes.md"), Some(theme.add));
     assert_eq!(colour_at(app, "folder missing"), Some(theme.modified));
-    assert_eq!(colour_at(app, "locked"), Some(theme.modified));
+    assert_eq!(colour_at(app, "no agent · clean"), Some(theme.muted));
+    assert_eq!(colour_at(app, "locked"), Some(theme.muted));
+    assert_eq!(colour_at(app, "last commit"), Some(theme.text2));
+    assert_eq!(colour_at(app, "66fbaa6 · initial"), Some(theme.text));
     let buf = draw(app, W, H);
     let current_tab: String = (0..W)
         .filter(|&x| buf[(x, 0)].bg == theme.accent)
@@ -4730,9 +4971,10 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
         "agents        ○ pi     idle",
         "              ● codex  working",
         "staged · 1",
-        "A examples/first.md +2",
+        "A examples/first.md         +2         █████",
         "not staged · 1",
-        "M guide.md          +2",
+        "M guide.md                  +2         █████",
+        "last commit   f949830 · docs: start the guide · 2 minutes ago",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -4748,7 +4990,7 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
     let t = rail_and_body(app, &base);
     let short = &commit_at(&tab.repo.main, "refs/heads/main")[..7];
     for needle in [
-        format!("     {short}  clean  locked"),
+        format!("      {short}   no agent · clean · locked"),
         format!("branch        none · HEAD is detached at {short}"),
         "upstream      none".to_string(),
         "agents        none".to_string(),
@@ -4760,7 +5002,7 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
     select_worktree(app, &tab.repo.gone);
     let t = rail_and_body(app, &base);
     for needle in [
-        "     gone  folder missing",
+        "      gone   no agent · folder missing",
         "<tmp>/gone",
         "the folder is missing · git worktree prune forgets it",
         "branch        gone",
@@ -4833,7 +5075,7 @@ fn a_short_rail_scrolls_with_the_selected_worktree() {
     let t = frame(app);
     assert!(t.contains(" worktrees · 4"), "the title stays\n{t}");
     assert!(
-        t.contains("   <tmp>/gone") && t.contains("  clean  locked"),
+        t.contains("   <tmp>/gone") && t.contains("clean · locked"),
         "{t}"
     );
     assert!(!t.contains(" ● <tmp>/work"), "{t}");
@@ -4895,7 +5137,7 @@ fn worktrees_of_a_repository_with_one_worktree() {
     for needle in [
         " worktrees · 1",
         " ● <tmp>",
-        "     main  clean",
+        "      main   clean",
         "every tab shows this worktree · the repository has no other",
         "branch        main",
         "upstream      none",
@@ -4925,10 +5167,10 @@ fn worktrees_of_a_repository_with_no_commits() {
     let t = text(&mut app);
     for needle in [
         " worktrees · 1",
-        "     main  1 file +1",
+        "      main   1 file +1",
         "branch        main · no commits yet",
         "not staged · 1",
-        "? first.py +1",
+        "? first.py                  +1",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -4946,8 +5188,8 @@ fn without_herdr_no_agents_are_shown() {
     let t = below_the_header(&mut app, repo.base());
     for needle in [
         " worktrees · 4",
-        "     main  2 files +5 −2",
-        "     docs  2 files +4",
+        "      main   2 files +5 −2",
+        "      docs   2 files +4",
         "upstream      origin/main · in step",
         "staged · 1",
     ] {
@@ -5061,7 +5303,7 @@ fn docs_summary(app: &mut App, repo: &Worktrees) -> String {
     let base = repo.base().to_path_buf();
     rail_and_body(app, &base)
         .lines()
-        .find(|line| line.contains("     docs  "))
+        .find(|line| line.contains("      docs   "))
         .unwrap_or_default()
         .to_string()
 }
@@ -5113,7 +5355,7 @@ fn after_a_write_from_another_tab_the_worktrees_are_read_again() {
     let repo = worktrees_repo();
     let state = TempDir::new("worktrees-reread-state");
     let mut app = loaded(git_options(&repo.main, &state, View::Worktrees, no_gh()));
-    assert!(text(&mut app).contains("     main  2 files +5 −2"));
+    assert!(text(&mut app).contains("      main   2 files +5 −2"));
     key(&mut app, KeyCode::Char('1'));
     select(&mut app, "notes.md", false);
     key(&mut app, KeyCode::Char('x'));
@@ -5123,7 +5365,7 @@ fn after_a_write_from_another_tab_the_worktrees_are_read_again() {
     key(&mut app, KeyCode::Char('5'));
     assert_eq!(app.worktrees.asks, 2);
     let t = text(&mut app);
-    assert!(t.contains("     main  1 file +2 −2"), "{t}");
+    assert!(t.contains("      main   1 file +2 −2"), "{t}");
     assert!(
         t.contains("not staged · 1") && !t.contains("notes.md"),
         "{t}"
@@ -5136,7 +5378,7 @@ fn after_a_write_from_another_tab_the_worktrees_are_read_again() {
     key(&mut app, KeyCode::Char('5'));
     assert_eq!(app.worktrees.asks, 3);
     let t = text(&mut app);
-    assert!(t.contains("     feat/next  1 file +2 −2"), "{t}");
+    assert!(t.contains("      feat/next   1 file +2 −2"), "{t}");
     assert!(t.contains("branch        feat/next"), "{t}");
 }
 
@@ -5202,7 +5444,7 @@ fn enter_shows_another_worktree_in_every_tab() {
     key(app, KeyCode::Char('4'));
     let t = text(app);
     assert!(t.contains(" ● docs") && !t.contains(" ● main"), "{t}");
-    assert!(t.contains("docs    current branch"), "{t}");
+    assert!(t.contains("docs   current branch"), "{t}");
     assert_eq!(
         app.branches.selected().unwrap().name,
         "docs",
