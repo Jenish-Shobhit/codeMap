@@ -7,18 +7,20 @@ use serde_json::Value;
 
 use crate::contents::{self, Unread};
 use crate::files::human_size;
+use crate::reading::Reading;
+use crate::syntax::{self, Lang};
+use crate::util;
 
-const EXCERPT_LINES: usize = 8;
 const TEXT_BYTES: u64 = 1024 * 1024;
 const DATA_BYTES: u64 = 16 * 1024 * 1024;
 const SCAN_BYTES: u64 = 32 * 1024 * 1024;
 const DESC_CHARS: usize = 320;
 const NAME_CHARS: usize = 80;
 const FACT_CHARS: usize = 160;
-const LINE_CHARS: usize = 400;
 const WALK_DEPTH: usize = 8;
 const WALK_ENTRIES: usize = 4_000;
 const BACKUP_WORDS: [&str; 5] = [".bak", ".before-", ".backup", ".orig", ".old"];
+const BINARY_PROBE: usize = 8_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scope {
@@ -83,7 +85,7 @@ pub struct Item {
     pub dir: bool,
     pub desc: Option<String>,
     pub facts: Vec<(String, String)>,
-    pub excerpt: Vec<(usize, String)>,
+    pub readable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -99,12 +101,20 @@ fn group(title: &str, items: Vec<Item>) -> Group {
     }
 }
 
+fn reader_for(scope: Scope, roots: &Roots) -> Reader {
+    match scope {
+        Scope::Project | Scope::Agents => Reader::inside(&roots.repo),
+        Scope::Global | Scope::Tools => Reader::following(),
+    }
+}
+
 pub fn scan(scope: Scope, roots: &Roots) -> Vec<Group> {
+    let reader = reader_for(scope, roots);
     let groups = match scope {
-        Scope::Project => project(&Reader::inside(&roots.repo), roots),
-        Scope::Global => global(&Reader::following(), roots),
-        Scope::Tools => tools(&Reader::following(), roots),
-        Scope::Agents => other_agents(&Reader::inside(&roots.repo), roots),
+        Scope::Project => project(&reader, roots),
+        Scope::Global => global(&reader, roots),
+        Scope::Tools => tools(&reader, roots),
+        Scope::Agents => other_agents(&reader, roots),
     };
     groups
         .into_iter()
@@ -119,17 +129,18 @@ fn on_screen(text: &str, max: usize) -> String {
     clip(&crate::util::plain_line(text), max)
 }
 
-fn excerpt_line(line: &str) -> String {
-    line.chars()
-        .take(LINE_CHARS)
+pub fn shown_line(line: &str) -> String {
+    let visible: String = line
+        .chars()
         .map(|c| {
-            if c != '\t' && crate::util::is_hidden_or_control(c) {
-                crate::util::IN_PLACE_OF_HIDDEN
+            if c != '\t' && util::is_hidden_or_control(c) {
+                util::IN_PLACE_OF_HIDDEN
             } else {
                 c
             }
         })
-        .collect()
+        .collect();
+    util::sanitize_line(&visible)
 }
 
 fn fit_for_screen(item: Item) -> Item {
@@ -142,11 +153,6 @@ fn fit_for_screen(item: Item) -> Item {
             .facts
             .into_iter()
             .map(|(k, v)| (on_screen(&k, NAME_CHARS), on_screen(&v, FACT_CHARS)))
-            .collect(),
-        excerpt: item
-            .excerpt
-            .into_iter()
-            .map(|(n, line)| (n, excerpt_line(&line)))
             .collect(),
         ..item
     }
@@ -315,6 +321,37 @@ impl Reader {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub lines: Vec<String>,
+    pub first: usize,
+}
+
+pub fn text_of(scope: Scope, roots: &Roots, item: &Item) -> Option<Result<Text, &'static str>> {
+    if !item.readable {
+        return None;
+    }
+    Some(
+        match reader_for(scope, roots).opened(&item.path, TEXT_BYTES) {
+            None => Err("it is gone or cannot be opened"),
+            Some(Err(why)) => Err(reason(&why)),
+            Some(Ok(text)) => text_from(&text),
+        },
+    )
+}
+
+fn text_from(text: &str) -> Result<Text, &'static str> {
+    if text.bytes().take(BINARY_PROBE).any(|b| b == 0) {
+        return Err("it is not text");
+    }
+    let lines: Vec<String> = text.lines().map(shown_line).collect();
+    let (_, skip) = frontmatter(text);
+    let first = (skip..lines.len())
+        .find(|&at| !lines[at].trim().is_empty())
+        .unwrap_or(lines.len());
+    Ok(Text { lines, first })
 }
 
 fn reason(why: &NotRead) -> &'static str {
@@ -516,16 +553,6 @@ fn headings(text: &str, skip: usize) -> Vec<String> {
         .collect()
 }
 
-fn excerpt(text: &str, skip: usize) -> Vec<(usize, String)> {
-    text.lines()
-        .enumerate()
-        .skip(skip)
-        .skip_while(|(_, l)| l.trim().is_empty())
-        .take(EXCERPT_LINES)
-        .map(|(i, l)| (i + 1, l.chars().take(LINE_CHARS).collect()))
-        .collect()
-}
-
 fn stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -591,7 +618,7 @@ fn instructions(r: &Reader, path: &Path, where_: &str, charge: Charge) -> Option
             first_paragraph(&text, skip)
         },
         facts,
-        excerpt: excerpt(&text, skip),
+        readable: true,
         ..Default::default()
     }))
 }
@@ -625,7 +652,7 @@ fn described(
         path: path.to_path_buf(),
         desc,
         facts,
-        excerpt: excerpt(&text, skip),
+        readable: true,
         ..Default::default()
     })
 }
@@ -1106,7 +1133,7 @@ fn memory(r: &Reader, roots: &Roots) -> Vec<Item> {
                     .map(|d| clip(d, DESC_CHARS))
                     .or_else(|| first_paragraph(&text, skip)),
                 facts,
-                excerpt: excerpt(&text, skip),
+                readable: true,
                 ..Default::default()
             })
         })
@@ -1567,6 +1594,19 @@ fn other_agents(r: &Reader, roots: &Roots) -> Vec<Group> {
     groups
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Find {
+    pub text: String,
+    before: usize,
+}
+
+#[derive(Debug)]
+pub struct Page {
+    scope: Scope,
+    path: PathBuf,
+    pub read: Result<Reading, &'static str>,
+}
+
 #[derive(Debug, Default)]
 pub struct CustomState {
     pub roots: Option<Roots>,
@@ -1575,6 +1615,16 @@ pub struct CustomState {
     pub scanned: Vec<(Scope, Vec<Group>)>,
     pub sel: [usize; 4],
     pub scroll: usize,
+    pub inside: bool,
+    pub unwrapped: bool,
+    pub find: Option<Find>,
+    pub page: Option<Page>,
+}
+
+fn colours(name: &str, lines: &[String]) -> Vec<Vec<syntax::Span>> {
+    let first = lines.first().map_or("", String::as_str);
+    let lang = Lang::detect(name, first).unwrap_or(Lang::Markdown);
+    syntax::highlight(lang, lines)
 }
 
 impl CustomState {
@@ -1594,26 +1644,218 @@ impl CustomState {
         self.groups().iter().flat_map(|g| &g.items).collect()
     }
 
+    pub fn shows(&self, item: &Item) -> bool {
+        self.find
+            .as_ref()
+            .is_none_or(|find| util::fuzzy_score(&find.text, &item.name).is_some())
+    }
+
+    fn shown_indices(&self) -> Vec<usize> {
+        self.items()
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| self.shows(item))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
     pub fn selected_index(&self) -> usize {
         self.sel[Self::slot(self.scope)]
     }
 
     pub fn selected(&self) -> Option<&Item> {
-        self.items().get(self.selected_index()).copied()
+        self.items()
+            .get(self.selected_index())
+            .copied()
+            .filter(|item| self.shows(item))
     }
 
     pub fn move_by(&mut self, delta: i32) {
-        let count = self.items().len();
-        if count == 0 {
+        let shown = self.shown_indices();
+        if shown.is_empty() {
             return;
         }
         let slot = Self::slot(self.scope);
-        self.sel[slot] = (self.sel[slot] as i64 + delta as i64).clamp(0, count as i64 - 1) as usize;
+        let at = shown
+            .partition_point(|&i| i < self.sel[slot])
+            .min(shown.len() - 1);
+        let next = (at as i64 + i64::from(delta)).clamp(0, shown.len() as i64 - 1) as usize;
+        self.sel[slot] = shown[next];
     }
 
     pub fn set_scope(&mut self, scope: Scope) {
         self.scope = scope;
         self.scroll = 0;
+        self.inside = false;
+        self.find = None;
+    }
+
+    pub fn widest_row(&self, indent: usize, gap: usize) -> usize {
+        let width = util::width;
+        let groups = self.scanned.iter().flat_map(|(_, groups)| groups);
+        groups
+            .flat_map(|group| {
+                let title = width(&group.title) + gap + group.items.len().to_string().len();
+                let items = group
+                    .items
+                    .iter()
+                    .map(move |item| match item.hint.is_empty() {
+                        true => indent + width(&item.name),
+                        false => indent + width(&item.name) + gap + width(&item.hint),
+                    });
+                std::iter::once(title).chain(items)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn ensure_page(&mut self) {
+        let Some(item) = self.selected().filter(|item| item.readable) else {
+            self.page = None;
+            return;
+        };
+        let current = self
+            .page
+            .as_ref()
+            .is_some_and(|page| page.scope == self.scope && page.path == item.path);
+        if current {
+            return;
+        }
+        let Some(roots) = self.roots.as_ref() else {
+            self.page = None;
+            return;
+        };
+        let read = text_of(self.scope, roots, item).unwrap_or(Err("it is not read"));
+        let name = item.path.display().to_string();
+        let page = Page {
+            scope: self.scope,
+            path: item.path.clone(),
+            read: read.map(|text| {
+                let colours = colours(&name, &text.lines);
+                Reading::new(&name, text.lines, colours, text.first)
+            }),
+        };
+        self.page = Some(page);
+    }
+
+    pub fn reading(&self) -> Option<&Reading> {
+        self.page.as_ref().and_then(|page| page.read.as_ref().ok())
+    }
+
+    pub fn reading_mut(&mut self) -> Option<&mut Reading> {
+        self.page.as_mut().and_then(|page| page.read.as_mut().ok())
+    }
+
+    pub fn wraps(&self) -> bool {
+        !self.unwrapped
+    }
+
+    pub fn line(&self) -> Option<u32> {
+        match self.inside {
+            true => self.reading().map(|r| r.top as u32 + 1),
+            false => None,
+        }
+    }
+
+    pub fn tab(&mut self) -> Option<String> {
+        if self.inside {
+            self.inside = false;
+            return None;
+        }
+        let item = self.selected()?;
+        if !item.readable {
+            let said = match item.dir {
+                true => "a folder has no text to read here · e opens it",
+                false => "this file's text is not shown here · e opens it",
+            };
+            return Some(said.to_string());
+        }
+        self.ensure_page();
+        self.inside = true;
+        None
+    }
+
+    pub fn step_out(&mut self) {
+        self.inside = false;
+    }
+
+    pub fn toggle_wrap(&mut self) -> &'static str {
+        self.unwrapped = !self.unwrapped;
+        if let Some(reading) = self.reading_mut() {
+            reading.wrap_changed();
+        }
+        match self.unwrapped {
+            true => "not wrapping long lines",
+            false => "wrapping long lines",
+        }
+    }
+
+    pub fn scroll_text(&mut self, delta: i32) {
+        let wraps = self.wraps();
+        if let Some(reading) = self.reading_mut() {
+            reading.scroll_by(delta, wraps);
+        }
+    }
+
+    pub fn text_top(&mut self) {
+        if let Some(reading) = self.reading_mut() {
+            reading.to_top();
+        }
+    }
+
+    pub fn text_end(&mut self) {
+        let wraps = self.wraps();
+        if let Some(reading) = self.reading_mut() {
+            reading.to_end(wraps);
+        }
+    }
+
+    pub fn sideways(&mut self, step: fn(&mut Reading)) {
+        if self.unwrapped {
+            if let Some(reading) = self.reading_mut() {
+                step(reading);
+            }
+        }
+    }
+
+    pub fn at_the_left_edge(&self) -> bool {
+        self.wraps() || self.reading().is_none_or(|r| r.columns == 0)
+    }
+
+    pub fn start_find(&mut self) {
+        self.inside = false;
+        self.find = Some(Find {
+            text: String::new(),
+            before: self.selected_index(),
+        });
+    }
+
+    pub fn update_find(&mut self, text: &str) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        find.text = text.to_string();
+        self.scroll = 0;
+        let best = self
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| util::fuzzy_score(text, &item.name).map(|score| (score, at)))
+            .min_by_key(|&(score, at)| (std::cmp::Reverse(score), at))
+            .map(|(_, at)| at);
+        if let Some(at) = best {
+            self.sel[Self::slot(self.scope)] = at;
+        }
+    }
+
+    pub fn finish_find(&mut self, keep: bool) {
+        let kept = keep && self.selected().is_some();
+        let Some(find) = self.find.take() else {
+            return;
+        };
+        if !kept {
+            self.sel[Self::slot(self.scope)] = find.before;
+        }
     }
 }
 
@@ -1749,7 +1991,16 @@ mod tests {
             ("review", "skill · project")
         );
         assert_eq!(skill.desc.as_deref(), Some("Review a diff for bugs."));
-        assert_eq!(skill.excerpt[0], (6, "# Review".to_string()));
+        let text = text_of(Scope::Project, &roots, skill).unwrap().unwrap();
+        assert_eq!(
+            text.first, 5,
+            "the text under the facts starts after the front matter"
+        );
+        assert_eq!(text.lines[text.first], "# Review");
+        assert_eq!(
+            text.lines[0], "---",
+            "reading from the top shows the front matter"
+        );
 
         let agent = &named(&groups, "Agents").items[0];
         assert_eq!(fact_of(agent, "Model"), Some("opus"));
@@ -1887,10 +2138,12 @@ mod tests {
 
         assert_eq!(named(&groups, "ghostty").items[0].hint, "Catppuccin Mocha");
         let neovim = &named(&groups, "neovim").items[0];
-        assert!(neovim.excerpt.is_empty() && neovim.desc.is_none());
+        assert!(!neovim.readable && neovim.desc.is_none());
+        assert_eq!(text_of(Scope::Tools, &f.roots(), neovim), None);
         assert_eq!(fact_of(neovim, "Size"), Some("3 lines"));
         let shell = &named(&groups, "shell").items[0];
-        assert!(shell.excerpt.is_empty() && shell.desc.is_none());
+        assert!(!shell.readable && shell.desc.is_none());
+        assert_eq!(text_of(Scope::Tools, &f.roots(), shell), None);
         let shown = format!("{groups:?}");
         for line in ["abc", "tuned for watching", "mapleader"] {
             assert!(
@@ -2188,13 +2441,13 @@ mod tests {
                         );
                         assert!(text.chars().count() <= DESC_CHARS, "{text:?}");
                     }
-                    for (_, line) in &item.excerpt {
-                        assert!(
-                            !line
-                                .chars()
-                                .any(|c| c != '\t' && crate::util::is_hidden_or_control(c)),
-                            "{line:?}"
-                        );
+                    if let Some(Ok(text)) = text_of(scope, &roots, item) {
+                        for line in &text.lines {
+                            assert!(
+                                !line.chars().any(crate::util::is_hidden_or_control),
+                                "{line:?}"
+                            );
+                        }
                     }
                 }
             }
@@ -2274,13 +2527,83 @@ mod tests {
     }
 
     #[test]
-    fn lines_are_clipped_as_they_are_read() {
+    fn headings_are_clipped_as_they_are_read_and_the_text_keeps_its_long_lines() {
         let long = "y".repeat(5_000);
         let text = format!("## {long}\n{long}\n");
         assert!(headings(&text, 0)[0].chars().count() <= NAME_CHARS);
-        assert!(excerpt(&text, 0)
-            .iter()
-            .all(|(_, line)| line.chars().count() <= LINE_CHARS));
+        let shown = text_from(&text).unwrap();
+        assert_eq!(shown.lines[1].chars().count(), 5_000);
+        assert_eq!(shown.first, 0);
+    }
+
+    #[test]
+    fn the_text_of_a_file_is_cleaned_line_by_line_and_never_changes_its_columns() {
+        let text = "---\nname: x\n---\n\n\ta\u{1b}[31mb\u{202e}c\r\nlast line with no newline";
+        let shown = text_from(text).unwrap();
+        assert_eq!(shown.first, 4);
+        assert_eq!(shown.lines[4], "    a·[31mb·c");
+        assert_eq!(shown.lines[5], "last line with no newline");
+        assert_eq!(shown.lines.len(), 6);
+        assert_eq!(
+            text_from("").unwrap(),
+            Text {
+                lines: Vec::new(),
+                first: 0
+            }
+        );
+        assert_eq!(
+            text_from("---\nname: only front matter\n---\n\n")
+                .unwrap()
+                .first,
+            4,
+            "nothing under the front matter leaves nothing to show under the facts"
+        );
+        assert_eq!(text_from("a\0b\n"), Err("it is not text"));
+        assert_eq!(
+            text_from(&String::from_utf8_lossy(b"ok \xff\xfe here"))
+                .unwrap()
+                .lines,
+            ["ok \u{fffd}\u{fffd} here"]
+        );
+    }
+
+    #[test]
+    fn only_the_files_whose_text_is_shown_can_be_read_and_by_the_scans_rules() {
+        let f = Fixture::new("read-text");
+        f.write("repo/CLAUDE.md", "# demo\n\nRules.\n");
+        f.write("home/secret.md", "export TOKEN=abc123\n");
+        f.write(
+            "repo/.claude/settings.json",
+            r#"{"env":{"TOKEN":"abc123"},"model":"opus"}"#,
+        );
+        std::os::unix::fs::symlink(f.0.join("home/secret.md"), f.0.join("repo/AGENTS.md")).unwrap();
+        let roots = f.roots();
+        let project = scan(Scope::Project, &roots);
+        let claude = &named(&project, "Instructions").items[0];
+        assert!(claude.readable);
+        let text = text_of(Scope::Project, &roots, claude).unwrap().unwrap();
+        assert_eq!(text.lines, ["# demo", "", "Rules."]);
+        let settings = &named(&project, "Settings").items[0];
+        assert!(!settings.readable);
+        assert_eq!(text_of(Scope::Project, &roots, settings), None);
+        let agents = scan(Scope::Agents, &roots);
+        let linked = &named(&agents, "In this repository").items[0];
+        assert_eq!(linked.hint, "links outside the repository");
+        assert_eq!(text_of(Scope::Agents, &roots, linked), None);
+        let swapped = Item {
+            readable: true,
+            ..linked.clone()
+        };
+        assert_eq!(
+            text_of(Scope::Agents, &roots, &swapped),
+            Some(Err("links outside the repository")),
+            "a file that became a link after the scan is still refused"
+        );
+        std::fs::remove_file(f.0.join("repo/CLAUDE.md")).unwrap();
+        assert_eq!(
+            text_of(Scope::Project, &roots, claude),
+            Some(Err("it is gone or cannot be opened"))
+        );
     }
 
     #[test]
@@ -2303,7 +2626,7 @@ mod tests {
         let unread: Vec<&Item> = memory.iter().filter(|i| i.hint == "not read").collect();
         assert!(!unread.is_empty() && unread.len() < 40, "{}", unread.len());
         assert_eq!(fact_of(unread[0], "Size"), Some("976 KB"));
-        assert!(unread[0].excerpt.is_empty());
+        assert!(!unread[0].readable);
     }
 
     #[test]

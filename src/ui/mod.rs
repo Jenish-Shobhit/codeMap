@@ -49,6 +49,9 @@ pub fn page_areas(area: Rect, app: &App) -> Areas {
         let rail_w = ((area.width as u32 * 71 / 200) as u16).clamp(40, 64);
         return areas_with_rail(area, rail_w);
     }
+    if app.page() == View::Custom && area.width >= 70 {
+        return areas_with_rail(area, custom::rail_width(area.width, &app.custom));
+    }
     areas(area, app.page())
 }
 
@@ -403,7 +406,7 @@ fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {
     match kind {
-        InputKind::Filter | InputKind::FindCommit => {
+        InputKind::Filter | InputKind::FindCommit | InputKind::FindEntry => {
             ("/ ".to_string(), "↑ ↓ pick · enter go · esc cancel")
         }
         InputKind::Comment {
@@ -520,18 +523,30 @@ const CUSTOMISATIONS: Sections = &[
         &[
             ("1 2 3 4", "project, global, tools, other agents"),
             ("h ←   l →", "previous, next scope"),
+            ("j ↓   k ↑", "move through the list"),
+            ("ctrl d  ctrl u", "down, up 10 rows"),
+            ("g Home  G End", "first row, last row"),
             ("enter", "open the file in the editor"),
+            ("tab", "into the file to read all of it, and back"),
+            ("/", "find an entry by name"),
+        ],
+    ),
+    (
+        "reading the file (after tab)",
+        &[
+            ("j ↓   k ↑", "scroll the file"),
+            ("ctrl d  ctrl u", "down, up 15 rows"),
+            ("space PgDn  PgUp", "down, up 30 rows"),
+            ("g Home  G End", "first line, last line"),
+            ("w", "wrap long lines, or unwrap"),
+            ("l →", "scroll right when lines are not wrapped"),
+            ("h ←", "scroll left; at the left edge, back to the list"),
+            ("0   $", "first column, end of the longest line"),
+            ("enter", "open in the editor at the highlighted line"),
+            ("esc  backspace", "back to the list"),
         ],
     ),
     ("on the selected file", ON_A_FILE),
-    (
-        "moving",
-        &[
-            ("j ↓   k ↑", "down, up one row"),
-            ("ctrl d  ctrl u", "down, up 10 rows"),
-            ("g Home  G End", "first row, last row"),
-        ],
-    ),
 ];
 
 const STATUS: Sections = &[
@@ -805,6 +820,7 @@ impl App {
     pub fn focus(&self) -> Focus {
         match self.page() {
             View::Files => self.files.focus,
+            View::Custom if self.custom.inside => Focus::Body,
             View::Custom => Focus::Rail,
             View::Status => self.status.focus,
             View::Changes => self.changes.focus,
