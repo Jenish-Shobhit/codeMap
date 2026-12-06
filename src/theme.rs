@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use serde::Deserialize;
+
+use crate::syntax::Kind;
 
 pub const CONFIG_BYTES: u64 = 1024 * 1024;
 
@@ -729,7 +731,25 @@ pub struct Theme {
     pub document: Color,
     pub config: Color,
     pub media: Color,
+    pub syntax: SyntaxColors,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxColors {
+    pub keyword: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
+    pub call: Color,
+    pub type_name: Color,
+    pub heading: Color,
+    pub key: Color,
+    pub link: Color,
+    pub code: Color,
+    pub marker: Color,
+}
+
+pub const LEAST_SYNTAX_CONTRAST: f32 = 3.0;
 
 fn blend(fg: Color, bg: Color, alpha: f32) -> Color {
     match (fg, bg) {
@@ -741,6 +761,37 @@ fn blend(fg: Color, bg: Color, alpha: f32) -> Color {
         }
         _ => bg,
     }
+}
+
+fn luminance(c: Color) -> Option<f32> {
+    let Color::Rgb(r, g, b) = c else {
+        return None;
+    };
+    let linear = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.039_28 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b))
+}
+
+pub fn contrast(a: Color, b: Color) -> Option<f32> {
+    let (la, lb) = (luminance(a)?, luminance(b)?);
+    Some((la.max(lb) + 0.05) / (la.min(lb) + 0.05))
+}
+
+fn readable(fg: Color, bg: Color, toward: Color) -> Color {
+    let enough = |c: Color| contrast(c, bg).is_none_or(|ratio| ratio >= LEAST_SYNTAX_CONTRAST);
+    if enough(fg) {
+        return fg;
+    }
+    (1..=20)
+        .map(|step| blend(toward, fg, step as f32 / 20.0))
+        .find(|c| enough(*c))
+        .unwrap_or(toward)
 }
 
 impl Theme {
@@ -780,6 +831,20 @@ impl Theme {
         } else {
             p.mauve
         };
+        let shown = |c: Color| readable(c, body, p.text);
+        let syntax = SyntaxColors {
+            keyword: shown(p.red),
+            string: shown(p.green),
+            number: shown(media),
+            comment: p.overlay1,
+            call: shown(p.teal),
+            type_name: shown(p.yellow),
+            heading: shown(p.peach),
+            key: shown(p.blue),
+            link: shown(p.blue),
+            code: shown(p.teal),
+            marker: p.overlay1,
+        };
         Theme {
             name,
             rail,
@@ -806,6 +871,32 @@ impl Theme {
             document: p.teal,
             config: p.peach,
             media,
+            syntax,
+        }
+    }
+
+    pub fn syntax_style(&self, kind: Kind) -> Style {
+        let s = &self.syntax;
+        let (fg, bold) = match kind {
+            Kind::Plain => (self.text, false),
+            Kind::Bold => (self.text, true),
+            Kind::Heading => (s.heading, true),
+            Kind::Keyword => (s.keyword, false),
+            Kind::String => (s.string, false),
+            Kind::Number | Kind::Constant => (s.number, false),
+            Kind::Comment => (s.comment, false),
+            Kind::Call => (s.call, false),
+            Kind::Type => (s.type_name, false),
+            Kind::Key => (s.key, false),
+            Kind::Link => (s.link, false),
+            Kind::Code => (s.code, false),
+            Kind::Marker => (s.marker, false),
+        };
+        let style = Style::default().fg(fg);
+        if bold {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
         }
     }
 
@@ -985,5 +1076,140 @@ prefix = "ctrl+b"
             "[theme]\nname = \"terminal\"\n[theme.custom]\nmauve = \"lightmagenta\"\n",
         );
         assert_eq!(custom.media, Color::LightMagenta);
+    }
+
+    const BUILTIN: [&str; 18] = [
+        "catppuccin",
+        "catppuccin-latte",
+        "terminal",
+        "tokyo-night",
+        "tokyo-night-day",
+        "dracula",
+        "nord",
+        "gruvbox",
+        "gruvbox-light",
+        "one-dark",
+        "one-light",
+        "solarized",
+        "solarized-light",
+        "kanagawa",
+        "kanagawa-lotus",
+        "rose-pine",
+        "rose-pine-dawn",
+        "vesper",
+    ];
+
+    fn coloured(s: &SyntaxColors) -> [(&'static str, Color); 9] {
+        [
+            ("keyword", s.keyword),
+            ("string", s.string),
+            ("number", s.number),
+            ("call", s.call),
+            ("type", s.type_name),
+            ("heading", s.heading),
+            ("key", s.key),
+            ("link", s.link),
+            ("code", s.code),
+        ]
+    }
+
+    fn named(name: &str) -> Theme {
+        Theme::from_config_text(&format!("[theme]\nname = \"{name}\"\n"))
+    }
+
+    #[test]
+    fn code_takes_its_colours_from_the_palette() {
+        let t = Theme::from_config_text("");
+        let p = Palette::catppuccin();
+        let s = t.syntax;
+        assert_eq!(
+            (s.keyword, s.string, s.number, s.call, s.type_name),
+            (p.red, p.green, p.mauve, p.teal, p.yellow)
+        );
+        assert_eq!(
+            (s.heading, s.key, s.link, s.code),
+            (p.peach, p.blue, p.blue, p.teal)
+        );
+        assert_eq!((s.comment, s.marker), (t.muted, t.muted));
+        let custom = Theme::from_config_text(
+            "[theme]\nname = \"dracula\"\n[theme.custom]\nred = \"#ff7777\"\n",
+        );
+        assert_eq!(custom.syntax.keyword, Color::Rgb(255, 0x77, 0x77));
+    }
+
+    #[test]
+    fn code_stays_readable_on_every_builtin_theme() {
+        for name in BUILTIN {
+            let t = named(name);
+            for (what, colour) in coloured(&t.syntax) {
+                if let Some(ratio) = contrast(colour, t.body) {
+                    assert!(
+                        ratio >= LEAST_SYNTAX_CONTRAST,
+                        "{name}: {what} {colour:?} on {:?} is {ratio:.2}",
+                        t.body
+                    );
+                }
+                if let Some(ratio) = contrast(colour, t.add_bg) {
+                    assert!(
+                        ratio >= 2.0,
+                        "{name}: {what} {colour:?} on an added line is {ratio:.2}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_faint_colour_moves_toward_the_text_and_keeps_its_hue() {
+        let t = named("rose-pine-dawn");
+        let p = Palette::rose_pine_dawn();
+        assert_ne!(t.syntax.type_name, p.yellow);
+        assert_ne!(t.syntax.type_name, p.text);
+        let (Color::Rgb(r, g, b), Color::Rgb(tr, _, tb)) = (t.syntax.type_name, p.text) else {
+            panic!("rose-pine-dawn is an RGB theme");
+        };
+        assert!(r > g && g > b, "still a warm yellow: {:?}", (r, g, b));
+        assert!(r > tr && b < tb, "not the text colour: {:?}", (r, g, b));
+        assert_eq!(
+            t.syntax.string, p.green,
+            "readable colours are kept as they are"
+        );
+    }
+
+    #[test]
+    fn terminal_code_uses_ansi_colours() {
+        let s = named("terminal").syntax;
+        assert_eq!(
+            (s.keyword, s.string, s.number, s.call, s.type_name, s.key),
+            (
+                Color::LightRed,
+                Color::Green,
+                Color::Magenta,
+                Color::Cyan,
+                Color::Yellow,
+                Color::Blue
+            )
+        );
+    }
+
+    #[test]
+    fn every_kind_of_token_is_drawn_in_a_theme_colour() {
+        for name in BUILTIN {
+            let t = named(name);
+            let mut allowed: Vec<Color> = coloured(&t.syntax).iter().map(|(_, c)| *c).collect();
+            allowed.extend([t.text, t.syntax.comment, t.syntax.marker]);
+            for kind in Kind::ALL {
+                let style = t.syntax_style(kind);
+                let fg = style.fg.expect("every kind sets a colour");
+                assert!(allowed.contains(&fg), "{name}: {kind:?} is {fg:?}");
+                assert_eq!(
+                    style.bg, None,
+                    "{name}: {kind:?} keeps the row's background"
+                );
+                let bold = style.add_modifier.contains(Modifier::BOLD);
+                assert_eq!(bold, matches!(kind, Kind::Heading | Kind::Bold), "{kind:?}");
+            }
+            assert_eq!(t.syntax_style(Kind::Plain).fg, Some(t.text));
+        }
     }
 }
