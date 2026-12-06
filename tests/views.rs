@@ -10493,7 +10493,7 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
 }
 
 #[test]
-fn a_name_too_long_for_the_list_keeps_its_end_and_takes_no_column_from_the_others() {
+fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_than_24_cells() {
     let (_repo, _state, mut app) = a_narrow_review();
     let mut files = app.diffs.clone();
     files.push(changed_by(
@@ -10503,16 +10503,46 @@ fn a_name_too_long_for_the_list_keeps_its_end_and_takes_no_column_from_the_other
     ));
     review_reads(&mut app, files);
     let rows = rail_rows_at(&mut app, 90, 16);
-    assert_eq!(rows[3], "M keep.txt                  +1", "{rows:#?}");
+    assert_eq!(rows[3], "M keep.txt", "{rows:#?}");
     assert_eq!(rows[6], "src/", "{rows:#?}");
-    assert_eq!(rows[7], "A …long_for_the_list.tsx    +1", "{rows:#?}");
+    assert_eq!(rows[7], "A …r_too_long_for_the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 70, 12);
     assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 164, 16);
     assert_eq!(
-        rows[7], "A a_component_with_a_name_far_too_long_for_the_list.tsx",
-        "a name that fits on its own is written in full: {rows:#?}"
+        rows[3], "M keep.txt                                   +1      0/1",
+        "{rows:#?}"
     );
+    assert_eq!(
+        rows[7], "A …h_a_name_far_too_long_for_the_list.tsx    +1      0/1",
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn at_the_approved_size_one_name_of_sixty_letters_leaves_every_row_its_counts_and_reviewed_hunks() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let long: String = ('a'..='z').cycle().take(56).collect::<String>() + ".tsx";
+    assert_eq!(long.len(), 60);
+    let mut files = app.diffs.clone();
+    files.push(changed_by(&format!("src/{long}"), "A", &[(1, 0)]));
+    review_reads(&mut app, files);
+    let rows = rail_rows_at(&mut app, 164, 34);
+    let file_rows: Vec<&String> = rows
+        .iter()
+        .filter(|r| r.starts_with("M ") || r.starts_with("A "))
+        .collect();
+    assert_eq!(file_rows.len(), 6, "{rows:#?}");
+    for row in &file_rows {
+        assert!(row.contains('+'), "{row}");
+        assert!(row.ends_with("0/1") || row.ends_with("0/3"), "{row}");
+        assert_eq!(codemap::util::width(row), 56, "{row}");
+    }
+    let long_row = file_rows
+        .iter()
+        .find(|r| r.starts_with("A …"))
+        .expect("the long name is cut at its start");
+    assert!(long_row.contains(&long[long.len() - 30..]), "{long_row}");
 }
 
 #[test]

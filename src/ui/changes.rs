@@ -14,6 +14,7 @@ use crate::theme::Theme;
 use crate::util;
 
 const LETTER: usize = 2;
+const MOST_A_NAME_ASKS_THE_COLUMNS_FOR: usize = 24;
 const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
@@ -335,7 +336,8 @@ struct Columns {
 impl Columns {
     fn fit(width: usize, widest: Widest) -> Columns {
         let after_name = usize::from(widest.counts > 0);
-        let room_for = |taken: usize| LETTER + widest.name + after_name + taken <= width;
+        let name = widest.name.min(MOST_A_NAME_ASKS_THE_COLUMNS_FOR);
+        let room_for = |taken: usize| LETTER + name + after_name + taken <= width;
         let widest_gap = BEFORE_REVIEWED + FULLY_REVIEWED.saturating_sub(widest.reviewed);
         let gap = (1..=widest_gap)
             .rev()
@@ -377,13 +379,13 @@ fn reviewed_mark(done: usize, total: usize) -> String {
     }
 }
 
-fn widest(files: &[FileDiff], counts: &[(usize, usize)], width: usize, t: &Theme) -> Widest {
-    let names_that_can_fit = files
-        .iter()
-        .map(|f| util::width(&name_of(f)))
-        .filter(|&name| LETTER + name <= width);
+fn widest(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> Widest {
     Widest {
-        name: names_that_can_fit.max().unwrap_or(0),
+        name: files
+            .iter()
+            .map(|f| util::width(&name_of(f)))
+            .max()
+            .unwrap_or(0),
         counts: files
             .iter()
             .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
@@ -590,7 +592,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     }
     let mut rows = Vec::new();
     by_folder(&mut rows, &app.diffs, 0);
-    let columns = Columns::fit(width, widest(&app.diffs, &counts, width, &t));
+    let columns = Columns::fit(width, widest(&app.diffs, &counts, &t));
     let foot = foot(app);
     let footer = u16::from(foot.is_some()) * 2 + if app.drafts.is_empty() { 0 } else { 2 };
     let height = usize::from(r.room().saturating_sub(footer));
@@ -713,23 +715,35 @@ mod tests {
         assert_eq!(Columns::fit(27, widest(60, 5, 3)), columns(25, 0, 0, 0));
         assert_eq!(Columns::fit(27, widest(8, 0, 0)), columns(25, 0, 0, 0));
         assert_eq!(Columns::fit(0, widest(8, 5, 3)), columns(0, 0, 0, 0));
+        assert_eq!(
+            Columns::fit(56, widest(60, 7, 5)),
+            columns(38, 7, 4, 5),
+            "a long name asks for no more than 24 cells"
+        );
+        assert_eq!(Columns::fit(32, widest(24, 5, 3)), columns(25, 5, 0, 0));
+        assert_eq!(Columns::fit(32, widest(60, 5, 3)), columns(25, 5, 0, 0));
+        assert_eq!(Columns::fit(31, widest(60, 5, 3)), columns(29, 0, 0, 0));
     }
 
     #[test]
-    fn the_columns_never_take_more_than_the_row_and_keep_the_name_whole_while_they_show() {
+    fn the_columns_fit_the_row_keep_names_of_24_cells_whole_and_show_at_the_approved_size() {
+        const APPROVED: usize = 56;
         for width in 0..90 {
-            for name in [0, 1, 4, 12, 30, 80] {
+            for name in [0, 1, 4, 12, 23, 24, 25, 30, 80] {
                 for counts in [0, 2, 3, 7, 13] {
                     for reviewed in [0, 3, 5, 9] {
                         let c = Columns::fit(width, widest(name, counts, reviewed));
                         let used = LETTER + c.name + c.counts + c.gap + c.reviewed;
                         assert!(used <= width.max(LETTER), "{width} {c:?}");
                         if c.counts > 0 || c.reviewed > 0 {
-                            assert!(c.name_room() >= name, "{width} {name} {c:?}");
+                            assert!(c.name_room() >= name.min(24), "{width} {name} {c:?}");
                             assert!(c.name > c.name_room() || c.counts == 0, "{c:?}");
                         }
                         assert!(c.reviewed == 0 || c.counts == counts, "{c:?}");
                         assert!(c.reviewed == 0 || (1..=6).contains(&c.gap), "{c:?}");
+                        if width == APPROVED {
+                            assert_eq!((c.counts, c.reviewed), (counts, reviewed), "{name}");
+                        }
                     }
                 }
             }

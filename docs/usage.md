@@ -229,9 +229,10 @@ folder by folder, as in Status, and every key that moves between files goes
 down and up the list in that order. When there are more files than rows, the
 list follows the selected file: its top row names the folder, `↑ more` says
 there are files above and `↓ more` that there are files below. In a narrow
-popup the names keep their room: the reviewed hunks give way first, then the
-counts, and a name too long for the list is cut at its start, so its end and
-extension stay. The diff is drawn as
+popup names of up to 24 letters keep their room: the reviewed hunks give way
+first, then the counts. A longer name takes no more than that, so at full size
+every file keeps its counts and reviewed hunks; a name too long for the room
+it gets is cut at its start, so its end and extension stay. The diff is drawn as
 [in Status](#reading-a-diff), with `✓ 2 of 3 reviewed` for the file at the
 right of its top line; `l` in the list steps into it, and `h` at its left edge
 comes back.
