@@ -553,6 +553,158 @@ fn the_history_pages_fit_any_window() {
     assert!(small.contains("README.md   +1 −1"), "{small}");
 }
 
+const NAMES_ON_ONE_COMMIT: [&str; 4] = [
+    "worktree-agent-a4922c0ffee1",
+    "worktree-agent-a0f27beef00a",
+    "release/0.1",
+    "v0.1.0",
+];
+
+fn on_the_tagged_commit_with_three_branches() -> (PmRepo, App) {
+    let pm = panemorph_repo();
+    for branch in &NAMES_ON_ONE_COMMIT[..3] {
+        git(&pm.root, &["branch", branch, "v0.1.0"]);
+    }
+    let mut app = app_for(&pm, View::History, true);
+    while selected_subject(&app) != "feat: implement pane and tab workflows" {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    (pm, app)
+}
+
+fn row_of_commit(buf: &ratatui::buffer::Buffer, rail_width: u16, short: &str) -> (u16, String) {
+    (0..buf.area.height)
+        .map(|y| {
+            (
+                y,
+                row_from(buf, 0, y)
+                    .chars()
+                    .take(rail_width as usize)
+                    .collect(),
+            )
+        })
+        .find(|(_, row): &(u16, String)| row.contains(short))
+        .unwrap_or_else(|| panic!("no row shows {short}\n{}", ui::buffer_text(buf)))
+}
+
+fn chip_runs(
+    buf: &ratatui::buffer::Buffer,
+    rail_width: u16,
+    y: u16,
+    on_accent: Color,
+) -> Vec<(Color, String)> {
+    let mut runs: Vec<(Color, String)> = Vec::new();
+    let mut inside = false;
+    for x in 0..rail_width {
+        let cell = &buf[(x, y)];
+        if cell.fg != on_accent {
+            inside = false;
+            continue;
+        }
+        match runs.last_mut() {
+            Some((bg, text)) if inside && *bg == cell.bg => text.push_str(cell.symbol()),
+            _ => runs.push((cell.bg, cell.symbol().to_string())),
+        }
+        inside = true;
+    }
+    runs
+}
+
+#[test]
+fn a_commit_with_many_names_keeps_its_subject_and_counts_the_names_left_over() {
+    let (pm, mut app) = on_the_tagged_commit_with_three_branches();
+    let theme = app.theme;
+    let t = text(&mut app);
+    snapshot("history_many_names", &normalize(&t, pm.tmp.path()));
+
+    let buf = draw(&mut app, W, H);
+    let areas = ui::page_areas(buf.area, &app);
+    let (y, in_the_rail) = row_of_commit(&buf, areas.rail.width, "ab0eaac");
+    assert!(
+        in_the_rail.contains("ab0eaac feat: implement pane and tab"),
+        "the subject keeps its share of the row\n{in_the_rail}"
+    );
+    assert!(
+        in_the_rail.trim_end().ends_with("Test         2m"),
+        "{in_the_rail}"
+    );
+    let runs = chip_runs(&buf, areas.rail.width, y, theme.on_accent);
+    let (more_bg, more) = runs.last().expect("the row has chips");
+    assert_eq!(*more_bg, theme.muted, "the count is a muted chip: {runs:?}");
+    let hidden: usize = more.trim().strip_prefix('+').unwrap().parse().unwrap();
+    let names_on_the_row = runs.len() - 1;
+    assert!(names_on_the_row >= 1, "{runs:?}");
+    assert_eq!(
+        names_on_the_row + hidden,
+        NAMES_ON_ONE_COMMIT.len(),
+        "{runs:?}"
+    );
+    assert_eq!(
+        runs[0].0, theme.branch,
+        "a local branch comes before the tag: {runs:?}"
+    );
+
+    let side = ui::buffer_text(&buf)
+        .lines()
+        .map(|line| line.chars().skip(areas.body.x as usize).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for name in NAMES_ON_ONE_COMMIT {
+        assert!(
+            side.contains(&format!(" {name}")),
+            "the side lists {name} in full\n{side}"
+        );
+    }
+    let (tag_x, tag_y) = (0..buf.area.height)
+        .flat_map(|y| (areas.body.x..buf.area.width).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            x + 1 < buf.area.width
+                && buf[(x, y)].symbol() == "v"
+                && buf[(x + 1, y)].symbol() == "0"
+                && buf[(x, y)].fg == theme.on_accent
+        })
+        .expect("the tag has a chip in the side");
+    assert_eq!(buf[(tag_x, tag_y)].bg, theme.modified);
+
+    for (w, rows_of_60_and_40) in [(100u16, 60u16), (70, 40)] {
+        let narrow = draw(&mut app, w, 12);
+        let rail = ui::page_areas(narrow.area, &app).rail;
+        assert_eq!(rail.width, rows_of_60_and_40);
+        let (_, row) = row_of_commit(&narrow, rail.width, "ab0eaac");
+        assert!(
+            row.contains("ab0eaac feat"),
+            "a rail of {}: the sha and a few letters of the subject stay\n{}",
+            rail.width,
+            ui::buffer_text(&narrow)
+        );
+        assert!(
+            row.trim_end().ends_with("2m"),
+            "a rail of {}: {row:?}",
+            rail.width
+        );
+    }
+    for (w, h) in [(60u16, 12u16), (40, 8)] {
+        let small = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(
+            small.contains(" worktree-agent-a4922c0ffee1"),
+            "{w}x{h}: the side keeps a name whole\n{small}"
+        );
+    }
+
+    key(&mut app, KeyCode::Enter);
+    let opened = text(&mut app);
+    for name in NAMES_ON_ONE_COMMIT {
+        assert!(
+            opened.contains(&format!(" {name}")),
+            "the opened commit lists {name} in full\n{opened}"
+        );
+    }
+    snapshot(
+        "history_many_names_commit",
+        &normalize(&opened, pm.tmp.path()),
+    );
+}
+
 #[test]
 fn standalone_without_agent_shows_repo_path_and_head_scope() {
     let pm = panemorph_repo();
