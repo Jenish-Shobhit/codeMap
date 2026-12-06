@@ -9,7 +9,9 @@ use super::text::{self, Row as TextRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::binary::Binary;
-use crate::files::{ancestors, human_size, Body, FileKind, Preview, Row, Seen, PREVIEW_BYTES};
+use crate::files::{
+    ancestors, human_size, Body, FileKind, Measures, Preview, Row, Seen, PREVIEW_BYTES,
+};
 use crate::git::{FileDiff, FileStatus};
 use crate::theme::Theme;
 use crate::util;
@@ -247,12 +249,27 @@ struct Screen {
     longest: usize,
 }
 
-fn cut_screen(preview: &Preview, top: usize, height: usize, from: usize, room: usize) -> Screen {
+struct Window {
+    top: usize,
+    top_row: usize,
+    height: usize,
+    from: usize,
+    room: usize,
+}
+
+fn cut_screen(preview: &Preview, measures: &mut Measures, at: &Window) -> Screen {
+    let Window {
+        top,
+        height,
+        from,
+        room,
+        ..
+    } = *at;
     let mut rows = Vec::new();
     let mut longest = 0;
     for line in top..(top + height).min(preview.lines()) {
         let shown = preview.shown_line(line).unwrap_or_default();
-        longest = longest.max(text::columns(&shown));
+        longest = longest.max(measures.columns(preview, line, room));
         rows.push(ScreenRow {
             line,
             first: true,
@@ -266,22 +283,23 @@ fn cut_screen(preview: &Preview, top: usize, height: usize, from: usize, room: u
     }
 }
 
-fn wrapped_screen(
-    preview: &Preview,
-    top: usize,
-    top_row: usize,
-    height: usize,
-    room: usize,
-) -> Screen {
+fn wrapped_screen(preview: &Preview, measures: &mut Measures, at: &Window) -> Screen {
+    let Window {
+        top,
+        top_row,
+        height,
+        room,
+        ..
+    } = *at;
     let mut rows = Vec::new();
     for line in top..preview.lines() {
         let shown = preview.shown_line(line).unwrap_or_default();
-        let ranges = text::wrap_ranges(&shown, room);
+        let ranges = measures.wraps(preview, line, room);
         let skip = match line == top {
             true => top_row.min(ranges.len().saturating_sub(1)),
             false => 0,
         };
-        for (k, range) in ranges.into_iter().enumerate().skip(skip) {
+        for (k, range) in ranges.iter().cloned().enumerate().skip(skip) {
             if rows.len() == height {
                 return Screen {
                     rows,
@@ -344,14 +362,21 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
     app.files.preview_scroll = app.files.preview_scroll.min(lines.len().saturating_sub(1));
     let top = app.files.preview_scroll;
     if wraps {
-        let rows_of_top = preview.wrapped_rows(top, room);
+        let rows_of_top = app.files.measures.rows(preview, top, room);
         app.files.preview_row = app.files.preview_row.min(rows_of_top - 1);
     } else {
         app.files.preview_row = 0;
     }
+    let at = Window {
+        top,
+        top_row: app.files.preview_row,
+        height,
+        from: app.files.columns,
+        room,
+    };
     let screen = match wraps {
-        true => wrapped_screen(preview, top, app.files.preview_row, height, room),
-        false => cut_screen(preview, top, height, app.files.columns, room),
+        true => wrapped_screen(preview, &mut app.files.measures, &at),
+        false => cut_screen(preview, &mut app.files.measures, &at),
     };
     app.files.seen = Seen {
         room,

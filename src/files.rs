@@ -1,6 +1,8 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::app::{App, Focus, Location};
@@ -16,6 +18,7 @@ pub const PREVIEW_BYTES: u64 = 512 * 1024;
 pub const MATCH_LIMIT: usize = 200;
 pub const REVEAL_LIMIT: usize = 40;
 pub const SIDEWAYS_STEP: usize = 16;
+const REMEMBERED_FROM: usize = 1024;
 const BINARY_PROBE: usize = 8_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,16 +265,67 @@ impl Preview {
         FileKind::of(self.name(), false) == FileKind::Document
     }
 
-    pub fn shown_line(&self, i: usize) -> Option<String> {
+    pub fn shown_line(&self, i: usize) -> Option<Cow<'_, str>> {
         match &self.body {
-            Body::Text(lines) => lines.get(i).map(|line| util::sanitize_line(line)),
+            Body::Text(lines) => lines.get(i).map(|line| shown(line)),
             _ => None,
         }
     }
+}
 
-    pub fn wrapped_rows(&self, i: usize, room: usize) -> usize {
-        self.shown_line(i)
-            .map_or(1, |line| text::wrap_ranges(&line, room).len().max(1))
+fn shown(line: &str) -> Cow<'_, str> {
+    match line.chars().any(char::is_control) {
+        true => Cow::Owned(util::sanitize_line(line)),
+        false => Cow::Borrowed(line),
+    }
+}
+
+type Measured = (String, Option<SystemTime>, u64, usize);
+
+#[derive(Debug, Default)]
+pub struct Measures {
+    of: Option<Measured>,
+    wraps: HashMap<usize, Rc<[Range<usize>]>>,
+    columns: HashMap<usize, usize>,
+}
+
+impl Measures {
+    fn about(&mut self, preview: &Preview, room: usize) {
+        let measured = (preview.path.clone(), preview.modified, preview.size, room);
+        if self.of.as_ref() != Some(&measured) {
+            *self = Measures {
+                of: Some(measured),
+                ..Measures::default()
+            };
+        }
+    }
+
+    pub fn wraps(&mut self, preview: &Preview, line: usize, room: usize) -> Rc<[Range<usize>]> {
+        self.about(preview, room);
+        let Some(text) = preview.shown_line(line) else {
+            return std::iter::once(0..0).collect();
+        };
+        let wrapped = || text::wrap_ranges(&text, room).into();
+        match text.len() < REMEMBERED_FROM {
+            true => wrapped(),
+            false => self.wraps.entry(line).or_insert_with(wrapped).clone(),
+        }
+    }
+
+    pub fn rows(&mut self, preview: &Preview, line: usize, room: usize) -> usize {
+        self.wraps(preview, line, room).len().max(1)
+    }
+
+    pub fn columns(&mut self, preview: &Preview, line: usize, room: usize) -> usize {
+        self.about(preview, room);
+        let Some(text) = preview.shown_line(line) else {
+            return 0;
+        };
+        let counted = || text::columns(&text);
+        match text.len() < REMEMBERED_FROM {
+            true => counted(),
+            false => *self.columns.entry(line).or_insert_with(counted),
+        }
     }
 }
 
@@ -280,13 +334,7 @@ pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
     let Some(lang) = Lang::detect(rel, first) else {
         return Vec::new();
     };
-    let shown = lines
-        .iter()
-        .map(|line| match line.chars().any(char::is_control) {
-            true => Cow::Owned(util::sanitize_line(line)),
-            false => Cow::Borrowed(line.as_str()),
-        });
-    syntax::highlight(lang, shown)
+    syntax::highlight(lang, lines.iter().map(|line| shown(line)))
 }
 
 fn without_a_cut_character(bytes: &[u8]) -> &[u8] {
@@ -388,6 +436,7 @@ pub struct FilesState {
     pub columns: usize,
     pub wrapping: Wrapping,
     pub seen: Seen,
+    pub measures: Measures,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,13 +722,15 @@ impl App {
     }
 
     pub fn preview_end(&mut self) {
-        let Some(preview) = self.files.preview.as_ref() else {
+        let wraps = self.preview_wraps();
+        let files = &mut self.files;
+        let Some(preview) = files.preview.as_ref() else {
             return;
         };
         let last = preview.lines().saturating_sub(1);
-        self.files.preview_scroll = last;
-        self.files.preview_row = match self.preview_wraps() {
-            true => preview.wrapped_rows(last, self.files.seen.room) - 1,
+        files.preview_scroll = last;
+        files.preview_row = match wraps {
+            true => files.measures.rows(preview, last, files.seen.room) - 1,
             false => 0,
         };
     }
@@ -696,36 +747,38 @@ impl App {
     }
 
     fn preview_rows_by(&mut self, delta: i32) {
-        let Some(preview) = self.files.preview.as_ref() else {
+        let files = &mut self.files;
+        let Some(preview) = files.preview.as_ref() else {
             return;
         };
         let lines = preview.lines();
         if lines == 0 {
             return;
         }
-        let room = self.files.seen.room;
-        let mut line = self.files.preview_scroll.min(lines - 1);
-        let mut rows_here = preview.wrapped_rows(line, room);
-        let mut row = self.files.preview_row.min(rows_here - 1);
+        let room = files.seen.room;
+        let measures = &mut files.measures;
+        let mut line = files.preview_scroll.min(lines - 1);
+        let mut rows_here = measures.rows(preview, line, room);
+        let mut row = files.preview_row.min(rows_here - 1);
         for _ in 0..delta.unsigned_abs() {
             if delta > 0 && row + 1 < rows_here {
                 row += 1;
             } else if delta > 0 && line + 1 < lines {
                 line += 1;
                 row = 0;
-                rows_here = preview.wrapped_rows(line, room);
+                rows_here = measures.rows(preview, line, room);
             } else if delta < 0 && row > 0 {
                 row -= 1;
             } else if delta < 0 && line > 0 {
                 line -= 1;
-                rows_here = preview.wrapped_rows(line, room);
+                rows_here = measures.rows(preview, line, room);
                 row = rows_here - 1;
             } else {
                 break;
             }
         }
-        self.files.preview_scroll = line;
-        self.files.preview_row = row;
+        files.preview_scroll = line;
+        files.preview_row = row;
     }
 
     pub fn file_location(&self) -> Option<Location> {
