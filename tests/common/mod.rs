@@ -469,6 +469,7 @@ pub fn custom_roots() -> (TempDir, codemap::custom::Roots) {
 }
 
 pub fn custom_app(roots: &codemap::custom::Roots, state: &Path) -> codemap::app::App {
+    codemap::util::freeze_time(NOW);
     let mut app = codemap::app::App::new(codemap::app::Options {
         path: Some(roots.repo.clone()),
         view: codemap::app::View::Custom,

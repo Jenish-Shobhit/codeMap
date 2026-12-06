@@ -381,6 +381,10 @@ fn branch_line(app: &App, t: &Theme) -> Line<'static> {
             format!("{} · gone", parts::shown(&up.name)),
             style(t.modified, bg),
         ),
+        Some(up) if up.ahead == 0 && up.behind == 0 => line
+            .push("in step", style(t.muted, bg))
+            .push("  ", style(t.text, bg))
+            .push(parts::shown(&up.name), style(t.muted, bg)),
         Some(up) => line
             .push(format!("↑{}", up.ahead), style(t.add, bg))
             .push(" ", style(t.text, bg))

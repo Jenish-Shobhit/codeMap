@@ -14,7 +14,13 @@ use ratatui::Terminal;
 const W: u16 = 160;
 const H: u16 = 50;
 
+fn new_app(options: Options) -> App {
+    codemap::util::freeze_time(NOW);
+    App::new(options)
+}
+
 fn draw(app: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    codemap::util::freeze_time(NOW);
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| ui::render(f, app)).unwrap();
     terminal.backend().buffer().clone()
@@ -720,7 +726,7 @@ fn not_a_git_repo_state() {
     let t = TempDir::new("plain");
     let state = TempDir::new("plain-state");
     write(t.path(), "tool.py", "def run():\n    return 1\n");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(t.path().to_path_buf()),
         view: View::Changes,
         context: None,
@@ -749,7 +755,7 @@ fn empty_repo_state() {
     let state = TempDir::new("empty-state");
     git(t.path(), &["init", "-q"]);
     write(t.path(), "first.py", "def hello():\n    print('hi')\n");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(t.path().to_path_buf()),
         view: View::Changes,
         context: None,
@@ -801,7 +807,7 @@ fn an_empty_review_names_the_commit_head_is_on_not_the_newest_of_any_branch() {
 fn loading_state_paints_the_frame_first() {
     let pm = panemorph_repo();
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(pm.root.clone()),
         view: View::Changes,
         context: Some(agent_context()),
@@ -1312,7 +1318,7 @@ struct RailCell {
 
 fn rail_position(app: &mut App, shown: &str) -> (ratatui::buffer::Buffer, u16, u16, u16) {
     let buf = draw(app, W, H);
-    let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
+    let rail = ui::page_areas(buf.area, app).rail;
     let frame = ui::buffer_text(&buf);
     let (row, column) = frame
         .lines()
@@ -2398,7 +2404,7 @@ fn status_repo() -> PmRepo {
 
 fn app_at(root: &std::path::Path, state: &TempDir, view: View) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(root.to_path_buf()),
         view,
         context: None,
@@ -2417,6 +2423,27 @@ fn at(path: &str, line: Option<u32>) -> Location {
         line,
         dir: false,
     }
+}
+
+#[test]
+fn the_status_block_says_in_step_when_the_branch_is_level_with_its_upstream() {
+    let remoted = repo_with_origin();
+    let state = TempDir::new("in-step-state");
+    let root = remoted.root.as_path();
+    let mut app = app_at(root, &state, View::Status);
+    let t = text(&mut app);
+    assert!(t.contains(" main   in step  origin/main"), "{t}");
+    assert!(!t.contains("↑0"), "{t}");
+    assert_eq!(
+        cell_at(&mut app, "in step  origin").map(|(fg, _, _)| fg),
+        Some(dracula().muted)
+    );
+
+    commit_file(root, "app.py", "x = 2\n", "feat: one step ahead");
+    let mut app = app_at(root, &state, View::Status);
+    let t = text(&mut app);
+    assert!(t.contains(" main   ↑1 ↓0  origin/main"), "{t}");
+    assert!(!t.contains("in step"), "{t}");
 }
 
 #[test]
@@ -2664,7 +2691,7 @@ fn only_the_git_popup_reads_the_status() {
 #[test]
 fn status_loading_state() {
     let pm = status_repo();
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(pm.root.clone()),
         view: View::Status,
         context: Some(agent_context()),
@@ -2871,7 +2898,7 @@ fn work_repo() -> (TempDir, TempDir) {
 
 fn work_app(root: &std::path::Path, state: &TempDir) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(root.to_path_buf()),
         view: View::Status,
         context: Some(agent_context()),
@@ -3937,7 +3964,7 @@ fn git_options(
 
 fn loaded(options: Options) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(options);
+    let mut app = new_app(options);
     app.load_blocking();
     app
 }
@@ -4422,7 +4449,7 @@ fn a_worktree_fits_60_by_12_and_40_by_8() {
 fn branches_loading_state() {
     let remoted = branches_repo();
     let state = TempDir::new("branches-loading-state");
-    let mut app = App::new(git_options(&remoted.root, &state, View::Branches, no_gh()));
+    let mut app = new_app(git_options(&remoted.root, &state, View::Branches, no_gh()));
     let t = text(&mut app);
     assert!(t.contains(" status   review   history   branches "), "{t}");
     assert!(t.contains("reading branches…"), "{t}");
@@ -5294,7 +5321,7 @@ fn gh_runs_once_and_only_when_the_branches_tab_is_first_shown() {
     assert_eq!(runs(bin.path()), 1, "once for the popup");
     assert!(text(&mut app).contains("#14 ✓"), "and it is kept");
 
-    let mut direct = App::new(git_options(p, &state, View::Branches, gh));
+    let mut direct = new_app(git_options(p, &state, View::Branches, gh));
     text(&mut direct);
     assert_eq!(runs(bin.path()), 1);
     direct.load_blocking();
@@ -5752,7 +5779,7 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
     let t = rail_and_body(app, &base);
     for needle in [
         " ● <tmp>/work",
-        "⏎ shows this worktree in every tab",
+        "enter shows this worktree in every tab",
         "branch        docs",
         "upstream      origin/docs · 1 commit ahead",
         "agents        ○ pi     idle",
@@ -5797,7 +5824,7 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    for absent in ["staged ·", "⏎ show", "working tree clean"] {
+    for absent in ["staged ·", "enter show", "working tree clean"] {
         assert!(!t.contains(absent), "{absent:?} for a missing folder\n{t}");
     }
     for nothing_to_open in ['e', 'E'] {
@@ -5878,7 +5905,7 @@ fn a_short_rail_scrolls_with_the_selected_worktree() {
 fn worktrees_loading_state() {
     let repo = worktrees_repo();
     let state = TempDir::new("worktrees-loading-state");
-    let mut app = App::new(git_options(&repo.main, &state, View::Worktrees, no_gh()));
+    let mut app = new_app(git_options(&repo.main, &state, View::Worktrees, no_gh()));
     let t = text(&mut app);
     assert!(
         t.contains(" status   review   history   branches   worktrees "),
@@ -6280,7 +6307,7 @@ fn the_list_stays_on_screen_while_the_worktree_jumped_to_is_read() {
         agents_known: true,
     };
     let state = TempDir::new("worktrees-carried-state");
-    let mut arriving = App::new(git_options(
+    let mut arriving = new_app(git_options(
         &tab.repo.docs,
         &state,
         View::Worktrees,
@@ -6488,7 +6515,7 @@ fn a_worktree_whose_folder_is_missing_cannot_be_shown() {
 
     let pinned = tab.repo.pinned.clone();
     select_worktree(app, &pinned);
-    assert!(text(app).contains("⏎ shows this worktree in every tab"));
+    assert!(text(app).contains("enter shows this worktree in every tab"));
     std::fs::remove_dir_all(&pinned).unwrap();
     key(app, KeyCode::Enter);
     let said = app.message.clone().unwrap();
@@ -8916,7 +8943,7 @@ fn the_header_names_what_counts_as_changed_in_every_scope() {
     let plain = repo_with(&[("a.py", "x = 1\n")]);
     write(plain.path(), "a.py", "x = 2\n");
     let state = TempDir::new("no-checkpoint-state");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(plain.path().to_path_buf()),
         view: View::Files,
         context: Some(agent_context()),

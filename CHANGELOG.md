@@ -163,6 +163,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every page, the line count covers the whole file (`9039+ lines` until it is
   done) and sizes round to the nearest, `4.9 KB` for 5,000 bytes (#85).
 
+### Security
+
+- The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
+- `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
+
 ## [0.2.0] - 2026-12-04
 
 codeMap becomes three popups over the focused agent's worktree: Files,

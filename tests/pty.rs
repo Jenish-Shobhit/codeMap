@@ -469,7 +469,7 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
         "every tab asks the terminal to mark pasted text, so a paste is never read as keys"
     );
 
-    press(&mut p, b"j", "⏎ shows this worktree in every tab");
+    press(&mut p, b"j", "enter shows this worktree in every tab");
     assert!(p.screen().contains("A examples/first.md         +2"));
     press(&mut p, b"\r", "every tab now shows ");
     p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
@@ -496,7 +496,7 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
 
     press(&mut p, b"5", "worktrees · 4");
     press(&mut p, b"\r", "already showing ");
-    press(&mut p, b"g", "⏎ shows this worktree in every tab");
+    press(&mut p, b"g", "enter shows this worktree in every tab");
     press(&mut p, b"\r", "every tab now shows ");
     p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
         .expect("back on the first worktree");
@@ -570,6 +570,135 @@ fn smoke_own_repo() {
     p.send(b"\x1b");
     p.wait_exit(Duration::from_secs(5));
     println!("{}", std::fs::read_to_string(&trace).unwrap_or_default());
+}
+
+fn bytes_of_named_key(key: &str) -> Vec<u8> {
+    match key {
+        "<esc>" => b"\x1b".to_vec(),
+        "<enter>" => b"\r".to_vec(),
+        "<tab>" => b"\t".to_vec(),
+        "<bs>" => b"\x7f".to_vec(),
+        "<space>" => b" ".to_vec(),
+        "<up>" => b"\x1b[A".to_vec(),
+        "<down>" => b"\x1b[B".to_vec(),
+        "<right>" => b"\x1b[C".to_vec(),
+        "<left>" => b"\x1b[D".to_vec(),
+        "<home>" => b"\x1b[H".to_vec(),
+        "<end>" => b"\x1b[F".to_vec(),
+        "<pgup>" => b"\x1b[5~".to_vec(),
+        "<pgdn>" => b"\x1b[6~".to_vec(),
+        "<bar>" => b"|".to_vec(),
+        typed => match typed
+            .strip_prefix("<C-")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .and_then(|letter| letter.bytes().next())
+        {
+            Some(letter) => vec![letter & 0x1f],
+            None => typed.as_bytes().to_vec(),
+        },
+    }
+}
+
+const DRIVE_PREFIX: &str = "DRIVE_ENV_";
+
+fn programs_that_do_nothing(dir: &std::path::Path) -> std::path::PathBuf {
+    for name in ["nothing", "code", "open", "xdg-open"] {
+        executable(&dir.join(name), "#!/bin/sh\nexit 0\n");
+    }
+    dir.join("nothing")
+}
+
+fn drive_environment(stubs: &std::path::Path) -> Vec<(String, String)> {
+    let nothing = programs_that_do_nothing(stubs).display().to_string();
+    let path_with_stubs = format!(
+        "{}:{}",
+        stubs.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut chosen: Vec<(String, String)> = std::env::vars()
+        .filter_map(|(name, value)| Some((name.strip_prefix(DRIVE_PREFIX)?.to_string(), value)))
+        .collect();
+    for (name, value) in [
+        ("EDITOR", nothing.clone()),
+        (codemap::open::OPENER_ENV, nothing.clone()),
+        (codemap::open::BROWSER_ENV, nothing),
+        ("PATH", path_with_stubs),
+    ] {
+        if !chosen.iter().any(|(set, _)| set == name) {
+            chosen.push((name.to_string(), value));
+        }
+    }
+    chosen
+}
+
+fn drive_setting(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn how_it_ended(ended: Option<std::process::ExitStatus>) -> String {
+    match ended {
+        Some(status) if status.success() => "clean (exit 0)".to_string(),
+        Some(status) => format!("error ({status})"),
+        None => "error (still running after ctrl c, killed)".to_string(),
+    }
+}
+
+#[test]
+#[ignore]
+fn drive() {
+    let args = drive_setting("DRIVE_ARGS").unwrap_or_default();
+    let keys = drive_setting("DRIVE_KEYS").unwrap_or_default();
+    let size = drive_setting("DRIVE_SIZE").unwrap_or_else(|| "164x34".into());
+    let quiet = drive_setting("DRIVE_QUIET").is_some();
+    let pause = drive_setting("DRIVE_PAUSE")
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or(450);
+    let (cols, rows) = size
+        .split_once('x')
+        .and_then(|(cols, rows)| Some((cols.parse().ok()?, rows.parse().ok()?)))
+        .expect("DRIVE_SIZE is columns x rows, as in 164x34");
+    let state = TempDir::new("drive-state");
+    let stubs = TempDir::new("drive-stubs");
+    let mut environment = vec![(
+        "CODEMAP_STATE_DIR".to_string(),
+        state.path().display().to_string(),
+    )];
+    environment.extend(drive_environment(stubs.path()));
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let args: Vec<&str> = args.split_whitespace().collect();
+    let mut p = spawn(&args, &environment, cols, rows);
+    std::thread::sleep(Duration::from_millis(1800));
+    println!("===== start\n{}\n", p.screen());
+    let steps: Vec<&str> = keys.split('|').filter(|key| !key.is_empty()).collect();
+    for (at, key) in steps.iter().enumerate() {
+        if *key == "<show>" {
+            println!("===== shown at step {at}\n{}\n", p.screen());
+            continue;
+        }
+        if p.child.try_wait().ok().flatten().is_some() {
+            println!(
+                "===== the popup was gone before step {at} ({key})\n{}\n",
+                p.screen()
+            );
+            break;
+        }
+        p.send(&bytes_of_named_key(key));
+        std::thread::sleep(Duration::from_millis(pause));
+        if !quiet || at + 1 == steps.len() {
+            println!("===== after {key}\n{}\n", p.screen());
+        }
+    }
+    if p.child.try_wait().ok().flatten().is_none() {
+        p.send(b"\x03");
+    }
+    let ended = p.wait_exit(Duration::from_secs(3));
+    println!("===== ended: {}", how_it_ended(ended));
+    if drive_setting("DRIVE_LAST").is_some() {
+        println!("===== last screen\n{}\n", p.screen());
+    }
 }
 
 fn recording_opener(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {

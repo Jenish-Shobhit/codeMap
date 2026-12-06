@@ -226,7 +226,7 @@ fn standing(app: &App, checkout: &Checkout, t: &Theme) -> Line<'static> {
         return Line::new().push(said, style(t.modified, t.body));
     }
     if !app.shows(checkout) {
-        return muted("⏎ shows this worktree in every tab", t);
+        return muted("enter shows this worktree in every tab", t);
     }
     let said = if app.worktrees.entries.len() == 1 {
         "every tab shows this worktree · the repository has no other"

@@ -1,7 +1,7 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
  worktrees · 4                                            <tmp>/docs
- ● <tmp>/work                                             ⏎ shows this worktree in every tab
+ ● <tmp>/work                                             enter shows this worktree in every tab
       main   ○ claude   2 files +5 −2
    <tmp>/docs                                             branch        docs
       docs   ○ pi  ● codex   2 files +4                   upstream      origin/docs · 1 commit ahead
