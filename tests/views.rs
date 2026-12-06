@@ -1442,6 +1442,13 @@ fn number_keys_stay_inside_a_popup() {
     }
 }
 
+fn listed(screen: &str, name: &str, hint: &str) -> bool {
+    screen.lines().any(|line| {
+        line.split_once(&format!(" {name} "))
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with(hint))
+    })
+}
+
 #[test]
 fn customisations_view_lists_what_the_agent_runs_with() {
     let (tmp, roots) = custom_roots();
@@ -1509,25 +1516,21 @@ fn customisations_scopes_switch_with_numbers_and_arrows() {
     key(&mut app, KeyCode::Char('2'));
     assert_eq!(app.custom.scope, CustomScope::Global);
     let t = text(&mut app);
-    for needle in [
-        "CLAUDE.md              empty",
-        "Empty file. Nothing is loaded from it.",
-        "settings.json          opus",
-        "frontend-design        official",
-        "Hooks",
+    for (name, hint) in [
+        ("CLAUDE.md", "empty"),
+        ("settings.json", "opus"),
+        ("frontend-design", "official"),
     ] {
+        assert!(listed(&t, name, hint), "missing {name} {hint}\n{t}");
+    }
+    for needle in ["Empty file. Nothing is loaded from it.", "Hooks"] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.custom.scope, CustomScope::Tools);
     let t = text(&mut app);
-    for needle in [
-        "herdr",
-        "config.toml            theme gruvbox",
-        "Backups       1 hidden",
-        "yazi",
-        "neovim",
-    ] {
+    assert!(listed(&t, "config.toml", "theme gruvbox"), "{t}");
+    for needle in ["herdr", "Backups       1 hidden", "yazi", "neovim"] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains("config.toml.bak"), "backups stay hidden\n{t}");
@@ -1594,10 +1597,7 @@ fn customisations_says_why_it_reads_nothing_from_a_pipe() {
         let mut app = custom_app(&roots, state.path());
         text(&mut app)
     });
-    assert!(
-        t.contains("CLAUDE.md              not a regular file"),
-        "{t}"
-    );
+    assert!(listed(&t, "CLAUDE.md", "not a regular file"), "{t}");
     assert!(
         t.contains("Not a regular file, so nothing is read from it."),
         "{t}"
@@ -1616,7 +1616,7 @@ fn customisations_reads_nothing_through_a_link_that_leaves_the_repository() {
     let mut app = custom_app(&roots, state.path());
     let t = text(&mut app);
     assert!(
-        t.contains("CLAUDE.md              links outside the rep"),
+        listed(&t, "CLAUDE.md", "links outside the repository"),
         "{t}"
     );
     assert!(!t.contains("TOKEN") && !t.contains("abc123"), "{t}");
@@ -1637,6 +1637,551 @@ fn customisations_opens_on_global_when_the_project_has_none() {
         "{t}"
     );
     assert!(t.contains("Skills"), "empty kinds still show\n{t}");
+}
+
+fn long_claude_md() -> String {
+    let mut lines: Vec<String> = [
+        "# demo",
+        "",
+        "A small service with a review workflow.",
+        "",
+        "## Rules",
+        "",
+        "**Why:** the tests catch what a review misses.",
+        "",
+    ]
+    .map(String::from)
+    .to_vec();
+    lines.extend((9..=60).map(|n| format!("- rule {n}: run `cargo test` before a push")));
+    lines.push(format!("long{}", " word".repeat(80)));
+    lines.push("last line".to_string());
+    lines.join("\n")
+}
+
+fn custom_reading_app() -> (TempDir, TempDir, codemap::custom::Roots, App) {
+    let (tmp, roots) = custom_roots();
+    write(tmp.path(), "demo/CLAUDE.md", &long_claude_md());
+    let state = TempDir::new("custom-state");
+    let app = custom_app(&roots, state.path());
+    (tmp, state, roots, app)
+}
+
+fn body_head(app: &mut App) -> String {
+    let buf = draw(app, W, H);
+    let body = ui::page_areas(buf.area, app).body;
+    row_from(&buf, body.x, body.y)
+}
+
+fn body_rows(app: &mut App) -> Vec<String> {
+    let buf = draw(app, W, H);
+    let body = ui::page_areas(buf.area, app).body;
+    (body.y..body.y + body.height)
+        .map(|y| row_from(&buf, body.x, y))
+        .collect()
+}
+
+struct Look {
+    fg: Color,
+    bg: Color,
+    bold: bool,
+}
+
+fn look_in(app: &mut App, rail: bool, shown: &str) -> Look {
+    let buf = draw(app, W, H);
+    let areas = ui::page_areas(buf.area, app);
+    let area = if rail { areas.rail } else { areas.body };
+    let (x, y) = (area.y..area.y + area.height)
+        .find_map(|y| {
+            let row = row_from(&buf, area.x, y);
+            let row: String = row.chars().take(area.width as usize).collect();
+            let at = row.find(shown)?;
+            Some((area.x + row[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{shown:?} is not shown\n{}", ui::buffer_text(&buf)));
+    let cell = &buf[(x, y)];
+    Look {
+        fg: cell.fg,
+        bg: cell.bg,
+        bold: cell.modifier.contains(ratatui::style::Modifier::BOLD),
+    }
+}
+
+fn row_backgrounds(app: &mut App, shown: &str) -> Vec<Color> {
+    let buf = draw(app, W, H);
+    let body = ui::page_areas(buf.area, app).body;
+    let y = (body.y..body.y + body.height)
+        .find(|&y| row_from(&buf, body.x, y).contains(shown))
+        .unwrap_or_else(|| panic!("{shown:?} is not shown"));
+    (body.x..body.x + body.width)
+        .map(|x| buf[(x, y)].bg)
+        .collect()
+}
+
+fn selected_name(app: &App) -> Option<String> {
+    app.custom.selected().map(|item| item.name.clone())
+}
+
+#[test]
+fn customisations_shows_the_file_under_its_facts_with_line_numbers() {
+    let (tmp, _state, _roots, mut app) = custom_reading_app();
+    let t = text(&mut app);
+    for needle in [
+        "   1  # demo",
+        "   7  **Why:** the tests catch what a review misses.",
+        "Size      62 lines",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    assert!(!app.custom.inside);
+    assert_eq!(app.focus(), Focus::Rail);
+    assert!(body_head(&mut app).ends_with("instructions · project"));
+    snapshot("custom_list", &normalize(&t, tmp.path()));
+}
+
+#[test]
+fn customisations_tab_reads_the_whole_file_and_esc_or_backspace_go_back() {
+    let (tmp, _state, roots, mut app) = custom_reading_app();
+    let claude = roots.repo.join("CLAUDE.md").display().to_string();
+    assert_eq!(key(&mut app, KeyCode::Tab), Action::Redraw);
+    assert!(app.custom.inside);
+    assert_eq!(app.focus(), Focus::Body);
+    let head = body_head(&mut app);
+    assert!(head.starts_with("CLAUDE.md"), "{head}");
+    assert!(head.contains("lines 1–"), "{head}");
+    assert!(head.ends_with(" of 62   instructions · project"), "{head}");
+    let t = text(&mut app);
+    for gone in ["Sections", "Size      62 lines", "────"] {
+        assert!(!t.contains(gone), "{gone:?} is only in the list\n{t}");
+    }
+    snapshot("custom_reading", &normalize(&t, tmp.path()));
+
+    for (step, at) in [
+        (KeyCode::Char('j'), "lines 2–"),
+        (KeyCode::Down, "lines 3–"),
+        (KeyCode::Char('k'), "lines 2–"),
+        (KeyCode::Up, "lines 1–"),
+        (KeyCode::Char('G'), "line 62 of 62"),
+        (KeyCode::Char('g'), "lines 1–"),
+        (KeyCode::End, "line 62 of 62"),
+        (KeyCode::Home, "lines 1–"),
+        (KeyCode::Char(' '), "lines 31–"),
+        (KeyCode::PageUp, "lines 1–"),
+        (KeyCode::PageDown, "lines 31–"),
+        (KeyCode::Char('g'), "lines 1–"),
+    ] {
+        assert_eq!(key(&mut app, step), Action::Redraw, "{step:?}");
+        let head = body_head(&mut app);
+        assert!(head.contains(at), "{step:?}: {head}");
+    }
+    ctrl(&mut app, 'd');
+    assert!(body_head(&mut app).contains("lines 16–"));
+    ctrl(&mut app, 'u');
+    assert!(body_head(&mut app).contains("lines 1–"));
+
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    text(&mut app);
+    assert_eq!(
+        key(&mut app, KeyCode::Enter),
+        Action::Edit(Location {
+            path: claude.clone(),
+            line: Some(3),
+            dir: false,
+        })
+    );
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy(format!("{claude}:3"))
+    );
+
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.custom.inside, "esc goes back to the list");
+    assert_eq!(app.focus(), Focus::Rail);
+    assert_eq!(
+        key(&mut app, KeyCode::Enter),
+        Action::Edit(Location {
+            path: claude.clone(),
+            line: None,
+            dir: false,
+        }),
+        "from the list the file opens at its top"
+    );
+    key(&mut app, KeyCode::Tab);
+    assert!(app.custom.inside);
+    assert!(
+        body_head(&mut app).contains("lines 3–"),
+        "the file keeps its place"
+    );
+    key(&mut app, KeyCode::Backspace);
+    assert!(!app.custom.inside, "backspace goes back to the list");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    assert!(!app.custom.inside, "tab goes back to the list too");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(!app.custom.inside, "h at the left edge goes back");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('2'));
+    assert!(!app.custom.inside, "a new scope opens on its list");
+    key(&mut app, KeyCode::Char('1'));
+    assert_eq!(key(&mut app, KeyCode::Esc), Action::Quit);
+}
+
+#[test]
+fn customisations_w_wraps_or_unwraps_and_l_h_0_dollar_scroll_sideways() {
+    let (_tmp, _state, _roots, mut app) = custom_reading_app();
+    key(&mut app, KeyCode::Tab);
+    text(&mut app);
+    for _ in 0..4 {
+        ctrl(&mut app, 'd');
+    }
+    let head = body_head(&mut app);
+    assert!(head.contains("lines 61–62 of 62"), "{head}");
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("  61  long word word")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("      ") && row.trim_start().starts_with("word")),
+        "the long line wraps under its number\n{rows:#?}"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert!(
+        !body_head(&mut app).contains("columns"),
+        "wrapped lines do not scroll sideways"
+    );
+    key(&mut app, KeyCode::Char('w'));
+    assert_eq!(app.message.as_deref(), Some("not wrapping long lines"));
+    assert!(app.custom.unwrapped);
+    assert!(body_head(&mut app).contains("lines 61–"));
+    key(&mut app, KeyCode::Char('l'));
+    let head = body_head(&mut app);
+    assert!(head.contains("columns 17–"), "{head}");
+    assert!(head.contains("of 62"), "{head}");
+    key(&mut app, KeyCode::Right);
+    assert!(body_head(&mut app).contains("columns 33–"));
+    key(&mut app, KeyCode::Left);
+    assert!(body_head(&mut app).contains("columns 17–"));
+    key(&mut app, KeyCode::Char('$'));
+    let head = body_head(&mut app);
+    let longest = format!("–{} · ", "long".len() + " word".len() * 80);
+    assert!(head.contains(&longest), "{head}");
+    key(&mut app, KeyCode::Char('0'));
+    assert!(!body_head(&mut app).contains("columns"));
+    assert!(app.custom.inside);
+    key(&mut app, KeyCode::Char('l'));
+    text(&mut app);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(app.custom.inside, "h scrolls back before it leaves");
+    key(&mut app, KeyCode::Char('h'));
+    assert!(!app.custom.inside);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    assert_eq!(app.message.as_deref(), Some("wrapping long lines"));
+}
+
+#[test]
+fn customisations_tab_on_a_file_whose_text_is_not_shown_says_so() {
+    let (_tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected_name(&app).as_deref(), Some("settings.json"));
+    let t = text(&mut app);
+    assert!(!t.contains("────"), "settings are never quoted\n{t}");
+    assert!(
+        !t.contains("check.sh\"") && !t.contains("{\"model\""),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Tab);
+    assert!(!app.custom.inside);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("this file's text is not shown here · e opens it")
+    );
+}
+
+#[test]
+fn customisations_global_and_other_agents_keep_every_section() {
+    let (tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    key(&mut app, KeyCode::Char('2'));
+    let t = text(&mut app);
+    assert!(t.contains("Empty file. Nothing is loaded from it."), "{t}");
+    snapshot("custom_global", &normalize(&t, tmp.path()));
+    key(&mut app, KeyCode::Char('4'));
+    let t = text(&mut app);
+    for needle in [
+        "In this repository",
+        "AGENTS.md",
+        "Codex",
+        "Run the tests first.",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    snapshot("custom_agents", &normalize(&t, tmp.path()));
+    key(&mut app, KeyCode::Tab);
+    assert!(app.custom.inside);
+    let head = body_head(&mut app);
+    assert!(head.contains("lines 1–3 of 3"), "{head}");
+}
+
+#[test]
+fn customisations_writes_long_names_in_full_and_widens_the_list() {
+    let (tmp, roots) = custom_roots();
+    let key_dir = codemap::custom::project_key(&roots.repo);
+    let long = "security-findings-stay-private-until-released";
+    write(
+        tmp.path(),
+        &format!("home/.claude/projects/{key_dir}/memory/security.md"),
+        &format!("---\nname: {long}\ndescription: Keep it quiet.\nmetadata:\n  type: feedback\n---\n\nFix first.\n"),
+    );
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    let t = text(&mut app);
+    assert!(listed(&t, long, "feedback"), "{t}");
+    let rail = ui::page_areas(ratatui::layout::Rect::new(0, 0, W, H), &app).rail;
+    assert!(rail.width > 48 && rail.width <= 60, "{}", rail.width);
+    let narrow = ui::page_areas(ratatui::layout::Rect::new(0, 0, 130, 30), &app).rail;
+    assert_eq!(narrow.width, 49, "the rail stops at its share");
+    let shown = ui::buffer_text(&draw(&mut app, 130, 30));
+    assert!(shown.contains(&format!("   {long}")), "{shown}");
+    assert!(
+        !listed(&shown, long, "feedback"),
+        "the hint gives way first\n{shown}"
+    );
+    let small = ui::buffer_text(&draw(&mut app, 80, 30));
+    assert!(small.contains("   security-findings-stay-pr…"), "{small}");
+}
+
+#[test]
+fn customisations_finds_an_entry_by_name() {
+    let (tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    let before = last_row_of_body(&mut app);
+    assert!(!before.starts_with("/ "), "{before:?}");
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(app.input.as_ref().unwrap().kind, InputKind::FindEntry);
+    assert!(last_row_of_body(&mut app).starts_with("/ █"));
+    chars(&mut app, "plan");
+    assert_eq!(selected_name(&app).as_deref(), Some("planner"));
+    let t = text(&mut app);
+    assert!(last_row_of_body(&mut app).starts_with("/ plan█"));
+    assert!(t.contains("Plans the work before any edit."), "{t}");
+    for gone in [" Instructions", " Settings", "settings.json", " Memory"] {
+        assert!(!t.contains(gone), "{gone:?} has no match\n{t}");
+    }
+    snapshot("custom_find", &normalize(&t, tmp.path()));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.input.is_none() && app.custom.find.is_none());
+    assert_eq!(
+        selected_name(&app).as_deref(),
+        Some("CLAUDE.md"),
+        "esc restores"
+    );
+    assert!(text(&mut app).contains(" Memory"));
+    assert_eq!(last_row_of_body(&mut app), before);
+
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "ship");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.input.is_none() && app.custom.find.is_none());
+    assert_eq!(selected_name(&app).as_deref(), Some("/ship"), "enter keeps");
+    assert!(text(&mut app).contains(" Instructions"));
+
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(keys::paste(&mut app, "review"), Action::Redraw);
+    assert_eq!(selected_name(&app).as_deref(), Some("review"));
+    key(&mut app, KeyCode::Enter);
+
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "e");
+    let first = selected_name(&app);
+    key(&mut app, KeyCode::Down);
+    let second = selected_name(&app);
+    assert_ne!(first, second, "↓ picks the next match");
+    key(&mut app, KeyCode::Up);
+    assert_eq!(selected_name(&app), first);
+    key(&mut app, KeyCode::Esc);
+
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "zzzz");
+    assert!(text(&mut app).contains("no entry matches"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        selected_name(&app).as_deref(),
+        Some("review"),
+        "enter with no match keeps where it was"
+    );
+
+    key(&mut app, KeyCode::Tab);
+    assert!(app.custom.inside);
+    key(&mut app, KeyCode::Char('/'));
+    assert!(!app.custom.inside, "finding goes back to the list");
+    key(&mut app, KeyCode::Esc);
+}
+
+#[test]
+fn customisations_colours_come_from_the_theme() {
+    let (_tmp, _state, _roots, mut app) = custom_reading_app();
+    let t = app.theme;
+    let title = look_in(&mut app, true, "Instructions");
+    assert_eq!((title.fg, title.bold), (t.accent, true));
+    let empty = look_in(&mut app, true, "Memory");
+    assert_eq!((empty.fg, empty.bold), (t.muted, true));
+    let chosen = look_in(&mut app, true, "CLAUDE.md");
+    assert_eq!(
+        (chosen.fg, chosen.bg, chosen.bold),
+        (t.text, t.active_row, true)
+    );
+    let other = look_in(&mut app, true, "settings.json");
+    assert_eq!((other.fg, other.bg, other.bold), (t.text, t.rail, false));
+    let hint = look_in(&mut app, true, "sonnet · plan mode");
+    assert_eq!(hint.fg, t.muted);
+    let name = look_in(&mut app, false, "CLAUDE.md");
+    assert_eq!((name.fg, name.bold), (t.text, true));
+    assert_eq!(
+        look_in(&mut app, false, "instructions · project").fg,
+        t.muted
+    );
+    assert_eq!(look_in(&mut app, false, "Sections").fg, t.muted);
+    assert_eq!(look_in(&mut app, false, "────").fg, t.rule);
+    let heading = look_in(&mut app, false, "# demo");
+    assert_eq!((heading.fg, heading.bold), (t.syntax.heading, true));
+    let strong = look_in(&mut app, false, "**Why:**");
+    assert_eq!((strong.fg, strong.bold), (t.text, true));
+    let plain = look_in(&mut app, false, "the tests catch");
+    assert_eq!((plain.fg, plain.bold), (t.text, false));
+    assert_eq!(look_in(&mut app, false, "`cargo test`").fg, t.syntax.code);
+    assert_eq!(look_in(&mut app, false, "7  **Why").fg, t.muted);
+
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(look_in(&mut app, false, "lines 1–").fg, t.muted);
+    assert!(row_backgrounds(&mut app, "# demo")
+        .iter()
+        .all(|bg| *bg == t.active_row));
+    assert!(row_backgrounds(&mut app, "A small service")
+        .iter()
+        .all(|bg| *bg == t.body));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert!(
+        row_backgrounds(&mut app, "A small service")
+            .iter()
+            .all(|bg| *bg == t.active_row),
+        "the highlighted line moves with j"
+    );
+    assert!(row_backgrounds(&mut app, "## Rules")
+        .iter()
+        .all(|bg| *bg == t.body));
+}
+
+#[test]
+fn customisations_fit_a_small_terminal() {
+    let (tmp, _state, _roots, mut app) = custom_reading_app();
+    for (w, h) in [(60, 12), (40, 8)] {
+        let list = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(list.contains("CLAUDE.md"), "{w}x{h}\n{list}");
+        snapshot(
+            &format!("custom_narrow_{w}x{h}"),
+            &normalize(&list, tmp.path()),
+        );
+        key(&mut app, KeyCode::Tab);
+        let reading = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(reading.contains("# demo"), "{w}x{h}\n{reading}");
+        snapshot(
+            &format!("custom_narrow_reading_{w}x{h}"),
+            &normalize(&reading, tmp.path()),
+        );
+        key(&mut app, KeyCode::Esc);
+    }
+    let steps = [
+        KeyCode::Tab,
+        KeyCode::Char('G'),
+        KeyCode::Char('w'),
+        KeyCode::Char('l'),
+        KeyCode::Char('$'),
+        KeyCode::Char('j'),
+        KeyCode::Char('0'),
+        KeyCode::Char('w'),
+        KeyCode::Char('g'),
+        KeyCode::Esc,
+        KeyCode::Char('j'),
+    ];
+    for w in [1, 2, 5, 10, 20, 30, 40, 59, 60, 69, 70, 71, 90] {
+        for h in [1, 2, 3, 4, 5, 8, 12] {
+            for step in steps {
+                key(&mut app, step);
+                draw(&mut app, w, h);
+            }
+            key(&mut app, KeyCode::Char('g'));
+        }
+    }
+}
+
+#[test]
+fn customisations_shows_any_file_safely() {
+    let (tmp, roots) = custom_roots();
+    let skill = "demo/.claude/skills/review/SKILL.md";
+    let path = tmp.path().join(skill);
+    let mut bytes = b"---\nname: review\ndescription: Review.\n---\n\n".to_vec();
+    bytes.extend_from_slice(
+        "tab\there \u{1b}[31mred\u{1b}[0m \u{202e}reversed\u{202c} end\r\n".as_bytes(),
+    );
+    bytes.extend_from_slice(b"bad \xff\xfe bytes\n");
+    bytes.extend_from_slice("wide 日本語 text\n".as_bytes());
+    bytes.extend_from_slice(format!("{}\n", "y".repeat(100_000)).as_bytes());
+    bytes.extend_from_slice(b"no newline at the end");
+    std::fs::write(&path, &bytes).unwrap();
+    write(
+        tmp.path(),
+        "demo/.claude/agents/planner.md",
+        "---\nname: planner\n---\n\nbinary\0inside\n",
+    );
+    let state = TempDir::new("custom-state");
+    let mut app = custom_app(&roots, state.path());
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected_name(&app).as_deref(), Some("review"));
+    let t = text(&mut app);
+    for needle in [
+        "   6  tab here ·[31mred·[0m ·reversed· end",
+        "   7  bad \u{fffd}\u{fffd} bytes",
+        "   8  wide 日本語 text",
+        "   9  yyyy",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    assert!(!t.contains('\u{1b}') && !t.contains('\u{202e}'), "{t}");
+    key(&mut app, KeyCode::Tab);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('G'));
+    let t = text(&mut app);
+    assert!(t.contains("  10  no newline at the end"), "{t}");
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('k'));
+    text(&mut app);
+    key(&mut app, KeyCode::Char('$'));
+    let head = body_head(&mut app);
+    assert!(head.contains("–100000 · line"), "{head}");
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected_name(&app).as_deref(), Some("planner"));
+    let t = text(&mut app);
+    assert!(t.contains("cannot read it now: it is not text"), "{t}");
+    key(&mut app, KeyCode::Tab);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter()
+            .any(|row| row == "cannot read it now: it is not text"),
+        "{rows:#?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains("binary")), "{rows:#?}");
 }
 
 fn status_repo() -> PmRepo {
@@ -7433,17 +7978,32 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     let state = TempDir::new("custom-keys-state");
     let mut custom = custom_app(&roots, state.path());
     let page = [
-        "1", "2", "3", "4", "h", "l", "enter", "j", "k", "d", "u", "g", "G",
+        "1",
+        "2",
+        "3",
+        "4",
+        "h",
+        "l",
+        "enter",
+        "tab",
+        "/",
+        "space",
+        "w",
+        "0",
+        "$",
+        "backspace",
     ];
     let named = the_box_names(
         "customisations",
         &mut custom,
-        &with_the_common(&page, &[&ON_A_FILE]),
+        &with_the_common(&page, &[&ON_A_FILE, &MOVING]),
     );
-    assert!(
-        !named.iter().any(|k| k == "tab" || k == "PgDn"),
-        "customisations has no tab and no page keys: {named:?}"
-    );
+    for missing in ["s", "a", "M", "x", "v", "[", "]"] {
+        assert!(
+            !named.iter().any(|k| k == missing),
+            "customisations names {missing:?}, which does nothing there: {named:?}"
+        );
+    }
 
     let status = status_repo();
     let mut git = app_for(&status, View::Status, true);

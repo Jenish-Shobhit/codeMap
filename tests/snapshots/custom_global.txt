@@ -1,0 +1,50 @@
+  project   global   tools   other agents                                                                                                                  demo
+
+ Instructions                                           1   CLAUDE.md                                                                     instructions · global
+   CLAUDE.md                                        empty   <tmp>/home/.claude/CLAUDE.md
+ Settings                                               1
+   settings.json                                     opus   Empty file. Nothing is loaded from it.
+ Plugins                                                1
+   frontend-design                               official   Size  empty
+ Skills                                                 0
+ Agents                                                 0
+ Commands                                               0
+ Hooks                                                  0
+ MCP servers                                            0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

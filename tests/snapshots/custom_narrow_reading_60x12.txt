@@ -1,0 +1,12 @@
+  project   global   tools   other agents              demo
+
+ CLAUDE.md         lines 1–7 of 62   instructions · project
+ <tmp>/demo/CLAUDE.md
+
+    1  # demo
+    2
+    3  A small service with a review workflow.
+    4
+    5  ## Rules
+    6
+    7  **Why:** the tests catch what a review misses.

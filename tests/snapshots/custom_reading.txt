@@ -1,0 +1,50 @@
+  project   global   tools   other agents                                                                                                                  demo
+
+ Instructions                                           1   CLAUDE.md                                                 lines 1–45 of 62   instructions · project
+   CLAUDE.md                                 instructions   <tmp>/demo/CLAUDE.md
+ Settings                                               1
+   settings.json                       sonnet · plan mode      1  # demo
+ Skills                                                 1      2
+   review  Review a diff for bugs before it is committed.      3  A small service with a review workflow.
+ Agents                                                 1      4
+   planner                Plans the work before any edit.      5  ## Rules
+ Commands                                               1      6
+   /ship                                 Ship the branch.      7  **Why:** the tests catch what a review misses.
+ Hooks                                                  1      8
+   PreToolUse                                        Bash      9  - rule 9: run `cargo test` before a push
+ MCP servers                                            1     10  - rule 10: run `cargo test` before a push
+   docs                                              http     11  - rule 11: run `cargo test` before a push
+ Memory                                                 0     12  - rule 12: run `cargo test` before a push
+                                                              13  - rule 13: run `cargo test` before a push
+                                                              14  - rule 14: run `cargo test` before a push
+                                                              15  - rule 15: run `cargo test` before a push
+                                                              16  - rule 16: run `cargo test` before a push
+                                                              17  - rule 17: run `cargo test` before a push
+                                                              18  - rule 18: run `cargo test` before a push
+                                                              19  - rule 19: run `cargo test` before a push
+                                                              20  - rule 20: run `cargo test` before a push
+                                                              21  - rule 21: run `cargo test` before a push
+                                                              22  - rule 22: run `cargo test` before a push
+                                                              23  - rule 23: run `cargo test` before a push
+                                                              24  - rule 24: run `cargo test` before a push
+                                                              25  - rule 25: run `cargo test` before a push
+                                                              26  - rule 26: run `cargo test` before a push
+                                                              27  - rule 27: run `cargo test` before a push
+                                                              28  - rule 28: run `cargo test` before a push
+                                                              29  - rule 29: run `cargo test` before a push
+                                                              30  - rule 30: run `cargo test` before a push
+                                                              31  - rule 31: run `cargo test` before a push
+                                                              32  - rule 32: run `cargo test` before a push
+                                                              33  - rule 33: run `cargo test` before a push
+                                                              34  - rule 34: run `cargo test` before a push
+                                                              35  - rule 35: run `cargo test` before a push
+                                                              36  - rule 36: run `cargo test` before a push
+                                                              37  - rule 37: run `cargo test` before a push
+                                                              38  - rule 38: run `cargo test` before a push
+                                                              39  - rule 39: run `cargo test` before a push
+                                                              40  - rule 40: run `cargo test` before a push
+                                                              41  - rule 41: run `cargo test` before a push
+                                                              42  - rule 42: run `cargo test` before a push
+                                                              43  - rule 43: run `cargo test` before a push
+                                                              44  - rule 44: run `cargo test` before a push
+                                                              45  - rule 45: run `cargo test` before a push
