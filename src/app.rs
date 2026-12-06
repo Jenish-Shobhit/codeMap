@@ -22,6 +22,7 @@ use crate::paint::Paint;
 use crate::sideways::Sideways;
 use crate::status::StatusState;
 use crate::store::{Comment, PaneState, Reviews, Store};
+use crate::syntax::Span;
 use crate::theme::Theme;
 use crate::util;
 use crate::worktrees::{Listing, WorktreesState};
@@ -220,6 +221,7 @@ pub enum Msg {
     Blame {
         ask: u64,
         read: Result<BlameRead, String>,
+        colours: Vec<Vec<Span>>,
     },
     BlameDiff {
         ask: u64,
@@ -398,6 +400,7 @@ pub struct App {
     pub(crate) file_history_asks: u64,
     pub blame: Option<BlamePage>,
     pub(crate) blame_asks: u64,
+    pub blame_wraps: bool,
     pub branches: BranchesState,
     pub worktrees: WorktreesState,
     pub gh: Gh,
@@ -480,6 +483,7 @@ impl App {
             file_history_asks: 0,
             blame: None,
             blame_asks: 0,
+            blame_wraps: false,
             branches: BranchesState::default(),
             worktrees: WorktreesState::default(),
             gh: opts.gh,
@@ -705,7 +709,7 @@ impl App {
             }
             Msg::FileHistory { ask, read } => self.file_history_read(ask, read),
             Msg::FileCommitDiff { ask, sha, read } => self.file_commit_diff_read(ask, sha, read),
-            Msg::Blame { ask, read } => self.blame_read(ask, read),
+            Msg::Blame { ask, read, colours } => self.blame_read(ask, read, colours),
             Msg::BlameDiff { ask, sha, read } => self.blame_diff_read(ask, sha, read),
             Msg::Committed(result) => self.commit_finished(result),
             Msg::Branches { asked_after, read } => {

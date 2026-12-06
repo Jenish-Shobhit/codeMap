@@ -174,13 +174,13 @@ preview in Files or the diff in Status.
 | `space` | in the Files preview, a file read in Customisations and a commit diff in History, a file's history or blame: down 30 rows |
 
 In the Files preview and a file read in Customisations a long line that wraps
-takes several rows, and these keys move by rows, not by lines.
+takes several rows, and these keys move by rows, not by lines. In blame they
+move the selected line, however many rows it takes.
 
-These work in every list and diff, with four exceptions: the Customisations
+These work in every list and diff, with three exceptions: the Customisations
 list has no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓`,
 `enter`, `l` and `→`; a
-commit diff in a file's history has no `g` `G` `Home` `End`; a commit diff in
-blame has `g` and `Home` but no `G` or `End`.
+commit diff in a file's history has no `g` `G` `Home` `End`.
 
 ### On a file
 
@@ -317,7 +317,8 @@ After `P` or `S` the popup closes; a pinned codeMap stays. In the file list
 ### Long lines in a diff
 
 These work in every diff of the Git popup: Status, Review, an opened commit,
-a file's history and blame.
+a file's history and blame. In the diff of a blamed line the arrows do not
+scroll: `←` goes back to the line at once and `→` does nothing.
 
 | Key | Action |
 | --- | --- |
@@ -362,12 +363,21 @@ its left edge, go back to the commits.
 
 | Key | Action |
 | --- | --- |
-| `enter` or `→` | show what the selected line's commit did to the file |
-| `enter` or `backspace`, or `h` `←` at the left edge | in that diff: back to the same line |
+| `enter` or `→` | show what the selected line's commit did to the file, with the line marked |
+| `enter`, `backspace` or `←`, or `h` at the left edge | in that diff: back to the same line |
+| `l` / `h` | scroll the lines right / left, 16 columns |
+| `0` / `$` | to the first column / to the end of the longest line on screen |
+| `w` | wrap long lines in blame, or stop wrapping them, until codeMap closes |
 | `B` | open the line's commit on GitHub, once a branch on `origin` has it |
 | `y` | copy the commit's full sha |
 | `L` | the file's history |
 | `esc` | close the commit diff, or else go back to where `A` was pressed |
+
+On the lines of a blame and in the commit's diff, `→` and `←` open the
+commit and come back, so only the letters `l` and `h` scroll sideways. In the
+diff `w` wraps as in [every diff](#long-lines-in-a-diff); on the lines it
+wraps the blame alone, and while they wrap `l`, `h`, `0` and `$` do nothing
+on them.
 
 ### Branches
 

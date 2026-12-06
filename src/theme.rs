@@ -751,7 +751,7 @@ pub struct SyntaxColors {
 
 pub const LEAST_SYNTAX_CONTRAST: f32 = 3.0;
 
-fn blend(fg: Color, bg: Color, alpha: f32) -> Color {
+pub fn blend(fg: Color, bg: Color, alpha: f32) -> Color {
     match (fg, bg) {
         (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
             let mix = |a: u8, b: u8| -> u8 {

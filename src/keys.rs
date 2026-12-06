@@ -348,51 +348,66 @@ fn copy_blamed_sha(app: &mut App) -> Action {
 }
 
 fn blame_key(app: &mut App, key: KeyEvent) -> Action {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.blame.as_ref().is_some_and(|page| page.diff.is_some()) {
-        match diff_sideways_key(app, key) {
-            DiffKey::Done => return Action::Redraw,
-            DiffKey::AtTheLeftEdge => {
-                if let Some(page) = app.blame.as_mut() {
-                    page.diff = None;
-                }
-                return Action::Redraw;
-            }
-            DiffKey::NotSideways => {}
-        }
+        return blame_diff_key(app, key);
     }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let sideways = !app.blame_wraps && !ctrl;
     let Some(page) = app.blame.as_mut() else {
         return Action::None;
     };
-    if let Some(diff) = page.diff.as_mut() {
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => diff.scroll = diff.scroll.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => diff.scroll += 1,
-            KeyCode::Char('d') if ctrl => diff.scroll += 15,
-            KeyCode::Char('u') if ctrl => diff.scroll = diff.scroll.saturating_sub(15),
-            KeyCode::PageDown | KeyCode::Char(' ') => diff.scroll += 30,
-            KeyCode::PageUp => diff.scroll = diff.scroll.saturating_sub(30),
-            KeyCode::Char('g') | KeyCode::Home => diff.scroll = 0,
-            KeyCode::Backspace | KeyCode::Delete | KeyCode::Left | KeyCode::Enter => {
-                page.diff = None
-            }
-            _ => return Action::None,
-        }
-        return Action::Redraw;
-    }
     match key.code {
-        KeyCode::Up | KeyCode::Char('k') => page.move_by(-1),
-        KeyCode::Down | KeyCode::Char('j') => page.move_by(1),
-        KeyCode::Char('d') if ctrl => page.move_by(15),
-        KeyCode::Char('u') if ctrl => page.move_by(-15),
-        KeyCode::PageDown => page.move_by(30),
-        KeyCode::PageUp => page.move_by(-30),
-        KeyCode::Char('g') | KeyCode::Home => page.move_by(i64::MIN),
-        KeyCode::Char('G') | KeyCode::End => page.move_by(i64::MAX),
         KeyCode::Enter | KeyCode::Right => app.open_blame_diff(),
-        _ => return Action::None,
+        KeyCode::Char('l') if sideways => page.sideways(Reading::right),
+        KeyCode::Char('h') if sideways && page.columns() > 0 => page.sideways(Reading::left),
+        KeyCode::Char('0') if sideways => page.sideways(Reading::first_column),
+        KeyCode::Char('$') if sideways => page.sideways(Reading::last_column),
+        KeyCode::Char('w') if !ctrl => app.toggle_blame_wrap(),
+        _ => {
+            let Some(rows) = moved_by(key) else {
+                return Action::None;
+            };
+            page.move_by(rows);
+        }
     }
     Action::Redraw
+}
+
+fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
+    match key.code {
+        KeyCode::Right => return Action::None,
+        KeyCode::Left | KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter => {
+            close_blame_diff(app);
+            return Action::Redraw;
+        }
+        _ => {}
+    }
+    match diff_sideways_key(app, key) {
+        DiffKey::Done => return Action::Redraw,
+        DiffKey::AtTheLeftEdge => {
+            close_blame_diff(app);
+            return Action::Redraw;
+        }
+        DiffKey::NotSideways => {}
+    }
+    let Some(diff) = app.blame.as_mut().and_then(|page| page.diff.as_mut()) else {
+        return Action::None;
+    };
+    let rows = match key.code {
+        KeyCode::Char(' ') => 30,
+        _ => match moved_by(key) {
+            Some(rows) => rows,
+            None => return Action::None,
+        },
+    };
+    diff.scroll = (diff.scroll as i64).saturating_add(rows).max(0) as usize;
+    Action::Redraw
+}
+
+fn close_blame_diff(app: &mut App) {
+    if let Some(page) = app.blame.as_mut() {
+        page.diff = None;
+    }
 }
 
 fn branch_page(app: &mut App) -> Action {

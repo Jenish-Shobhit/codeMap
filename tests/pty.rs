@@ -947,3 +947,57 @@ fn an_editor_that_cannot_start_is_named_on_the_message_line() {
     );
     quits_cleanly_without_asking_where_the_cursor_is(p);
 }
+
+#[test]
+fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
+    let words = |word: &str| format!("fn main() {{ let words = \"{}\"; }}\n", word.repeat(60));
+    let repo = repo_with(&[("main.rs", &format!("{}{}", words("far "), words("near ")))]);
+    let root = repo.path();
+    write(
+        root,
+        "main.rs",
+        &format!("{}{}", words("far "), words("close ")),
+    );
+    git(
+        root,
+        &["commit", "-qam", "feat: bring the second line close"],
+    );
+    let before = (fingerprint(root), tree_bytes(root));
+    let state = TempDir::new("pty-blame-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        120,
+        30,
+    );
+    wait_for_all(&p, &[" files", "main.rs"]);
+    press(&mut p, b"A", "blame main.rs · 2 lines");
+    press(&mut p, b"j", "feat: bring the second line close");
+    press(&mut p, b"l", "columns 17–");
+    press(&mut p, b"$", "close \"; }");
+    press_until_gone(&mut p, b"0", "columns ");
+    press(&mut p, b"w", "wrapping long lines in blame");
+    assert!(p.screen().contains("wrapped"), "{}", p.screen());
+    press(&mut p, b"w", "not wrapping long lines in blame");
+    press(&mut p, b"\r", "main.rs in that commit");
+    press(&mut p, b"G", "main.rs in that commit");
+    press(&mut p, b"g", "main.rs in that commit");
+    press(&mut p, b"?", "in the commit of a line");
+    press_until_gone(&mut p, b"\x1b", "in the commit of a line");
+    press_until_gone(&mut p, b"\x1b[D", "in that commit");
+    assert!(p.screen().contains("2 ›"), "{}", p.screen());
+    press(&mut p, b"?", "scroll sideways");
+    press_until_gone(&mut p, b"\x1b", "scroll sideways");
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
+    assert_eq!(
+        (fingerprint(root), tree_bytes(root)),
+        before,
+        "reading a blame changes nothing"
+    );
+}

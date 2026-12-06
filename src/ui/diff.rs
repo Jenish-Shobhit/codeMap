@@ -7,7 +7,7 @@ use ratatui::style::{Color, Style};
 use super::parts::{self, Span};
 use super::text::{self, Row as TextRow, MORE};
 use super::{bold, put, style, Line};
-use crate::git::{FileDiff, FileStatus, Hunk, LineKind};
+use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineKind};
 use crate::paint::Paint;
 use crate::sideways::Sideways;
 use crate::theme::Theme;
@@ -119,6 +119,18 @@ pub fn hunk_of(n: usize, of: usize, t: &Theme) -> Vec<Span> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Marked<'a> {
+    pub path: &'a str,
+    pub line: u32,
+}
+
+impl Marked<'_> {
+    fn is(&self, path: &str, line: &DiffLine) -> bool {
+        self.path == path && line.kind != LineKind::Del && line.new_no == Some(self.line)
+    }
+}
+
 pub struct Painter<'a> {
     pub t: &'a Theme,
     paint: RefMut<'a, Paint>,
@@ -127,6 +139,7 @@ pub struct Painter<'a> {
     from: usize,
     width: usize,
     pub longest: usize,
+    marked: Option<Marked<'a>>,
 }
 
 struct Band {
@@ -184,6 +197,19 @@ impl<'a> Painter<'a> {
             from: sideways.from(),
             width: usize::from(width),
             longest: 0,
+            marked: None,
+        }
+    }
+
+    pub fn mark(&mut self, marked: Marked<'a>) {
+        self.marked = Some(marked);
+    }
+
+    fn mark_of(&self, path: &str, line: Option<&DiffLine>) -> RowMark {
+        let cursor = line.is_some_and(|line| self.marked.is_some_and(|m| m.is(path, line)));
+        RowMark {
+            cursor,
+            selected: false,
         }
     }
 
@@ -320,6 +346,17 @@ pub struct Rows<'a> {
     heads: bool,
 }
 
+fn file_of(row: Row) -> usize {
+    match row {
+        Row::Head(f)
+        | Row::Renamed(f)
+        | Row::Binary(f)
+        | Row::Hunk(f, _)
+        | Row::Line(f, _, _)
+        | Row::Gap(f) => f,
+    }
+}
+
 impl<'a> Rows<'a> {
     pub fn new(files: &'a [FileDiff], heads: bool) -> Rows<'a> {
         Rows { files, heads }
@@ -435,6 +472,44 @@ impl<'a> Rows<'a> {
         None
     }
 
+    pub fn index_of(&self, row: Row) -> Option<usize> {
+        let file = file_of(row);
+        let f = self.files.get(file)?;
+        let before: usize = self.files[..file].iter().map(|f| self.of_file(f)).sum();
+        let heads = usize::from(self.heads);
+        let renamed = usize::from(f.old_path.is_some());
+        let hunks_from = heads + renamed + usize::from(f.binary);
+        let past = |h: usize| -> Option<usize> {
+            f.hunks.get(h)?;
+            Some(f.hunks[..h].iter().map(|h| 1 + h.lines.len()).sum())
+        };
+        let at = match row {
+            Row::Head(_) if self.heads => 0,
+            Row::Renamed(_) if f.old_path.is_some() => heads,
+            Row::Binary(_) if f.binary => heads + renamed,
+            Row::Hunk(_, h) => hunks_from + past(h)?,
+            Row::Line(_, h, l) if l < f.hunks.get(h)?.lines.len() => hunks_from + past(h)? + 1 + l,
+            Row::Gap(_) if self.heads => self.of_file(f) - 1,
+            _ => return None,
+        };
+        Some(before + at)
+    }
+
+    pub fn find_line(&self, marked: Marked) -> Option<Row> {
+        let (file, f) = self
+            .files
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.path == marked.path)?;
+        f.hunks.iter().enumerate().find_map(|(h, hunk)| {
+            let l = hunk
+                .lines
+                .iter()
+                .position(|line| marked.is(&f.path, line))?;
+            Some(Row::Line(file, h, l))
+        })
+    }
+
     pub fn hunk_at(&self, index: usize) -> Option<(usize, usize)> {
         let mut row = self.at(index)?;
         loop {
@@ -514,7 +589,8 @@ pub fn draw_rows(
                     hunk: &file.hunks[h],
                     line: l,
                 };
-                painter.code(buf, left, code, RowMark::default())
+                let mark = painter.mark_of(&file.path, file.hunks[h].lines.get(l));
+                painter.code(buf, left, code, mark)
             }
             Row::Gap(_) => 1,
         };

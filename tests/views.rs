@@ -7280,12 +7280,12 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         " status   review   history ",
         "blame src/main.rs · 6 lines",
         "not committed yet · line 4 changed since the last commit",
-        "Grace Hopper 21 Sep 2026   1   fn main() -> ExitCode {",
-        "Test         21 Sep 2026   2       count();",
-        "Ada Lovelace 21 Sep 2026   3       report();",
-        "not committed                      4 ›     let wide = \"日本語\";",
-        "                                   5       exit()",
-        "Test         21 Sep 2026   6   }",
+        "█ 369a4ac Grace Hopper 21 Sep 2026    1   fn main() -> ExitCode {",
+        "█ 67e4f1b Test         21 Sep 2026    2       count();",
+        "█ 5362109 Ada Lovelace 21 Sep 2026    3       report();",
+        "█ not committed yet                   4 ›     let wide = \"日本語\";",
+        "█                                     5       exit()",
+        "█ 67e4f1b Test         21 Sep 2026    6   }",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -7612,11 +7612,13 @@ fn the_page_says_it_is_reading_and_drops_a_result_for_an_earlier_a() {
     app.apply(codemap::app::Msg::Blame {
         ask: ask - 1,
         read: Ok(codemap::git::blame::BlameRead::Empty),
+        colours: Vec::new(),
     });
     assert!(blame_page(&app).read.is_none());
     app.apply(codemap::app::Msg::Blame {
         ask,
         read: Err("fatal: something\nwent wrong".into()),
+        colours: Vec::new(),
     });
     let t = text(&mut app);
     assert!(
@@ -7747,15 +7749,24 @@ fn the_keys_box_over_a_blame_lists_the_keys_of_the_blame() {
     for needle in [
         key_row("1 2 3 4 5", "status, review, history, branches, worktrees"),
         key_row("enter →", "what the line's commit did to the file"),
-        key_row("backspace ←", "in that diff, back to the same line"),
         key_row("esc", "back to where A was pressed"),
         key_row("B", "the line's commit on GitHub"),
         key_row("y", "copy the commit's full sha"),
         key_row("e   E   b", "open the file at the selected line"),
+        key_row("o", "open the file in its own application"),
         key_row("L", "history of the file"),
+        key_row("l   h", "scroll sideways"),
+        key_row("0   $", "first column, end of the longest line"),
+        key_row("w", "wrap long lines, or unwrap"),
         key_row("g Home  G End", "first row, last row"),
     ] {
         assert!(t.contains(&needle), "missing {needle:?}\n{t}");
+    }
+    for elsewhere in ["backspace", "space ", "l →", "h ←"] {
+        assert!(
+            !t.contains(&format!("│  {elsewhere}")),
+            "{elsewhere:?} does nothing on the lines\n{t}"
+        );
     }
     assert!(!t.contains("\u{2502} tab "), "tab does nothing here\n{t}");
 }
@@ -7827,15 +7838,484 @@ fn a_long_file_scrolls_one_screen_at_a_time() {
     assert_eq!(blame_page(&app).selected_number(), 1);
 }
 
+fn aged_blame_repo() -> (TempDir, TempDir) {
+    let file = |lines: &[String]| lines.join("\n") + "\n";
+    let mut lines: Vec<String> = (1..=40).map(|n| format!("let line_{n} = {n};")).collect();
+    let repo = repo_with(&[("src/aged.rs", &file(&lines))]);
+    let p = repo.path();
+    git(
+        p,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "--no-edit",
+            "--date=2025-01-01T00:00:00Z",
+        ],
+    );
+    for (n, date) in [
+        (3, "2025-04-02T00:00:00Z"),
+        (5, "2025-07-02T00:00:00Z"),
+        (7, "2025-10-01T00:00:00Z"),
+        (9, "2026-01-01T00:00:00Z"),
+    ] {
+        lines[n - 1] = format!("let line_{n} = {n} + 1;");
+        write(p, "src/aged.rs", &file(&lines));
+        let subject = format!("feat: change line {n}");
+        let date = format!("--date={date}");
+        git(p, &["commit", "-qam", &subject, &date]);
+    }
+    lines[9] = "let line_10 = 0;".to_string();
+    write(p, "src/aged.rs", &file(&lines));
+    codemap::util::freeze_time(NOW);
+    (repo, TempDir::new("aged-blame-state"))
+}
+
+fn aged_blame(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = app_at(repo.path(), state, View::Files);
+    app.select_path("src/aged.rs");
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(blame_page(&app).line_count(), 40);
+    app
+}
+
+fn row_holding<'a>(frame: &'a str, needle: &str) -> &'a str {
+    frame
+        .lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no row holds {needle:?}\n{frame}"))
+}
+
+fn strip_beside(buf: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
+    let (x, y) = find_cell(buf, buf.area, needle)
+        .unwrap_or_else(|| panic!("{needle:?} is not drawn\n{}", ui::buffer_text(buf)));
+    let strip = (0..x)
+        .find(|&at| buf[(at, y)].symbol() == "█")
+        .unwrap_or_else(|| panic!("no strip beside {needle:?}"));
+    (strip, y)
+}
+
+#[test]
+fn the_strip_steps_from_grey_to_the_accent_by_age_and_is_green_for_changes() {
+    let (repo, state) = aged_blame_repo();
+    let mut app = aged_blame(&repo, &state);
+    let t = app.theme;
+    assert_eq!(blame_page(&app).selected_number(), 10, "the first change");
+    let buf = draw(&mut app, W, H);
+    let strip = |needle: &str| {
+        let (x, y) = strip_beside(&buf, needle);
+        buf[(x, y)].fg
+    };
+    assert_eq!(strip("let line_1 = 1;"), t.rule, "the oldest is grey");
+    assert_eq!(strip("let line_2 = 2;"), t.rule);
+    assert_eq!(strip("let line_9 = 9 + 1;"), t.accent, "the newest");
+    assert_eq!(strip("let line_10 = 0;"), t.add, "not committed yet");
+    let scale = [
+        t.rule,
+        strip("let line_3 = 3 + 1;"),
+        strip("let line_5 = 5 + 1;"),
+        strip("let line_7 = 7 + 1;"),
+        t.accent,
+    ];
+    for (k, step) in scale.iter().enumerate() {
+        for later in &scale[k + 1..] {
+            assert_ne!(step, later, "every age has its own step: {scale:?}");
+        }
+    }
+    let (x, y) = strip_beside(&buf, "let line_10 = 0;");
+    assert_eq!(buf[(x + 2, y)].symbol(), "n");
+    assert_eq!(buf[(x + 2, y)].fg, t.add, "not committed yet is green");
+    for at in [x, x + 2, x + 30] {
+        assert_eq!(buf[(at, y)].bg, t.active_row, "the selected line");
+    }
+    let (x, y) = strip_beside(&buf, "let line_9 = 9 + 1;");
+    assert_eq!(buf[(x + 2, y)].bg, t.body);
+
+    let (x, y) = find_cell(&buf, buf.area, "let line_11 = 11;").unwrap();
+    let colours: std::collections::HashSet<Color> = (x..x + 17).map(|at| buf[(at, y)].fg).collect();
+    assert!(colours.len() > 1, "the code is in colours: {colours:?}");
+}
+
+#[test]
+fn each_commit_is_written_once_per_block_and_again_on_the_first_row_on_screen() {
+    let (repo, state) = aged_blame_repo();
+    let p = repo.path();
+    let mut app = aged_blame(&repo, &state);
+    let first = sha_of(p, "HEAD~4")[..7].to_string();
+    let fifth = sha_of(p, "HEAD")[..7].to_string();
+    let t = text(&mut app);
+    let row = |needle: &str| row_holding(&t, needle).to_string();
+    assert!(row("let line_1 = 1;").contains(&first), "{t}");
+    assert!(row("let line_1 = 1;").contains(" 1 Jan 2025 "), "{t}");
+    assert!(!row("let line_2 = 2;").contains(&first), "{t}");
+    assert!(
+        row("let line_2 = 2;").starts_with(&format!(" █ {}   2   let", " ".repeat(27))),
+        "only the strip beside the second line of a block\n{t}"
+    );
+    assert!(row("let line_4 = 4;").contains(&first), "a new block\n{t}");
+    assert!(row("let line_9 = 9 + 1;").contains(&fifth), "{t}");
+    assert!(
+        row("let line_10 = 0;").contains("█ not committed yet "),
+        "{t}"
+    );
+    assert!(row("let line_11 = 11;").contains(&first), "{t}");
+    assert!(!row("let line_12 = 12;").contains(&first), "{t}");
+
+    key(&mut app, KeyCode::Char('G'));
+    draw(&mut app, W, 14);
+    for _ in 0..10 {
+        key(&mut app, KeyCode::Char('k'));
+    }
+    let t = ui::buffer_text(&draw(&mut app, W, 14));
+    let list: Vec<&str> = t.lines().filter(|l| l.starts_with(" █ ")).collect();
+    assert!(list.len() >= 5, "{t}");
+    assert!(!list[0].contains("let line_11 = 11;"), "{t}");
+    assert!(
+        list[0].contains(&first),
+        "a block that starts above the screen still says its commit\n{t}"
+    );
+    assert!(list[1..].iter().all(|l| !l.contains(&first)), "{t}");
+    assert!(selected_row(&mut app).contains("30 ›"));
+}
+
+#[test]
+fn the_top_line_tells_the_commit_of_the_selected_line_and_follows_it() {
+    let (repo, state) = aged_blame_repo();
+    let p = repo.path();
+    let mut app = aged_blame(&repo, &state);
+    let top = |app: &mut App| text(app).lines().nth(2).unwrap_or_default().to_string();
+    assert_eq!(
+        top(&mut app).trim_end(),
+        " not committed yet · line 10 changed since the last commit"
+    );
+    key(&mut app, KeyCode::Char('k'));
+    let fifth = sha_of(p, "HEAD")[..7].to_string();
+    assert_eq!(
+        top(&mut app).trim_end(),
+        format!(
+            " {fifth}  feat: change line 9   Test · 1 Jan 2026, 12:00 AM · {}",
+            codemap::util::ago_in_words(1_767_225_600, NOW)
+        )
+    );
+    key(&mut app, KeyCode::Char('k'));
+    assert!(top(&mut app).contains("  initial   Test · 1 Jan 2025, 12:00 AM · "));
+    let top_at = |app: &mut App, w: u16| {
+        let t = ui::buffer_text(&draw(app, w, 12));
+        t.lines().nth(2).unwrap_or_default().trim_end().to_string()
+    };
+    let ago = codemap::util::ago_in_words(1_735_689_600, NOW);
+    assert_eq!(
+        top_at(&mut app, 60),
+        format!(
+            " {}  initial   Test · 1 Jan 2025 · {ago}",
+            &sha_of(p, "HEAD~4")[..7]
+        ),
+        "the time of day gives way first"
+    );
+    assert_eq!(
+        top_at(&mut app, 40),
+        format!(" {}  initial   {ago}", &sha_of(p, "HEAD~4")[..7]),
+        "then the author and the date"
+    );
+}
+
+#[test]
+fn the_author_gives_way_first_then_the_date_then_the_sha_and_the_code_stays() {
+    let (repo, state) = blame_repo();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    select(&mut app, "src/main.rs", false);
+    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Char('g'));
+    let first_row = |app: &mut App, w: u16| {
+        let t = ui::buffer_text(&draw(app, w, 16));
+        row_holding(&t, " › ").to_string()
+    };
+    let row = first_row(&mut app, 90);
+    assert!(
+        row.starts_with(" █ 369a4ac Grace Hopper 21 Sep 2026    1 ›"),
+        "{row}"
+    );
+    let row = first_row(&mut app, 70);
+    assert!(
+        row.starts_with(" █ 369a4ac 21 Sep 2026    1 › fn main()"),
+        "{row}"
+    );
+    let row = first_row(&mut app, 50);
+    assert!(row.starts_with(" █ 369a4ac    1 › fn main()"), "{row}");
+    let row = first_row(&mut app, 30);
+    assert!(row.starts_with(" █    1 › fn main()"), "{row}");
+}
+
+#[test]
+fn the_lines_of_a_blame_scroll_sideways_with_l_and_h_and_wrap_with_w() {
+    let (repo, state, _) = committed_long_lines();
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path("src/keys.rs");
+    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Char('g'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(blame_page(&app).selected_number(), 3);
+    let top = |app: &mut App| {
+        let t = ui::buffer_text(&draw(app, 120, 30));
+        t.lines().nth(2).unwrap_or_default().to_string()
+    };
+    assert!(!top(&mut app).contains("columns"));
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(blame_page(&app).columns(), 16);
+    let t = ui::buffer_text(&draw(&mut app, 120, 30));
+    assert!(
+        t.lines()
+            .nth(2)
+            .unwrap()
+            .trim_end()
+            .ends_with("columns 17–98"),
+        "{t}"
+    );
+    assert!(
+        row_holding(&t, " 3 ›").contains("3 ›…open the file in VS Code with"),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(blame_page(&app).columns(), 0);
+    assert_eq!(key(&mut app, KeyCode::Char('h')), Action::None);
+    assert!(blame_page(&app).diff.is_none(), "h at the left edge stays");
+    key(&mut app, KeyCode::Char('$'));
+    let t = ui::buffer_text(&draw(&mut app, 120, 30));
+    assert!(blame_page(&app).columns() > 16);
+    assert!(
+        t.lines().any(|l| l.ends_with("and the popup closes\"),")),
+        "$ shows the end of the longest line\n{t}"
+    );
+    key(&mut app, KeyCode::Char('0'));
+    assert_eq!(blame_page(&app).columns(), 0);
+
+    key(&mut app, KeyCode::Char('w'));
+    assert!(app.blame_wraps);
+    assert_eq!(app.message.as_deref(), Some("wrapping long lines in blame"));
+    let buf = draw(&mut app, 120, 30);
+    let t = ui::buffer_text(&buf);
+    assert!(
+        t.lines().nth(2).unwrap().trim_end().ends_with("wrapped"),
+        "{t}"
+    );
+    let wrapped = ui::buffer_text(&draw(&mut app, 100, 16));
+    snapshot("blame_wrapped", &normalize(&wrapped, repo.path()));
+    let buf = draw(&mut app, 120, 30);
+    let head = sha_of(repo.path(), "HEAD")[..7].to_string();
+    let rows: Vec<&str> = t.lines().collect();
+    let at = rows
+        .iter()
+        .position(|l| l.contains(" 3 ›"))
+        .unwrap_or_else(|| panic!("{t}"));
+    assert!(rows[at].contains(&head), "{t}");
+    let carried = rows[at + 1];
+    assert!(
+        carried.starts_with(" █   ") && !carried.contains(&head),
+        "the strip runs on, the commit is written once\n{t}"
+    );
+    assert!(!carried.contains('›') && !carried.contains(" 3 "), "{t}");
+    let (x, y) = (1, at as u16);
+    assert_eq!(buf[(x, y)].symbol(), "█");
+    assert_eq!(buf[(x, y + 1)].fg, buf[(x, y)].fg);
+    assert_eq!(buf[(x + 4, y + 1)].bg, app.theme.active_row);
+    assert!(rows[at + 2].contains(" 4 "), "{t}");
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(
+        blame_page(&app).columns(),
+        0,
+        "l does nothing while wrapping"
+    );
+    key(&mut app, KeyCode::Char('w'));
+    assert!(!app.blame_wraps);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("not wrapping long lines in blame")
+    );
+}
+
+fn far_blame_repo() -> (TempDir, TempDir) {
+    let line = |n: usize, word: &str| format!("let value_{n} = \"{word} {n}\";\n");
+    let old: String = (1..=300).map(|n| line(n, "old")).collect();
+    let repo = repo_with(&[("src/far.rs", &old)]);
+    let p = repo.path();
+    let new: String = (1..=300)
+        .map(|n| match n == 12 || (200..=260).contains(&n) {
+            true => line(n, "new"),
+            false => line(n, "old"),
+        })
+        .collect();
+    write(p, "src/far.rs", &new);
+    git(
+        p,
+        &[
+            "commit",
+            "-qam",
+            "feat: change a far block",
+            "--author=Ada Lovelace <ada@example.com>",
+        ],
+    );
+    codemap::util::freeze_time(NOW);
+    (repo, TempDir::new("far-blame-state"))
+}
+
+fn blame_on_line(repo: &TempDir, state: &TempDir, path: &str, line: u32) -> App {
+    let mut app = app_at(repo.path(), state, View::Files);
+    app.select_path(path);
+    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Char('g'));
+    for _ in 1..line {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(blame_page(&app).selected_number(), line);
+    app
+}
+
+fn row_bg(buf: &ratatui::buffer::Buffer, needle: &str) -> Option<Color> {
+    let (x, y) = find_cell(buf, buf.area, needle)?;
+    Some(buf[(x, y)].bg)
+}
+
+#[test]
+fn the_diff_of_a_line_s_commit_marks_the_line_and_opens_on_it() {
+    let (repo, state) = far_blame_repo();
+    let mut app = blame_on_line(&repo, &state, "src/far.rs", 250);
+    let t = app.theme;
+    key(&mut app, KeyCode::Enter);
+    let small = ui::buffer_text(&draw(&mut app, 110, 18));
+    snapshot("blame_commit", &normalize(&small, repo.path()));
+    key(&mut app, KeyCode::Left);
+    key(&mut app, KeyCode::Enter);
+    let buf = draw(&mut app, W, H);
+    let frame = ui::buffer_text(&buf);
+    assert!(frame.contains("src/far.rs in that commit"), "{frame}");
+    assert_eq!(row_bg(&buf, "\"new 250\""), Some(t.active_row), "{frame}");
+    assert_eq!(row_bg(&buf, "\"new 249\""), Some(t.add_bg), "{frame}");
+    assert_ne!(row_bg(&buf, "\"old 250\""), Some(t.active_row));
+    assert!(
+        row_holding(&frame, "\"new 250\"").contains("  250 +"),
+        "{frame}"
+    );
+
+    key(&mut app, KeyCode::Left);
+    assert_eq!(blame_page(&app).selected_number(), 250);
+    key(&mut app, KeyCode::Enter);
+    for (w, h) in [(100u16, 14u16), (60, 12), (40, 8)] {
+        key(&mut app, KeyCode::Left);
+        key(&mut app, KeyCode::Enter);
+        let buf = draw(&mut app, w, h);
+        assert_eq!(
+            row_bg(&buf, "250 +"),
+            Some(t.active_row),
+            "{w}x{h}\n{}",
+            ui::buffer_text(&buf)
+        );
+    }
+
+    key(&mut app, KeyCode::Left);
+    for _ in 0..238 {
+        key(&mut app, KeyCode::Char('k'));
+    }
+    assert_eq!(blame_page(&app).selected_number(), 12);
+    key(&mut app, KeyCode::Enter);
+    let buf = draw(&mut app, W, H);
+    let frame = ui::buffer_text(&buf);
+    let diff: Vec<&str> = frame.lines().skip(6).collect();
+    assert!(
+        diff[0].contains("@@ ") && diff[0].contains("9–15"),
+        "a hunk that fits opens from its heading\n{frame}"
+    );
+    assert_eq!(row_bg(&buf, "\"new 12\""), Some(t.active_row));
+}
+
+#[test]
+fn every_moving_key_works_in_the_diff_of_a_line_and_right_does_nothing() {
+    let (repo, state) = far_blame_repo();
+    let mut app = blame_on_line(&repo, &state, "src/far.rs", 250);
+    key(&mut app, KeyCode::Enter);
+    let landed = {
+        draw(&mut app, W, H);
+        blame_page(&app).diff.as_ref().unwrap().scroll
+    };
+    assert!(landed > 0);
+    assert_eq!(key(&mut app, KeyCode::Right), Action::None);
+    assert!(blame_page(&app).diff.is_some());
+    let scroll = |app: &mut App, code: KeyCode| {
+        key(app, code);
+        draw(app, W, H);
+        blame_page(app).diff.as_ref().unwrap().scroll
+    };
+    assert_eq!(scroll(&mut app, KeyCode::Char('j')), landed + 1);
+    assert_eq!(scroll(&mut app, KeyCode::Down), landed + 2);
+    assert_eq!(scroll(&mut app, KeyCode::Char('k')), landed + 1);
+    assert_eq!(scroll(&mut app, KeyCode::Up), landed);
+    assert_eq!(scroll(&mut app, KeyCode::Char(' ')), landed + 30);
+    assert_eq!(scroll(&mut app, KeyCode::PageUp), landed);
+    assert_eq!(scroll(&mut app, KeyCode::PageDown), landed + 30);
+    let end = scroll(&mut app, KeyCode::Char('G'));
+    assert!(end > landed + 30);
+    assert!(text(&mut app).contains("\"old 263\""));
+    assert_eq!(scroll(&mut app, KeyCode::Home), 0);
+    assert_eq!(scroll(&mut app, KeyCode::End), end);
+    assert_eq!(scroll(&mut app, KeyCode::Char('g')), 0);
+    ctrl(&mut app, 'd');
+    draw(&mut app, W, H);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 15);
+    ctrl(&mut app, 'u');
+    draw(&mut app, W, H);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 0);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 0, "nothing is wider than the diff");
+    key(&mut app, KeyCode::Char('w'));
+    assert!(app.sideways.wraps);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('h'));
+    assert!(
+        blame_page(&app).diff.is_none(),
+        "h at the left edge goes back"
+    );
+    assert_eq!(blame_page(&app).selected_number(), 250);
+}
+
+#[test]
+fn a_renamed_file_marks_the_line_under_the_name_it_had_in_that_commit() {
+    let repo = repo_with(&[("old.rs", "a\nb\nc\nd\ne\nf\n")]);
+    let p = repo.path();
+    git(p, &["mv", "old.rs", "new.rs"]);
+    write(p, "new.rs", "a\nb\nc\nd\ne\nchanged f\n");
+    git(p, &["commit", "-qam", "refactor: rename and change f"]);
+    git(p, &["mv", "new.rs", "newer.rs"]);
+    git(p, &["commit", "-qm", "refactor: rename again"]);
+    codemap::util::freeze_time(NOW);
+    let state = TempDir::new("renamed-blame-state");
+    let mut app = blame_on_line(&repo, &state, "newer.rs", 6);
+    key(&mut app, KeyCode::Enter);
+    let buf = draw(&mut app, W, H);
+    let frame = ui::buffer_text(&buf);
+    assert!(frame.contains("refactor: rename and change f"), "{frame}");
+    assert!(frame.contains("new.rs in that commit"), "{frame}");
+    assert_eq!(
+        row_bg(&buf, "6 + changed f"),
+        Some(app.theme.active_row),
+        "{frame}"
+    );
+}
+
 #[test]
 fn the_blame_page_its_diff_and_its_help_survive_small_terminals() {
     let (repo, state) = blame_repo();
     let (states, states_state) = blame_states_repo();
-    for (diff, help) in [(false, false), (true, false), (false, true), (true, true)] {
+    let ways = [(false, false), (true, false), (false, true), (true, true)];
+    for ((diff, help), wraps) in ways.into_iter().flat_map(|way| [(way, false), (way, true)]) {
         let mut app = app_at(repo.path(), &state, View::Status);
         select(&mut app, "src/main.rs", false);
         key(&mut app, KeyCode::Char('A'));
         key(&mut app, KeyCode::Char('k'));
+        if wraps {
+            key(&mut app, KeyCode::Char('w'));
+        } else {
+            key(&mut app, KeyCode::Char('l'));
+        }
         if diff {
             key(&mut app, KeyCode::Enter);
         }
@@ -7900,8 +8380,10 @@ fn the_blame_diff_opens_the_editor_and_its_keys_box_says_so() {
     key(&mut app, KeyCode::Char('?'));
     let keys = ui::buffer_text(&draw(&mut app, 160, 50));
     for needle in [
-        "backspace ←      in that diff, back to the same line",
+        "backspace ←      back to the same line of the blame",
+        "enter            back to the same line as well",
         "e   E   b        open the file at the selected line",
+        "esc              close the diff",
     ] {
         assert!(keys.contains(needle), "missing {needle:?}\n{keys}");
     }
@@ -8332,8 +8814,21 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     key(&mut blame, KeyCode::Char('A'));
     assert_eq!(blame.page(), View::Blame);
     let page = [
-        "enter",
+        "enter", "esc", "B", "y", "e", "E", "b", "o", "L", "l", "h", "0", "$", "w",
+    ];
+    let named = the_box_names("blame", &mut blame, &with_the_common(&page, &[&MOVING]));
+    for missing in ["backspace", "space"] {
+        assert!(
+            !named.iter().any(|k| k == missing),
+            "blame names {missing:?}, which does nothing on its lines: {named:?}"
+        );
+    }
+    key(&mut blame, KeyCode::Char('g'));
+    key(&mut blame, KeyCode::Enter);
+    assert!(blame_page(&blame).diff.is_some());
+    let page = [
         "backspace",
+        "enter",
         "space",
         "esc",
         "B",
@@ -8343,8 +8838,17 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "b",
         "o",
         "L",
+        "l",
+        "h",
+        "0",
+        "$",
+        "w",
     ];
-    the_box_names("blame", &mut blame, &with_the_common(&page, &[&MOVING]));
+    the_box_names(
+        "the commit of a line",
+        &mut blame,
+        &with_the_common(&page, &[&MOVING]),
+    );
 
     let mut branches = branches_tab();
     let page = ["enter", "n", "m", "D", "B", "y"];
@@ -8899,9 +9403,15 @@ fn every_diff_page_fits_a_small_window() {
     assert!(app.shown_history().show_diff);
     fits_small_windows(&mut app, "a file's history");
     key(&mut app, KeyCode::Char('A'));
+    fits_small_windows(&mut app, "blame");
+    key(&mut app, KeyCode::Char('l'));
+    fits_small_windows(&mut app, "blame moved sideways");
+    key(&mut app, KeyCode::Char('w'));
+    fits_small_windows(&mut app, "blame wrapped");
+    key(&mut app, KeyCode::Char('w'));
     key(&mut app, KeyCode::Enter);
     assert!(app.blame.as_ref().is_some_and(|page| page.diff.is_some()));
-    fits_small_windows(&mut app, "blame");
+    fits_small_windows(&mut app, "the diff of a line");
 }
 
 #[test]

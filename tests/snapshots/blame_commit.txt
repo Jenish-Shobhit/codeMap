@@ -1,0 +1,18 @@
+  files                                                                    blame src/far.rs · line 250 of 300
+
+ 66933b9  feat: change a far block   Ada Lovelace · 21 Sep 2026, 9:44 PM · 2 minutes ago
+
+ src/far.rs in that commit   +62 −62                                                              hunk 2 of 2
+
+       244 + let value_244 = "new 244";
+       245 + let value_245 = "new 245";
+       246 + let value_246 = "new 246";
+       247 + let value_247 = "new 247";
+       248 + let value_248 = "new 248";
+       249 + let value_249 = "new 249";
+       250 + let value_250 = "new 250";
+       251 + let value_251 = "new 251";
+       252 + let value_252 = "new 252";
+       253 + let value_253 = "new 253";
+       254 + let value_254 = "new 254";
+       255 + let value_255 = "new 255";

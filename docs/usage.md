@@ -308,22 +308,39 @@ Customisations, which have no History tab, the file's history is a page over
 the popup. `e`, `E`, `b` and `o` open the file. A file with no commits yet,
 new or untracked, says so.
 
-<img src="assets/blame.svg" width="100%" alt="The blame of open_selector.py over the Review tab: each line with the short commit id, author and date of the commit that last changed it, shown once per run of lines from the same commit, lines the turn added marked as not committed, the selected line marked, and above the lines the selected line's commit and subject.">
+<img src="assets/blame.svg" width="100%" alt="The blame of open_selector.py over the Review tab: each line with a coloured strip at its left, and the short commit id, author and date of the commit that last changed it written once per run of lines from the same commit; lines the turn added have a green strip and say not committed yet; the code is in colours, the selected line is marked, and above the lines the selected line's commit, subject, author, date and age.">
 
 `A` on a file, in the same places as `L` and from the history of a file,
 blames the file as it is in the working tree, so the line numbers are the
-editor's. Each line shows the commit that last changed it: its short id,
-author and date, once for each run of lines from the same commit. Lines that
-are not committed yet say so. The page opens on the line `e` would open, in
-Review the line under the cursor, and the strip above the lines names the
-selected line's commit and subject. `enter` shows what that commit did to the
-file, and `backspace`, or `h` at the left edge of that diff, comes back to the
-same line. `B` opens the commit on GitHub with the same checks as History, `y` copies its
-sha, `e`, `E` and `b` open the file at the line, `o` opens it in its own
-application, and `L` shows the file's history. A new or untracked file, a
-deleted one, a binary one, an empty one and one over 1 MB say why there is
-nothing to blame. Blame runs `git blame --porcelain` in the background,
-through a private copy of the index, and only the lines on screen are drawn.
+editor's. The lines are grouped into blocks of lines one commit last changed,
+and each block names its commit once, on its first line: its short id, author
+and date. When a block starts above the screen, the first row on screen names
+it too. A strip at the left says how recent each block is, in five steps from
+grey for the oldest commit in the file to the accent colour for the newest;
+lines that are not committed yet have a green strip and say
+`not committed yet`. The code is in the colours of the Files preview. The page
+opens on the line `e` would open, in Review the line under the cursor, and the
+top line names the selected line's commit: its short id, subject, author, date
+and time and age, giving way from the right when there is no room. It follows
+the selection.
+
+`l` and `h` scroll long lines sideways, `0` and `$` jump to the first column
+and to the end of the longest line, and `w` wraps them; the top line says
+`columns 17–98` or `wrapped` at its right. A wrapped line keeps its strip down
+all its rows, and its commit and number on the first. In a narrow popup the
+author gives way first, then the date, then the short id; the line number and
+the code always stay.
+
+`enter` shows what the selected line's commit did to the file, under the name
+the file had in that commit, with the blamed line marked and on screen. In
+that diff `l` `h` `0` `$` `w` work as in every diff, and `backspace`, `←`,
+`enter`, or `h` at the left edge, come back to the same line. `B` opens the
+commit on GitHub with the same checks as History, `y` copies its sha, `e`, `E`
+and `b` open the file at the line, `o` opens it in its own application, and
+`L` shows the file's history. A new or untracked file, a deleted one, a binary
+one, an empty one and one over 1 MB say why there is nothing to blame. Blame
+runs `git blame --porcelain` in the background, through a private copy of the
+index, and colours the code there once; only the rows on screen are built.
 
 ## Branches
 
