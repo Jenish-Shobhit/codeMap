@@ -89,10 +89,11 @@ skill or memory file shows its text with line numbers and colours, `tab`
 steps in to read all of it and `/` finds an entry by name. It never shows the
 values of environment variables or the arguments of MCP servers.
 
-<img src="docs/assets/status.svg" width="100%" alt="The Status tab: two staged files, two not staged, one of them untracked, and the staged diff of selector.py with added lines on green and removed lines on red.">
+<img src="docs/assets/status.svg" width="100%" alt="The Status tab: at the top the branch main, its last commit and a bar of what changed, then two staged files and two not staged, one of them untracked, each with its counts and a bar, and on the right the staged diff of selector.py with old and new line numbers, the code in colour, and added lines on a green band and removed lines on a red band.">
 
 **Git** has five tabs. Stage a file or a hunk and commit; walk through the
-last turn hunk by hunk and send comments to the agent; read the history, one
+last turn hunk by hunk and send comments to the agent, in diffs with old and
+new line numbers, code in colour and the changed words lit; read the history, one
 row per commit with its tree, branches and tags, find a commit with `/` and
 open one to walk through its files; switch, create, merge and delete branches,
 each with its pull request, its age and what it has that main does not; look
@@ -109,7 +110,7 @@ at every worktree, its agents and its last commit.
 | `/` | Files, History | find a file, find a commit |
 | `e` | on a file | open it in your editor, beside the agent |
 | `o` | on a file or folder | open it in its own application; asks first for anything the system might run |
-| `h` `l` `w` | Files preview | scroll sideways, wrap long lines |
+| `h` `l` `w` | Files preview, every diff | scroll sideways, wrap long lines |
 | `1` to `5` | Git | status, review, history, branches, worktrees |
 | `space` / `c` | Status | stage or unstage / commit what is staged |
 | `v` `c` `P` | Review | select lines, comment, type the comments into the agent's prompt |

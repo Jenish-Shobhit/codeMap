@@ -80,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lanes that narrow and then fold into `…` when there is no room. Each row
   shows the sha, the subject with its kind in colour, chips for branches and
   tags, the author and the age. The side shows the whole message and each
-  file with a bar. `⏎` opens a commit as a page of its own: its files on the
+  file with a bar. `enter` opens a commit as a page of its own: its files on the
   left, the chosen file's diff on the right, `tab` between them and `]` `[`
   between hunks. `/` finds a commit by words, author or sha, and `a` shows
   only the current branch. A file's history uses the same rows.

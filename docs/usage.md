@@ -150,7 +150,7 @@ configuration it shows only the name and size.
 
 ## Status
 
-<img src="assets/status.svg" width="100%" alt="The Status tab: two files under staged and two under not staged, one of them untracked and marked with a question mark, and the staged diff of selector.py on the right with added lines on a green band and removed lines on a red band.">
+<img src="assets/status.svg" width="100%" alt="The Status tab: at the top the branch main, its last commit and a bar of what changed, then two staged files and two not staged, one of them untracked, each with its counts and a bar, and on the right the staged diff of selector.py with old and new line numbers, the code in colour, and added lines on a green band and removed lines on a red band.">
 
 The first tab of the Git popup: what `git status` reports, as two lists.
 Above them, the branch, how far it is from its upstream (`↑2 ↓0
@@ -199,7 +199,7 @@ lines instead (`wrapped` on the top line) and `w` again stops; the choice holds
 for every diff until codeMap closes. Only the rows on screen are built, so a
 diff of 20,000 lines moves as quickly as a short one.
 
-<img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying two files are staged, and the keys that commit, change field, clear and close.">
+<img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying how many files are staged and the lines they add and remove, and the keys that commit, change field, clear and close, named in words.">
 
 `c` opens the commit box for what is staged, with the number of files and the
 lines they add and remove. Type the subject, press `tab` for the body and
@@ -218,7 +218,7 @@ branch other than by the commit you make.
 
 ## Review
 
-<img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the first hunk marked reviewed, added lines on a green band, and a comment under line 45 in the draft.">
+<img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the agent and what it changed, reviewed 1 of 8 hunks with a bar that is green for the part reviewed, each file with how many of its hunks are reviewed, and on the right the diff with old and new line numbers, the first hunk marked reviewed, and a comment in yellow under lines 43 to 45.">
 
 The agent's last turn, file by file and hunk by hunk, on the `review` tab.
 The list starts with the agents in this worktree and what each changed. Under
@@ -346,7 +346,7 @@ parted, biggest first, each with its counts and a bar. Each list ends with
 select the branch, once until the list is read again. The default branch is
 where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
-`⏎` switches to the selected branch with `git switch`. When the agent in this
+`enter` switches to the selected branch with `git switch`. When the agent in this
 worktree is working, codeMap asks first, because switching moves the files
 under it. If git refuses, because local changes would be overwritten or
 another worktree has the branch, codeMap shows what git said and nothing
@@ -404,9 +404,9 @@ worktree says so with the reason git recorded, and one whose folder is gone
 says that `git worktree prune` forgets it. Outside herdr the tab shows no
 agents.
 
-`⏎` points the whole popup at the selected worktree: Status, Review, History
+`enter` points the whole popup at the selected worktree: Status, Review, History
 and Branches then show that worktree, the header names it, and the tab stays
-on Worktrees, so the worktree you came from is one `⏎` away. When herdr
+on Worktrees, so the worktree you came from is one `enter` away. When herdr
 reports an agent whose working directory is inside that worktree, the popup
 follows that agent, the first one that is working when there are several:
 Review shows its turns, `P` and `S` send comments to it, and `e` opens the
