@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file that is not text says what it is, its size in pixels for a PNG,
   JPEG, GIF, WebP or BMP picture, its size and when it changed (#48).
 - `o` opens the selected file or folder in its own application, in Files,
-  Customisations, Status, Review, a file's history, blame and Worktrees.
+  Customisations, Status, Review, an opened commit, a file's history, blame
+  and Worktrees.
   Pictures, PDFs, audio, video, plain text and Markdown open at once; a
   script, an app or any other file the system might run opens only after a
   question (#48).

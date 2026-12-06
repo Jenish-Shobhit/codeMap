@@ -90,11 +90,11 @@ JavaScript, shows its first 512 KB and says so.
 A file that is not text says what it is (`PNG image`, `PDF document`, `ZIP
 archive`), its size in pixels for a PNG, JPEG, GIF, WebP or BMP picture, its
 size, and when it last changed. `o` opens the selected file or folder in its
-own application, in Files and also in Customisations, Status, Review, the
-history of a file, blame and Worktrees. Pictures, PDFs, audio, video, plain
-text and Markdown open at once; anything the system might run instead of
-showing, such as a script or an app, opens only after a question that a plain
-`y` answers. [Keys](keys.md#the-editor-the-browser-and-copying) has the rule.
+own application, in Files and also in Customisations, Status, Review, an
+opened commit in History, the history of a file, blame and Worktrees.
+Pictures, PDFs, audio, video, plain text and Markdown open at once; anything
+the system might run instead of showing, such as a script or an app, opens
+only after a question that a plain `y` answers. [Keys](keys.md#the-editor-the-browser-and-copying) has the rule.
 
 ## Customisations
 
@@ -200,8 +200,8 @@ sha, author, date and age, its chips, the files it changed with their lines
 added and removed and a bar for each, and the first file's diff. `⏎` opens the
 commit: its files on the left and the chosen file's diff on the right. `j` `k`
 choose a file, `tab` steps into the diff and back, `]` `[` jump between hunks,
-and `⌫`, `←` or `⎋` go back to the history on the same commit. `e`, `E` and
-`b` open the chosen file, `L` shows its history and `A` its blame.
+and `⌫`, `←` or `⎋` go back to the history on the same commit. `e`, `E`, `b`
+and `o` open the chosen file, `L` shows its history and `A` its blame.
 
 <img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
 
@@ -228,8 +228,8 @@ selected commit did to that file only, under the name it had in that commit.
 the tab and the selection `L` was pressed on; in the Git popup the number keys
 still switch tabs, so `3` always shows the full history. Over Files and
 Customisations, which have no History tab, the file's history is a page over
-the popup. `e`, `E` and `b` open the file. A file with no commits yet, new or
-untracked, says so.
+the popup. `e`, `E`, `b` and `o` open the file. A file with no commits yet,
+new or untracked, says so.
 
 <img src="assets/blame.svg" width="100%" alt="The blame of open_selector.py over the Review tab: each line with the short commit id, author and date of the commit that last changed it, shown once per run of lines from the same commit, lines the turn added marked as not committed, the selected line marked, and above the lines the selected line's commit and subject.">
 
@@ -241,11 +241,11 @@ are not committed yet say so. The page opens on the line `e` would open, in
 Review the line under the cursor, and the strip above the lines names the
 selected line's commit and subject. `⏎` shows what that commit did to the
 file, `B` opens it on GitHub with the same checks as History, `y` copies its
-sha, `e`, `E` and `b` open the file at the line, and `L` shows the file's
-history. A new or untracked file, a deleted one, a binary one, an empty one
-and one over 1 MB say why there is nothing to blame. Blame runs `git blame
---porcelain` in the background, through a private copy of the index, and only
-the lines on screen are drawn.
+sha, `e`, `E` and `b` open the file at the line, `o` opens it in its own
+application, and `L` shows the file's history. A new or untracked file, a
+deleted one, a binary one, an empty one and one over 1 MB say why there is
+nothing to blame. Blame runs `git blame --porcelain` in the background,
+through a private copy of the index, and only the lines on screen are drawn.
 
 ## Branches
 

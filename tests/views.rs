@@ -7866,6 +7866,68 @@ fn o_works_on_status_review_customisations_and_worktrees() {
 }
 
 #[test]
+fn o_opens_the_chosen_file_of_an_opened_commit() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    text(&mut app);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::None,
+        "the list of commits has no file to open"
+    );
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    key(&mut app, KeyCode::Char('?'));
+    let t = text(&mut app);
+    assert!(
+        t.contains(&key_row("e   E   b   o", "open the chosen file")),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(pm.root.join("README.md").canonicalize().unwrap())
+    );
+    key(&mut app, KeyCode::Backspace);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('j'));
+    let t = text(&mut app);
+    assert!(t.contains("panemorph/actions/extract.py   +27"), "{t}");
+    assert_eq!(key(&mut app, KeyCode::Char('o')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("open extract.py in its own application?"), "{t}");
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "a paste counts as no");
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('o'));
+    let extract = pm.root.join("panemorph/actions/extract.py");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::OwnApp(extract.canonicalize().unwrap())
+    );
+    assert!(app.commit_is_open(), "the commit stays open");
+}
+
+#[test]
+fn a_paste_goes_into_the_find_line_of_the_history() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(keys::paste(&mut app, "pane\nworkflows\n"), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("/ pane workflows█"), "{t}");
+    assert!(t.contains("matches · 1"), "{t}");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        selected_subject(&app),
+        "feat: implement pane and tab workflows"
+    );
+}
+
+#[test]
 fn a_folder_says_what_changed_in_the_scope_shown() {
     let (_repo, _state, mut app) = preview_app(
         &[("docs/a.md", "# a\n"), ("src/b.rs", "fn b() {}\n")],

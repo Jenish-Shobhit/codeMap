@@ -594,7 +594,7 @@ const HISTORY_COMMIT: Sections = &[
             ("backspace ← esc", "back to the history"),
             ("B", "the commit on GitHub"),
             ("y", "copy the full sha"),
-            ("e   E   b", "open the chosen file"),
+            ("e   E   b   o", "open the chosen file"),
             ("L   A", "history of the chosen file, blame"),
         ],
     ),

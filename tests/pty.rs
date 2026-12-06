@@ -151,6 +151,14 @@ fn history_opens_a_commit_steps_into_its_diff_and_finds_a_commit() {
     press(&mut p, b"describe", "matches · 1");
     press(&mut p, b"\r", "history · 4 commits · all branches");
     wait_for_all(&p, &["2144159 · Test · "]);
+    assert!(
+        p.text().contains("\x1b[?2004h"),
+        "history asks the terminal to mark pasted text"
+    );
+    press(&mut p, b"/", "pick");
+    press(&mut p, b"\x1b[200~pane\nworkflows\x1b[201~", "matches · 1");
+    press(&mut p, b"\r", "history · 4 commits · all branches");
+    wait_for_all(&p, &["ab0eaac · Test · "]);
     p.send(b"q");
     assert!(p
         .wait_exit(Duration::from_secs(5))

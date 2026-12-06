@@ -310,7 +310,7 @@ In an opened commit:
 | `]` / `[` | next / previous hunk |
 | `space` | down 30 rows of the diff |
 | `⌫`, `←` or `⎋` | back to the history, on the same commit |
-| `e` `E` `b` | open the chosen file |
+| `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
 
 In a file's history, `⏎`, `⌫`, `←` or `⎋` in the diff go back to the

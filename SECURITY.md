@@ -64,12 +64,12 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
 
 Only a plain `y` answers yes; any other key or a paste is no
 (`only_y_discards`). codeMap asks the terminal for bracketed paste in every
-tab, so a paste is never read as keys. The only git commands that write to the repository are, from
-these keys: `add -A`, `restore --staged`, `restore --worktree`,
-`rm --cached`, `apply` (`--cached`, `--reverse` or both), `commit -m`,
-`switch --no-guess`, `switch -c`, `merge --no-edit`, `branch -D`. Every other
-git command only reads, or writes only the state directory. Nothing pushes,
-pulls, fetches, stashes, rebases or resets.
+tab, so a paste is never read as keys. The only git commands that write to
+the repository are, from these keys: `add -A`, `restore --staged`,
+`restore --worktree`, `rm --cached`, `apply` (`--cached`, `--reverse` or
+both), `commit -m`, `switch --no-guess`, `switch -c`, `merge --no-edit`,
+`branch -D`. Every other git command only reads, or writes only the state
+directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
 
 ### Untrusted text is never an option or a command
 
