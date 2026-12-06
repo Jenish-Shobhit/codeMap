@@ -2242,6 +2242,7 @@ fn status_repo() -> PmRepo {
 }
 
 fn app_at(root: &std::path::Path, state: &TempDir, view: View) -> App {
+    codemap::util::freeze_time(NOW);
     let mut app = App::new(Options {
         path: Some(root.to_path_buf()),
         view,
@@ -2714,6 +2715,7 @@ fn work_repo() -> (TempDir, TempDir) {
 }
 
 fn work_app(root: &std::path::Path, state: &TempDir) -> App {
+    codemap::util::freeze_time(NOW);
     let mut app = App::new(Options {
         path: Some(root.to_path_buf()),
         view: View::Status,
@@ -8384,6 +8386,370 @@ fn files_preview_scrolls_sideways_and_keeps_the_numbers_still() {
             dir: false,
         })
     );
+}
+
+fn long_lines_repo() -> (TempDir, TempDir) {
+    let code = long_code();
+    let repo = repo_with(&[("src/keys.rs", &code)]);
+    let p = repo.path();
+    commits_as_test(p);
+    let changed =
+        code.replacen("\"key 01\"", "\"key  1\"", 1)
+            .replacen("\"key 41\"", "\"key 4l\"", 1);
+    write(p, "src/keys.rs", &changed);
+    (repo, TempDir::new("long-lines-state"))
+}
+
+fn committed_long_lines() -> (TempDir, TempDir, App) {
+    let (repo, state) = long_lines_repo();
+    git(repo.path(), &["add", "-A"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "feat: name the keys again"],
+    );
+    let app = app_at(repo.path(), &state, View::History);
+    (repo, state, app)
+}
+
+fn find_cell(
+    buf: &ratatui::buffer::Buffer,
+    area: ratatui::layout::Rect,
+    needle: &str,
+) -> Option<(u16, u16)> {
+    let want: Vec<String> = needle.chars().map(String::from).collect();
+    let right = area.x + area.width;
+    let last_x = right.saturating_sub(want.len() as u16);
+    (area.y..area.y + area.height)
+        .flat_map(|y| (area.x..=last_x).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            want.iter()
+                .enumerate()
+                .all(|(i, c)| buf[(x + i as u16, y)].symbol() == c)
+        })
+}
+
+fn bar_colours(buf: &ratatui::buffer::Buffer, rail: ratatui::layout::Rect) -> Vec<Color> {
+    let Some(y) = (rail.y..rail.y + rail.height).find(|&y| buf[(rail.x + 1, y)].symbol() == "█")
+    else {
+        return Vec::new();
+    };
+    (rail.x..rail.x + rail.width)
+        .filter(|&x| buf[(x, y)].symbol() == "█")
+        .map(|x| buf[(x, y)].fg)
+        .collect()
+}
+
+#[test]
+fn a_diff_in_status_scrolls_sideways_and_h_at_the_left_edge_goes_back_to_the_files() {
+    let (repo, state) = long_lines_repo();
+    let mut app = work_app(repo.path(), &state);
+    assert_eq!(key(&mut app, KeyCode::Char('l')), Action::Redraw);
+    assert_eq!(app.status.focus, Focus::Body, "l steps into the diff");
+    let top = body_header(&mut app);
+    assert!(top.ends_with("hunk 1 of 2"), "{top}");
+    assert!(!top.contains("columns"), "{top}");
+    let t = text(&mut app);
+    assert!(
+        t.contains("   3      −     (\"key 01\", \"open the file in VS Code"),
+        "{t}"
+    );
+    assert!(
+        t.lines().any(|l| l.ends_with('…')),
+        "the right edge says there is more\n{t}"
+    );
+
+    assert_eq!(key(&mut app, KeyCode::Char('l')), Action::Redraw);
+    assert_eq!(app.sideways.columns, 16);
+    let room = app.sideways.room;
+    let top = body_header(&mut app);
+    assert!(
+        top.ends_with(&format!("columns 17–{} · hunk 1 of 2", 16 + room)),
+        "{top}"
+    );
+    let t = text(&mut app);
+    assert!(t.contains("   3      −…open the file in VS Code"), "{t}");
+    assert!(t.contains("        3 +…open the file in VS Code"), "{t}");
+    assert!(t.contains("   2    2  …open the file at the line"), "{t}");
+    snapshot("status_sideways", &normalize(&t, repo.path()));
+
+    key(&mut app, KeyCode::Char('$'));
+    let longest = app.sideways.longest;
+    assert_eq!(app.sideways.columns, longest - room);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(
+        app.sideways.columns,
+        longest - room,
+        "l stops at the end of the longest line"
+    );
+    key(&mut app, KeyCode::Char('0'));
+    assert_eq!(app.sideways.columns, 0);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.sideways.columns, 16);
+    key(&mut app, KeyCode::Char(']'));
+    text(&mut app);
+    assert_eq!(app.status.hunk_at_cursor(), Some(1));
+    assert_eq!(app.sideways.columns, 16, "moving keeps the columns");
+    key(&mut app, KeyCode::Left);
+    assert_eq!((app.sideways.columns, app.status.focus), (0, Focus::Body));
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(
+        app.status.focus,
+        Focus::Rail,
+        "h at the left edge goes back to the files"
+    );
+}
+
+#[test]
+fn w_wraps_the_long_lines_of_a_diff_and_w_again_unwraps_them() {
+    let (repo, state) = long_lines_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char('l'));
+    text(&mut app);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(key(&mut app, KeyCode::Char('w')), Action::Redraw);
+    assert!(app.sideways.wraps);
+    assert_eq!(app.message.as_deref(), Some("wrapping long lines in diffs"));
+    let top = body_header(&mut app);
+    assert!(top.ends_with("wrapped · hunk 1 of 2"), "{top}");
+    let buf = draw(&mut app, W, H);
+    let body = ui::areas(buf.area, View::Status).body;
+    let (x, y) = find_cell(&buf, body, "and the popup closes").expect("the end of a long line");
+    let gutter: String = (body.x..body.x + 12)
+        .map(|x| buf[(x, y)].symbol().to_string())
+        .collect();
+    assert!(
+        gutter.trim().is_empty(),
+        "a wrapped row has no number: {gutter:?}"
+    );
+    assert!(x >= body.x + 12);
+    let t = text(&mut app);
+    assert!(!t.contains("…open"), "nothing is cut while wrapping\n{t}");
+    snapshot("status_wrapped", &normalize(&t, repo.path()));
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 0, "l has nothing to scroll");
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.status.focus, Focus::Rail, "h goes back while wrapping");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    assert!(!app.sideways.wraps);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("not wrapping long lines in diffs")
+    );
+}
+
+#[test]
+fn the_new_diff_look_colours_code_changed_words_chips_and_bars() {
+    let (repo, state) = long_lines_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char('l'));
+    let theme = app.theme;
+    let buf = draw(&mut app, W, H);
+    let areas = ui::areas(buf.area, View::Status);
+    let (x, y) = find_cell(&buf, areas.body, "\"key  1\"").expect("the added line");
+    assert_eq!(buf[(x + 1, y)].bg, theme.add_bg);
+    assert_eq!(
+        buf[(x + 1, y)].fg,
+        theme.syntax.string,
+        "a string keeps its colour"
+    );
+    assert_eq!(
+        buf[(x + 6, y)].bg,
+        theme.add_word,
+        "the changed word is lit"
+    );
+    let (x, y) = find_cell(&buf, areas.body, "\"key 01\"").expect("the removed line");
+    assert_eq!(buf[(x + 1, y)].bg, theme.del_bg);
+    assert_eq!(
+        (buf[(x + 5, y)].bg, buf[(x + 6, y)].bg),
+        (theme.del_word, theme.del_word)
+    );
+    let (x, y) = find_cell(&buf, areas.body, " not staged ").expect("the chip");
+    assert_eq!(
+        (buf[(x, y)].bg, buf[(x + 1, y)].fg),
+        (theme.modified, theme.on_accent)
+    );
+    let (x, y) = find_cell(&buf, areas.body, "@@ ").expect("a hunk heading");
+    assert_eq!(buf[(x, y)].fg, theme.renamed);
+    assert_eq!(
+        buf[(x, y)].bg,
+        theme.active_row,
+        "the cursor is on the heading"
+    );
+    assert!(buf[(x, y)].modifier.contains(Modifier::BOLD));
+    let (x, y) = find_cell(&buf, areas.rail, " main ").expect("the branch chip");
+    assert_eq!(buf[(x, y)].bg, theme.accent);
+
+    let (work, work_state) = work_repo();
+    let mut app = work_app(work.path(), &work_state);
+    key(&mut app, KeyCode::Char(' '));
+    let buf = draw(&mut app, W, H);
+    let bar = bar_colours(&buf, areas.rail);
+    assert_eq!(bar.len(), usize::from(areas.rail.width) - 1);
+    assert_eq!(bar.first(), Some(&theme.add), "staged first");
+    assert_eq!(bar[bar.len() / 2], theme.modified, "then not staged");
+    assert_eq!(bar.last(), Some(&theme.renamed), "the new ones last");
+    let (_, y) = find_cell(&buf, areas.rail, "M f.txt").expect("a file row");
+    let cells: Vec<Color> = (areas.rail.x..areas.body.x)
+        .filter(|&x| buf[(x, y)].symbol() == "█")
+        .map(|x| buf[(x, y)].fg)
+        .collect();
+    assert!(
+        cells.contains(&theme.add) && cells.contains(&theme.del),
+        "{cells:?}"
+    );
+}
+
+#[test]
+fn review_scrolls_its_diff_sideways_and_shows_the_progress_in_green() {
+    let (repo, state) = long_lines_repo();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    let t = text(&mut app);
+    assert!(t.contains("since HEAD · 1 file"), "{t}");
+    assert!(t.contains("reviewed 0 of 2 hunks"), "{t}");
+    assert!(t.contains("✓ 0 of 2 reviewed"), "{t}");
+    assert_eq!(app.changes.focus, Focus::Body, "Review opens on the diff");
+    key(&mut app, KeyCode::Char(' '));
+    let theme = app.theme;
+    let buf = draw(&mut app, W, H);
+    let rail = ui::areas(buf.area, View::Changes).rail;
+    let bar = bar_colours(&buf, rail);
+    assert_eq!(bar.first(), Some(&theme.add));
+    assert_eq!(bar.last(), Some(&theme.rule));
+    let t = text(&mut app);
+    assert!(t.contains("✓ 1 of 2 reviewed"), "{t}");
+    assert!(t.contains("reviewed 1 of 2 hunks"), "{t}");
+    assert!(t.contains("  1/2"), "{t}");
+
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 16);
+    let top = body_header(&mut app);
+    assert!(top.contains("columns 17–"), "{top}");
+    assert!(top.ends_with("✓ 1 of 2 reviewed"), "{top}");
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!((app.sideways.columns, app.changes.focus), (0, Focus::Body));
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(
+        app.changes.focus,
+        Focus::Rail,
+        "h at the left edge goes back"
+    );
+    key(&mut app, KeyCode::Char('w'));
+    assert!(!app.sideways.wraps, "w belongs to the diff");
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.changes.focus, Focus::Body, "l steps into the diff");
+}
+
+#[test]
+fn the_diffs_of_a_commit_a_file_s_history_and_blame_scroll_sideways() {
+    let (_repo, _state, mut app) = committed_long_lines();
+    key(&mut app, KeyCode::Enter);
+    assert!(app.history.show_diff);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.history.focus, Focus::Body, "l steps into the diff");
+    text(&mut app);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 16);
+    let top = body_header(&mut app);
+    assert!(
+        top.contains("columns 17–") && top.ends_with("hunk 1 of 2"),
+        "{top}"
+    );
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.sideways.columns, 0);
+    assert!(app.history.show_diff);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(
+        !app.history.show_diff,
+        "h at the left edge goes back to the history"
+    );
+
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_history().show_diff);
+    let t = text(&mut app);
+    assert!(t.contains("feat: name the keys again"), "{t}");
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 16);
+    let t = text(&mut app);
+    assert!(t.contains("…open the file in VS Code"), "{t}");
+    key(&mut app, KeyCode::Char('h'));
+    assert!(app.shown_history().show_diff);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(!app.shown_history().show_diff && app.file_history.is_some());
+
+    key(&mut app, KeyCode::Char('A'));
+    assert!(app.blame.is_some());
+    text(&mut app);
+    key(&mut app, KeyCode::Char('g'));
+    for _ in 0..2 {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(blame_page(&app).diff.is_some());
+    let t = text(&mut app);
+    let top = t.lines().nth(2).unwrap_or_default();
+    assert!(top.contains("  feat: name the keys again  "), "{t}");
+    draw(&mut app, 100, H);
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.sideways.columns, 16);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(blame_page(&app).diff.is_some());
+    key(&mut app, KeyCode::Char('h'));
+    assert!(blame_page(&app).diff.is_none(), "back to the same line");
+    assert_eq!(blame_page(&app).selected_number(), 3);
+}
+
+fn fits_small_windows(app: &mut App, page: &str) {
+    for (w, h) in [(60u16, 12u16), (40, 8)] {
+        let t = ui::buffer_text(&draw(app, w, h));
+        assert!(t.lines().count() <= h as usize, "{page} {w}x{h}\n{t}");
+        assert!(
+            t.lines().all(|l| codemap::util::width(l) <= w as usize),
+            "{page} {w}x{h}\n{t}"
+        );
+    }
+}
+
+#[test]
+fn every_diff_page_fits_a_small_window() {
+    let (repo, state) = long_lines_repo();
+    let mut status = work_app(repo.path(), &state);
+    fits_small_windows(&mut status, "status list");
+    key(&mut status, KeyCode::Char('l'));
+    fits_small_windows(&mut status, "status diff");
+    key(&mut status, KeyCode::Char('l'));
+    fits_small_windows(&mut status, "status diff moved sideways");
+    key(&mut status, KeyCode::Char('w'));
+    fits_small_windows(&mut status, "status diff wrapped");
+    key(&mut status, KeyCode::Char('w'));
+    key(&mut status, KeyCode::Char('0'));
+    key(&mut status, KeyCode::Char('h'));
+    key(&mut status, KeyCode::Char(' '));
+    key(&mut status, KeyCode::Char('c'));
+    assert!(status.commit.open);
+    fits_small_windows(&mut status, "the commit box");
+
+    let mut review = app_at(repo.path(), &state, View::Changes);
+    fits_small_windows(&mut review, "review");
+    key(&mut review, KeyCode::Char('l'));
+    key(&mut review, KeyCode::Char('l'));
+    fits_small_windows(&mut review, "review moved sideways");
+
+    let (_done, _done_state, mut app) = committed_long_lines();
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('l'));
+    fits_small_windows(&mut app, "a commit");
+    key(&mut app, KeyCode::Char('L'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_history().show_diff);
+    fits_small_windows(&mut app, "a file's history");
+    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.blame.as_ref().is_some_and(|page| page.diff.is_some()));
+    fits_small_windows(&mut app, "blame");
 }
 
 #[test]
