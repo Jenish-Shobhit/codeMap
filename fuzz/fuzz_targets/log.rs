@@ -1,10 +1,14 @@
 #![no_main]
 
 use codemap::git::graph::{self, check, is_object_id, Commit, Fit, GraphRow};
+use codemap::theme::Theme;
+use codemap::ui::parts;
+use codemap::util;
 use libfuzzer_sys::fuzz_target;
 
 const MOST_COMMITS: usize = 400;
 const BUDGETS: [usize; 7] = [0, 1, 2, 4, 7, 13, 60];
+const ROOMS: [usize; 8] = [0, 1, 4, 9, 13, 27, 40, 65];
 
 fn sha(i: usize) -> String {
     format!("{i:040x}")
@@ -64,15 +68,47 @@ fn assert_drawn_right(commits: &[Commit]) {
     }
 }
 
+fn assert_names_fit(commit: &Commit, t: &Theme) {
+    let labels = commit.chips();
+    let names: String = parts::in_chip_order(&labels)
+        .iter()
+        .map(|label| parts::shown(&label.name))
+        .collect();
+    for room in ROOMS {
+        let subject = parts::subject_spans(&commit.subject, t, t.rail, false);
+        let wanted = parts::spans_width(&subject).min(room.div_ceil(2));
+        let row = parts::subject_beside_chips(subject, &labels, None, room, t, t.rail);
+        assert!(parts::spans_width(&row) <= room, "{room}: {row:?}");
+        let beside_the_subject: usize = row
+            .iter()
+            .skip_while(|(text, look)| {
+                look.fg != Some(t.on_accent) && !(look.fg == Some(t.muted) && text == " ")
+            })
+            .map(|(text, _)| util::width(text))
+            .sum();
+        assert!(beside_the_subject + wanted <= room, "{room}: {row:?}");
+        let rows = parts::chip_rows(&labels, room, room, t, t.body);
+        let pieces: String = rows
+            .iter()
+            .flatten()
+            .filter(|(_, look)| look.fg == Some(t.on_accent))
+            .map(|(text, _)| &text[1..text.len() - 1])
+            .collect();
+        assert_eq!(pieces, names, "{room}");
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let out = String::from_utf8_lossy(data);
     let commits = graph::parse_log(&out);
+    let theme = Theme::from_config_text("");
     for commit in &commits {
         assert!(is_object_id(&commit.sha));
         assert_eq!(commit.short().len(), 7);
         let _ = commit.is_head();
         let _ = commit.labels();
         let _ = commit.chips();
+        assert_names_fit(commit, &theme);
     }
     assert_drawn_right(&commits);
     assert_drawn_right(&history_of(data));
