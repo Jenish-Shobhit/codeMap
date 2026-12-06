@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                              4 commits · 5 branches · 1 worktree · HEAD main
+
+ ab0eaac   worktree-agent-a4922c0ffee1                    panemorph/actions/__init__.py   +2                                                        hunk 1 of 1
+  worktree-agent-a0f27beef00a   release/0.1   v0.1.0
+ feat: implement pane and tab workflows                   @@ lines 1–2
+ Test · 21 Sep 2026, 9:44 PM · 2 minutes ago                      1 + """Executable paneMorph actions declared by the Herdr plugin manifest."""
+                                                                  2 +
+ 4 files                             +195
+ A panemorph/actions/__init__.py     +2        █
+ A panemorph/actions/extract.py      +27       ██
+ A …nemorph/actions/open_selector.py +64       ████
+ A panemorph/actions/selector.py     +102      █████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

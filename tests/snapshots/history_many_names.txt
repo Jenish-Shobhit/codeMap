@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                              4 commits · 5 branches · 1 worktree · HEAD main
+
+ history · 4 commits · all branches                                                               feat: implement pane and tab workflows
+ ◉──╮ 058bf10 Merge branch 'docs'  main                                         Test         2m   ab0eaac · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+ │  ● 2144159 docs: describe workflows  docs                                    Test         2m    worktree-agent-a4922c0ffee1   worktree-agent-a0f27beef00a
+ ●──╯ ab0eaac feat: implement pane and tab wo…  worktree-agent-a4922c0…   +3    Test         2m    release/0.1   v0.1.0
+ ●    faa2961 feat: add Herdr API client and topology planner                   Test         2m
+                                                                                                  4 files                               +195
+                                                                                                  A panemorph/actions/__init__.py       +2         █
+                                                                                                  A panemorph/actions/extract.py        +27        ██
+                                                                                                  A panemorph/actions/open_selector.py  +64        ████
+                                                                                                  A panemorph/actions/selector.py       +102       █████
+                                                                                                  ────────────────────────────────────────────────────────────
+                                                                                                  panemorph/actions/__init__.py   +2
+                                                                                                  @@ lines 1–2
+                                                                                                          1 + """Executable paneMorph actions declared by the …
+                                                                                                          2 +
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

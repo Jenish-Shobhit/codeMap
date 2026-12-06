@@ -140,19 +140,14 @@ pub fn commit_line(row: Row, width: usize, now: i64, t: &Theme, bg: Color) -> Li
     left.push((format!("{} ", commit.short()), muted));
     let right_w = BEFORE_AUTHOR + AUTHOR_WIDTH + AGE_WIDTH + AFTER_AGE;
     let region = width.saturating_sub(parts::spans_width(&left) + right_w);
-    let mut extras: Vec<Span> = Vec::new();
-    for label in commit.chips() {
-        extras.push((" ".to_string(), muted));
-        extras.push(parts::ref_chip(&label, t));
-    }
-    extras.extend(row.note);
-    let subject_w = region.saturating_sub(parts::spans_width(&extras));
-    let subject = parts::clip(
+    let middle = parts::subject_beside_chips(
         parts::subject_spans(&commit.subject, t, bg, row.selected),
-        subject_w,
+        &commit.chips(),
+        row.note,
+        region,
+        t,
+        bg,
     );
-    let mut middle = subject;
-    middle.extend(extras);
     let author = parts::short_author(&commit.author, AUTHOR_WIDTH);
     let age = util::ago(commit.time, now);
     Line::new()
@@ -444,9 +439,8 @@ fn side(
     for line in facts(c, now, w) {
         top.push(Line::new().push(line, style(t.muted, t.body)));
     }
-    let labels = c.chips();
-    if !labels.is_empty() {
-        top.push(Line::new().extend(parts::chips_line(&labels, t, t.body)));
+    for chips in parts::chip_rows(&c.chips(), w, w, t, t.body) {
+        top.push(Line::new().extend(chips));
     }
     let listed = files.map_or(1, |f| f.len().min(FILES_IN_THE_SIDE + 1));
     let below = match in_a_file {

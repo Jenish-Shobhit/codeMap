@@ -107,6 +107,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review no longer says `session · turns 3–3` for a session of one turn (#53).
 - The empty Review page names the commit `HEAD` points at, instead of the
   newest commit of any branch (#62).
+- A commit that several branches point at keeps its subject in History, a
+  file's history and the Branches side, where the branch names used to take
+  the whole row. The subject keeps at least half the room it needs; the names
+  follow, `HEAD`'s branch first, then other branches, tags and remote
+  branches, with one that repeats a branch beside it last. A name that does
+  not fit is cut with `…`, and the ones left over are counted in a muted
+  chip such as `+2`. The side and an opened commit list every name in full,
+  over as many rows as they need (#63).
 
 ## [0.2.0] - 2026-12-04
 
