@@ -71,11 +71,13 @@ keys of the page you are on and `q` closes it.
 
 ## Three popups
 
-<img src="docs/assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents on the right with a plus beside every line the turn added.">
+<img src="docs/assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents in colour on the right, with a plus and a tinted band on every line the turn added.">
 
-**Files** shows the worktree as a tree, with the selected file beside it.
-Files the last turn touched carry `M`, `A` or `R`, and each line the turn
-added has a `+`. `/` finds a file by name.
+**Files** shows the worktree as a tree, with the selected file beside it, in
+colour for code, configuration and Markdown
+([23 languages](docs/usage.md#files)). Files the last turn touched carry `M`,
+`A` or `R`, and each line the turn added has a `+` and a tinted band. `/`
+finds a file by name.
 
 <img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, skills, an agent, a command, a hook and an MCP server with counts, and the selected skill's description and first lines.">
 

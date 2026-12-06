@@ -1,0 +1,15 @@
+[table]
+name = "value"  # comment
+[[array.of.tables]]
+point = { x = 1, y = -2.5, ok = true }
+"quoted key".bare = 'literal'
+text = """
+multi"""
+when = 1979-05-27T07:32:00Z
+on: [push, pull_request]
+jobs:
+  test:
+    - run: |
+        cargo test # inside
+    anchor: &a {x: 1, y: [2, three]}
+{"key": "value", "n": -1.5e3, "ok": true, "none": null} // comment

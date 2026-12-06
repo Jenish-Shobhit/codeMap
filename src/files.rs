@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -5,6 +6,7 @@ use std::time::SystemTime;
 use crate::app::{App, Focus, Location};
 use crate::contents::{self, Unread};
 use crate::git::{FileDiff, LineKind};
+use crate::syntax::{self, Lang, Span};
 use crate::util;
 
 pub const MAX_FILES: usize = 20_000;
@@ -234,6 +236,7 @@ pub struct Preview {
     pub modified: Option<SystemTime>,
     pub truncated: bool,
     pub body: Body,
+    pub colours: Vec<Vec<Span>>,
 }
 
 impl Preview {
@@ -243,6 +246,24 @@ impl Preview {
             _ => 0,
         }
     }
+
+    pub fn colours_of_line(&self, i: usize) -> &[Span] {
+        self.colours.get(i).map_or(&[], Vec::as_slice)
+    }
+}
+
+pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
+    let first = lines.first().map_or("", String::as_str);
+    let Some(lang) = Lang::detect(rel, first) else {
+        return Vec::new();
+    };
+    let shown = lines
+        .iter()
+        .map(|line| match line.chars().any(char::is_control) {
+            true => Cow::Owned(util::sanitize_line(line)),
+            false => Cow::Borrowed(line.as_str()),
+        });
+    syntax::highlight(lang, shown)
 }
 
 fn body_of(bytes: &[u8], truncated: bool) -> Body {
@@ -270,12 +291,17 @@ pub fn preview(root: &Path, rel: &str) -> Preview {
         Err(Unread::Failed(why)) => (stat_size(), false, Body::Unreadable(why)),
         Err(why) => (stat_size(), false, Body::Unreadable(why.says())),
     };
+    let colours = match &body {
+        Body::Text(lines) => colours_of(rel, lines),
+        _ => Vec::new(),
+    };
     Preview {
         path: rel.to_string(),
         size,
         modified,
         truncated,
         body,
+        colours,
     }
 }
 

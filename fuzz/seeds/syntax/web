@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<div class="a" id=main>Text &amp; more <!-- comment --></div>
+<img src="x.png"
+     alt="multi
+line">
+<script>
+const re = /ab+c\/[/]x/gi; const half = a / 2 / b; let s = `t ${x}
+`;
+const page = (<><p>Don't {name} // text</p><List items={x.filter((y) => y)} /></>);
+</script><style>@media (max-width: 600px) { .card:hover { color: #fff; width: calc(100% - 2px); } }</style>
+<![CDATA[ <raw> ]]>

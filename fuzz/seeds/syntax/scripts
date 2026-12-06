@@ -1,0 +1,23 @@
+#!/bin/sh
+echo "a # b" 'c # d' e#f ${#arr[@]} # real comment
+cat <<'EOF' > out.txt
+it's $HOME
+EOF
+@decorator
+class Thing(Base):
+    """Doc
+    # not a comment
+    """
+=begin
+block
+=end
+sql = <<~SQL
+  SELECT 'it''s' FROM t; -- comment
+SQL
+local x = [[long
+string]] --[==[ block
+comment ]==]
+FROM rust:1.90 AS build
+.PHONY: all
+CC := gcc
+	$(CC) -o out main.c

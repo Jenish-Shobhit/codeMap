@@ -20,8 +20,13 @@ threads ask git for the files it tracks or does not ignore, the diff in scope,
 what is staged and what is not, the commit log, the worktrees and the
 branches. The commit
 graph is laid out in lanes and drawn with box characters. A file's preview
-reads at most its first 512 KB. Hunks are named by the function line git
-prints in each hunk header.
+reads at most its first 512 KB and is coloured once, as it loads, by a small
+lexer per language in `src/syntax/`: it reads one line at a time and carries
+open strings, block comments, heredocs and Markdown fences to the next line,
+but builds no syntax tree. It colours the cleaned text that is drawn (tabs
+expanded, control characters shown as `·`), so colour never changes which
+characters reach the screen. Hunks are named by the function line git prints
+in each hunk header.
 
 **Recording turns.** herdr runs `codemap hook` on every
 `pane.agent_status_changed` event. A change to `working` starts a turn; a
