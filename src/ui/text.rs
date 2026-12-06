@@ -567,6 +567,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_mark_with_no_letter_before_it_takes_no_column() {
+        let line = "\u{fe0f} fix";
+        let row = cut(line, &[], 0, 10);
+        assert_eq!((row.end(), row.plain()), (4, line.to_string()));
+        let alone = cut("\u{fe0f}", &[], 0, 10);
+        assert_eq!((alone.end(), alone.plain()), (0, "\u{fe0f}".to_string()));
+        assert_eq!(wrap_ranges(line, 3).len(), 2);
+    }
+
     const AWKWARD: [&str; 16] = [
         "⚠️ fix the build",
         "✔️✔️✔️✔️✔️✔️",

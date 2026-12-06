@@ -9,7 +9,7 @@ fn runs_fit(row: &Row, width: usize, line: &str) {
     let mut column = 0;
     for run in &row.runs {
         assert!(run.column >= column, "{line:?} {row:?}");
-        assert!(run.width > 0 || run.text.is_empty(), "{line:?} {row:?}");
+        assert!(!run.text.is_empty(), "{line:?} {row:?}");
         column = run.column + run.width;
     }
     assert!(width == 0 || row.end() <= width, "{line:?} in {width}: {row:?}");

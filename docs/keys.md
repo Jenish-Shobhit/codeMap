@@ -368,9 +368,9 @@ with `open` on macOS and `xdg-open` on Linux, so they use your default browser.
 `xdg-open` on Linux; `CODEMAP_OPENER` names another program. codeMap follows
 links first and judges the file they lead to. Pictures, PDFs, audio, video,
 plain text and Markdown open at once, as long as the file is not executable
-and, on macOS, does not name an application of its own to open it. Folders open at once, except one whose name has an
-extension or that holds a `Contents` folder, as a Mac app does. Everything
-else, such as a script, an app, a web page, an SVG, a spreadsheet, a
+and, on macOS, does not name an application of its own to open it. Folders
+open at once, except one whose name has an extension or that holds a
+`Contents` folder, as a Mac app does. Everything else, such as a script, an app, a web page, an SVG, a spreadsheet, a
 configuration file or a file with no extension, opens only after a question:
 
 ```text

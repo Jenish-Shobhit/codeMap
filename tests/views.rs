@@ -7139,7 +7139,7 @@ fn the_box_names(name: &str, app: &mut App, wanted: &[&str]) -> Vec<String> {
 }
 
 const EVERY_PAGE: [&str; 7] = ["?", "q", "esc", "ctrl", "c", "p", "T"];
-const ON_A_FILE: [&str; 7] = ["e", "E", "b", "B", "y", "L", "A"];
+const ON_A_FILE: [&str; 8] = ["e", "E", "b", "B", "o", "y", "L", "A"];
 const MOVING: [&str; 8] = ["j", "k", "d", "u", "g", "G", "PgDn", "PgUp"];
 
 fn with_the_common(page: &[&'static str], groups: &[&[&'static str]]) -> Vec<&'static str> {
@@ -7166,6 +7166,9 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "a",
         "space",
         "backspace",
+        "0",
+        "$",
+        "w",
         "M",
         "A",
         "D",
@@ -7262,6 +7265,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "e",
         "E",
         "b",
+        "o",
         "A",
     ];
     the_box_names(
@@ -7284,6 +7288,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "e",
         "E",
         "b",
+        "o",
         "L",
     ];
     the_box_names("blame", &mut blame, &with_the_common(&page, &[&MOVING]));
@@ -7297,7 +7302,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     );
 
     let mut worktrees = worktrees_tab();
-    let page = ["enter", "r", "e", "E", "y"];
+    let page = ["enter", "r", "e", "E", "o", "y"];
     the_box_names(
         "worktrees",
         &mut worktrees.app,
