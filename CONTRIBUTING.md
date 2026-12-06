@@ -63,7 +63,7 @@ requires.
 | `tests/git_branch.rs` | listing branches against a local bare `origin`, the default branch, switching, creating, merging and deleting, and the count of commits a deletion would lose |
 | `tests/gh.rs` | reading pull requests: fixture JSON, and a fake `gh` that prints it, fails, prints something else or outlives the timeout |
 | `tests/manifest.rs` | `herdr-plugin.toml` against herdr 0.9.0's link rules |
-| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back |
+| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back, scrolling the Files preview sideways and wrapping it, and `o` on a script answered no |
 | `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign and unreadable plugin listings, checksums, unsafe archives, install folders, interrupts during the relink, `--keys`, `--uninstall`, a script cut at every byte of its last line, and that the script has no comments |
 | `tests/syntax.rs` | the colours of the Files preview: a real-looking sample of every language, strings and comments left open at the end of a file, Rust lifetimes and nested comments, `#` and `//` inside strings and links, JSX, wide and combining characters, CRLF, empty files, spans that fit their line for any text, and lines of 100,000 characters and files of 512 KB coloured in time |
 | `tests/no_comments.rs` | no comments anywhere in our Rust or Python code, the fuzz targets included |
@@ -73,7 +73,10 @@ program to run from `Options::gh`, which only `main` fills from `CODEMAP_GH`.
 Tests pass a path that does not exist (`no_gh()`), or a shell script they
 write into a temporary directory (`fake_gh`, `gh_printing` in
 `tests/common/mod.rs`); the pseudo-terminal helper sets `CODEMAP_GH` the same
-way for the binary it starts.
+way for the binary it starts. No test starts a real application for `o`
+either: view tests only look at the action a key returns, the
+pseudo-terminal helper sets `CODEMAP_OPENER` to a program that does not
+exist, and the test of `o` points it at a script that records its arguments.
 
 ### Snapshot tests
 
@@ -132,8 +135,10 @@ for every parser of text codeMap does not control: the output of `git diff`,
 `git log`, `git blame`, `git for-each-ref` and `git worktree list`, `gh`'s
 JSON and error messages, herdr's config and events, the files the
 Customisations popup reads, file names in the Files tree, the width helpers,
-and the colouring of any file in the Files preview (`syntax`, which checks
-that every colour fits its line in every language). It is a crate of its own,
+the colouring of any file in the Files preview (`syntax`, which checks
+that every colour fits its line in every language), the kind and picture size
+of a file that is not text (`picture`), and how the preview cuts and wraps a
+long line (`layout`). It is a crate of its own,
 outside the root package, and needs a
 nightly compiler. CI pins the same nightly and cargo-fuzz version (the
 `fuzz` job in `.github/workflows/ci.yml`):

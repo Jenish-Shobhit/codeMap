@@ -72,6 +72,30 @@ colouring reads the code line by line rather than parsing it, so an unusual
 construct can come out in the wrong colour; the text itself is always shown
 as it is.
 
+The right end of the preview's top line says where you are:
+`lines 106–136 of 439`, and `columns 17–114` once you scroll sideways. When
+the window is narrow, the size and line count give way first, then the
+status, then the start of the path. Step into the preview with `tab` or `l`.
+`l` and `h` scroll a long line sideways, `0` and `$` jump to its start and to
+the end of the longest line on screen, and `h` at the left edge goes back to
+the tree. The line numbers and the `+` marks stay where they are, and a muted
+`…` shows the side that has more. `w` wraps long lines instead: a wrapped line
+breaks at spaces, inside a word only when the word is longer than the row,
+and keeps its number on its first row. Markdown and plain text start wrapped,
+code and configuration do not, and codeMap keeps your choice for each kind
+until it closes. Scrolling moves by rows, and `⏎` opens the editor at the
+line of the highlighted row. A file of one very long line, such as minified
+JavaScript, shows its first 512 KB and says so.
+
+A file that is not text says what it is (`PNG image`, `PDF document`, `ZIP
+archive`), its size in pixels for a PNG, JPEG, GIF, WebP or BMP picture, its
+size, and when it last changed. `o` opens the selected file or folder in its
+own application, in Files and also in Customisations, Status, Review, the
+history of a file, blame and Worktrees. Pictures, PDFs, audio, video, plain
+text and Markdown open at once; anything the system might run instead of
+showing, such as a script or an app, opens only after a question that a plain
+`y` answers. [Keys](keys.md#the-editor-the-browser-and-copying) has the rule.
+
 ## Customisations
 
 <img src="assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, two skills, an agent, a command, a hook and an MCP server listed with counts, and the selected skill's description, size and first lines on the right.">

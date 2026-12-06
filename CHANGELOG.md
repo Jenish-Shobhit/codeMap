@@ -12,8 +12,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Files preview shows code, configuration and Markdown in colours from
   your herdr theme, for 23 languages, and a line the last turn added gets a
   tinted band as well as its `+`.
+- The Files preview says where you are on the right of its top line, such as
+  `lines 106–136 of 439`. In the preview `l` and `h` scroll long lines
+  sideways, `0` and `$` jump to the first column and to the end of the longest
+  line, and a muted `…` marks the side that has more. `w` wraps long lines;
+  Markdown and plain text start wrapped, code and configuration do not, and
+  each kind keeps your choice until codeMap closes (#48).
+- A file that is not text says what it is, its size in pixels for a PNG,
+  JPEG, GIF, WebP or BMP picture, its size and when it changed (#48).
+- `o` opens the selected file or folder in its own application, in Files,
+  Customisations, Status, Review, a file's history, blame and Worktrees.
+  Pictures, PDFs, audio, video, plain text and Markdown open at once; a
+  script, an app or any other file the system might run opens only after a
+  question (#48).
 
 ### Changed
+
+- Pasted text now arrives as one paste in every tab, not only in Status and
+  Branches, so a paste never acts as keys; it goes into a search or a comment
+  being typed, and answers no to a question.
 
 - `codemap --help` opens with what codeMap is today: your agents' files, what
   they changed, and what they run with.
@@ -33,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   left, the chosen file's diff on the right, `tab` between them and `]` `[`
   between hunks. `/` finds a commit by words, author or sha, and `a` shows
   only the current branch. A file's history uses the same rows.
+
+### Fixed
+
+- A folder in Files with no changes says `nothing changed here since HEAD`
+  instead of `nothing changed here in since HEAD`, and reads right in every
+  scope (#52).
+- A file of one line longer than 512 KB, such as minified JavaScript, shows
+  the part that was read and says only that part is shown, instead of an
+  empty preview (#55).
 
 ## [0.2.0] - 2026-12-04
 

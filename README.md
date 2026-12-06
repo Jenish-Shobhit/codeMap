@@ -77,7 +77,8 @@ keys of the page you are on and `q` closes it.
 colour for code, configuration and Markdown
 ([23 languages](docs/usage.md#files)). Files the last turn touched carry `M`,
 `A` or `R`, and each line the turn added has a `+` and a tinted band. `/`
-finds a file by name.
+finds a file by name. Long lines scroll sideways or wrap, a picture or a PDF
+says what it is, and `o` opens a file in its own application.
 
 <img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, skills, an agent, a command, a hook and an MCP server with counts, and the selected skill's description and first lines.">
 
@@ -104,6 +105,8 @@ look at every worktree.
 | `tab` | Files, Status, Review, a commit | switch between the list and the body |
 | `/` | Files, History | find a file, find a commit |
 | `e` | on a file | open it in your editor, beside the agent |
+| `o` | on a file or folder | open it in its own application; asks first for anything the system might run |
+| `h` `l` `w` | Files preview | scroll sideways, wrap long lines |
 | `1` to `5` | Git | status, review, history, branches, worktrees |
 | `space` / `c` | Status | stage or unstage / commit what is staged |
 | `v` `c` `P` | Review | select lines, comment, type the comments into the agent's prompt |
