@@ -282,11 +282,44 @@ where
 }
 
 fn edit_here(path: &Path, line: Option<u32>) -> Result<(), String> {
-    let Some(mut editor) = open::editor_command(path, line) else {
+    let Some(editor) = open::editor_command(path, line) else {
         return Err("there is no editor to run".into());
     };
     let program = editor.get_program().to_string_lossy().into_owned();
-    editor_outcome(&program, editor.status())
+    editor_outcome(&program, wait_deaf_to_the_keyboard(editor))
+}
+
+struct KeyboardSignalsIgnored {
+    interrupt: libc::sighandler_t,
+    quit: libc::sighandler_t,
+}
+
+impl KeyboardSignalsIgnored {
+    fn now() -> Self {
+        let ignore = libc::SIG_IGN;
+        let (interrupt, quit) = unsafe {
+            (
+                libc::signal(libc::SIGINT, ignore),
+                libc::signal(libc::SIGQUIT, ignore),
+            )
+        };
+        KeyboardSignalsIgnored { interrupt, quit }
+    }
+}
+
+impl Drop for KeyboardSignalsIgnored {
+    fn drop(&mut self) {
+        unsafe {
+            libc::signal(libc::SIGINT, self.interrupt);
+            libc::signal(libc::SIGQUIT, self.quit);
+        }
+    }
+}
+
+fn wait_deaf_to_the_keyboard(mut program: std::process::Command) -> io::Result<ExitStatus> {
+    let mut child = program.spawn()?;
+    let _while_it_runs = KeyboardSignalsIgnored::now();
+    child.wait()
 }
 
 fn editor_outcome(program: &str, ran: io::Result<ExitStatus>) -> Result<(), String> {

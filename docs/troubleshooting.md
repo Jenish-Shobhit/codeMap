@@ -209,7 +209,10 @@ Outside herdr, or when codeMap is pinned, the editor takes over the terminal
 and the popup comes back when it closes. If the editor cannot start, the line
 at the foot of the popup says so, such as `could not start the editor nvim: No
 such file or directory (os error 2)`; if it ends with an error, the line says
-`the editor nvim exited with exit status: 1`.
+`the editor nvim exited with exit status: 1`. While the editor runs, `ctrl c`
+typed in the terminal goes to the editor alone: codeMap ignores it, as git
+does, so an editor that leaves the keyboard to the terminal (`code -w`) can be
+stopped without closing codeMap.
 
 Inside herdr, the popup and the editor split take their environment from the
 herdr server, not from your shell: herdr's

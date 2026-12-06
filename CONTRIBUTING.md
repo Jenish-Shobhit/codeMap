@@ -128,6 +128,29 @@ CODEMAP_BIN=target/release/codemap \
   cargo test --test pty smoke -- --ignored --nocapture           # codeMap on its own repository
 ```
 
+`drive` in `tests/pty.rs` is a tool for looking at real screens: it starts the
+binary on a pseudo-terminal, presses the keys you name and prints the screen
+as text. Try a change on a repository of your own making with it:
+
+```sh
+DRIVE_ARGS="--view status /tmp/some-repo" DRIVE_SIZE=120x30 DRIVE_QUIET=1 DRIVE_LAST=1 \
+  DRIVE_KEYS='j|<tab>|l|<show>|w|<show>' cargo test --test pty drive -- --ignored --nocapture
+```
+
+`DRIVE_ARGS` are the arguments to `codemap`. `DRIVE_KEYS` are keys between `|`:
+a named key (`<esc>` `<enter>` `<tab>` `<bs>` `<space>` `<up>` `<down>`
+`<left>` `<right>` `<home>` `<end>` `<pgup>` `<pgdn>`, `<C-d>` for any control
+key, `<bar>` for `|`), `<show>` to print the screen there, or text to type.
+`DRIVE_SIZE` is the terminal (`164x34` by default), `DRIVE_PAUSE` the wait
+after each key in milliseconds (450). `DRIVE_QUIET` prints only at `<show>`
+and after the last key, `DRIVE_LAST` the screen once the popup has ended, and
+the line `===== ended: clean (exit 0)` tells a clean end from an error. A
+variable `DRIVE_ENV_<NAME>` sets `NAME` for the binary. The editor,
+`CODEMAP_OPENER`, `CODEMAP_BROWSER`, `code` and `open` are programs that do
+nothing unless you name others that way, so no key opens anything real. Keys
+that write (`space`, `c`, `x`, `n`, `m`, `D`, `enter` on a branch or a
+worktree) write to the repository you name.
+
 ### Fuzzing
 
 `fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets

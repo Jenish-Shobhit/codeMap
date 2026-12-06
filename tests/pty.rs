@@ -1078,6 +1078,52 @@ fn an_editor_that_cannot_start_is_named_on_the_message_line() {
 }
 
 #[test]
+fn ctrl_c_typed_while_the_editor_runs_reaches_the_editor_and_not_the_popup() {
+    let repo = repo_with(&[("a.txt", "alpha words\n"), ("b.txt", "beta words\n")]);
+    let state = TempDir::new("pty-edit-interrupt-state");
+    let bin = TempDir::new("pty-edit-interrupt-editor");
+    let editor = bin.path().join("editor");
+    let finished = bin.path().join("finished");
+    executable(
+        &editor,
+        &format!(
+            "#!/bin/sh\ntrap '' INT QUIT\nkill -INT 0\nkill -QUIT 0\nsleep 0.2\n: > '{}'\nexit 0\n",
+            finished.display()
+        ),
+    );
+    let state_s = state.path().display().to_string();
+    let editor_s = editor.display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor_s)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &[" files · 2", "alpha words"]);
+    p.send(b"\r");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !finished.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the editor never finished"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    press(&mut p, b"j", "beta words");
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup outlived the signals the terminal sent its editor"
+    );
+    let pid = p.child.id() as libc::pid_t;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    let ended = p
+        .wait_exit(Duration::from_secs(5))
+        .expect("once the editor is gone, an interrupt ends the popup again");
+    assert!(!ended.success(), "{ended:?}");
+}
+
+#[test]
 fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
     let words = |word: &str| format!("fn main() {{ let words = \"{}\"; }}\n", word.repeat(60));
     let repo = repo_with(&[("main.rs", &format!("{}{}", words("far "), words("near ")))]);

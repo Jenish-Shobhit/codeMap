@@ -131,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where the cursor is: it clears the screen and draws all of it again. An
   editor that cannot start, or that exits with an error, is named on the line
   at the foot of the popup (#70).
+- Outside herdr, or when codeMap is pinned, `ctrl c` typed in the terminal
+  while an editor that leaves the keyboard alone runs (such as
+  `EDITOR="code -w"`) no longer closes codeMap as well. codeMap ignores the
+  interrupt and quit signals until the editor ends, as git does (#73).
 - A test of blame on a long file no longer fails on a slow machine: it counts
   the rows each frame builds instead of timing them (#58).
 - Review's file list moves in the order it is drawn: folder by folder, the
