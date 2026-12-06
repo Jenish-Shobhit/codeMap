@@ -158,7 +158,10 @@ preview shows at most 512 KiB; Status and Review a new file's first 20,000
 lines within its first 4 MiB, noting when the rest is left out; blame refuses
 files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
 TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
-(repository and other files apart), then is listed by name and size. An
+(repository and other files apart), then is listed by name and size. The text
+it shows of the selected file is read again when it is selected, by the same
+rules and up to the same 1 MiB, and only that one file's text is kept; a file
+with a NUL byte in its first 8,000 bytes is not shown. An
 unreadable source shows "not read" and why; `.git/info/exclude` is capped too.
 The kind of a file that is not text and the size of a picture come from the
 same 512 KiB, read by codeMap's own parser, which looks at no byte past the
@@ -167,11 +170,12 @@ end (fuzz target `picture`).
 ### Customisations shows names, not secrets
 
 Every value is cleaned of control and invisible characters and cut to 80 to
-400 characters (`src/custom.rs`). Shown:
+320 characters (`src/custom.rs`). Shown:
 
 - instruction, skill, agent, command and memory files: first line of text,
-  first four `## ` headings, size, first 8 lines, frontmatter `name`,
-  `description`, `model`, `tools`, `argument-hint`, `allowed-tools`;
+  first four `## ` headings, size, frontmatter `name`, `description`,
+  `model`, `tools`, `argument-hint`, `allowed-tools`, and the whole text,
+  each line cleaned the same way with tabs expanded and not cut;
 - settings: `model`, `permissions.defaultMode`, counts of rules, hooks and
   plugins, environment variable names; each hook's event, `matcher` and
   command or prompt (320 characters, as written: a secret in it shows);
@@ -302,7 +306,9 @@ only with `--force`. It does not check the attestation.
   crafted file, is beyond what codeMap can defend. The check and the opening
   are two steps, so someone writing to the repository at that moment could
   swap the file between them.
-- The popups show file contents, secrets included. The Files preview and
+- The popups show file contents, secrets included. Customisations shows the
+  whole text of instruction, skill, agent, command and memory files, as the
+  agent reads them, so a secret written there shows. The Files preview and
   untracked contents in Status and Review follow a link in the repository to
   a regular file outside it; blame does not follow links.
 - Customisations resolves a path, then opens it: someone writing to the

@@ -80,12 +80,14 @@ colour for code, configuration and Markdown
 finds a file by name. Long lines scroll sideways or wrap, a picture or a PDF
 says what it is, and `o` opens a file in its own application.
 
-<img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, skills, an agent, a command, a hook and an MCP server with counts, and the selected skill's description and first lines.">
+<img src="docs/assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, skills, an agent, a command, a hook and an MCP server with counts, and the selected skill's description and text with line numbers.">
 
 **Customisations** lists what the agent runs with: instructions, settings,
 skills, agents, commands, hooks, MCP servers and memory, for this repository,
-`~/.claude`, your tools and other agents. It never shows the values of
-environment variables or the arguments of MCP servers.
+`~/.claude`, your tools and other agents. Names show in full, an instruction,
+skill or memory file shows its text with line numbers and colours, `tab`
+steps in to read all of it and `/` finds an entry by name. It never shows the
+values of environment variables or the arguments of MCP servers.
 
 <img src="docs/assets/status.svg" width="100%" alt="The Status tab: two staged files, two not staged, one of them untracked, and the staged diff of selector.py with added lines on green and removed lines on red.">
 

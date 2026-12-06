@@ -166,17 +166,17 @@ preview in Files or the diff in Status.
 | --- | --- |
 | `j` or `↓` | down one row |
 | `k` or `↑` | up one row |
-| ⌃D / ⌃U | down / up 15 rows; 10 in Customisations |
+| ⌃D / ⌃U | down / up 15 rows; 10 in the Customisations list |
 | `PgDn` / `PgUp` | down / up 30 rows |
 | `g` or `Home` | to the first row |
 | `G` or `End` | to the last row |
-| `space` | in the Files preview and in a commit diff in History, a file's history or blame: down 30 rows |
+| `space` | in the Files preview, a file read in Customisations and a commit diff in History, a file's history or blame: down 30 rows |
 
-In the Files preview a long line that wraps takes several rows, and these
-keys move by rows, not by lines.
+In the Files preview and a file read in Customisations a long line that wraps
+takes several rows, and these keys move by rows, not by lines.
 
-These work in every list and diff, with four exceptions: Customisations has
-no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓` and `⏎`; a
+These work in every list and diff, with four exceptions: the Customisations
+list has no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓` and `⏎`; a
 commit diff in a file's history has no `g` `G` `Home` `End`; a commit diff in
 blame has `g` and `Home` but no `G` or `End`.
 
@@ -235,6 +235,28 @@ A wrapped line keeps its number on its first row only. While lines wrap,
 | `1` `2` `3` `4` | project, global, tools, other agents |
 | `h` `l` or `←` `→` | previous, next scope |
 | `⏎` | open the file in the editor |
+| `tab` | step into the selected file to read all of it; `tab` again comes back |
+| `/` | find an entry by name: `↑` `↓` pick, `⏎` go, `⎋` cancel, ⌃U clear |
+
+In the file (`tab`):
+
+| Key | Action |
+| --- | --- |
+| `j` `k` or `↓` `↑` | scroll one row |
+| ⌃D / ⌃U | down / up 15 rows |
+| `space` or `PgDn` / `PgUp` | down / up 30 rows |
+| `g` or `Home` / `G` or `End` | to the first line / to the last line |
+| `w` | wrap long lines, or stop wrapping them |
+| `l` or `→` | scroll right while lines do not wrap |
+| `h` or `←` | scroll left; at the left edge, back to the list |
+| `0` / `$` | to the first column / to the end of the longest line on screen |
+| `⏎` | open the file in the editor at the highlighted line |
+| `⎋` or `⌫` | back to the list |
+
+The top line says where you are on its right: `lines 9–33 of 62`, or
+`columns 17–110 · lines 9–33 of 62` once you scroll right. Only instruction,
+skill, agent, command and memory files show their text; `tab` on any other
+entry says so.
 
 ### Git popup
 
