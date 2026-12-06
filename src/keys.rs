@@ -351,14 +351,14 @@ fn blame_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.blame.as_ref().is_some_and(|page| page.diff.is_some()) {
         match diff_sideways_key(app, key) {
-            Sideways::Done => return Action::Redraw,
-            Sideways::AtTheLeftEdge => {
+            DiffKey::Done => return Action::Redraw,
+            DiffKey::AtTheLeftEdge => {
                 if let Some(page) = app.blame.as_mut() {
                     page.diff = None;
                 }
                 return Action::Redraw;
             }
-            Sideways::NotSideways => {}
+            DiffKey::NotSideways => {}
         }
     }
     let Some(page) = app.blame.as_mut() else {
@@ -667,12 +667,12 @@ fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.status.focus == Focus::Body {
         match diff_sideways_key(app, key) {
-            Sideways::Done => return Action::Redraw,
-            Sideways::AtTheLeftEdge => {
+            DiffKey::Done => return Action::Redraw,
+            DiffKey::AtTheLeftEdge => {
                 app.status.focus = Focus::Rail;
                 return Action::Redraw;
             }
-            Sideways::NotSideways => {}
+            DiffKey::NotSideways => {}
         }
         match key.code {
             KeyCode::Char(']') => app.status.next_hunk(1),
@@ -707,29 +707,29 @@ fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sideways {
+enum DiffKey {
     Done,
     AtTheLeftEdge,
     NotSideways,
 }
 
-fn diff_sideways_key(app: &mut App, key: KeyEvent) -> Sideways {
+fn diff_sideways_key(app: &mut App, key: KeyEvent) -> DiffKey {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let wraps = app.sideways.wraps;
     match key.code {
-        _ if ctrl => return Sideways::NotSideways,
+        _ if ctrl => return DiffKey::NotSideways,
         KeyCode::Right | KeyCode::Char('l') if !wraps => app.sideways.right(),
         KeyCode::Left | KeyCode::Char('h') => {
             if app.sideways.left() == Moved::AtTheLeftEdge {
-                return Sideways::AtTheLeftEdge;
+                return DiffKey::AtTheLeftEdge;
             }
         }
         KeyCode::Char('0') if !wraps => app.sideways.first_column(),
         KeyCode::Char('$') if !wraps => app.sideways.last_column(),
         KeyCode::Char('w') => app.toggle_diff_wrap(),
-        _ => return Sideways::NotSideways,
+        _ => return DiffKey::NotSideways,
     }
-    Sideways::Done
+    DiffKey::Done
 }
 
 fn changes_key(app: &mut App, key: KeyEvent) -> Action {
@@ -744,12 +744,12 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
         return Action::Redraw;
     }
     match diff_sideways_key(app, key) {
-        Sideways::Done => return Action::Redraw,
-        Sideways::AtTheLeftEdge => {
+        DiffKey::Done => return Action::Redraw,
+        DiffKey::AtTheLeftEdge => {
             app.changes.focus = Focus::Rail;
             return Action::Redraw;
         }
-        Sideways::NotSideways => {}
+        DiffKey::NotSideways => {}
     }
     match key.code {
         KeyCode::Char('d') if ctrl => app.changes_move(15),
@@ -797,12 +797,12 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
 fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
     if app.history.focus == Focus::Body {
         match diff_sideways_key(app, key) {
-            Sideways::Done => return Action::Redraw,
-            Sideways::AtTheLeftEdge => {
+            DiffKey::Done => return Action::Redraw,
+            DiffKey::AtTheLeftEdge => {
                 app.history.show_diff = false;
                 return Action::Redraw;
             }
-            Sideways::NotSideways => {}
+            DiffKey::NotSideways => {}
         }
     }
     match key.code {
@@ -852,12 +852,12 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.shown_history().show_diff {
         match diff_sideways_key(app, key) {
-            Sideways::Done => return Action::Redraw,
-            Sideways::AtTheLeftEdge => {
+            DiffKey::Done => return Action::Redraw,
+            DiffKey::AtTheLeftEdge => {
                 app.shown_history_mut().show_diff = false;
                 return Action::Redraw;
             }
-            Sideways::NotSideways => {}
+            DiffKey::NotSideways => {}
         }
     }
     let shown = app.shown_history_mut();

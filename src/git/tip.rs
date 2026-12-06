@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_branch_with_an_upstream_reads_its_last_commit_and_how_far_it_is() {
-        let out = "refs/heads/feat/graph\0001f3a9c2abcdef\x001796568737 +0530\0origin/feat/graph\0ahead 2, behind 1\0feat(git): draw one row per commit\0\n";
+        let out = "refs/heads/feat/graph\x00001f3a9c2abcdef\x001796568737 +0530\0origin/feat/graph\0ahead 2, behind 1\0feat(git): draw one row per commit\0\n";
         let tip = parse_branch(out, "feat/graph");
         let last = tip.last.unwrap();
         assert_eq!(last.short(), "001f3a9");
