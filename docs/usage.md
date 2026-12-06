@@ -333,8 +333,8 @@ the code always stay.
 
 `enter` shows what the selected line's commit did to the file, under the name
 the file had in that commit, with the blamed line marked and on screen. In
-that diff `l` `h` `0` `$` `w` work as in every diff, and `backspace`, `←`,
-`enter`, or `h` at the left edge, come back to the same line. `B` opens the
+that diff `l` `→` `h` `←` `0` `$` `w` work as in every diff; `backspace` or
+`enter`, or `h` `←` at the left edge, come back to the same line. `B` opens the
 commit on GitHub with the same checks as History, `y` copies its sha, `e`, `E`
 and `b` open the file at the line, `o` opens it in its own application, and
 `L` shows the file's history. A new or untracked file, a deleted one, a binary

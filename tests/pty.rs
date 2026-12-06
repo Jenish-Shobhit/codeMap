@@ -986,6 +986,9 @@ fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
     press(&mut p, b"g", "main.rs in that commit");
     press(&mut p, b"?", "in the commit of a line");
     press_until_gone(&mut p, b"\x1b", "in the commit of a line");
+    press(&mut p, b"\x1b[C", "columns 17–");
+    press_until_gone(&mut p, b"\x1b[D", "columns 17–");
+    assert!(p.screen().contains("in that commit"), "{}", p.screen());
     press_until_gone(&mut p, b"\x1b[D", "in that commit");
     assert!(p.screen().contains("2 ›"), "{}", p.screen());
     press(&mut p, b"?", "scroll sideways");

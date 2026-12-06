@@ -8241,7 +8241,7 @@ fn the_diff_of_a_line_s_commit_marks_the_line_and_opens_on_it() {
 }
 
 #[test]
-fn every_moving_key_works_in_the_diff_of_a_line_and_right_does_nothing() {
+fn every_moving_key_works_in_the_diff_of_a_line() {
     let (repo, state) = far_blame_repo();
     let mut app = blame_on_line(&repo, &state, "src/far.rs", 250);
     key(&mut app, KeyCode::Enter);
@@ -8250,8 +8250,6 @@ fn every_moving_key_works_in_the_diff_of_a_line_and_right_does_nothing() {
         blame_page(&app).diff.as_ref().unwrap().scroll
     };
     assert!(landed > 0);
-    assert_eq!(key(&mut app, KeyCode::Right), Action::None);
-    assert!(blame_page(&app).diff.is_some());
     let scroll = |app: &mut App, code: KeyCode| {
         key(app, code);
         draw(app, W, H);
@@ -8287,6 +8285,13 @@ fn every_moving_key_works_in_the_diff_of_a_line_and_right_does_nothing() {
         "h at the left edge goes back"
     );
     assert_eq!(blame_page(&app).selected_number(), 250);
+    for back in [KeyCode::Left, KeyCode::Backspace, KeyCode::Enter] {
+        key(&mut app, KeyCode::Enter);
+        assert!(blame_page(&app).diff.is_some());
+        key(&mut app, back);
+        assert!(blame_page(&app).diff.is_none(), "{back:?}");
+        assert_eq!(blame_page(&app).selected_number(), 250);
+    }
 }
 
 #[test]
@@ -8392,8 +8397,10 @@ fn the_blame_diff_opens_the_editor_and_its_keys_box_says_so() {
     key(&mut app, KeyCode::Char('?'));
     let keys = ui::buffer_text(&draw(&mut app, 160, 50));
     for needle in [
-        "backspace ←      back to the same line of the blame",
+        "backspace        back to the same line of the blame",
         "enter            back to the same line as well",
+        "l →   h ←        scroll sideways",
+        "                 h ← at the left edge go back to the same line",
         "e   E   b        open the file at the selected line",
         "esc              close the diff",
     ] {
@@ -9368,6 +9375,27 @@ fn the_diffs_of_a_commit_a_file_s_history_and_blame_scroll_sideways() {
     key(&mut app, KeyCode::Char('h'));
     assert!(blame_page(&app).diff.is_none(), "back to the same line");
     assert_eq!(blame_page(&app).selected_number(), 3);
+    key(&mut app, KeyCode::Right);
+    assert!(blame_page(&app).diff.is_some(), "→ opens the commit");
+    draw(&mut app, 100, H);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.sideways.columns, 16, "→ scrolls the diff right");
+    let t = ui::buffer_text(&draw(&mut app, 100, H));
+    assert!(t.contains("columns 17–"), "{t}");
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.sideways.columns, 0);
+    assert!(blame_page(&app).diff.is_some(), "← scrolls back first");
+    key(&mut app, KeyCode::Left);
+    assert!(
+        blame_page(&app).diff.is_none(),
+        "← at the left edge goes back"
+    );
+    assert_eq!(blame_page(&app).selected_number(), 3);
+    assert_eq!(
+        key(&mut app, KeyCode::Left),
+        Action::None,
+        "← does nothing on the lines"
+    );
 }
 
 fn fits_small_windows(app: &mut App, page: &str) {

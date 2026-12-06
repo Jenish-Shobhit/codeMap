@@ -374,13 +374,9 @@ fn blame_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
-    match key.code {
-        KeyCode::Right => return Action::None,
-        KeyCode::Left | KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter => {
-            close_blame_diff(app);
-            return Action::Redraw;
-        }
-        _ => {}
+    if let KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter = key.code {
+        close_blame_diff(app);
+        return Action::Redraw;
     }
     match diff_sideways_key(app, key) {
         DiffKey::Done => return Action::Redraw,

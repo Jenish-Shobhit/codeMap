@@ -702,7 +702,7 @@ const BLAME_COMMIT: Sections = &[
     (
         "in the commit of a line",
         &[
-            ("backspace ←", "back to the same line of the blame"),
+            ("backspace", "back to the same line of the blame"),
             ("enter", "back to the same line as well"),
             ("space", "down 30 rows"),
             ("B", "the commit on GitHub"),
@@ -716,8 +716,8 @@ const BLAME_COMMIT: Sections = &[
     (
         "long lines",
         &[
-            ("l   h", "scroll sideways"),
-            ("", "h at the left edge goes back to the same line"),
+            ("l →   h ←", "scroll sideways"),
+            ("", "h ← at the left edge go back to the same line"),
             ("0   $", "first column, end of the longest line"),
             ("w", "wrap long lines, or unwrap"),
         ],

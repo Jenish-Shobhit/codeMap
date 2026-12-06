@@ -317,8 +317,7 @@ After `P` or `S` the popup closes; a pinned codeMap stays. In the file list
 ### Long lines in a diff
 
 These work in every diff of the Git popup: Status, Review, an opened commit,
-a file's history and blame. In the diff of a blamed line the arrows do not
-scroll: `←` goes back to the line at once and `→` does nothing.
+a file's history and blame.
 
 | Key | Action |
 | --- | --- |
@@ -364,7 +363,7 @@ its left edge, go back to the commits.
 | Key | Action |
 | --- | --- |
 | `enter` or `→` | show what the selected line's commit did to the file, with the line marked |
-| `enter`, `backspace` or `←`, or `h` at the left edge | in that diff: back to the same line |
+| `enter` or `backspace`, or `h` `←` at the left edge | in that diff: back to the same line |
 | `l` / `h` | scroll the lines right / left, 16 columns |
 | `0` / `$` | to the first column / to the end of the longest line on screen |
 | `w` | wrap long lines in blame, or stop wrapping them, until codeMap closes |
@@ -373,11 +372,11 @@ its left edge, go back to the commits.
 | `L` | the file's history |
 | `esc` | close the commit diff, or else go back to where `A` was pressed |
 
-On the lines of a blame and in the commit's diff, `→` and `←` open the
-commit and come back, so only the letters `l` and `h` scroll sideways. In the
-diff `w` wraps as in [every diff](#long-lines-in-a-diff); on the lines it
-wraps the blame alone, and while they wrap `l`, `h`, `0` and `$` do nothing
-on them.
+On the lines of a blame `→` opens the commit, so only the letters `l` and `h`
+scroll sideways, and `←` does nothing. `w` there wraps the blame alone, and
+while its lines wrap `l`, `h`, `0` and `$` do nothing. In the commit's diff
+the keys of [long lines in a diff](#long-lines-in-a-diff) work as in every
+diff, the arrows too.
 
 ### Branches
 
