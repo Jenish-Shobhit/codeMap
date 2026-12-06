@@ -2,16 +2,27 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-use super::{bold, put, style, Areas, Line, Rail};
+use super::parts::{self, Span};
+use super::{bold, changes, commit_page, put, style, Areas, Line, Rail};
 use crate::app::{App, HISTORY_LIMIT};
-use crate::git::{FileDiff, FileStatus};
+use crate::git::graph::{Fit, Glyph, Mark, Reach, RefKind};
+use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::theme::Theme;
 use crate::util;
 
+pub const AUTHOR_WIDTH: usize = 10;
+pub const AGE_WIDTH: usize = 5;
+const BEFORE_AUTHOR: usize = 3;
+const AFTER_AGE: usize = 1;
+const FILES_IN_THE_SIDE: usize = 8;
+const FEWEST_BODY_LINES: usize = 2;
+const FEWEST_DIFF_LINES: usize = 4;
+pub const BAR_CELLS: usize = 5;
+
 pub fn file_summary(app: &App) -> Option<String> {
     let file = app.file_history.as_ref()?;
-    let mut line = format!("history of {}", file.path);
+    let mut line = format!("history of {}", parts::shown(&file.path));
     if file.loaded && file.log.error.is_none() {
         let shown = file.log.commits.len();
         let count = if shown >= HISTORY_LIMIT {
@@ -32,7 +43,7 @@ fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme)
     }
     let lines = [
         (
-            format!("no commit has touched {} yet", file.path),
+            format!("no commit has touched {} yet", parts::shown(&file.path)),
             style(t.text, t.body),
         ),
         (
@@ -45,13 +56,6 @@ fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme)
     }
 }
 
-fn file_line(f: &FileDiff, in_a_file: bool) -> String {
-    match &f.old_path {
-        Some(old) if in_a_file => format!("{old} → {}", f.path),
-        _ => f.path.clone(),
-    }
-}
-
 pub fn header_summary(app: &App) -> Option<String> {
     let repo = app.repo.as_ref()?;
     if repo.head.is_none() {
@@ -61,14 +65,10 @@ pub fn header_summary(app: &App) -> Option<String> {
         .history
         .commits
         .iter()
-        .flat_map(|c| c.labels())
-        .filter(|l| !l.starts_with("tag: ") && !l.contains('/'))
+        .flat_map(|c| c.chips())
+        .filter(|label| label.kind == RefKind::Local)
+        .map(|label| label.name)
         .collect();
-    let head = repo
-        .branch
-        .clone()
-        .or_else(|| repo.head.as_ref().map(|h| h[..7].to_string()))
-        .unwrap_or_default();
     Some(format!(
         "{} · {} · {} · HEAD {}",
         util::plural(
@@ -78,22 +78,111 @@ pub fn header_summary(app: &App) -> Option<String> {
         ),
         util::plural(branches.len().max(1), "branch", "branches"),
         util::plural(app.history.worktrees.max(1), "worktree", "worktrees"),
-        head
+        head_name(app)
     ))
 }
 
-fn lane_color(app: &App, i: usize) -> Color {
-    let t = &app.theme;
-    [
-        t.accent, t.renamed, t.add, t.modified, t.conflict, t.branch, t.text2,
-    ][i % 7]
+fn head_name(app: &App) -> String {
+    let Some(repo) = app.repo.as_ref() else {
+        return "HEAD".into();
+    };
+    let name = repo
+        .branch
+        .clone()
+        .or_else(|| repo.head.as_ref().map(|h| h[..7.min(h.len())].to_string()))
+        .unwrap_or_else(|| "HEAD".into());
+    parts::shown(&name)
+}
+
+pub fn lane_color(t: &Theme, lane: usize) -> Color {
+    [t.renamed, t.config, t.branch, t.modified][lane % 4]
+}
+
+pub fn graph_spans(glyphs: &[Glyph], t: &Theme, bg: Color) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    for glyph in glyphs {
+        let look = match glyph.mark {
+            Mark::Commit => bold(style(t.text, bg)),
+            Mark::Hidden => style(t.muted, bg),
+            Mark::Line => style(lane_color(t, glyph.lane), bg),
+        };
+        match out.last_mut() {
+            Some((text, last)) if *last == look => text.push(glyph.ch),
+            _ => out.push((glyph.ch.to_string(), look)),
+        }
+    }
+    out
+}
+
+pub fn plain_dot(t: &Theme, bg: Color) -> Vec<Span> {
+    graph_spans(&[Glyph::commit(false, 0)], t, bg)
+}
+
+pub struct Row<'a> {
+    pub graph: Vec<Span>,
+    pub commit: &'a Commit,
+    pub note: Option<Span>,
+    pub selected: bool,
+}
+
+pub fn commit_line(row: Row, width: usize, now: i64, t: &Theme, bg: Color) -> Line<'static> {
+    let muted = style(t.muted, bg);
+    let commit = row.commit;
+    let mut left = row.graph;
+    if !left.is_empty() {
+        left.push((" ".to_string(), muted));
+    }
+    left.push((format!("{} ", commit.short()), muted));
+    let right_w = BEFORE_AUTHOR + AUTHOR_WIDTH + AGE_WIDTH + AFTER_AGE;
+    let region = width.saturating_sub(parts::spans_width(&left) + right_w);
+    let mut extras: Vec<Span> = Vec::new();
+    for label in commit.chips() {
+        extras.push((" ".to_string(), muted));
+        extras.push(parts::ref_chip(&label, t));
+    }
+    extras.extend(row.note);
+    let subject_w = region.saturating_sub(parts::spans_width(&extras));
+    let subject = parts::clip(
+        parts::subject_spans(&commit.subject, t, bg, row.selected),
+        subject_w,
+    );
+    let mut middle = subject;
+    middle.extend(extras);
+    let author = parts::short_author(&commit.author, AUTHOR_WIDTH);
+    let age = util::ago(commit.time, now);
+    Line::new()
+        .fill(bg)
+        .extend(left)
+        .extend(parts::fill_to(middle, region, muted))
+        .push(" ".repeat(BEFORE_AUTHOR), muted)
+        .push(util::pad(&author, AUTHOR_WIDTH), muted)
+        .push(format!("{age:>AGE_WIDTH$}"), muted)
+}
+
+fn rename_note(file: &FileHistory, i: usize, t: &Theme, bg: Color) -> Option<Span> {
+    let from = file.renamed_from(i)?;
+    let how = if file.copied_from(i) {
+        "copied"
+    } else {
+        "renamed"
+    };
+    Some((
+        format!("  {how} from {}", parts::shown(from)),
+        style(t.renamed, bg),
+    ))
 }
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     app.ensure_commit_detail();
+    if app.commit_is_open() && !app.history.commits.is_empty() {
+        commit_page::render(buf, a, app);
+        return;
+    }
     if app.file_history.is_some() {
         file_rail(buf, a.rail, app);
+    } else if app.history.find.is_some() {
+        find_rail(buf, a.rail, app);
     } else {
         rail(buf, a.rail, app);
     }
@@ -136,20 +225,22 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         }
         return;
     }
-    let in_a_file = app.file_history.is_some();
     let shown = app.shown_history_mut();
     let sel = shown.sel.min(shown.commits.len() - 1);
     let c = shown.commits[sel].clone();
+    let files = shown
+        .detail
+        .as_ref()
+        .filter(|(s, _)| *s == c.sha)
+        .map(|(_, d)| d.clone());
     if shown.show_diff {
-        let files = shown
-            .detail
-            .as_ref()
-            .filter(|(s, _)| *s == c.sha)
-            .map(|(_, d)| d.clone());
-        let mut head = Line::new()
+        let head = Line::new()
             .push(c.short().to_string(), style(t.muted, t.body))
-            .push(format!(" {}", c.subject), bold(style(t.text, t.body)));
-        head = head.push("   ⌫ back", style(t.muted, t.body));
+            .push(
+                format!(" {}", parts::shown(&c.subject)),
+                bold(style(t.text, t.body)),
+            )
+            .push("   ⌫ back", style(t.muted, t.body));
         head.draw(buf, body.x, body.y, body.width);
         match files {
             Some(files) => {
@@ -159,8 +250,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
                     body.width,
                     body.height.saturating_sub(2),
                 );
-                let total =
-                    super::changes::render_diff_list(buf, area, &files, shown.diff_scroll, &t);
+                let total = changes::render_diff_list(buf, area, &files, shown.diff_scroll, &t);
                 shown.diff_scroll = shown.diff_scroll.min(total.saturating_sub(1));
             }
             None => {
@@ -176,98 +266,249 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         }
         return;
     }
-    let mut y = body.y;
-    put(
-        buf,
-        body.x,
-        y,
-        c.short(),
-        style(t.muted, t.body),
-        body.width,
-    );
-    y += 1;
-    for chunk in wrap(&c.subject, body.width as usize) {
-        put(
-            buf,
-            body.x,
-            y,
-            &chunk,
-            bold(style(t.text, t.body)),
-            body.width,
+    let in_a_file = app.file_history.is_some();
+    side(buf, body, &c, files.as_deref(), in_a_file, &t);
+}
+
+pub const FACTS_BETWEEN: &str = " · ";
+
+pub fn facts(c: &Commit, now: i64, width: usize) -> Vec<String> {
+    let facts = [
+        c.short().to_string(),
+        parts::shown(&c.author),
+        util::date_time(c.time),
+        util::ago_in_words(c.time, now),
+    ];
+    parts::joined_lines(&facts, FACTS_BETWEEN, width)
+}
+
+fn message_lines(c: &Commit, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
+    let mut lines: Vec<String> = Vec::new();
+    for paragraph in c.body.lines() {
+        lines.extend(parts::wrap(&parts::shown(paragraph), width));
+    }
+    let room = room.max(FEWEST_BODY_LINES);
+    let mut out: Vec<Line> = Vec::new();
+    if lines.len() > room {
+        let hidden = lines.len() + 1 - room;
+        lines.truncate(room - 1);
+        out.extend(
+            lines
+                .into_iter()
+                .map(|l| Line::new().push(l, style(t.text, t.body))),
         );
-        y += 1;
+        out.push(Line::new().push(
+            format!("… {} more", util::plural(hidden, "line", "lines")),
+            style(t.muted, t.body),
+        ));
+        return out;
     }
-    let mut who = Line::new().push(
-        format!("{} · {}", c.author, util::date_time(c.time)),
-        style(t.muted, t.body),
-    );
-    let labels = c.labels();
+    lines
+        .into_iter()
+        .map(|l| Line::new().push(l, style(t.text, t.body)))
+        .collect()
+}
+
+pub fn totals(files: &[FileDiff]) -> (usize, usize) {
+    files
+        .iter()
+        .fold((0, 0), |(a, d), f| (a + f.adds(), d + f.dels()))
+}
+
+pub fn largest_change(files: &[FileDiff]) -> usize {
+    files.iter().map(|f| f.adds() + f.dels()).max().unwrap_or(0)
+}
+
+pub struct FileColumns {
+    pub name: usize,
+    pub counts: usize,
+}
+
+pub fn file_row(
+    f: &FileDiff,
+    columns: &FileColumns,
+    largest: usize,
+    t: &Theme,
+    bg: Color,
+    strong: bool,
+) -> Line<'static> {
+    let name_look = match strong {
+        true => bold(style(t.text, bg)),
+        false => style(t.text, bg),
+    };
+    let name = util::truncate_left(&parts::shown(&f.path), columns.name.saturating_sub(1));
+    let counts = match f.binary {
+        true => vec![("binary".to_string(), style(t.modified, bg))],
+        false => parts::counts(f.adds(), f.dels(), t, bg),
+    };
+    Line::new()
+        .fill(bg)
+        .push(
+            format!("{} ", f.status.letter()),
+            style(super::files::status_color(t, f.status), bg),
+        )
+        .push(util::pad(&name, columns.name), name_look)
+        .extend(parts::fill_to(counts, columns.counts, style(t.muted, bg)))
+        .extend(parts::bar(f.adds(), f.dels(), largest, BAR_CELLS, t, bg))
+}
+
+pub fn files_head(files: &[FileDiff], name_w: usize, t: &Theme, bg: Color) -> Line<'static> {
+    let (added, removed) = totals(files);
+    let title = util::plural(files.len(), "file", "files");
+    Line::new()
+        .fill(bg)
+        .push(util::pad(&title, name_w + 2), bold(style(t.muted, bg)))
+        .extend(parts::counts(added, removed, t, bg))
+}
+
+pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Line<'static> {
+    let mut head = Line::new().push(parts::shown(&f.path), look);
+    let counts = parts::counts(f.adds(), f.dels(), t, t.body);
+    if !counts.is_empty() {
+        head = head.push("   ", style(t.text, t.body)).extend(counts);
+    }
+    head
+}
+
+fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {
+    let name = match &f.old_path {
+        Some(old) => format!("{} → {}", parts::shown(old), parts::shown(&f.path)),
+        None => parts::shown(&f.path),
+    };
+    Line::new()
+        .push(
+            format!("{} ", f.status.letter()),
+            style(super::files::status_color(t, f.status), t.body),
+        )
+        .push(name, style(t.text, t.body))
+}
+
+fn side(
+    buf: &mut Buffer,
+    body: Rect,
+    c: &Commit,
+    files: Option<&[FileDiff]>,
+    in_a_file: bool,
+    t: &Theme,
+) {
+    let w = body.width as usize;
+    let h = body.height as usize;
+    let now = util::now_unix();
+    let mut top: Vec<Line> = Vec::new();
+    for chunk in parts::wrap(&parts::shown(&c.subject), w) {
+        top.push(Line::new().push(chunk, bold(style(t.text, t.body))));
+    }
+    for line in facts(c, now, w) {
+        top.push(Line::new().push(line, style(t.muted, t.body)));
+    }
+    let labels = c.chips();
     if !labels.is_empty() {
-        who = who.push(format!("   {}", labels.join("  ")), style(t.branch, t.body));
+        top.push(Line::new().extend(parts::chips_line(&labels, t, t.body)));
     }
-    who.draw(buf, body.x, y, body.width);
-    y += 2;
-    match shown.detail.as_ref().filter(|(s, _)| *s == c.sha) {
-        Some((_, files)) => {
-            for f in files {
-                if y >= body.y + body.height {
-                    break;
-                }
-                let lc = match f.status {
-                    FileStatus::Added | FileStatus::Untracked => t.add,
-                    FileStatus::Deleted => t.del,
-                    FileStatus::Renamed | FileStatus::Copied => t.renamed,
-                    FileStatus::Modified => t.modified,
-                };
-                let mut line = Line::new()
-                    .push(format!("{} ", f.status.letter()), style(lc, t.body))
-                    .push(
-                        util::pad(
-                            &file_line(f, in_a_file),
-                            (body.width as usize).saturating_sub(16).min(44),
-                        ),
-                        style(t.text, t.body),
-                    );
-                if f.adds() > 0 {
-                    line = line.push(format!(" +{}", f.adds()), style(t.add, t.body));
-                }
-                if f.dels() > 0 {
-                    line = line.push(format!(" −{}", f.dels()), style(t.del, t.body));
-                }
-                line.draw(buf, body.x, y, body.width);
-                y += 1;
-            }
+    let listed = files.map_or(1, |f| f.len().min(FILES_IN_THE_SIDE + 1));
+    let below = match in_a_file {
+        true => 2 + FEWEST_DIFF_LINES,
+        false => 2 + listed + 1 + FEWEST_DIFF_LINES,
+    };
+    if !in_a_file && !c.body.is_empty() {
+        top.push(Line::new());
+        let room = h.saturating_sub(top.len() + below);
+        top.extend(message_lines(c, w, room, t));
+    }
+    top.push(Line::new());
+    let Some(files) = files else {
+        top.push(Line::new().push("reading files…", style(t.muted, t.body)));
+        changes::draw_rows(buf, body, &top, 0);
+        return;
+    };
+    let shown_file = files.first();
+    if in_a_file {
+        let (added, removed) = totals(files);
+        top.push(
+            Line::new()
+                .push("this file in that commit", bold(style(t.text, t.body)))
+                .push("   ", style(t.text, t.body))
+                .extend(parts::counts(added, removed, t, t.body)),
+        );
+        for f in files {
+            top.push(named_then(f, t));
         }
-        None => {
-            put(
-                buf,
-                body.x,
-                y,
-                "reading files…",
-                style(t.muted, t.body),
-                body.width,
-            );
-        }
+        top.extend(
+            shown_file
+                .map(|f| changes::file_diff_rows(f, t))
+                .unwrap_or_default(),
+        );
+        changes::draw_rows(buf, body, &top, 0);
+        return;
+    }
+    if files.is_empty() {
+        top.push(Line::new().push("no files changed", style(t.muted, t.body)));
+        changes::draw_rows(buf, body, &top, 0);
+        return;
+    }
+    let longest = files
+        .iter()
+        .map(|f| util::width(&parts::shown(&f.path)))
+        .max()
+        .unwrap_or(0);
+    let counts_w = 11;
+    let room_for_name = w.saturating_sub(2 + counts_w + BAR_CELLS + 1);
+    let columns = FileColumns {
+        name: (longest + 2).max(26).min(room_for_name),
+        counts: counts_w,
+    };
+    top.push(files_head(files, columns.name, t, t.body));
+    let largest = largest_change(files);
+    let shown_files = if files.len() > FILES_IN_THE_SIDE + 1 {
+        FILES_IN_THE_SIDE
+    } else {
+        files.len()
+    };
+    for (i, f) in files.iter().enumerate().take(shown_files) {
+        let bg = if i == 0 { t.active_row } else { t.body };
+        top.push(file_row(f, &columns, largest, t, bg, i == 0));
+    }
+    if shown_files < files.len() {
+        top.push(Line::new().push(
+            format!(
+                "… {} more",
+                util::plural(files.len() - shown_files, "file", "files")
+            ),
+            style(t.muted, t.body),
+        ));
+    }
+    top.push(Line::new().push("─".repeat(w.saturating_sub(1)), style(t.rule, t.body)));
+    if let Some(f) = shown_file {
+        top.push(diff_head(f, t, bold(style(t.text, t.body))));
+        top.extend(changes::file_diff_rows(f, t));
+    }
+    changes::draw_rows(buf, body, &top, 0);
+}
+
+fn keep_in_view(sel: usize, scroll: usize, room: usize) -> usize {
+    let room = room.max(1);
+    if sel < scroll {
+        sel
+    } else if sel >= scroll + room {
+        sel + 1 - room
+    } else {
+        scroll
     }
 }
 
-fn wrap(s: &str, w: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    for word in s.split_whitespace() {
-        if !cur.is_empty() && util::width(&cur) + 1 + util::width(word) > w {
-            out.push(std::mem::take(&mut cur));
-        }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(word);
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out.truncate(3);
-    out
+pub fn history_title(app: &App) -> String {
+    let history = &app.history;
+    let listed = history.commits.len();
+    let count = if listed >= HISTORY_LIMIT && history.total > listed {
+        format!("latest {listed} of {} commits", history.total)
+    } else {
+        util::plural(listed, "commit", "commits")
+    };
+    let reach = match history.reach {
+        Reach::AllBranches => "all branches".to_string(),
+        Reach::OnlyHead => format!("only {}", head_name(app)),
+    };
+    format!("history · {count} · {reach}")
 }
 
 fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
@@ -275,19 +516,17 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         return;
     }
     let t = app.theme;
+    let now = util::now_unix();
     let Some(file) = app.file_history.as_mut() else {
         return;
     };
     let rows = (area.height as usize).saturating_sub(1).max(1);
     let log = &mut file.log;
-    if log.sel < log.scroll {
-        log.scroll = log.sel;
-    } else if log.sel >= log.scroll + rows {
-        log.scroll = log.sel + 1 - rows;
-    }
+    log.scroll = keep_in_view(log.sel, log.scroll, rows);
     let file = &*file;
+    let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
-    r.section(&format!("history of {}", file.path));
+    r.section(&format!("history of {}", parts::shown(&file.path)));
     if let Some(e) = &file.log.error {
         r.line(Line::new().push(format!("git: {e}"), style(t.del, t.rail)));
     }
@@ -299,31 +538,57 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         .skip(file.log.scroll)
         .take(rows)
     {
-        let sel = i == file.log.sel;
-        let bg = if sel { t.active_row } else { t.rail };
-        let subject = if sel {
-            bold(style(t.text, bg))
-        } else {
-            style(t.text, bg)
+        let selected = i == file.log.sel;
+        let bg = if selected { t.active_row } else { t.rail };
+        let row = Row {
+            graph: plain_dot(&t, bg),
+            commit: c,
+            note: rename_note(file, i, &t, bg),
+            selected,
         };
-        let mut line = Line::new()
-            .bg(bg)
-            .push(format!("{} ", c.short()), style(t.muted, bg))
-            .push(c.subject.clone(), subject);
-        let labels = c.labels();
-        if !labels.is_empty() {
-            line = line.push(format!("  {}", labels.join("  ")), style(t.branch, bg));
-        }
-        if let Some(from) = file.renamed_from(i) {
-            let how = if file.copied_from(i) {
-                "copied"
-            } else {
-                "renamed"
-            };
-            line = line.push(format!("  {how} from {from}"), style(t.renamed, bg));
-        }
-        r.line(line);
+        r.line(commit_line(row, width, now, &t, bg));
     }
+}
+
+fn find_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
+    if area.width == 0 {
+        return;
+    }
+    let t = app.theme;
+    let now = util::now_unix();
+    let history = &app.history;
+    let Some(find) = &history.find else {
+        return;
+    };
+    let rows = (area.height as usize).saturating_sub(1).max(1);
+    let at = find
+        .matches
+        .iter()
+        .position(|&i| i == history.sel)
+        .unwrap_or(0);
+    let start = keep_in_view(at, 0, rows);
+    let width = area.width.saturating_sub(1) as usize;
+    let mut r = Rail::new(buf, area, t);
+    r.section(&format!("matches · {}", find.matches.len()));
+    if find.matches.is_empty() {
+        r.line(Line::new().push("no commit matches", style(t.muted, t.rail)));
+    }
+    for &i in find.matches.iter().skip(start).take(rows) {
+        let c = &history.commits[i];
+        let selected = i == history.sel;
+        let bg = if selected { t.active_row } else { t.rail };
+        let row = Row {
+            graph: plain_dot(&t, bg),
+            commit: c,
+            note: None,
+            selected,
+        };
+        r.line(commit_line(row, width, now, &t, bg));
+    }
+}
+
+pub fn graph_budget(width: usize) -> usize {
+    (width / 3).max(1)
 }
 
 fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
@@ -331,84 +596,38 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         return;
     }
     let t = app.theme;
-    let graph_h = (area.height as usize).saturating_sub(1);
-    let sel_row = app
-        .history
-        .rows
-        .iter()
-        .position(|r| r.commit == Some(app.history.sel))
-        .unwrap_or(0);
-    if sel_row < app.history.scroll {
-        app.history.scroll = sel_row;
-    } else if sel_row >= app.history.scroll + graph_h.max(1) {
-        app.history.scroll = sel_row + 1 - graph_h.max(1);
-    }
+    let now = util::now_unix();
+    let title = history_title(app);
+    let errors = usize::from(app.history.error.is_some());
+    let rows = (area.height as usize).saturating_sub(1 + errors).max(1);
+    let history = &mut app.history;
+    history.scroll = keep_in_view(history.sel, history.scroll, rows);
+    let history = &*history;
+    let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
-    r.section("history");
-    if let Some(e) = &app.history.error {
+    r.section(&title);
+    if let Some(e) = &history.error {
         r.line(Line::new().push(format!("git: {e}"), style(t.del, t.rail)));
     }
-    let lane_w = app
-        .history
-        .rows
+    let end = (history.scroll + rows).min(history.commits.len().min(history.rows.len()));
+    let shown = history.scroll.min(end)..end;
+    let widest = history.rows[shown.clone()]
         .iter()
-        .map(|g| g.text().chars().count())
+        .map(|row| row.slots.len())
         .max()
-        .unwrap_or(1)
-        .min(24);
-    for (ri, row) in app
-        .history
-        .rows
-        .iter()
-        .enumerate()
-        .skip(app.history.scroll)
-        .take(graph_h)
-    {
-        let sel = row.commit == Some(app.history.sel);
-        let bg = if sel { t.active_row } else { t.rail };
-        let mut line = Line::new().bg(bg);
-        let cells: String = row.cells.iter().collect();
-        let mut lane = String::new();
-        let mut last_color = None;
-        for (i, ch) in cells.chars().enumerate().take(lane_w) {
-            let color = if ch == '●' {
-                if app.history.commits[row.commit.unwrap_or(0)].is_head() {
-                    t.add
-                } else {
-                    t.text
-                }
-            } else {
-                lane_color(app, row.colors.get(i).copied().unwrap_or(0))
-            };
-            if last_color.is_some_and(|c| c != color) {
-                line = line.push(std::mem::take(&mut lane), style(last_color.unwrap(), bg));
-            }
-            lane.push(ch);
-            last_color = Some(color);
-        }
-        if !lane.is_empty() {
-            line = line.push(lane, style(last_color.unwrap_or(t.rule), bg));
-        }
-        let pad = lane_w.saturating_sub(cells.chars().count().min(lane_w));
-        line = line.push(" ".repeat(pad + 1), style(t.muted, bg));
-        if let Some(ci) = row.commit {
-            let c = &app.history.commits[ci];
-            line = line
-                .push(format!("{} ", c.short()), style(t.muted, bg))
-                .push(
-                    c.subject.clone(),
-                    if sel {
-                        bold(style(t.text, bg))
-                    } else {
-                        style(t.text, bg)
-                    },
-                );
-            let labels = c.labels();
-            if !labels.is_empty() {
-                line = line.push(format!("  {}", labels.join("  ")), style(t.branch, bg));
-            }
-        }
-        let _ = ri;
-        r.line(line);
+        .unwrap_or(1);
+    let fit = Fit::new(widest, graph_budget(width));
+    for i in shown {
+        let c = &history.commits[i];
+        let selected = i == history.sel;
+        let bg = if selected { t.active_row } else { t.rail };
+        let glyphs = history.rows[i].glyphs(fit, c.is_head());
+        let row = Row {
+            graph: graph_spans(&glyphs, &t, bg),
+            commit: c,
+            note: None,
+            selected,
+        };
+        r.line(commit_line(row, width, now, &t, bg));
     }
 }

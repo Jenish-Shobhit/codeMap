@@ -118,6 +118,13 @@ fn main() {
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char('j'));
     shots.push(("history", "History", frame(&mut app, HISTORY)));
+    key(&mut app, KeyCode::Enter);
+    shots.push((
+        "history-commit",
+        "A commit opened in History",
+        frame(&mut app, HISTORY),
+    ));
+    key(&mut app, KeyCode::Esc);
 
     app.view = View::Files;
     app.select_path("README.md");

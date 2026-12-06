@@ -152,10 +152,12 @@ Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
 
 Nothing codeMap draws carries a control character (`ESC` and the other C0
 and C1 controls, `DEL`): ratatui drops them, and most views first show them
-as `·`. Outside Customisations, bidi and other format characters are drawn as
-they are, so a file name can show reordered. The Files preview colours a file
-after this cleaning and changes only the colour of what it draws, never the
-characters. codeMap writes one sequence
+as `·`. Customisations, and History's commit subjects, messages, authors,
+branch and tag names and file names, show bidi and other format characters as
+`·` too; elsewhere they are drawn as they are, so a file name can show
+reordered. The Files preview colours a file after this cleaning and changes
+only the colour of what it draws, never the characters. codeMap writes one
+sequence
 itself: the clipboard escape (OSC 52) with base64 of the cleaned text, when
 no clipboard program runs. A panic message is printed after the screen is
 restored and can quote text as is.

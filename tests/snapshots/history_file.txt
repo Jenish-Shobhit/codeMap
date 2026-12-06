@@ -1,16 +1,16 @@
   files                                                                                                                      history of src/main.rs · 4 commits
 
- history of src/main.rs                                                                           f61260f
- f61260f feat: report the count  main                                                             feat: report the count
- 298f398 refactor: name the binary main.rs  renamed from src/app.rs                               Test · 21 Sep 2026, 9:44 PM   main
- 577b461 feat: count on start
- ac26901 initial                                                                                  M src/main.rs                                  +1
-
-
-
-
-
-
+ history of src/main.rs                                                                           feat: report the count
+ ● f61260f feat: report the count  main                                         Test         2m   f61260f · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+ ● 298f398 refactor: name the binary main.rs  renamed from src/app.rs           Test         2m    main
+ ● 577b461 feat: count on start                                                 Test         2m
+ ● ac26901 initial                                                              Test         2m   this file in that commit   +1
+                                                                                                  M src/main.rs
+                                                                                                  @@ lines 1–4
+                                                                                                      1  fn main() {
+                                                                                                      2      count();
+                                                                                                      3+     report();
+                                                                                                      4  }
 
 
 

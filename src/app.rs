@@ -13,9 +13,10 @@ use crate::files::{FilesState, MAX_FILES};
 use crate::gh::{Gh, PullRequests};
 use crate::git::blame::BlameRead;
 use crate::git::branch::{Branches, Unique};
+use crate::git::graph::Reach;
 use crate::git::{self, graph, Commit, FileCommit, FileDiff, GraphRow, LineKind, RepoInfo};
 use crate::herdr::{Client, PluginContext};
-use crate::history::FileHistory;
+use crate::history::{FileHistory, Find};
 use crate::status::StatusState;
 use crate::store::{Comment, PaneState, Reviews, Store};
 use crate::theme::Theme;
@@ -198,6 +199,7 @@ pub enum Msg {
     Changes(Box<ChangeSet>),
     Status(Result<git::Status, String>),
     History {
+        reach: Reach,
         commits: Result<Vec<Commit>, String>,
         total: usize,
         worktrees: usize,
@@ -276,11 +278,17 @@ pub struct HistoryState {
     pub show_diff: bool,
     pub diff_scroll: usize,
     pub loading_detail: bool,
+    pub reach: Reach,
+    pub keep: Option<String>,
+    pub find: Option<Find>,
+    pub file: usize,
+    pub focus: Focus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
     Filter,
+    FindCommit,
     Comment {
         path: String,
         start: u32,
@@ -631,22 +639,11 @@ impl App {
             }
             Msg::Status(result) => self.status.load(result),
             Msg::History {
+                reach,
                 commits,
                 total,
                 worktrees,
-            } => {
-                self.history_loaded = true;
-                match commits {
-                    Ok(c) => {
-                        self.history.rows = graph::layout(&c);
-                        self.history.commits = c;
-                        self.history.error = None;
-                    }
-                    Err(e) => self.history.error = Some(e),
-                }
-                self.history.total = total;
-                self.history.worktrees = worktrees;
-            }
+            } => self.history_read(reach, commits, total, worktrees),
             Msg::CommitDiff(sha, result) => {
                 self.history.loading_detail = false;
                 match result {
@@ -790,24 +787,61 @@ impl App {
             self.history_loaded = true;
             return;
         };
+        let reach = self.history.reach;
+        if self.history.keep.is_none() {
+            let shown = self.history.commits.get(self.history.sel);
+            self.history.keep = shown.map(|c| c.sha.clone());
+        }
         self.spawn(move |tx| {
             let (commits, total) = if repo.head.is_none() {
                 (Ok(Vec::new()), 0)
             } else {
                 (
-                    graph::log(&repo.root, HISTORY_LIMIT).map_err(|e| e.0),
-                    git::count_commits(&repo.root),
+                    graph::log_reaching(&repo.root, HISTORY_LIMIT, reach).map_err(|e| e.0),
+                    graph::count_reaching(&repo.root, reach),
                 )
             };
             let worktrees = git::worktrees(&repo.root)
                 .map(|listed| listed.iter().filter(|worktree| !worktree.bare).count())
                 .unwrap_or(0);
             let _ = tx.send(Msg::History {
+                reach,
                 commits,
                 total,
                 worktrees,
             });
         });
+    }
+
+    fn history_read(
+        &mut self,
+        reach: Reach,
+        commits: Result<Vec<Commit>, String>,
+        total: usize,
+        worktrees: usize,
+    ) {
+        if reach != self.history.reach {
+            return;
+        }
+        self.history_loaded = true;
+        let kept = self.history.keep.take();
+        match commits {
+            Ok(c) => {
+                self.history.rows = graph::layout(&c);
+                self.history.commits = c;
+                self.history.error = None;
+            }
+            Err(e) => self.history.error = Some(e),
+        }
+        let last = self.history.commits.len().saturating_sub(1);
+        let found = kept.and_then(|sha| self.history.commits.iter().position(|c| c.sha == sha));
+        if found.is_none() {
+            self.history.show_diff = false;
+        }
+        self.history.sel = found.unwrap_or(self.history.sel.min(last));
+        self.history.total = total;
+        self.history.worktrees = worktrees;
+        self.refresh_find();
     }
 
     pub fn request_commit_diff(&mut self, sha: String) {
@@ -1135,7 +1169,15 @@ impl App {
                     dir: false,
                 })
             }
-            View::History | View::Branches | View::Blame => None,
+            View::History => self
+                .open_commit_file()
+                .filter(|f| self.commit_is_open() && f.status != git::FileStatus::Deleted)
+                .map(|f| Location {
+                    path: f.path.clone(),
+                    line: None,
+                    dir: false,
+                }),
+            View::Branches | View::Blame => None,
             View::Worktrees => self.worktrees.location(),
         }
     }
@@ -1148,6 +1190,8 @@ impl App {
         let sha = c.sha.clone();
         shown.show_diff = true;
         shown.diff_scroll = 0;
+        shown.file = 0;
+        shown.focus = Focus::Rail;
         if shown.detail.as_ref().map(|(s, _)| s) != Some(&sha) {
             self.request_commit_diff(sha);
             self.drain_if_sync();
@@ -1175,9 +1219,20 @@ impl App {
             return;
         }
         let n = shown.commits.len() as i32;
-        shown.sel = (shown.sel as i32 + delta).clamp(0, n - 1) as usize;
+        let sel = (shown.sel as i64 + delta as i64).clamp(0, n as i64 - 1) as usize;
+        self.select_commit(sel);
+    }
+
+    pub fn select_commit(&mut self, sel: usize) {
+        let shown = self.shown_history_mut();
+        let Some(sha) = shown.commits.get(sel).map(|c| c.sha.clone()) else {
+            return;
+        };
+        if sel != shown.sel {
+            shown.file = 0;
+        }
+        shown.sel = sel;
         shown.show_diff = false;
-        let sha = shown.commits[shown.sel].sha.clone();
         if shown.detail.as_ref().map(|(s, _)| s) != Some(&sha) {
             self.request_commit_diff(sha);
             self.drain_if_sync();

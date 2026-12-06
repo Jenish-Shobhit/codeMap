@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use super::{bold, put, style, Areas, Line, Rail};
+use super::{bold, parts, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus};
 use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineKind};
 use crate::theme::Theme;
@@ -411,7 +411,7 @@ pub fn render_diff_list(
 ) -> usize {
     let mut rows: Vec<Line> = Vec::new();
     for f in files {
-        let mut head = Line::new().push(f.path.clone(), bold(style(t.text, t.body)));
+        let mut head = Line::new().push(parts::shown(&f.path), bold(style(t.text, t.body)));
         if f.adds() > 0 {
             head = head.push(format!("  +{}", f.adds()), style(t.add, t.body));
         }
@@ -419,57 +419,13 @@ pub fn render_diff_list(
             head = head.push(format!(" −{}", f.dels()), style(t.del, t.body));
         }
         rows.push(head);
-        if let Some(old) = &f.old_path {
-            let how = match f.status {
-                FileStatus::Copied => "copied",
-                _ => "renamed",
-            };
-            let was = format!("  {how} from {old}");
-            rows.push(Line::new().push(was, style(t.renamed, t.body)));
-        }
-        if f.binary {
-            rows.push(Line::new().push("  binary", style(t.modified, t.body)));
-        }
-        for h in &f.hunks {
-            let mut head = Line::new().push("@@ ", style(t.rule, t.body));
-            if h.section.is_empty() {
-                head = head.push(
-                    format!("lines {}–{}", h.new_start, h.new_end()),
-                    style(t.muted, t.body),
-                );
-            } else {
-                head = head
-                    .push(util::truncate(&h.section, 50), style(t.text2, t.body))
-                    .push(
-                        format!(" · {}–{}", h.new_start, h.new_end()),
-                        style(t.muted, t.body),
-                    );
-            }
-            rows.push(head);
-            for dl in &h.lines {
-                let (sign, bg, sc, tc) = match dl.kind {
-                    LineKind::Add => ("+", t.add_bg, t.add, t.text),
-                    LineKind::Del => ("−", t.del_bg, t.del, t.text),
-                    LineKind::Context => (" ", t.body, t.muted, t.text2),
-                };
-                let no = dl
-                    .new_no
-                    .or(dl.old_no)
-                    .map(|n| n.to_string())
-                    .unwrap_or_default();
-                rows.push(
-                    Line::new()
-                        .bg(bg)
-                        .push(format!(" {no:>4}"), style(t.muted, bg))
-                        .push(sign, style(sc, bg))
-                        .push(" ", style(tc, bg))
-                        .push(util::sanitize_line(&dl.text), style(tc, bg)),
-                );
-            }
-        }
+        rows.extend(file_diff_rows(f, t));
         rows.push(Line::new());
     }
-    let total = rows.len();
+    draw_rows(buf, area, &rows, scroll)
+}
+
+pub fn draw_rows(buf: &mut Buffer, area: Rect, rows: &[Line], scroll: usize) -> usize {
     for (i, line) in rows
         .iter()
         .skip(scroll)
@@ -478,5 +434,61 @@ pub fn render_diff_list(
     {
         line.draw(buf, area.x, area.y + i as u16, area.width);
     }
-    total
+    rows.len()
+}
+
+pub fn file_diff_rows(f: &FileDiff, t: &Theme) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line> = Vec::new();
+    if let Some(old) = &f.old_path {
+        let how = match f.status {
+            FileStatus::Copied => "copied",
+            _ => "renamed",
+        };
+        let was = format!("  {how} from {}", parts::shown(old));
+        rows.push(Line::new().push(was, style(t.renamed, t.body)));
+    }
+    if f.binary {
+        rows.push(Line::new().push("  binary", style(t.modified, t.body)));
+    }
+    for h in &f.hunks {
+        let mut head = Line::new().push("@@ ", style(t.rule, t.body));
+        if h.section.is_empty() {
+            head = head.push(
+                format!("lines {}–{}", h.new_start, h.new_end()),
+                style(t.muted, t.body),
+            );
+        } else {
+            head = head
+                .push(
+                    util::truncate(&parts::shown(&h.section), 50),
+                    style(t.text2, t.body),
+                )
+                .push(
+                    format!(" · {}–{}", h.new_start, h.new_end()),
+                    style(t.muted, t.body),
+                );
+        }
+        rows.push(head);
+        for dl in &h.lines {
+            let (sign, bg, sc, tc) = match dl.kind {
+                LineKind::Add => ("+", t.add_bg, t.add, t.text),
+                LineKind::Del => ("−", t.del_bg, t.del, t.text),
+                LineKind::Context => (" ", t.body, t.muted, t.text2),
+            };
+            let no = dl
+                .new_no
+                .or(dl.old_no)
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            rows.push(
+                Line::new()
+                    .bg(bg)
+                    .push(format!(" {no:>4}"), style(t.muted, bg))
+                    .push(sign, style(sc, bg))
+                    .push(" ", style(tc, bg))
+                    .push(util::sanitize_line(&dl.text), style(tc, bg)),
+            );
+        }
+    }
+    rows
 }

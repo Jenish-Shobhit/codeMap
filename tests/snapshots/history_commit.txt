@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                              4 commits · 2 branches · 1 worktree · HEAD main
+
+ ab0eaac   v0.1.0                                         panemorph/actions/__init__.py   +2
+ feat: implement pane and tab workflows
+ Test · 21 Sep 2026, 9:44 PM · 2 minutes ago              @@ lines 1–2
+                                                              1+ """Executable paneMorph actions declared by the Herdr plugin manifest."""
+ 4 files                             +195                     2+
+ A panemorph/actions/__init__.py     +2        █
+ A panemorph/actions/extract.py      +27       ██
+ A …nemorph/actions/open_selector.py +64       ████
+ A panemorph/actions/selector.py     +102      █████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

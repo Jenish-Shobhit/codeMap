@@ -197,7 +197,8 @@ fn a_record_separator_in_a_subject_never_makes_a_commit_that_git_reads_as_an_opt
         );
     }
     let subjects_of_full: Vec<&str> = full.iter().map(|c| c.subject.as_str()).collect();
-    assert_eq!(subjects_of_full, ["plain", "s", "initial"]);
+    let whole = format!("s\u{1e}--output={}", target.display());
+    assert_eq!(subjects_of_full, ["plain", whole.as_str(), "initial"]);
 
     for c in &full {
         git::show_commit(p, &c.sha).unwrap();
@@ -228,4 +229,87 @@ fn a_copied_file_is_marked_as_copied() {
     assert_eq!(copied[0].paths, ["src.rs", "copy.rs"]);
     assert!(copied[0].copied);
     assert!(!history_of(p, "src.rs")[0].copied);
+}
+
+#[test]
+fn the_log_keeps_each_whole_message_and_names_each_ref_by_its_kind() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    let body =
+        "Why it matters, over\nthree lines with a \u{1f} and a \u{1e},\n\nand a second paragraph.";
+    write(p, "app.py", "x = 2\n");
+    git(p, &["commit", "-q", "-am", "feat: two", "-m", body]);
+    git(p, &["tag", "-a", "v1", "-m", "the first release"]);
+    git(p, &["tag", "light"]);
+    git(p, &["switch", "-q", "-c", "topic"]);
+    git(p, &["update-ref", "refs/stash", "HEAD"]);
+
+    let commits = graph::log(p, 100).unwrap();
+    assert_eq!(commits.len(), 2);
+    let top = &commits[0];
+    assert_eq!(top.subject, "feat: two");
+    assert_eq!(top.body, body);
+    assert!(top.is_head());
+    let chips: Vec<(String, graph::RefKind, bool)> = top
+        .chips()
+        .into_iter()
+        .map(|l| (l.name, l.kind, l.current))
+        .collect();
+    for wanted in [
+        ("topic".to_string(), graph::RefKind::Local, true),
+        ("main".to_string(), graph::RefKind::Local, false),
+        ("v1".to_string(), graph::RefKind::Tag, false),
+        ("light".to_string(), graph::RefKind::Tag, false),
+        ("stash".to_string(), graph::RefKind::Other, false),
+    ] {
+        assert!(chips.contains(&wanted), "{wanted:?} in {chips:?}");
+    }
+    let first = &commits[1];
+    assert_eq!(first.subject, "initial");
+    assert_eq!(first.body, "");
+    let first_chips: Vec<(String, graph::RefKind)> = first
+        .chips()
+        .into_iter()
+        .map(|l| (l.name, l.kind))
+        .collect();
+    assert_eq!(
+        first_chips,
+        [("origin/main".to_string(), graph::RefKind::Remote)],
+        "origin/HEAD is not a branch of its own"
+    );
+}
+
+#[test]
+fn only_this_branch_leaves_out_what_other_branches_hold() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    git(p, &["switch", "-q", "-c", "elsewhere"]);
+    commit_file(p, "b.txt", "1\n", "feat: elsewhere");
+    git(p, &["switch", "-q", "main"]);
+    commit_file(p, "a.txt", "2\n", "fix: here");
+
+    let all = graph::log_reaching(p, 100, graph::Reach::AllBranches).unwrap();
+    let here = graph::log_reaching(p, 100, graph::Reach::OnlyHead).unwrap();
+    let subjects =
+        |c: &[graph::Commit]| -> Vec<String> { c.iter().map(|c| c.subject.clone()).collect() };
+    assert_eq!(subjects(&all).len(), 3);
+    assert_eq!(subjects(&here), ["fix: here", "initial"]);
+    assert_eq!(graph::count_reaching(p, graph::Reach::OnlyHead), 2);
+    assert_eq!(graph::count_reaching(p, graph::Reach::AllBranches), 3);
+    let one = graph::log_reaching(p, 1, graph::Reach::OnlyHead).unwrap();
+    assert_eq!(one.len(), 1);
+}
+
+#[test]
+fn a_repository_without_commits_counts_none_on_either_reach() {
+    let empty = TempDir::new("no-commits");
+    git(empty.path(), &["init", "-q"]);
+    assert_eq!(
+        graph::count_reaching(empty.path(), graph::Reach::OnlyHead),
+        0
+    );
+    assert_eq!(
+        graph::count_reaching(empty.path(), graph::Reach::AllBranches),
+        0
+    );
 }

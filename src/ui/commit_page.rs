@@ -1,0 +1,163 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+
+use super::history::{self, FileColumns, BAR_CELLS};
+use super::parts;
+use super::{bold, changes, put, style, Areas, Line};
+use crate::app::{App, Focus};
+use crate::git::{Commit, FileDiff};
+use crate::theme::Theme;
+use crate::util;
+
+const COUNTS_WIDTH: usize = 10;
+const AFTER_BAR: usize = 4;
+
+pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
+    let t = app.theme;
+    let sel = app
+        .history
+        .sel
+        .min(app.history.commits.len().saturating_sub(1));
+    let Some(commit) = app.history.commits.get(sel).cloned() else {
+        return;
+    };
+    let files = app.open_commit_files().map(<[FileDiff]>::to_vec);
+    if let Some(files) = &files {
+        app.history.file = app.history.file.min(files.len().saturating_sub(1));
+    }
+    let focus = app.history.focus;
+    let chosen = app.history.file;
+    let files_here = if a.rail.width > 0 {
+        a.rail
+    } else if focus == Focus::Rail {
+        a.body
+    } else {
+        Rect::default()
+    };
+    if files_here.width > 0 {
+        let inset = usize::from(a.rail.width > 0);
+        let lines = summary(
+            &commit,
+            files.as_deref(),
+            chosen,
+            focus,
+            files_here,
+            inset,
+            &t,
+        );
+        draw_lines(buf, files_here, inset, &lines);
+    }
+    if files_here == a.body {
+        return;
+    }
+    let body = a.body;
+    let Some(files) = files else {
+        put(
+            buf,
+            body.x,
+            body.y,
+            "reading the diff…",
+            style(t.muted, t.body),
+            body.width,
+        );
+        return;
+    };
+    let Some(file) = files.get(chosen) else {
+        put(
+            buf,
+            body.x,
+            body.y,
+            "no files changed",
+            style(t.muted, t.body),
+            body.width,
+        );
+        return;
+    };
+    let look = match focus {
+        Focus::Body => bold(style(t.accent, t.body)),
+        Focus::Rail => bold(style(t.text, t.body)),
+    };
+    history::diff_head(file, &t, look).draw(buf, body.x, body.y, body.width);
+    let rows = changes::file_diff_rows(file, &t);
+    let area = Rect::new(
+        body.x,
+        body.y.saturating_add(2),
+        body.width,
+        body.height.saturating_sub(2),
+    );
+    app.history.diff_scroll = app.history.diff_scroll.min(rows.len().saturating_sub(1));
+    changes::draw_rows(buf, area, &rows, app.history.diff_scroll);
+}
+
+fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {
+    let inset = inset as u16;
+    for (y, line) in (area.y..area.y + area.height).zip(lines) {
+        line.draw(buf, area.x + inset, y, area.width.saturating_sub(inset));
+    }
+}
+
+fn summary(
+    commit: &Commit,
+    files: Option<&[FileDiff]>,
+    chosen: usize,
+    focus: Focus,
+    area: Rect,
+    inset: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let bg = if inset > 0 { t.rail } else { t.body };
+    let w = (area.width as usize).saturating_sub(inset);
+    let now = util::now_unix();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut top = Line::new().push(commit.short().to_string(), style(t.muted, bg));
+    let labels = commit.chips();
+    if !labels.is_empty() {
+        top = top
+            .push("  ", style(t.muted, bg))
+            .extend(parts::chips_line(&labels, t, bg));
+    }
+    lines.push(top);
+    for chunk in parts::wrap(&parts::shown(&commit.subject), w) {
+        lines.push(Line::new().push(chunk, bold(style(t.text, bg))));
+    }
+    let who = [
+        parts::shown(&commit.author),
+        util::date_time(commit.time),
+        util::ago_in_words(commit.time, now),
+    ];
+    for line in parts::joined_lines(&who, history::FACTS_BETWEEN, w) {
+        lines.push(Line::new().push(line, style(t.muted, bg)));
+    }
+    lines.push(Line::new());
+    let Some(files) = files else {
+        lines.push(Line::new().push("reading files…", style(t.muted, bg)));
+        return lines;
+    };
+    if files.is_empty() {
+        lines.push(Line::new().push("no files changed", style(t.muted, bg)));
+        return lines;
+    }
+    let columns = FileColumns {
+        name: w
+            .saturating_sub(2 + COUNTS_WIDTH + BAR_CELLS + AFTER_BAR)
+            .max(8),
+        counts: COUNTS_WIDTH,
+    };
+    lines.push(history::files_head(files, columns.name, t, bg));
+    let room = (area.height as usize).saturating_sub(lines.len()).max(1);
+    let start = if chosen >= room { chosen + 1 - room } else { 0 };
+    let largest = history::largest_change(files);
+    for (i, f) in files.iter().enumerate().skip(start).take(room) {
+        let picked = i == chosen;
+        let row_bg = if picked { t.active_row } else { bg };
+        lines.push(history::file_row(
+            f,
+            &columns,
+            largest,
+            t,
+            row_bg,
+            picked && focus == Focus::Rail,
+        ));
+    }
+    lines
+}

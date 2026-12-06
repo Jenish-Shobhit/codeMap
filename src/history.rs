@@ -1,7 +1,48 @@
-use crate::app::{App, HistoryState, Location, Msg, View, HISTORY_LIMIT};
+use crate::app::{App, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT};
 use crate::branches::told;
 use crate::git::{self, branch, graph, Commit, FileCommit, FileDiff};
 use crate::open;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Find {
+    pub matches: Vec<usize>,
+    pub before: usize,
+}
+
+pub fn matches_words(commit: &Commit, query: &str) -> bool {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return true;
+    }
+    let message = format!("{}\n{}", commit.subject, commit.body).to_lowercase();
+    let author = commit.author.to_lowercase();
+    let sha = commit.sha.to_ascii_lowercase();
+    words.iter().all(|word| {
+        sha.starts_with(word.as_str())
+            || message.contains(word.as_str())
+            || author.contains(word.as_str())
+    })
+}
+
+pub fn hunk_starts(file: &FileDiff) -> Vec<usize> {
+    let mut row = rows_before_hunks(file);
+    file.hunks
+        .iter()
+        .map(|hunk| {
+            let start = row;
+            row += 1 + hunk.lines.len();
+            start
+        })
+        .collect()
+}
+
+pub fn diff_row_count(file: &FileDiff) -> usize {
+    rows_before_hunks(file) + file.hunks.iter().map(|h| 1 + h.lines.len()).sum::<usize>()
+}
+
+fn rows_before_hunks(file: &FileDiff) -> usize {
+    usize::from(file.old_path.is_some()) + usize::from(file.binary)
+}
 
 #[derive(Debug)]
 pub struct FileHistory {
@@ -173,6 +214,10 @@ impl App {
                     .map_err(|_| NoFile::OutsideTheRepository)?;
                 Ok(HistoryFile::named(inside.to_string_lossy().into_owned()))
             }
+            View::History if self.commit_is_open() => self
+                .open_commit_file()
+                .map(|f| HistoryFile::named(f.path.clone()))
+                .ok_or_else(nothing),
             View::History | View::Branches | View::Worktrees | View::Blame => Err(nothing()),
         }
     }
@@ -286,6 +331,153 @@ impl App {
             Ok(diff) => file.log.detail = Some((sha, diff)),
             Err(e) => self.message = Some(e),
         }
+    }
+
+    pub fn commit_is_open(&self) -> bool {
+        self.file_history.is_none() && self.history.show_diff
+    }
+
+    pub fn start_find(&mut self) {
+        self.history.find = Some(Find {
+            matches: (0..self.history.commits.len()).collect(),
+            before: self.history.sel,
+        });
+        self.input = Some(Input {
+            kind: InputKind::FindCommit,
+            text: String::new(),
+        });
+    }
+
+    pub fn update_find(&mut self, query: &str) {
+        let Some(find) = self.history.find.as_mut() else {
+            return;
+        };
+        find.matches = self
+            .history
+            .commits
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches_words(c, query))
+            .map(|(i, _)| i)
+            .collect();
+        if let Some(&first) = find.matches.first() {
+            self.select_commit(first);
+        }
+    }
+
+    pub fn find_move(&mut self, delta: i64) {
+        let Some(find) = &self.history.find else {
+            return;
+        };
+        let Some(last) = find.matches.len().checked_sub(1) else {
+            return;
+        };
+        let at = find
+            .matches
+            .iter()
+            .position(|&i| i == self.history.sel)
+            .unwrap_or(0);
+        let to = (at as i64).saturating_add(delta).clamp(0, last as i64) as usize;
+        let picked = find.matches[to];
+        self.select_commit(picked);
+    }
+
+    pub fn finish_find(&mut self, go: bool) {
+        let Some(find) = self.history.find.take() else {
+            return;
+        };
+        if !(go && find.matches.contains(&self.history.sel)) {
+            self.select_commit(find.before);
+        }
+    }
+
+    pub(crate) fn refresh_find(&mut self) {
+        let Some(find) = self.history.find.as_mut() else {
+            return;
+        };
+        find.before = find
+            .before
+            .min(self.history.commits.len().saturating_sub(1));
+        let query = self
+            .input
+            .as_ref()
+            .filter(|input| input.kind == InputKind::FindCommit)
+            .map(|input| input.text.clone())
+            .unwrap_or_default();
+        self.update_find(&query);
+    }
+
+    pub fn toggle_reach(&mut self) {
+        let history = &mut self.history;
+        history.reach = history.reach.other();
+        history.keep = history.commits.get(history.sel).map(|c| c.sha.clone());
+        history.sel = 0;
+        history.show_diff = false;
+        history.find = None;
+        self.history_loaded = false;
+        self.request_history();
+        self.drain_if_sync();
+    }
+
+    pub fn open_commit_files(&self) -> Option<&[FileDiff]> {
+        let history = &self.history;
+        let sha = &history.commits.get(history.sel)?.sha;
+        history
+            .detail
+            .as_ref()
+            .filter(|(of, _)| of == sha)
+            .map(|(_, files)| files.as_slice())
+    }
+
+    pub fn open_commit_file(&self) -> Option<&FileDiff> {
+        let files = self.open_commit_files()?;
+        files.get(self.history.file.min(files.len().checked_sub(1)?))
+    }
+
+    pub fn commit_file_move(&mut self, delta: i64) {
+        let Some(last) = self
+            .open_commit_files()
+            .and_then(|f| f.len().checked_sub(1))
+        else {
+            return;
+        };
+        let to = (self.history.file as i64)
+            .saturating_add(delta)
+            .clamp(0, last as i64) as usize;
+        if to != self.history.file {
+            self.history.file = to;
+            self.history.diff_scroll = 0;
+        }
+    }
+
+    pub fn commit_diff_scroll(&mut self, delta: i64) {
+        let rows = self.open_commit_file().map(diff_row_count).unwrap_or(0);
+        let last = rows.saturating_sub(1) as i64;
+        self.history.diff_scroll = (self.history.diff_scroll as i64)
+            .saturating_add(delta)
+            .clamp(0, last) as usize;
+    }
+
+    pub fn commit_hunk(&mut self, forward: bool) {
+        let Some(starts) = self.open_commit_file().map(hunk_starts) else {
+            return;
+        };
+        let at = self.history.diff_scroll;
+        let to = if forward {
+            starts.iter().find(|&&s| s > at)
+        } else {
+            starts.iter().rev().find(|&&s| s < at)
+        };
+        if let Some(&row) = to {
+            self.history.diff_scroll = row;
+        }
+    }
+
+    pub fn commit_focus_other(&mut self) {
+        self.history.focus = match self.history.focus {
+            Focus::Rail => Focus::Body,
+            Focus::Body => Focus::Rail,
+        };
     }
 
     pub fn commit_link(&self) -> Result<String, String> {

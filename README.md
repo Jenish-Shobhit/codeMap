@@ -89,8 +89,10 @@ environment variables or the arguments of MCP servers.
 <img src="docs/assets/status.svg" width="100%" alt="The Status tab: two staged files, two not staged, one of them untracked, and the staged diff of selector.py with added lines on green and removed lines on red.">
 
 **Git** has five tabs. Stage a file or a hunk and commit; walk through the
-last turn hunk by hunk and send comments to the agent; read the commit graph;
-switch, create, merge and delete branches; look at every worktree.
+last turn hunk by hunk and send comments to the agent; read the history, one
+row per commit with its tree, branches and tags, find a commit with `/` and
+open one to walk through its files; switch, create, merge and delete branches;
+look at every worktree.
 
 ## Keys inside a popup
 
@@ -99,7 +101,8 @@ switch, create, merge and delete branches; look at every worktree.
 | `?` | everywhere | list the keys of this page; `j` `k` scroll them |
 | `q` or Escape | everywhere | close; Escape first steps back out of a diff, a blame or a file's history |
 | `j` `k` | everywhere | move |
-| `tab` | Files, Status, Review | switch between the list and the body |
+| `tab` | Files, Status, Review, a commit | switch between the list and the body |
+| `/` | Files, History | find a file, find a commit |
 | `e` | on a file | open it in your editor, beside the agent |
 | `1` to `5` | Git | status, review, history, branches, worktrees |
 | `space` / `c` | Status | stage or unstage / commit what is staged |

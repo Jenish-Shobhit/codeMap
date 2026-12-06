@@ -1,18 +1,18 @@
   status   review   history   branches   worktrees                                                              4 commits · 2 branches · 1 worktree · HEAD main
 
- history                                                                                          058bf10
- ●   058bf10 Merge branch 'docs'  main                                                            Merge branch 'docs'
- ├─╮                                                                                              Test · 21 Sep 2026, 9:44 PM   main
- │ ● 2144159 docs: describe workflows  docs
- ├─╯                                                                                              M README.md                                    +1 −1
- ●   ab0eaac feat: implement pane and tab workflows  tag: v0.1.0
- ●   faa2961 feat: add Herdr API client and topology planner
-
-
-
-
-
-
+ history · 4 commits · all branches                                                               Merge branch 'docs'
+ ◉──╮ 058bf10 Merge branch 'docs'  main                                         Test         2m   058bf10 · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+ │  ● 2144159 docs: describe workflows  docs                                    Test         2m    main
+ ●──╯ ab0eaac feat: implement pane and tab workflows  v0.1.0                    Test         2m
+ ●    faa2961 feat: add Herdr API client and topology planner                   Test         2m   1 file                      +1 −1
+                                                                                                  M README.md                 +1 −1      █████
+                                                                                                  ────────────────────────────────────────────────────────────
+                                                                                                  README.md   +1 −1
+                                                                                                  @@ lines 1–3
+                                                                                                      1  # paneMorph
+                                                                                                      2
+                                                                                                      3− Move live herdr panes.
+                                                                                                      3+ Move live herdr panes between tabs.
 
 
 
