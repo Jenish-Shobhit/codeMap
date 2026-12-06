@@ -167,8 +167,12 @@ pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
     for line in question {
         d.row(Line::new().push(line, bold(style(t.text, t.rail))));
     }
+    let warning = match asked {
+        Ask::Open(_) => t.modified,
+        _ => t.del,
+    };
     for line in caution {
-        d.row(Line::new().push(line, style(t.del, t.rail)));
+        d.row(Line::new().push(line, style(warning, t.rail)));
     }
     d.gap();
     d.row(

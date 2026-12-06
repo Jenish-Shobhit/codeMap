@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -7,6 +8,7 @@ use crate::herdr::{self, Client, PaneOpen};
 pub const EDIT_PATH_ENV: &str = "CODEMAP_EDIT_PATH";
 pub const EDIT_LINE_ENV: &str = "CODEMAP_EDIT_LINE";
 pub const BROWSER_ENV: &str = "CODEMAP_BROWSER";
+pub const OPENER_ENV: &str = "CODEMAP_OPENER";
 const MAC_BROWSERS: [&str; 2] = ["Google Chrome", "Safari"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +94,7 @@ pub fn edit_in_split(
         .map_err(|e| format!("could not open the editor in a split: {e}"))
 }
 
-fn detached(program: &str, args: &[&str]) -> Result<(), String> {
+fn detached<S: AsRef<OsStr>>(program: &str, args: &[S]) -> Result<(), String> {
     let status = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -113,12 +115,35 @@ pub fn vscode(path: &Path, line: Option<u32>) -> Result<String, String> {
     detached("code", &args).map(|()| "opened in VS Code".to_string())
 }
 
-fn open_with_default(target: &str) -> Result<(), String> {
+pub fn system_opener() -> String {
+    std::env::var(OPENER_ENV)
+        .ok()
+        .filter(|program| !program.trim().is_empty())
+        .unwrap_or_else(|| default_opener().to_string())
+}
+
+fn default_opener() -> &'static str {
     if cfg!(target_os = "macos") {
-        detached("open", &[target])
+        "open"
     } else {
-        detached("xdg-open", &[target])
+        "xdg-open"
     }
+}
+
+pub fn own_application(path: &Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .map(|name| crate::util::plain_line(&name.to_string_lossy()))
+        .unwrap_or_default();
+    if !path.is_absolute() {
+        return Err(format!("could not open {name}: not a full path"));
+    }
+    let program = system_opener();
+    detached(&program, &[path.as_os_str()]).map(|()| format!("opened {name}"))
+}
+
+fn open_with_default(target: &str) -> Result<(), String> {
+    detached(default_opener(), &[target])
 }
 
 pub fn browser(path: &Path) -> Result<String, String> {

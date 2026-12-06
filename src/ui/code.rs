@@ -3,37 +3,32 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use super::put;
-use crate::syntax::{Kind, Span};
+use super::text::{Row, MORE};
 use crate::theme::Theme;
-use crate::util;
 
-pub fn draw(buf: &mut Buffer, at: Rect, shown: &str, spans: &[Span], t: &Theme, bg: Color) {
+pub fn draw(buf: &mut Buffer, at: Rect, row: &Row, t: &Theme, bg: Color) {
     if at.width == 0 {
         return;
     }
-    let plain = t.syntax_style(Kind::Plain).bg(bg);
-    put(buf, at.x, at.y, shown, plain, at.width);
     let room = usize::from(at.width);
-    let mut column = 0;
-    let mut done = 0;
-    for span in spans {
-        let (Some(gap), Some(token)) = (shown.get(done..span.start), shown.get(span.range()))
-        else {
-            return;
-        };
-        column += util::width(gap);
-        if column >= room {
-            return;
+    for run in &row.runs {
+        if run.column + run.width > room {
+            break;
         }
-        let token_width = util::width(token);
-        let style = t.syntax_style(span.kind);
-        for x in column..(column + token_width).min(room) {
-            let x = at.x.saturating_add(x as u16);
-            if let Some(cell) = buf.cell_mut((x, at.y)) {
-                cell.set_style(style);
-            }
-        }
-        column += token_width;
-        done = span.end;
+        let x = at.x.saturating_add(run.column as u16);
+        let style = t.syntax_style(run.kind).bg(bg);
+        put(buf, x, at.y, &run.text, style, run.width as u16);
     }
+    if row.more_after {
+        let x = at.x.saturating_add(at.width - 1);
+        put(buf, x, at.y, MORE, style_of_more(t, bg), 1);
+    }
+}
+
+pub fn more_before(buf: &mut Buffer, x: u16, y: u16, t: &Theme, bg: Color) {
+    put(buf, x, y, MORE, style_of_more(t, bg), 1);
+}
+
+fn style_of_more(t: &Theme, bg: Color) -> ratatui::style::Style {
+    ratatui::style::Style::default().fg(t.muted).bg(bg)
 }

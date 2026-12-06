@@ -585,7 +585,7 @@ fn not_a_git_repo_state() {
     let files = text(&mut app);
     assert!(files.contains("files · 1"), "{files}");
     assert!(files.contains("tool.py   24 B · 2 lines"), "{files}");
-    assert!(files.contains("   1  def run():"), "{files}");
+    assert!(files.contains("   1   def run():"), "{files}");
 }
 
 #[test]
@@ -786,7 +786,7 @@ fn files_view_opens_on_the_first_changed_file() {
         "▾ actions/",
         "open_selector.py",
         "panemorph/__init__.py   79 B · 3 lines   M +1 −2",
-        "3+ __version__ = \"0.1.2\"",
+        "3 + __version__ = \"0.1.2\"",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -883,7 +883,7 @@ fn files_preview_scrolls_and_escape_returns_to_the_tree() {
         key(&mut app, KeyCode::Char('j'));
     }
     let t = text(&mut app);
-    assert!(t.contains("  10  from panemorph.api import"), "{t}");
+    assert!(t.contains("  10   from panemorph.api import"), "{t}");
     assert!(!t.contains("   9\n") && !t.contains("import curses"), "{t}");
     assert_eq!(
         key(&mut app, KeyCode::Char('e')),

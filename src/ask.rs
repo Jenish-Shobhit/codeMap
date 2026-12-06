@@ -1,6 +1,15 @@
+use std::path::PathBuf;
+
 use crate::app::App;
 use crate::git::branch::Deletion;
 use crate::status::Discard;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub path: PathBuf,
+    pub name: String,
+    pub folder: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
@@ -14,6 +23,7 @@ pub enum Ask {
         agent_working: bool,
     },
     Delete(Deletion),
+    Open(Opening),
 }
 
 impl Ask {
@@ -23,6 +33,7 @@ impl Ask {
             Ask::Switch { .. } => "switch",
             Ask::Merge { .. } => "merge",
             Ask::Delete(_) => "delete",
+            Ask::Open(_) => "open",
         }
     }
 
@@ -32,6 +43,7 @@ impl Ask {
             Ask::Switch { branch } => format!("switch to {branch} while the agent is working?"),
             Ask::Merge { branch, into, .. } => format!("merge {branch} into {into}?"),
             Ask::Delete(deletion) => format!("delete the branch {}?", deletion.branch),
+            Ask::Open(opening) => format!("open {} in its own application?", opening.name),
         }
     }
 
@@ -52,6 +64,10 @@ impl Ask {
                     "{many} commits exist only on this branch and would become unreachable"
                 )),
             },
+            Ask::Open(opening) => Some(match opening.folder {
+                true => "the system may run this folder instead of showing it".into(),
+                false => "the system may run this file instead of showing it".into(),
+            }),
         }
     }
 
@@ -61,6 +77,7 @@ impl Ask {
             Ask::Switch { .. } => "switches",
             Ask::Merge { .. } => "merges",
             Ask::Delete(_) => "deletes",
+            Ask::Open(_) => "opens",
         }
     }
 
@@ -70,25 +87,26 @@ impl Ask {
             Ask::Switch { .. } => "nothing switched",
             Ask::Merge { .. } => "nothing merged",
             Ask::Delete(_) => "nothing deleted",
+            Ask::Open(_) => "nothing opened",
         }
     }
 }
 
 impl App {
-    pub fn answer(&mut self, yes: bool) {
-        let Some(asked) = self.confirm.take() else {
-            return;
-        };
+    pub fn answer(&mut self, yes: bool) -> Option<PathBuf> {
+        let asked = self.confirm.take()?;
         if !yes {
             self.message = Some(asked.declined().into());
-            return;
+            return None;
         }
         match asked {
             Ask::Discard(discard) => self.discard(&discard),
             Ask::Switch { branch } => self.switch_to(&branch),
             Ask::Merge { branch, .. } => self.merge(&branch),
             Ask::Delete(deletion) => self.delete(&deletion),
+            Ask::Open(opening) => return Some(opening.path),
         }
+        None
     }
 }
 
@@ -136,6 +154,28 @@ mod tests {
             ("merge", "merges")
         );
         assert_eq!(merge(true).declined(), "nothing merged");
+    }
+
+    #[test]
+    fn an_open_question_names_the_file_and_warns_it_may_run() {
+        let opening = |folder| {
+            Ask::Open(Opening {
+                path: PathBuf::from("/repo/install.sh"),
+                name: "install.sh".into(),
+                folder,
+            })
+        };
+        let file = opening(false);
+        assert_eq!(file.question(), "open install.sh in its own application?");
+        assert_eq!(
+            file.caution().as_deref(),
+            Some("the system may run this file instead of showing it")
+        );
+        assert_eq!(
+            (file.title(), file.verb(), file.declined()),
+            ("open", "opens", "nothing opened")
+        );
+        assert!(opening(true).caution().unwrap().contains("this folder"));
     }
 
     #[test]
