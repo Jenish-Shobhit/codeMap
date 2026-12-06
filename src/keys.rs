@@ -1,9 +1,11 @@
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::{App, Focus, Input, InputKind, Location, Outcome, View};
 use crate::commit::Field;
 use crate::custom::Scope;
-use crate::open::Opener;
+use crate::open::{Browser, Opener};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -12,6 +14,7 @@ pub enum Action {
     Quit,
     Edit(Location),
     Open(Opener, Location),
+    OwnApp(PathBuf),
     Copy(String),
     Browse(String),
     Pin(&'static str),
@@ -146,10 +149,9 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             };
         }
         KeyCode::Char('e') if !ctrl => return edit(app),
+        KeyCode::Char('o') if !ctrl => return own_app(app),
         KeyCode::Char('E') => return open(app, Opener::VsCode),
-        KeyCode::Char('b') if !ctrl && app.view != View::Worktrees => {
-            return open(app, Opener::Browser)
-        }
+        KeyCode::Char('b') if !ctrl && app.view != View::Worktrees => return browse(app),
         KeyCode::Char('B') if app.view != View::Worktrees => return open(app, Opener::GitHub),
         KeyCode::Char('y') if !ctrl => {
             return match app.location() {
@@ -220,27 +222,30 @@ pub fn paste(app: &mut App, text: &str) -> Action {
         app.commit.paste(text);
         return Action::Redraw;
     }
-    let naming_a_branch = |input: &&mut Input| input.kind == InputKind::BranchName;
-    if let Some(name) = app.input.as_mut().filter(naming_a_branch) {
-        name.text.extend(text.chars().filter(|c| !c.is_control()));
-        return Action::Redraw;
+    let Some(input) = app.input.as_mut() else {
+        return Action::None;
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    input
+        .text
+        .extend(lines.join(" ").chars().filter(|c| !c.is_control()));
+    let typed = input.text.clone();
+    match input.kind {
+        InputKind::Filter => app.update_filter(&typed),
+        InputKind::FindCommit => app.update_find(&typed),
+        InputKind::Comment { .. } | InputKind::BranchName => {}
     }
-    let finding = |input: &&mut Input| input.kind == InputKind::FindCommit;
-    if let Some(query) = app.input.as_mut().filter(finding) {
-        query.text.extend(text.chars().filter(|c| !c.is_control()));
-        let text = query.text.clone();
-        app.update_find(&text);
-        return Action::Redraw;
-    }
-    Action::None
+    Action::Redraw
 }
 
 fn confirm_key(app: &mut App, key: KeyEvent) -> Action {
     let yes = key.code == KeyCode::Char('y')
         && key.modifiers.is_empty()
         && key.kind == KeyEventKind::Press;
-    app.answer(yes);
-    Action::Redraw
+    match app.answer(yes) {
+        Some(path) => Action::OwnApp(path),
+        None => Action::Redraw,
+    }
 }
 
 fn commit_key(app: &mut App, key: KeyEvent) -> Action {
@@ -275,6 +280,23 @@ fn open(app: &App, opener: Opener) -> Action {
     match app.location() {
         Some(location) => Action::Open(opener, location),
         None => Action::None,
+    }
+}
+
+fn browse(app: &mut App) -> Action {
+    match app.browser {
+        Browser::System => own_app(app),
+        Browser::Apps(_) | Browser::Program(_) => open(app, Opener::Browser),
+    }
+}
+
+fn own_app(app: &mut App) -> Action {
+    if app.location().is_none() {
+        return Action::None;
+    }
+    match app.open_in_own_app() {
+        Some(path) => Action::OwnApp(path),
+        None => Action::Redraw,
     }
 }
 
@@ -502,25 +524,36 @@ fn custom_key(app: &mut App, key: KeyEvent) -> Action {
     Action::Redraw
 }
 
+fn preview_key(app: &mut App, key: KeyEvent) -> Action {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let sideways = !app.preview_wraps();
+    match key.code {
+        KeyCode::Char('d') if ctrl => app.preview_scroll_by(15),
+        KeyCode::Char('u') if ctrl => app.preview_scroll_by(-15),
+        KeyCode::Up | KeyCode::Char('k') => app.preview_scroll_by(-1),
+        KeyCode::Down | KeyCode::Char('j') => app.preview_scroll_by(1),
+        KeyCode::PageDown | KeyCode::Char(' ') => app.preview_scroll_by(30),
+        KeyCode::PageUp => app.preview_scroll_by(-30),
+        KeyCode::Char('g') | KeyCode::Home => app.preview_top(),
+        KeyCode::Char('G') | KeyCode::End => app.preview_end(),
+        KeyCode::Right | KeyCode::Char('l') if sideways => app.preview_right(),
+        KeyCode::Left | KeyCode::Char('h') if sideways && app.files.columns > 0 => {
+            app.preview_left()
+        }
+        KeyCode::Left | KeyCode::Char('h') | KeyCode::Backspace => app.files.focus = Focus::Rail,
+        KeyCode::Char('0') if sideways => app.preview_first_column(),
+        KeyCode::Char('$') if sideways => app.preview_last_column(),
+        KeyCode::Char('w') if !ctrl => app.toggle_wrap(),
+        KeyCode::Enter => return edit(app),
+        _ => return Action::None,
+    }
+    Action::Redraw
+}
+
 fn files_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.files.focus == Focus::Body {
-        match key.code {
-            KeyCode::Char('d') if ctrl => app.preview_scroll_by(15),
-            KeyCode::Char('u') if ctrl => app.preview_scroll_by(-15),
-            KeyCode::Up | KeyCode::Char('k') => app.preview_scroll_by(-1),
-            KeyCode::Down | KeyCode::Char('j') => app.preview_scroll_by(1),
-            KeyCode::PageDown | KeyCode::Char(' ') => app.preview_scroll_by(30),
-            KeyCode::PageUp => app.preview_scroll_by(-30),
-            KeyCode::Char('g') | KeyCode::Home => app.files.preview_scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => app.preview_scroll_by(i32::MAX / 2),
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::Backspace => {
-                app.files.focus = Focus::Rail
-            }
-            KeyCode::Enter => return edit(app),
-            _ => return Action::None,
-        }
-        return Action::Redraw;
+        return preview_key(app, key);
     }
     match key.code {
         KeyCode::Char('d') if ctrl => app.files_move(15),

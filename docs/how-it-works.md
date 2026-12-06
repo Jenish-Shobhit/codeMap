@@ -97,10 +97,10 @@ No other key writes, and nothing pushes, pulls, fetches, stashes, amends,
 rebases or resets, or creates, changes or deletes anything on a remote. Each
 key runs the git command you would type yourself (`git add`, `git restore`,
 `git apply`, `git commit`, `git switch`, `git merge`, `git branch -D`), so
-hooks you have set for those commands run as well. While the Status or the
-Branches tab is open codeMap asks the terminal to mark pasted text; marked
-text goes into the commit box or the branch name being typed, or nowhere, and
-is never read as key presses.
+hooks you have set for those commands run as well. In every tab codeMap asks
+the terminal to mark pasted text; marked text goes into the commit box, the
+branch name, the search or the comment being typed, answers no to a
+question, or goes nowhere, and is never read as key presses.
 
 Reviewed marks and unsent comments are stored next to the checkpoints. Delete
 the state directory to forget them.

@@ -8,7 +8,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 
-use crate::app::{App, Location, Options, View};
+use crate::app::{App, Location, Options};
 use crate::herdr::{self, PaneOpen};
 use crate::keys::{self, Action};
 use crate::open::{self, Opener};
@@ -28,21 +28,14 @@ fn restore() {
     );
 }
 
-fn pastes_arrive_as_text(wanted: bool, now: &mut bool) -> io::Result<()> {
-    if wanted == *now {
-        return Ok(());
-    }
-    *now = wanted;
-    if wanted {
-        execute!(io::stdout(), EnableBracketedPaste)
-    } else {
-        execute!(io::stdout(), DisableBracketedPaste)
-    }
-}
-
 fn enter() -> io::Result<()> {
     terminal::enable_raw_mode()?;
-    execute!(io::stdout(), EnterAlternateScreen, cursor::Hide)?;
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        cursor::Hide,
+        EnableBracketedPaste
+    )?;
     Ok(())
 }
 
@@ -69,10 +62,7 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
     let follow_rx = if app.pinned { follow_events() } else { None };
 
     let mut dirty = false;
-    let mut pastes_as_text = false;
     loop {
-        let writing_tab = matches!(app.view, View::Status | View::Branches);
-        pastes_arrive_as_text(writing_tab, &mut pastes_as_text)?;
         if app.poll() {
             dirty = true;
         }
@@ -123,7 +113,6 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
                                 let _ = cmd.status();
                             }
                             enter()?;
-                            pastes_as_text = false;
                             terminal.clear()?;
                         }
                     }
@@ -131,6 +120,13 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
                 }
                 Action::Open(opener, at) => {
                     app.message = Some(match open_outside(&app, opener, &at) {
+                        Ok(done) => done,
+                        Err(e) => e,
+                    });
+                    dirty = true;
+                }
+                Action::OwnApp(path) => {
+                    app.message = Some(match open::own_application(&path) {
                         Ok(done) => done,
                         Err(e) => e,
                     });
@@ -290,7 +286,7 @@ fn open_outside(app: &App, opener: Opener, at: &Location) -> Result<String, Stri
     let path = app.root.join(&at.path);
     match opener {
         Opener::VsCode => open::vscode(&path, at.line),
-        Opener::Browser => open::browser(&path),
+        Opener::Browser => open::browser(&path, &app.browser),
         Opener::GitHub => {
             let repo = app.repo.as_ref().ok_or("not a git repository")?;
             let inside = path

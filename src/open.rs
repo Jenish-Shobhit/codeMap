@@ -1,3 +1,5 @@
+use std::ffi::{OsStr, OsString};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -7,7 +9,28 @@ use crate::herdr::{self, Client, PaneOpen};
 pub const EDIT_PATH_ENV: &str = "CODEMAP_EDIT_PATH";
 pub const EDIT_LINE_ENV: &str = "CODEMAP_EDIT_LINE";
 pub const BROWSER_ENV: &str = "CODEMAP_BROWSER";
+pub const OPENER_ENV: &str = "CODEMAP_OPENER";
 const MAC_BROWSERS: [&str; 2] = ["Google Chrome", "Safari"];
+const LEAVE_THE_CHOICE_TO_THE_SYSTEM: [&str; 11] = [
+    "xdg-open",
+    "gio",
+    "gnome-open",
+    "kde-open",
+    "kde-open5",
+    "kde-open6",
+    "exo-open",
+    "mimeopen",
+    "handlr",
+    "wslview",
+    "open",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Browser {
+    Apps(Vec<String>),
+    Program(String),
+    System,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opener {
@@ -92,7 +115,7 @@ pub fn edit_in_split(
         .map_err(|e| format!("could not open the editor in a split: {e}"))
 }
 
-fn detached(program: &str, args: &[&str]) -> Result<(), String> {
+fn detached<S: AsRef<OsStr>>(program: &str, args: &[S]) -> Result<(), String> {
     let status = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -113,34 +136,112 @@ pub fn vscode(path: &Path, line: Option<u32>) -> Result<String, String> {
     detached("code", &args).map(|()| "opened in VS Code".to_string())
 }
 
-fn open_with_default(target: &str) -> Result<(), String> {
+pub fn system_opener() -> String {
+    std::env::var(OPENER_ENV)
+        .ok()
+        .filter(|program| !program.trim().is_empty())
+        .unwrap_or_else(|| default_opener().to_string())
+}
+
+fn default_opener() -> &'static str {
     if cfg!(target_os = "macos") {
-        detached("open", &[target])
+        "open"
     } else {
-        detached("xdg-open", &[target])
+        "xdg-open"
     }
 }
 
-pub fn browser(path: &Path) -> Result<String, String> {
-    let file = path.display().to_string();
-    let chosen = std::env::var(BROWSER_ENV)
-        .ok()
-        .filter(|b| !b.trim().is_empty());
-    if cfg!(target_os = "macos") {
-        let apps: Vec<String> = match chosen {
+pub fn own_application(path: &Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .map(|name| crate::util::plain_line(&name.to_string_lossy()))
+        .unwrap_or_default();
+    if !path.is_absolute() {
+        return Err(format!("could not open {name}: not a full path"));
+    }
+    let program = system_opener();
+    detached(&program, &[path.as_os_str()]).map(|()| format!("opened {name}"))
+}
+
+fn open_with_default(target: &str) -> Result<(), String> {
+    detached(default_opener(), &[target])
+}
+
+fn named(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty())
+}
+
+fn the_system_chooses(program: &str) -> bool {
+    Path::new(program.trim())
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| LEAVE_THE_CHOICE_TO_THE_SYSTEM.contains(&name))
+}
+
+pub fn browser_named(mac: bool, chosen: Option<String>, fallback: Option<String>) -> Browser {
+    let chosen = named(chosen);
+    if mac {
+        return Browser::Apps(match chosen {
             Some(app) => vec![app],
             None => MAC_BROWSERS.map(String::from).to_vec(),
-        };
-        for app in &apps {
-            if detached("open", &["-a", app, &file]).is_ok() {
-                return Ok(format!("opened in {app}"));
-            }
-        }
-        return Err(format!("could not open {}", apps.join(" or ")));
+        });
     }
-    match chosen.or_else(|| std::env::var("BROWSER").ok()) {
-        Some(program) => detached(&program, &[&file]).map(|()| format!("opened in {program}")),
-        None => open_with_default(&file).map(|()| "opened in the browser".to_string()),
+    match chosen.or_else(|| named(fallback)) {
+        Some(program) if !the_system_chooses(&program) => Browser::Program(program),
+        _ => Browser::System,
+    }
+}
+
+pub fn browser_to_use() -> Browser {
+    browser_named(
+        cfg!(target_os = "macos"),
+        std::env::var(BROWSER_ENV).ok(),
+        std::env::var("BROWSER").ok(),
+    )
+}
+
+pub fn browser_launches(with: &Browser, file: &Path) -> Vec<(String, Vec<OsString>)> {
+    let file = file.as_os_str().to_os_string();
+    match with {
+        Browser::Apps(apps) => apps
+            .iter()
+            .map(|app| {
+                let args = vec!["-a".into(), app.into(), file.clone()];
+                ("open".to_string(), args)
+            })
+            .collect(),
+        Browser::Program(program) => vec![(program.clone(), vec![file])],
+        Browser::System => Vec::new(),
+    }
+}
+
+pub fn browser(path: &Path, with: &Browser) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .map(|name| crate::util::plain_line(&name.to_string_lossy()))
+        .unwrap_or_default();
+    let real = match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Err(format!("{name} no longer exists"))
+        }
+        Err(e) => return Err(format!("cannot open {name}: {e}")),
+    };
+    let launches = browser_launches(with, &real);
+    match with {
+        Browser::Apps(apps) => {
+            for (app, (program, args)) in apps.iter().zip(&launches) {
+                if detached(program, args).is_ok() {
+                    return Ok(format!("opened in {app}"));
+                }
+            }
+            Err(format!("could not open {}", apps.join(" or ")))
+        }
+        Browser::Program(program) => match launches.first() {
+            Some((_, args)) => detached(program, args).map(|()| format!("opened in {program}")),
+            None => Err(format!("could not open {name}")),
+        },
+        Browser::System => Err(format!("no browser is named; {BROWSER_ENV} names one")),
     }
 }
 
@@ -226,6 +327,147 @@ pub fn github(repo: &RepoInfo, rel: &str, dir: bool, line: Option<u32>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn b_picks_the_browser_named_and_leaves_the_rest_to_the_system() {
+        let mac_default = Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]);
+        assert_eq!(browser_named(true, None, None), mac_default);
+        assert_eq!(
+            browser_named(true, some("  "), some("firefox")),
+            mac_default
+        );
+        assert_eq!(
+            browser_named(true, some("Firefox"), None),
+            Browser::Apps(vec!["Firefox".into()])
+        );
+        assert_eq!(
+            browser_named(true, some("xdg-open"), None),
+            Browser::Apps(vec!["xdg-open".into()])
+        );
+        assert_eq!(
+            browser_named(false, some("firefox"), some("chromium")),
+            Browser::Program("firefox".into())
+        );
+        assert_eq!(
+            browser_named(false, some(" "), some("/usr/bin/chromium")),
+            Browser::Program("/usr/bin/chromium".into())
+        );
+        assert_eq!(browser_named(false, None, None), Browser::System);
+        assert_eq!(browser_named(false, some(""), some("")), Browser::System);
+        for system in [
+            "xdg-open",
+            "/usr/bin/xdg-open",
+            "gio",
+            "kde-open5",
+            "wslview",
+            " open ",
+        ] {
+            assert_eq!(
+                browser_named(false, some(system), None),
+                Browser::System,
+                "{system}"
+            );
+            assert_eq!(
+                browser_named(false, None, some(system)),
+                Browser::System,
+                "{system}"
+            );
+        }
+    }
+
+    #[test]
+    fn b_hands_a_browser_the_full_path_as_one_argument() {
+        use std::os::unix::ffi::OsStrExt;
+        let file = Path::new(OsStr::from_bytes(b"/repo/caf\xe9 -x.html"));
+        let apps = Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]);
+        let opened = |app: &str| {
+            (
+                "open".to_string(),
+                vec![
+                    OsString::from("-a"),
+                    OsString::from(app),
+                    file.as_os_str().into(),
+                ],
+            )
+        };
+        assert_eq!(
+            browser_launches(&apps, file),
+            vec![opened("Google Chrome"), opened("Safari")]
+        );
+        assert_eq!(
+            browser_launches(&Browser::Program("firefox".into()), file),
+            vec![("firefox".to_string(), vec![file.as_os_str().to_os_string()])]
+        );
+        assert!(browser_launches(&Browser::System, file).is_empty());
+    }
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir =
+                std::env::temp_dir().join(format!("codemap-open-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir.canonicalize().unwrap())
+        }
+
+        fn recorder(&self) -> (String, std::path::PathBuf) {
+            use std::os::unix::fs::PermissionsExt;
+            let record = self.0.join("opened.txt");
+            let program = self.0.join("browser");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
+                record.display()
+            );
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            (program.display().to_string(), record)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn b_runs_the_named_program_on_the_file_a_link_leads_to() {
+        let scratch = Scratch::new("named");
+        let (program, record) = scratch.recorder();
+        let page = scratch.0.join("page.html");
+        std::fs::write(&page, "<p>hi</p>").unwrap();
+        std::os::unix::fs::symlink(&page, scratch.0.join("link.html")).unwrap();
+        let with = Browser::Program(program.clone());
+        assert_eq!(
+            browser(&scratch.0.join("link.html"), &with),
+            Ok(format!("opened in {program}"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            format!("{}\n", page.display())
+        );
+    }
+
+    #[test]
+    fn b_runs_nothing_for_a_missing_file_or_without_a_browser() {
+        let scratch = Scratch::new("nothing");
+        let (program, record) = scratch.recorder();
+        let gone = scratch.0.join("gone.html");
+        assert_eq!(
+            browser(&gone, &Browser::Program(program)),
+            Err("gone.html no longer exists".into())
+        );
+        let page = scratch.0.join("page.html");
+        std::fs::write(&page, "<p>hi</p>").unwrap();
+        assert!(browser(&page, &Browser::System).is_err());
+        assert!(!record.exists(), "nothing ran");
+    }
 
     #[test]
     fn editors_take_the_line_in_their_own_form() {

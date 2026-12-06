@@ -3,7 +3,7 @@ mod common;
 use codemap::app::{App, ChangeSet, Focus, InputKind, Location, Msg, Options, Scope, View};
 use codemap::custom::Scope as CustomScope;
 use codemap::keys::{self, Action};
-use codemap::open::Opener;
+use codemap::open::{Browser, Opener};
 use codemap::ui;
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -585,7 +585,7 @@ fn not_a_git_repo_state() {
     let files = text(&mut app);
     assert!(files.contains("files · 1"), "{files}");
     assert!(files.contains("tool.py   24 B · 2 lines"), "{files}");
-    assert!(files.contains("   1  def run():"), "{files}");
+    assert!(files.contains("   1   def run():"), "{files}");
 }
 
 #[test]
@@ -786,7 +786,7 @@ fn files_view_opens_on_the_first_changed_file() {
         "▾ actions/",
         "open_selector.py",
         "panemorph/__init__.py   79 B · 3 lines   M +1 −2",
-        "3+ __version__ = \"0.1.2\"",
+        "3 + __version__ = \"0.1.2\"",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -814,6 +814,7 @@ fn files_view_opens_on_the_first_changed_file() {
             }
         )
     );
+    app.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -883,7 +884,7 @@ fn files_preview_scrolls_and_escape_returns_to_the_tree() {
         key(&mut app, KeyCode::Char('j'));
     }
     let t = text(&mut app);
-    assert!(t.contains("  10  from panemorph.api import"), "{t}");
+    assert!(t.contains("  10   from panemorph.api import"), "{t}");
     assert!(!t.contains("   9\n") && !t.contains("import curses"), "{t}");
     assert_eq!(
         key(&mut app, KeyCode::Char('e')),
@@ -1866,6 +1867,7 @@ fn status_opens_the_selected_file_at_the_first_change_of_the_shown_diff() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, staged.clone())
     );
+    app.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, staged.clone())
@@ -5923,6 +5925,7 @@ fn shift_b_opens_the_commit_on_github_only_when_origin_has_it() {
         key(&mut files, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("app.py", None))
     );
+    files.browser = a_browser();
     assert_eq!(
         key(&mut files, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("app.py", None))
@@ -6279,6 +6282,7 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("src/main.rs", Some(3)))
     );
+    app.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("src/main.rs", Some(3)))
@@ -7139,7 +7143,7 @@ fn the_box_names(name: &str, app: &mut App, wanted: &[&str]) -> Vec<String> {
 }
 
 const EVERY_PAGE: [&str; 7] = ["?", "q", "esc", "ctrl", "c", "p", "T"];
-const ON_A_FILE: [&str; 7] = ["e", "E", "b", "B", "y", "L", "A"];
+const ON_A_FILE: [&str; 8] = ["e", "E", "b", "B", "o", "y", "L", "A"];
 const MOVING: [&str; 8] = ["j", "k", "d", "u", "g", "G", "PgDn", "PgUp"];
 
 fn with_the_common(page: &[&'static str], groups: &[&[&'static str]]) -> Vec<&'static str> {
@@ -7166,6 +7170,9 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "a",
         "space",
         "backspace",
+        "0",
+        "$",
+        "w",
         "M",
         "A",
         "D",
@@ -7262,6 +7269,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "e",
         "E",
         "b",
+        "o",
         "A",
     ];
     the_box_names(
@@ -7284,6 +7292,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
         "e",
         "E",
         "b",
+        "o",
         "L",
     ];
     the_box_names("blame", &mut blame, &with_the_common(&page, &[&MOVING]));
@@ -7297,7 +7306,7 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     );
 
     let mut worktrees = worktrees_tab();
-    let page = ["enter", "r", "e", "E", "y"];
+    let page = ["enter", "r", "e", "E", "o", "y"];
     the_box_names(
         "worktrees",
         &mut worktrees.app,
@@ -7353,4 +7362,709 @@ fn the_header_names_what_counts_as_changed_in_every_scope() {
         Some("no turn checkpoint yet · showing since HEAD")
     );
     assert!(text(&mut app).contains("a.py"));
+}
+
+fn long_code() -> String {
+    let mut lines = vec!["pub const KEYS: &[(&str, &str)] = &[".to_string()];
+    let says = [
+        "open the file at the line in your editor; inside herdr in a split beside the agent, and the popup closes",
+        "open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothing else at all",
+        "copy `path:line`, or the path when there is no line, to the clipboard through the terminal and pbcopy",
+        "short",
+    ];
+    for n in 0..56 {
+        lines.push(format!(
+            "    (\"key {n:02}\", \"{}\"),",
+            says[n % says.len()]
+        ));
+    }
+    lines.push("];".to_string());
+    lines.join("\n") + "\n"
+}
+
+fn long_document() -> String {
+    let mut lines = vec![
+        "# codeMap".to_string(),
+        String::new(),
+        "**Your agents' files, what they changed, and what they run with.** Every popup opens over the focused agent's worktree, and every key works the same way in each of them, so a habit learned in one carries over to the others.".to_string(),
+        String::new(),
+        "See [the keys](docs/keys.md) for every key, [usage](docs/usage.md) for the longer story, and https://github.com/Jenish-Shobhit/codeMap/releases/latest for the newest release.".to_string(),
+        String::new(),
+    ];
+    for n in 1..=30 {
+        lines.push(format!("- item {n}: a short line"));
+    }
+    lines.join("\n") + "\n"
+}
+
+fn preview_app(
+    files: &[(&str, &str)],
+    changed: &[(&str, &str)],
+    select: &str,
+) -> (TempDir, TempDir, App) {
+    let repo = repo_with(files);
+    for (path, text) in changed {
+        write(repo.path(), path, text);
+    }
+    let state = TempDir::new("preview-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path(select);
+    text(&mut app);
+    (repo, state, app)
+}
+
+fn body_header(app: &mut App) -> String {
+    let buf = draw(app, W, H);
+    let body = ui::areas(buf.area, app.view).body;
+    row_from(&buf, body.x, body.y)
+}
+
+#[test]
+fn files_preview_scrolls_sideways_and_keeps_the_numbers_still() {
+    let code = long_code();
+    let changed = code.replacen("\"key 01\"", "\"key  1\"", 1);
+    let (repo, _state, mut app) = preview_app(
+        &[("src/keys.rs", &code)],
+        &[("src/keys.rs", &changed)],
+        "src/keys.rs",
+    );
+    assert!(!app.preview_wraps(), "code starts unwrapped");
+    key(&mut app, KeyCode::Tab);
+    let before = body_header(&mut app);
+    assert!(before.ends_with("lines 1–47 of 58"), "{before}");
+    assert!(!before.contains("columns"), "{before}");
+    assert_eq!(key(&mut app, KeyCode::Char('l')), Action::Redraw);
+    assert_eq!(app.files.columns, 16);
+    let t = text(&mut app);
+    let room = app.files.seen.room;
+    assert!(
+        body_header(&mut app).ends_with(&format!("columns 17–{} · lines 1–47 of 58", 16 + room)),
+        "{t}"
+    );
+    assert!(t.contains("   1  …&[(&str, &str)] = &["), "{t}");
+    assert!(t.contains("   3 +…open the file in VS Code"), "{t}");
+    assert!(t.contains("   5  …short\"),"), "{t}");
+    snapshot("files_sideways", &below_the_header(&mut app, repo.path()));
+
+    key(&mut app, KeyCode::Char('$'));
+    let longest = changed
+        .lines()
+        .take(47)
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap();
+    assert_eq!(app.files.columns, longest - room);
+    let header = body_header(&mut app);
+    assert!(
+        header.contains(&format!("columns {}–{longest}", longest - room + 1)),
+        "{header}"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(
+        app.files.columns,
+        longest - room,
+        "l stops at the end of the longest line"
+    );
+    key(&mut app, KeyCode::Char('0'));
+    assert_eq!(app.files.columns, 0);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.files.columns, 16);
+    key(&mut app, KeyCode::Left);
+    assert_eq!((app.files.columns, app.files.focus), (0, Focus::Body));
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(
+        app.files.focus,
+        Focus::Rail,
+        "h at the left edge goes back to the tree"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('l'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        key(&mut app, KeyCode::Enter),
+        Action::Edit(Location {
+            path: "src/keys.rs".into(),
+            line: Some(3),
+            dir: false,
+        })
+    );
+}
+
+#[test]
+fn files_preview_keeps_wide_characters_whole_at_the_edge_and_the_columns_in_place() {
+    let line = format!("{}日本語のテキスト{}\n", "a".repeat(15), " tail".repeat(40));
+    let (_repo, _state, mut app) = preview_app(&[("notes.rs", &line)], &[], "notes.rs");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('l'));
+    let row = PreviewRow::of(&mut app, "本語");
+    let at = |symbol: &str| {
+        (row.body.x..row.body.x + row.body.width)
+            .find(|x| row.buf[(*x, row.row)].symbol() == symbol)
+            .map(|x| x - row.body.x)
+    };
+    assert_eq!(at("…"), Some(6));
+    assert_eq!(at("日"), None, "the cut character is left out whole");
+    assert_eq!(
+        at("本"),
+        Some(8),
+        "本 starts at column 18 of the line, one past the left edge"
+    );
+    assert_eq!(at("語"), Some(10));
+    assert_eq!(row.buf[(row.body.x + 7, row.row)].symbol(), " ");
+}
+
+#[test]
+fn files_preview_colours_stay_on_their_characters_when_scrolled_and_wrapped() {
+    let tail = format!("{} finale", " word".repeat(30));
+    let code = format!(
+        "fn main() {{\n    let a = 1; let b = \"two\"; fn three() -> u32 {{ 42 }} // note{tail}\n}}\n"
+    );
+    let (_repo, _state, mut app) = previewing("src/lib.rs", "fn main() {\n}\n", &code);
+    let t = dracula();
+    let s = t.syntax;
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('l'));
+    let scrolled = PreviewRow::of(&mut app, "three");
+    assert_eq!(scrolled.fg("…"), t.muted);
+    assert_eq!(scrolled.fg("\"two\""), s.string);
+    assert_eq!(scrolled.fg("fn"), s.keyword);
+    assert_eq!(scrolled.fg("three"), s.call);
+    assert_eq!(scrolled.fg("42"), s.number);
+    assert_eq!(scrolled.fg("// note"), s.comment);
+    assert!(scrolled.backgrounds().iter().all(|bg| *bg == t.add_bg));
+
+    key(&mut app, KeyCode::Char('w'));
+    assert!(app.preview_wraps());
+    assert_eq!(
+        app.message.as_deref(),
+        Some("wrapping long lines in code and configuration")
+    );
+    let first = PreviewRow::of(&mut app, "let a");
+    assert_eq!(first.fg("let"), s.keyword);
+    assert_eq!(first.fg("three"), s.call);
+    let last = PreviewRow::of(&mut app, "finale");
+    assert!(last.shown.starts_with("       "), "{:?}", last.shown);
+    assert_eq!(
+        last.fg("finale"),
+        s.comment,
+        "the comment carries over the break"
+    );
+    assert!(last.backgrounds().iter().all(|bg| *bg == t.add_bg));
+    key(&mut app, KeyCode::Char('j'));
+    let focused = PreviewRow::of(&mut app, "finale");
+    assert!(
+        focused.backgrounds().iter().all(|bg| *bg == t.active_row),
+        "every row of the highlighted line is highlighted"
+    );
+}
+
+#[test]
+fn files_preview_wraps_documents_and_scrolls_by_rows() {
+    let doc = long_document();
+    let (repo, _state, mut app) = preview_app(&[("README.md", &doc)], &[], "README.md");
+    assert!(app.preview_wraps(), "documents start wrapped");
+    let t = text(&mut app);
+    let header = body_header(&mut app);
+    assert!(
+        header.starts_with("README.md   1 KB · 36 lines"),
+        "{header}"
+    );
+    assert!(header.ends_with("   wrapped"), "{header}");
+    snapshot("files_wrapped", &below_the_header(&mut app, repo.path()));
+    assert!(t.contains("   3   **Your agents' files"), "{t}");
+    assert!(!t.contains('…'), "a wrapped page marks nothing: {t}");
+
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!((app.files.preview_scroll, app.files.preview_row), (2, 0));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        (app.files.preview_scroll, app.files.preview_row),
+        (2, 1),
+        "j moves one screen row"
+    );
+    assert_eq!(
+        key(&mut app, KeyCode::Enter),
+        Action::Edit(Location {
+            path: "README.md".into(),
+            line: Some(3),
+            dir: false,
+        }),
+        "enter opens the line the row belongs to"
+    );
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Char('k'));
+    assert_eq!((app.files.preview_scroll, app.files.preview_row), (1, 0));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('l')),
+        Action::None,
+        "a wrapped page does not scroll sideways"
+    );
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.files.preview_scroll, 35);
+    key(&mut app, KeyCode::Char('g'));
+    assert_eq!((app.files.preview_scroll, app.files.preview_row), (0, 0));
+
+    key(&mut app, KeyCode::Char('w'));
+    assert!(!app.preview_wraps());
+    assert_eq!(
+        app.message.as_deref(),
+        Some("not wrapping long lines in documents")
+    );
+    assert!(text(&mut app).contains("   3   **Your agents' files"));
+}
+
+#[test]
+fn files_preview_remembers_wrapping_for_each_kind() {
+    let (_repo, _state, mut app) = preview_app(
+        &[
+            ("a.rs", &long_code()),
+            ("b.toml", "[package]\nname = \"x\"\n"),
+            ("c.md", &long_document()),
+        ],
+        &[],
+        "a.rs",
+    );
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    assert!(app.preview_wraps());
+    for path in ["b.toml", "c.md", "a.rs"] {
+        app.select_path(path);
+        text(&mut app);
+        assert!(app.preview_wraps(), "{path}");
+    }
+    app.select_path("c.md");
+    text(&mut app);
+    key(&mut app, KeyCode::Char('w'));
+    assert!(!app.preview_wraps());
+    app.select_path("a.rs");
+    text(&mut app);
+    assert!(app.preview_wraps(), "code keeps its own choice");
+}
+
+fn png_of(width: u32, height: u32, size: usize) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+    bytes.resize(size, 0);
+    bytes
+}
+
+fn without_the_time(frame: &str) -> String {
+    let mut out = String::new();
+    for line in frame.lines() {
+        match line.find("Changed   ") {
+            Some(at) => out.push_str(&format!("{}Changed   <when>", &line[..at])),
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn picture_repo() -> (TempDir, TempDir, App) {
+    let repo = repo_with(&[("README.md", "# x\n")]);
+    std::fs::create_dir_all(repo.path().join("docs/assets")).unwrap();
+    std::fs::write(
+        repo.path().join("docs/assets/popup.png"),
+        png_of(2232, 1496, 188_416),
+    )
+    .unwrap();
+    std::fs::write(repo.path().join("docs/assets/blob.bin"), [0u8, 1, 2, 3]).unwrap();
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-q", "-m", "pictures"]);
+    let state = TempDir::new("picture-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path("docs/assets/popup.png");
+    (repo, state, app)
+}
+
+#[test]
+fn files_preview_says_what_a_picture_is() {
+    let (repo, _state, mut app) = picture_repo();
+    let t = text(&mut app);
+    for needle in [
+        "docs/assets/popup.png   184 KB",
+        "PNG image",
+        "Pixels    2232 × 1496",
+        "Size      184 KB",
+        "Changed   ",
+        " · just now",
+        "o opens it in its own application",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    let theme = dracula();
+    let kind = PreviewRow::of(&mut app, "PNG image");
+    assert_eq!(kind.fg("PNG"), theme.media);
+    assert!(kind.bold("PNG"));
+    assert_eq!(
+        PreviewRow::of(&mut app, "o opens").fg("o opens"),
+        theme.muted
+    );
+    snapshot(
+        "files_picture",
+        &without_the_time(&below_the_header(&mut app, repo.path())),
+    );
+    app.browser = a_browser();
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('b')),
+        Action::Open(Opener::Browser, _)
+    ));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(repo.path().join("docs/assets/popup.png"))
+    );
+    app.select_path("docs/assets/blob.bin");
+    let t = text(&mut app);
+    assert!(t.contains("binary file") && !t.contains("Pixels"), "{t}");
+}
+
+fn script_repo() -> (TempDir, TempDir, App) {
+    let script = "#!/bin/sh\nset -eu\n\nset_defaults() {\n  repository=Jenish-Shobhit/codeMap\n}\n";
+    let repo = repo_with(&[
+        ("install.sh", script),
+        ("docs/guide.md", "# Guide\n"),
+        ("notes.txt", "hi\n"),
+    ]);
+    std::os::unix::fs::symlink("install.sh", repo.path().join("report.pdf")).unwrap();
+    let state = TempDir::new("script-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path("install.sh");
+    text(&mut app);
+    (repo, state, app)
+}
+
+#[test]
+fn o_asks_before_it_opens_a_file_the_system_might_run() {
+    let (repo, _state, mut app) = script_repo();
+    let script = repo.path().join("install.sh");
+    assert_eq!(key(&mut app, KeyCode::Char('o')), Action::Redraw);
+    assert!(app.confirm.is_some());
+    let t = text(&mut app);
+    for needle in [
+        " open ",
+        "open install.sh in its own application?",
+        "the system may run this file instead of showing it",
+        "y opens · any other key keeps",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    snapshot(
+        "files_open_question",
+        &below_the_header(&mut app, repo.path()),
+    );
+    let buf = draw(&mut app, W, H);
+    let frame = ui::buffer_text(&buf);
+    let (row, line) = frame
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("the system may run"))
+        .unwrap();
+    let column = line[..line.find("the system").unwrap()].chars().count() as u16;
+    assert_eq!(buf[(column, row as u16)].fg, dracula().modified);
+
+    assert_eq!(key(&mut app, KeyCode::Char('n')), Action::Redraw);
+    assert!(app.confirm.is_none());
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('o'));
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "a paste counts as no");
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('o'));
+    assert_eq!(
+        keys::handle(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('Y'), KeyModifiers::SHIFT)
+        ),
+        Action::Redraw,
+        "only a plain y opens"
+    );
+    key(&mut app, KeyCode::Char('o'));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::OwnApp(script.clone())
+    );
+
+    app.select_path("report.pdf");
+    key(&mut app, KeyCode::Char('o'));
+    let t = text(&mut app);
+    assert!(
+        t.contains("open report.pdf → install.sh in its own application?"),
+        "a link is judged by the file it points to\n{t}"
+    );
+    assert_eq!(key(&mut app, KeyCode::Char('y')), Action::OwnApp(script));
+
+    app.select_path("notes.txt");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(repo.path().join("notes.txt"))
+    );
+    app.select_path("docs");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(repo.path().join("docs"))
+    );
+    std::fs::remove_file(repo.path().join("notes.txt")).unwrap();
+    app.select_path("notes.txt");
+    assert_eq!(key(&mut app, KeyCode::Char('o')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("notes.txt no longer exists"));
+}
+
+#[test]
+fn o_works_on_status_review_customisations_and_worktrees() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    select(&mut app, "f.txt", false);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(p.join("f.txt"))
+    );
+    select(&mut app, "a.py", false);
+    assert_eq!(key(&mut app, KeyCode::Char('o')), Action::Redraw);
+    assert!(text(&mut app).contains("open a.py in its own application?"));
+    key(&mut app, KeyCode::Esc);
+    select(&mut app, "gone.py", false);
+    key(&mut app, KeyCode::Char('o'));
+    assert_eq!(app.message.as_deref(), Some("gone.py no longer exists"));
+
+    let pm = panemorph_repo();
+    let mut review = app_for(&pm, View::Changes, true);
+    text(&mut review);
+    assert_eq!(key(&mut review, KeyCode::Char('o')), Action::Redraw);
+    assert!(text(&mut review).contains("in its own application?"));
+
+    let (_tmp, roots) = custom_roots();
+    let custom_state = TempDir::new("custom-o-state");
+    let mut custom = custom_app(&roots, custom_state.path());
+    text(&mut custom);
+    assert_eq!(
+        key(&mut custom, KeyCode::Char('o')),
+        Action::OwnApp(roots.repo.join("CLAUDE.md").canonicalize().unwrap())
+    );
+
+    let mut tab = worktrees_tab();
+    let main = tab.repo.main.clone();
+    let gone = tab.repo.gone.clone();
+    let app = &mut tab.app;
+    assert_eq!(on_worktree(app), main);
+    assert_eq!(
+        key(app, KeyCode::Char('o')),
+        Action::OwnApp(main.canonicalize().unwrap())
+    );
+    select_worktree(app, &gone);
+    assert_eq!(
+        key(app, KeyCode::Char('o')),
+        Action::None,
+        "a missing worktree has nothing to open, as with e"
+    );
+}
+
+#[test]
+fn o_opens_the_chosen_file_of_an_opened_commit() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    text(&mut app);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::None,
+        "the list of commits has no file to open"
+    );
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    key(&mut app, KeyCode::Char('?'));
+    let t = text(&mut app);
+    assert!(
+        t.contains(&key_row("e   E   b   o", "open the chosen file")),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('o')),
+        Action::OwnApp(pm.root.join("README.md").canonicalize().unwrap())
+    );
+    key(&mut app, KeyCode::Backspace);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('j'));
+    let t = text(&mut app);
+    assert!(t.contains("panemorph/actions/extract.py   +27"), "{t}");
+    assert_eq!(key(&mut app, KeyCode::Char('o')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("open extract.py in its own application?"), "{t}");
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "a paste counts as no");
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('o'));
+    let extract = pm.root.join("panemorph/actions/extract.py");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::OwnApp(extract.canonicalize().unwrap())
+    );
+    assert!(app.commit_is_open(), "the commit stays open");
+}
+
+#[test]
+fn a_paste_goes_into_the_find_line_of_the_history() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(keys::paste(&mut app, "pane\nworkflows\n"), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("/ pane workflows█"), "{t}");
+    assert!(t.contains("matches · 1"), "{t}");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        selected_subject(&app),
+        "feat: implement pane and tab workflows"
+    );
+}
+
+#[test]
+fn a_folder_says_what_changed_in_the_scope_shown() {
+    let (_repo, _state, mut app) = preview_app(
+        &[("docs/a.md", "# a\n"), ("src/b.rs", "fn b() {}\n")],
+        &[("src/b.rs", "fn b() { 1 }\n")],
+        "docs",
+    );
+    let t = text(&mut app);
+    assert!(t.contains("nothing changed here since HEAD"), "{t}");
+    assert!(!t.contains(" in since"), "{t}");
+    app.select_path("src");
+    let t = text(&mut app);
+    assert!(t.contains("changed since HEAD"), "{t}");
+    assert!(t.contains("M b.rs +1 −1"), "{t}");
+}
+
+#[test]
+fn a_file_of_one_line_longer_than_the_cap_shows_what_was_read() {
+    let line = "var a=1;".repeat(70_000);
+    let (_repo, _state, mut app) = preview_app(&[("app.min.js", &line)], &[], "app.min.js");
+    let t = text(&mut app);
+    assert!(t.contains("   1   var a=1;var a=1;"), "{t}");
+    assert!(t.contains("… the first 512 KB are shown"), "{t}");
+    let started = std::time::Instant::now();
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('$'));
+    text(&mut app);
+    key(&mut app, KeyCode::Char('w'));
+    for _ in 0..20 {
+        key(&mut app, KeyCode::Char('j'));
+        text(&mut app);
+    }
+    key(&mut app, KeyCode::Char('G'));
+    let t = text(&mut app);
+    assert!(t.contains("… the first 512 KB are shown"), "{t}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn the_new_preview_pages_fit_small_windows() {
+    let sizes = [(60u16, 12u16), (40, 8), (20, 5), (15, 4), (9, 3)];
+    let (_r1, _s1, mut sideways) =
+        preview_app(&[("src/keys.rs", &long_code())], &[], "src/keys.rs");
+    key(&mut sideways, KeyCode::Tab);
+    key(&mut sideways, KeyCode::Char('l'));
+    let (_r2, _s2, mut wrapped) = preview_app(&[("README.md", &long_document())], &[], "README.md");
+    key(&mut wrapped, KeyCode::Tab);
+    key(&mut wrapped, KeyCode::Char('j'));
+    let (_r3, _s3, mut picture) = picture_repo();
+    let (_r4, _s4, mut asking) = script_repo();
+    key(&mut asking, KeyCode::Char('o'));
+    for app in [&mut sideways, &mut wrapped, &mut picture, &mut asking] {
+        for (w, h) in sizes {
+            let _ = draw(app, w, h);
+            for step in ['l', '$', 'j', 'w', 'G', 'h', '0'] {
+                if app.confirm.is_none() {
+                    key(app, KeyCode::Char(step));
+                    let _ = draw(app, w, h);
+                }
+            }
+        }
+    }
+    let (_r5, _s5, mut narrow) = preview_app(&[("src/keys.rs", &long_code())], &[], "src/keys.rs");
+    key(&mut narrow, KeyCode::Tab);
+    key(&mut narrow, KeyCode::Char('l'));
+    let buf = draw(&mut narrow, 60, 12);
+    let body = ui::areas(buf.area, narrow.view).body;
+    let header = row_from(&buf, body.x, body.y);
+    assert!(header.contains("columns 17–"), "{header:?}");
+    assert!(header.ends_with("of 58"), "{header:?}");
+    assert!(
+        !header.contains("KB"),
+        "the facts give way before the place in the file: {header:?}"
+    );
+}
+
+fn a_browser() -> Browser {
+    Browser::Program("/codemap-test/no-such-browser".into())
+}
+
+#[test]
+fn b_with_no_browser_named_follows_the_rule_of_o() {
+    let (repo, _state, mut app) = script_repo();
+    app.browser = Browser::System;
+    let script = repo.path().join("install.sh");
+    assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("open install.sh in its own application?"), "{t}");
+    assert!(t.contains("the system may run this file instead of showing it"));
+    assert_eq!(key(&mut app, KeyCode::Char('n')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "a paste counts as no");
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::OwnApp(script.clone())
+    );
+
+    app.select_path("report.pdf");
+    key(&mut app, KeyCode::Char('b'));
+    assert!(text(&mut app).contains("open report.pdf → install.sh in its own application?"));
+    assert_eq!(key(&mut app, KeyCode::Char('y')), Action::OwnApp(script));
+
+    app.select_path("notes.txt");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('b')),
+        Action::OwnApp(repo.path().join("notes.txt"))
+    );
+    app.select_path("docs");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('b')),
+        Action::OwnApp(repo.path().join("docs"))
+    );
+    std::fs::remove_file(repo.path().join("notes.txt")).unwrap();
+    app.select_path("notes.txt");
+    assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("notes.txt no longer exists"));
+}
+
+#[test]
+fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
+    for browser in [
+        a_browser(),
+        Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]),
+    ] {
+        let (_repo, _state, mut app) = script_repo();
+        app.browser = browser.clone();
+        assert_eq!(
+            key(&mut app, KeyCode::Char('b')),
+            Action::Open(Opener::Browser, at("install.sh", None)),
+            "{browser:?}"
+        );
+        assert!(app.confirm.is_none());
+    }
 }

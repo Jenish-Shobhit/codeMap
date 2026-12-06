@@ -172,6 +172,9 @@ preview in Files or the diff in Status.
 | `G` or `End` | to the last row |
 | `space` | in the Files preview and in a commit diff in History, a file's history or blame: down 30 rows |
 
+In the Files preview a long line that wraps takes several rows, and these
+keys move by rows, not by lines.
+
 These work in every list and diff, with four exceptions: Customisations has
 no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓` and `⏎`; a
 commit diff in a file's history has no `g` `G` `Home` `End`; a commit diff in
@@ -180,8 +183,8 @@ blame has `g` and `Home` but no `G` or `End`.
 ### On a file
 
 These work on the selected file in Files, Customisations, Status and Review.
-`e`, `E` and `b` also work in a file's history and in blame. In an opened
-commit, `e`, `E`, `b`, `L` and `A` work on the chosen file.
+`e`, `E`, `b` and `o` also work in a file's history and in blame. In an
+opened commit, `e`, `E`, `b`, `o`, `L` and `A` work on the chosen file.
 
 | Key | Action |
 | --- | --- |
@@ -189,6 +192,7 @@ commit, `e`, `E`, `b`, `L` and `A` work on the chosen file.
 | `E` | open it in VS Code with `code -g path:line`; needs `code` on your `PATH` |
 | `b` | open it in the browser |
 | `B` | open it on GitHub; only a file inside the repository |
+| `o` | open the file, or the folder, in its own application; see below |
 | `y` | copy `path:line`, or the path when there is no line |
 | `L` | the file's history, following renames; only a file inside the repository |
 | `A` | blame the file as it is in the working tree, on the line `e` would open; only a file inside the repository |
@@ -203,7 +207,26 @@ commit, `e`, `E`, `b`, `L` and `A` work on the chosen file.
 | `/` | find a file by name: `↑` `↓` pick, `⏎` go, `⎋` cancel, ⌃U clear |
 | `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
 | `a` | the next agent with turns in this repository |
-| `h`, `←` or `⌫` | in the preview: back to the tree |
+
+In the preview (`tab`, or `l` on a file):
+
+| Key | Action |
+| --- | --- |
+| `l` or `→` | scroll right |
+| `h` or `←` | scroll left; at the left edge, back to the tree |
+| `0` / `$` | to the first column / to the end of the longest line on screen |
+| `w` | wrap long lines, or stop wrapping them |
+| `⌫` | back to the tree |
+| `⏎` | open the file in the editor at the highlighted line |
+
+The top line of the preview says where you are on its right:
+`lines 106–136 of 439`, `columns 17–114 · lines 176–206 of 318`, or
+`wrapped · lines 1–18 of 143`. A muted `…` at either end of a line means it
+goes on that way. Markdown and plain text start wrapped; code and
+configuration do not. `w` switches the kind of file you are looking at, and
+codeMap keeps that choice for every file of the same kind until it closes.
+A wrapped line keeps its number on its first row only. While lines wrap,
+`l`, `h`, `0` and `$` do not scroll sideways.
 
 ### Customisations
 
@@ -287,7 +310,7 @@ In an opened commit:
 | `]` / `[` | next / previous hunk |
 | `space` | down 30 rows of the diff |
 | `⌫`, `←` or `⎋` | back to the history, on the same commit |
-| `e` `E` `b` | open the chosen file |
+| `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
 
 In a file's history, `⏎`, `⌫`, `←` or `⎋` in the diff go back to the
@@ -322,6 +345,7 @@ commits.
 | `⏎` | show the selected worktree in every tab, and follow the agent working in it |
 | `r` | read the worktrees again |
 | `e` / `E` | open the worktree's folder in the editor / in VS Code |
+| `o` | open the worktree's folder in its own application |
 | `y` | copy its path |
 
 A question goes ahead only on a plain `y`; any other key, and any pasted text,
@@ -336,9 +360,33 @@ the terminal until you quit it. `code`, `cursor`, `zed`, `subl`, `hx` and
 `helix` get the line as `path:line`; other editors get `+line path`.
 
 **The browser** for `b` is, on macOS, the application `CODEMAP_BROWSER` names,
-else Google Chrome, else Safari. On Linux it is the program `CODEMAP_BROWSER`
-names, else `$BROWSER`, else `xdg-open`. `B` and the other GitHub pages open
-with `open` on macOS and `xdg-open` on Linux, so they use your default browser.
+else Google Chrome, else Safari, started with `open -a`. On Linux it is the
+program `CODEMAP_BROWSER` names, else `$BROWSER`. `b` follows links and gives
+the browser the file they lead to, inside the repository or not, without a
+question: a browser shows a file rather than running it. On Linux, when
+neither names a browser, or the one named is `xdg-open` or another program
+that leaves the choice of application to the system, `b` works as `o` does:
+it opens at once only what `o` would, and asks first about the rest. `B` and
+the other GitHub pages open with `open` on macOS and `xdg-open` on Linux, so
+they use your default browser.
+
+**Its own application** for `o` is the one `open` picks on macOS, or
+`xdg-open` on Linux; `CODEMAP_OPENER` names another program. codeMap follows
+links first and judges the file they lead to. Pictures, PDFs, audio, video,
+plain text and Markdown open at once, as long as the file is not executable
+and, on macOS, does not name an application of its own to open it. Folders
+open at once, except one whose name has an extension or that holds a
+`Contents` folder, as a Mac app does. Everything else, such as a script, an app, a web page, an SVG, a spreadsheet, a
+configuration file or a file with no extension, opens only after a question:
+
+```text
+open install.sh in its own application?
+the system may run this file instead of showing it
+y opens · any other key keeps
+```
+
+Only a plain `y` opens it. [SECURITY.md](../SECURITY.md#o-and-b-hand-a-file-on-by-one-rule)
+has the full list.
 
 **Copying** uses `pbcopy`, `wl-copy` or `xclip`, the first that works, and
 otherwise asks the terminal to copy (OSC 52).

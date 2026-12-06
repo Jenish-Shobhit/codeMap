@@ -1,0 +1,49 @@
+
+ files · 4                                        install.sh   74 B · 6 lines
+ ▸ docs/                                             1   #!/bin/sh
+   install.sh                                        2   set -eu
+   notes.txt                                         3
+   report.pdf                                 A      4   set_defaults() {
+                                                     5     repository=Jenish-Shobhit/codeMap
+                                                     6   }
+
+
+
+
+
+
+
+
+
+
+
+
+                                           ╭─ open ─────────────────────────────────────────────────────────────────╮
+                                           │                                                                        │
+                                           │ open install.sh in its own application?                                │
+                                           │ the system may run this file instead of showing it                     │
+                                           │                                                                        │
+                                           │ y opens · any other key keeps                                          │
+                                           ╰────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

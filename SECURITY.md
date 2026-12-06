@@ -63,13 +63,13 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   current branch, one checked out elsewhere, or one that moved since.
 
 Only a plain `y` answers yes; any other key or a paste is no
-(`only_y_discards`). In these tabs, with bracketed paste, a paste is never
-read as keys. The only git commands that write to the repository are, from
-these keys: `add -A`, `restore --staged`, `restore --worktree`,
-`rm --cached`, `apply` (`--cached`, `--reverse` or both), `commit -m`,
-`switch --no-guess`, `switch -c`, `merge --no-edit`, `branch -D`. Every other
-git command only reads, or writes only the state directory. Nothing pushes,
-pulls, fetches, stashes, rebases or resets.
+(`only_y_discards`). codeMap asks the terminal for bracketed paste in every
+tab, so a paste is never read as keys. The only git commands that write to
+the repository are, from these keys: `add -A`, `restore --staged`,
+`restore --worktree`, `rm --cached`, `apply` (`--cached`, `--reverse` or
+both), `commit -m`, `switch --no-guess`, `switch -c`, `merge --no-edit`,
+`branch -D`. Every other git command only reads, or writes only the state
+directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
 
 ### Untrusted text is never an option or a command
 
@@ -84,6 +84,59 @@ pulls, fetches, stashes, rebases or resets.
   (`a_name_that_starts_with_a_dash_is_never_passed_to_git`), and a new one
   when `git check-ref-format --branch` rejects it; otherwise it goes after
   `--` or inside a longer argument.
+
+### `o` and `b` hand a file on by one rule
+
+`o` hands the selected file or folder to the system's opener: `open` on
+macOS, `xdg-open` on Linux, or the program `CODEMAP_OPENER` names. It passes
+one absolute path as one argument, with no shell (`src/open.rs`,
+`own_application`). Before that, `src/own_app.rs` follows every link and
+judges the file it reaches, wherever that is, inside the repository or not:
+
+- It opens at once only a regular file that is not executable by anyone,
+  whose name ends in one of these extensions, in any case: `png` `jpg` `jpeg`
+  `gif` `webp` `bmp` `tif` `tiff` `heic` `heif` `avif` `ico`, `pdf`, `mp3`
+  `m4a` `aac` `wav` `aif` `aiff` `flac` `ogg` `oga` `opus`, `mp4` `m4v` `mov`
+  `webm` `mkv` `avi` `mpg` `mpeg`, `md` `markdown` `txt` `text` `log` `rst`
+  `adoc` `org` (`SHOWN_AT_ONCE`). On macOS the file must also not carry the
+  `com.apple.LaunchServices.OpenWith` attribute, which names an application
+  to open it.
+- The extension is what follows the last dot of a name that has something
+  before that dot: `report.pdf.command` is a `command` file, `report.pdf.`,
+  `report.pdf ` and `...` have none we list, and `.pdf` is a hidden file with
+  no extension.
+- A folder opens at once unless its name has an extension or it holds a
+  `Contents` folder, as a Mac app or bundle does.
+- Anything else, a script, an app, a web page, an SVG, a configuration file,
+  a file with no extension or one the system may run, opens only after the
+  question `open install.sh in its own application?` with the warning `the
+  system may run this file instead of showing it`. When a link was
+  followed, the question names both: `report.pdf → install.sh`. Only a plain
+  `y` opens; any other key or a paste is no.
+- A missing file, a broken link, a pipe or a device opens nothing and says
+  why.
+
+Tests: `names_and_kinds_decide_whether_o_asks`,
+`a_link_is_followed_and_the_rule_judges_the_file_it_points_to`,
+`o_asks_before_it_opens_a_file_the_system_might_run`, and the pseudo-terminal
+test `files_preview_scrolls_sideways_wraps_and_asks_before_it_opens_a_script`.
+No test starts a real application: they set `CODEMAP_OPENER` to a script
+that records its arguments, or to a program that does not exist.
+
+`b` gives the file a link leads to, as one absolute path, to a named browser:
+on macOS the application `CODEMAP_BROWSER` names, else Google Chrome, else
+Safari, with `open -a`; on Linux the program `CODEMAP_BROWSER` or `$BROWSER`
+names. A browser shows a file rather than running it (an HTML file runs its
+scripts inside the browser, which is what `b` is for), so `b` asks nothing
+there, whether the file is inside the repository or outside it, as the files
+Customisations lists are. On Linux, when neither variable names a browser, or the one named is
+`xdg-open`, `gio`, `kde-open`, `exo-open`, `wslview` or another program that
+leaves the choice of application to the system, `b` follows the rule above,
+question included, and opens through `xdg-open`, or `CODEMAP_OPENER`, as `o`
+does. Tests: `b_picks_the_browser_named_and_leaves_the_rest_to_the_system`,
+`b_hands_a_browser_the_full_path_as_one_argument`,
+`b_runs_the_named_program_on_the_file_a_link_leads_to`,
+`b_with_no_browser_named_follows_the_rule_of_o`.
 
 ### No network connection of its own
 
@@ -107,6 +160,9 @@ files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
 TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
 (repository and other files apart), then is listed by name and size. An
 unreadable source shows "not read" and why; `.git/info/exclude` is capped too.
+The kind of a file that is not text and the size of a picture come from the
+same 512 KiB, read by codeMap's own parser, which looks at no byte past the
+end (fuzz target `picture`).
 
 ### Customisations shows names, not secrets
 
@@ -211,8 +267,9 @@ only with `--force`. It does not check the attestation.
   `PR title` and are up to date; force-pushes and deletion are blocked.
   Release tags (`v*`) cannot be moved or deleted. Neither ruleset has a bypass.
 - CI runs tests on macOS, Linux and Rust 1.90, clippy, `cargo deny`,
-  `actionlint`, `zizmor`, `shellcheck`, and 17 fuzz targets over the parsers
-  of outside text and the text codeMap sends.
+  `actionlint`, `zizmor`, `shellcheck`, and 19 fuzz targets over the parsers
+  of outside text, the picture sizes and the layout of long lines in the
+  Files preview, and the text codeMap sends.
 - CodeQL scans the workflows; actions are pinned to commit SHAs; jobs hold
   only the token permissions they use; secret scanning blocks pushed secrets;
   Dependabot waits seven days before proposing an update;
@@ -238,13 +295,18 @@ only with `--force`. It does not check the attestation.
   and an `.ipc` entry in the repository.
 - `e`, `E` and `b` hand the file to your editor, VS Code or browser (an HTML
   file runs its scripts there). `gh` uses your GitHub login.
+- `o` opens a picture, PDF, sound, video or text file without asking, in the
+  application your system picks; a flaw in that application, met with a
+  crafted file, is beyond what codeMap can defend. The check and the opening
+  are two steps, so someone writing to the repository at that moment could
+  swap the file between them.
 - The popups show file contents, secrets included. The Files preview and
   untracked contents in Status and Review follow a link in the repository to
   a regular file outside it; blame does not follow links.
 - Customisations resolves a path, then opens it: someone writing to the
   repository during a scan could race that. Hard links look like any file.
-- Outside Status and Branches, or without bracketed paste, a paste arrives as
-  key presses; in Review a pasted `P` sends the draft.
+- In a terminal without bracketed paste, a paste arrives as key presses; in
+  Review a pasted `P` sends the draft.
 
 ## Scope
 

@@ -240,6 +240,11 @@ pub fn parent_dir(file: &str) -> &str {
     file.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
+pub fn extension_of(name: &str) -> Option<String> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
+}
+
 pub fn sanitize_line(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut col = 0;
@@ -532,6 +537,21 @@ mod tests {
         assert_eq!(ago_in_words(0, 86_400 * 800), "2 years ago");
         assert_eq!(ago_in_words(100, 0), "just now");
         assert!(ago_in_words(i64::MIN, i64::MAX).ends_with("years ago"));
+    }
+
+    #[test]
+    fn an_extension_is_what_follows_the_last_dot_of_a_name_with_a_stem() {
+        assert_eq!(extension_of("photo.PNG").as_deref(), Some("png"));
+        assert_eq!(
+            extension_of("report.pdf.command").as_deref(),
+            Some("command")
+        );
+        assert_eq!(extension_of("report.pdf ").as_deref(), Some("pdf "));
+        assert_eq!(extension_of("report.pdf."), None);
+        assert_eq!(extension_of(".bashrc"), None);
+        assert_eq!(extension_of("..."), None);
+        assert_eq!(extension_of("Makefile"), None);
+        assert_eq!(extension_of("x.m\u{212a}v").as_deref(), Some("m\u{212a}v"));
     }
 
     #[test]

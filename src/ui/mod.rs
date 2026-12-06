@@ -9,6 +9,7 @@ mod files;
 mod history;
 pub mod parts;
 mod status;
+pub mod text;
 mod worktrees;
 
 use ratatui::buffer::Buffer;
@@ -467,6 +468,7 @@ const MOVING: Keys = &[
 const ON_A_FILE: Keys = &[
     ("e   E", "open in the editor beside the agent, in VS Code"),
     ("b   B", "open in the browser, on GitHub"),
+    ("o", "open in its own application"),
     ("y", "copy path:line"),
     ("L   A", "history of the file, blame"),
 ];
@@ -490,7 +492,11 @@ const FILES: Sections = &[
         "preview",
         &[
             ("space", "down 30 rows"),
-            ("h ←   backspace", "back to the tree"),
+            ("l →", "scroll right"),
+            ("h ←", "scroll left; at the left edge, back to the tree"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
+            ("backspace", "back to the tree"),
             ("enter", "open in the editor at the highlighted line"),
         ],
     ),
@@ -588,7 +594,7 @@ const HISTORY_COMMIT: Sections = &[
             ("backspace ← esc", "back to the history"),
             ("B", "the commit on GitHub"),
             ("y", "copy the full sha"),
-            ("e   E   b", "open the chosen file"),
+            ("e   E   b   o", "open the chosen file"),
             ("L   A", "history of the chosen file, blame"),
         ],
     ),
@@ -605,7 +611,7 @@ const FILE_HISTORY: Sections = &[
             ("esc", "back to where L was pressed"),
             ("B", "open the commit on GitHub"),
             ("y", "copy its full sha"),
-            ("e   E   b", "open the file"),
+            ("e   E   b   o", "open the file"),
             ("A", "blame the file"),
         ],
     ),
@@ -623,6 +629,7 @@ const BLAME: Sections = &[
             ("B", "the line's commit on GitHub"),
             ("y", "copy the commit's full sha"),
             ("e   E   b", "open the file at the selected line"),
+            ("o", "open the file in its own application"),
             ("L", "history of the file"),
         ],
     ),
@@ -654,6 +661,7 @@ const WORKTREES: Sections = &[
             ("enter", "show it in every tab and follow its agent"),
             ("r", "read the worktrees again"),
             ("e   E", "open the folder in the editor, in VS Code"),
+            ("o", "open the folder in its own application"),
             ("y", "copy its path"),
         ],
     ),

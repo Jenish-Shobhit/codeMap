@@ -1,0 +1,49 @@
+
+ files · 3                                        docs/assets/popup.png   184 KB
+ ▾ docs/
+   ▾ assets/                                      PNG image
+       blob.bin
+       popup.png                                  Pixels    2232 × 1496
+   README.md                                      Size      184 KB
+                                                  Changed   <when>
+
+                                                  o opens it in its own application
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

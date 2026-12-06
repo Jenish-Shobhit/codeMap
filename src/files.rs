@@ -1,18 +1,24 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::app::{App, Focus, Location};
+use crate::binary::{self, Binary};
 use crate::contents::{self, Unread};
 use crate::git::{FileDiff, LineKind};
 use crate::syntax::{self, Lang, Span};
+use crate::ui::text;
 use crate::util;
 
 pub const MAX_FILES: usize = 20_000;
 pub const PREVIEW_BYTES: u64 = 512 * 1024;
 pub const MATCH_LIMIT: usize = 200;
 pub const REVEAL_LIMIT: usize = 40;
+pub const SIDEWAYS_STEP: usize = 16;
+const REMEMBERED_FROM: usize = 1024;
 const BINARY_PROBE: usize = 8_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +229,7 @@ pub fn ancestors(path: &str) -> Vec<&str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
     Text(Vec<String>),
-    Binary,
+    Binary(Binary),
     Empty,
     NotRegular,
     Unreadable(String),
@@ -250,6 +256,77 @@ impl Preview {
     pub fn colours_of_line(&self, i: usize) -> &[Span] {
         self.colours.get(i).map_or(&[], Vec::as_slice)
     }
+
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+
+    pub fn reads_as_prose(&self) -> bool {
+        FileKind::of(self.name(), false) == FileKind::Document
+    }
+
+    pub fn shown_line(&self, i: usize) -> Option<Cow<'_, str>> {
+        match &self.body {
+            Body::Text(lines) => lines.get(i).map(|line| shown(line)),
+            _ => None,
+        }
+    }
+}
+
+fn shown(line: &str) -> Cow<'_, str> {
+    match line.chars().any(char::is_control) {
+        true => Cow::Owned(util::sanitize_line(line)),
+        false => Cow::Borrowed(line),
+    }
+}
+
+type Measured = (String, Option<SystemTime>, u64, usize);
+
+#[derive(Debug, Default)]
+pub struct Measures {
+    of: Option<Measured>,
+    wraps: HashMap<usize, Rc<[Range<usize>]>>,
+    columns: HashMap<usize, usize>,
+}
+
+impl Measures {
+    fn about(&mut self, preview: &Preview, room: usize) {
+        let measured = (preview.path.clone(), preview.modified, preview.size, room);
+        if self.of.as_ref() != Some(&measured) {
+            *self = Measures {
+                of: Some(measured),
+                ..Measures::default()
+            };
+        }
+    }
+
+    pub fn wraps(&mut self, preview: &Preview, line: usize, room: usize) -> Rc<[Range<usize>]> {
+        self.about(preview, room);
+        let Some(text) = preview.shown_line(line) else {
+            return std::iter::once(0..0).collect();
+        };
+        let wrapped = || text::wrap_ranges(&text, room).into();
+        match text.len() < REMEMBERED_FROM {
+            true => wrapped(),
+            false => self.wraps.entry(line).or_insert_with(wrapped).clone(),
+        }
+    }
+
+    pub fn rows(&mut self, preview: &Preview, line: usize, room: usize) -> usize {
+        self.wraps(preview, line, room).len().max(1)
+    }
+
+    pub fn columns(&mut self, preview: &Preview, line: usize, room: usize) -> usize {
+        self.about(preview, room);
+        let Some(text) = preview.shown_line(line) else {
+            return 0;
+        };
+        let counted = || text::columns(&text);
+        match text.len() < REMEMBERED_FROM {
+            true => counted(),
+            false => *self.columns.entry(line).or_insert_with(counted),
+        }
+    }
 }
 
 pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
@@ -257,25 +334,43 @@ pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
     let Some(lang) = Lang::detect(rel, first) else {
         return Vec::new();
     };
-    let shown = lines
-        .iter()
-        .map(|line| match line.chars().any(char::is_control) {
-            true => Cow::Owned(util::sanitize_line(line)),
-            false => Cow::Borrowed(line.as_str()),
-        });
-    syntax::highlight(lang, shown)
+    syntax::highlight(lang, lines.iter().map(|line| shown(line)))
 }
 
-fn body_of(bytes: &[u8], truncated: bool) -> Body {
+fn without_a_cut_character(bytes: &[u8]) -> &[u8] {
+    let tail = bytes.len().saturating_sub(4);
+    for at in (tail..bytes.len()).rev() {
+        let needed = match bytes[at] {
+            0x80..=0xbf => continue,
+            0x00..=0x7f => 1,
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf7 => 4,
+            _ => return bytes,
+        };
+        return match bytes.len() - at < needed {
+            true => &bytes[..at],
+            false => bytes,
+        };
+    }
+    bytes
+}
+
+fn body_of(name: &str, bytes: &[u8], truncated: bool) -> Body {
     if bytes.is_empty() {
         return Body::Empty;
     }
     if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
-        return Body::Binary;
+        return Body::Binary(binary::describe(name, bytes));
     }
-    let text = String::from_utf8_lossy(bytes);
+    let read = match truncated {
+        true => without_a_cut_character(bytes),
+        false => bytes,
+    };
+    let text = String::from_utf8_lossy(read);
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    if truncated {
+    let last_line_is_cut = truncated && !read.ends_with(b"\n");
+    if last_line_is_cut && lines.len() > 1 {
         lines.pop();
     }
     Body::Text(lines)
@@ -284,9 +379,10 @@ fn body_of(bytes: &[u8], truncated: bool) -> Body {
 pub fn preview(root: &Path, rel: &str) -> Preview {
     let full = root.join(rel);
     let modified = modified_at(root, rel);
+    let name = rel.rsplit('/').next().unwrap_or(rel);
     let stat_size = || std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
     let (size, truncated, body) = match contents::head(&full, PREVIEW_BYTES) {
-        Ok(head) => (head.size, head.cut, body_of(&head.bytes, head.cut)),
+        Ok(head) => (head.size, head.cut, body_of(name, &head.bytes, head.cut)),
         Err(Unread::NotRegular) => (stat_size(), false, Body::NotRegular),
         Err(Unread::Failed(why)) => (stat_size(), false, Body::Unreadable(why)),
         Err(why) => (stat_size(), false, Body::Unreadable(why.says())),
@@ -336,6 +432,51 @@ pub struct FilesState {
     pub before_filter: Option<String>,
     pub preview: Option<Preview>,
     pub preview_scroll: usize,
+    pub preview_row: usize,
+    pub columns: usize,
+    pub wrapping: Wrapping,
+    pub seen: Seen,
+    pub measures: Measures,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wrapping {
+    pub prose: bool,
+    pub code: bool,
+}
+
+impl Default for Wrapping {
+    fn default() -> Self {
+        Wrapping {
+            prose: true,
+            code: false,
+        }
+    }
+}
+
+impl Wrapping {
+    pub fn of(&self, prose: bool) -> bool {
+        match prose {
+            true => self.prose,
+            false => self.code,
+        }
+    }
+
+    fn turn(&mut self, prose: bool) -> bool {
+        let wraps = match prose {
+            true => &mut self.prose,
+            false => &mut self.code,
+        };
+        *wraps = !*wraps;
+        *wraps
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub room: usize,
+    pub rows: usize,
+    pub longest: usize,
 }
 
 impl App {
@@ -426,7 +567,7 @@ impl App {
         }
         let at = self.file_rows().iter().position(|r| r.path == path);
         self.files.sel = at.unwrap_or(0);
-        self.files.preview_scroll = 0;
+        self.preview_from_the_top();
     }
 
     pub fn files_move(&mut self, delta: i32) {
@@ -437,7 +578,7 @@ impl App {
         let next = (self.files.sel as i64 + delta as i64).clamp(0, count as i64 - 1) as usize;
         if next != self.files.sel {
             self.files.sel = next;
-            self.files.preview_scroll = 0;
+            self.preview_from_the_top();
             self.files.user_chose = true;
         }
     }
@@ -491,7 +632,7 @@ impl App {
         self.files.filter = Some(text.to_string());
         self.files.sel = 0;
         self.files.scroll = 0;
-        self.files.preview_scroll = 0;
+        self.preview_from_the_top();
     }
 
     pub fn finish_filter(&mut self, accept: bool) {
@@ -524,11 +665,120 @@ impl App {
         }
     }
 
+    fn preview_from_the_top(&mut self) {
+        self.files.preview_scroll = 0;
+        self.files.preview_row = 0;
+        self.files.columns = 0;
+    }
+
+    pub fn preview_wraps(&self) -> bool {
+        self.files
+            .preview
+            .as_ref()
+            .is_some_and(|p| self.files.wrapping.of(p.reads_as_prose()))
+    }
+
+    pub fn toggle_wrap(&mut self) {
+        let Some(prose) = self.files.preview.as_ref().map(Preview::reads_as_prose) else {
+            return;
+        };
+        let wraps = self.files.wrapping.turn(prose);
+        self.files.preview_row = 0;
+        self.files.columns = 0;
+        let kind = match prose {
+            true => "documents",
+            false => "code and configuration",
+        };
+        self.message = Some(match wraps {
+            true => format!("wrapping long lines in {kind}"),
+            false => format!("not wrapping long lines in {kind}"),
+        });
+    }
+
+    fn furthest_column(&self) -> usize {
+        self.files.seen.longest.saturating_sub(self.files.seen.room)
+    }
+
+    pub fn preview_right(&mut self) {
+        let furthest = self.furthest_column().max(self.files.columns);
+        self.files.columns = (self.files.columns + SIDEWAYS_STEP).min(furthest);
+    }
+
+    pub fn preview_left(&mut self) {
+        self.files.columns = self.files.columns.saturating_sub(SIDEWAYS_STEP);
+    }
+
+    pub fn preview_first_column(&mut self) {
+        self.files.columns = 0;
+    }
+
+    pub fn preview_last_column(&mut self) {
+        self.files.columns = self.furthest_column();
+    }
+
+    pub fn preview_top(&mut self) {
+        self.files.preview_scroll = 0;
+        self.files.preview_row = 0;
+    }
+
+    pub fn preview_end(&mut self) {
+        let wraps = self.preview_wraps();
+        let files = &mut self.files;
+        let Some(preview) = files.preview.as_ref() else {
+            return;
+        };
+        let last = preview.lines().saturating_sub(1);
+        files.preview_scroll = last;
+        files.preview_row = match wraps {
+            true => files.measures.rows(preview, last, files.seen.room) - 1,
+            false => 0,
+        };
+    }
+
     pub fn preview_scroll_by(&mut self, delta: i32) {
+        if self.preview_wraps() && self.files.seen.room > 0 {
+            self.preview_rows_by(delta);
+            return;
+        }
         let lines = self.files.preview.as_ref().map(Preview::lines).unwrap_or(0);
         let last = lines.saturating_sub(1) as i64;
         self.files.preview_scroll =
             (self.files.preview_scroll as i64 + delta as i64).clamp(0, last) as usize;
+    }
+
+    fn preview_rows_by(&mut self, delta: i32) {
+        let files = &mut self.files;
+        let Some(preview) = files.preview.as_ref() else {
+            return;
+        };
+        let lines = preview.lines();
+        if lines == 0 {
+            return;
+        }
+        let room = files.seen.room;
+        let measures = &mut files.measures;
+        let mut line = files.preview_scroll.min(lines - 1);
+        let mut rows_here = measures.rows(preview, line, room);
+        let mut row = files.preview_row.min(rows_here - 1);
+        for _ in 0..delta.unsigned_abs() {
+            if delta > 0 && row + 1 < rows_here {
+                row += 1;
+            } else if delta > 0 && line + 1 < lines {
+                line += 1;
+                row = 0;
+                rows_here = measures.rows(preview, line, room);
+            } else if delta < 0 && row > 0 {
+                row -= 1;
+            } else if delta < 0 && line > 0 {
+                line -= 1;
+                rows_here = measures.rows(preview, line, room);
+                row = rows_here - 1;
+            } else {
+                break;
+            }
+        }
+        files.preview_scroll = line;
+        files.preview_row = row;
     }
 
     pub fn file_location(&self) -> Option<Location> {
@@ -791,10 +1041,71 @@ mod tests {
         let text = preview(&dir, "a.txt");
         assert_eq!(text.body, Body::Text(vec!["one".into(), "two".into()]));
         assert_eq!((text.size, text.truncated, text.lines()), (8, false, 2));
-        assert_eq!(preview(&dir, "b.bin").body, Body::Binary);
+        assert_eq!(
+            preview(&dir, "b.bin").body,
+            Body::Binary(Binary {
+                kind: binary::UNKNOWN_KIND,
+                pixels: None
+            })
+        );
         assert_eq!(preview(&dir, "c.txt").body, Body::Empty);
         assert!(matches!(preview(&dir, "gone").body, Body::Unreadable(_)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_read_drops_only_a_last_line_that_is_cut_and_never_the_only_line() {
+        let lines = |body: Body| match body {
+            Body::Text(lines) => lines,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            lines(body_of("a.js", b"one\ntwo\nthr", true)),
+            ["one", "two"]
+        );
+        assert_eq!(
+            lines(body_of("a.js", b"one\ntwo\n", true)),
+            ["one", "two"],
+            "a read that ends on a line break keeps its last line"
+        );
+        assert_eq!(
+            lines(body_of("a.min.js", b"var a=1;var b", true)),
+            ["var a=1;var b"]
+        );
+        let cut_in_a_letter = "aé".as_bytes();
+        assert_eq!(
+            lines(body_of("a.txt", &cut_in_a_letter[..2], true)),
+            ["a"],
+            "half a character at the cut is left out"
+        );
+        assert_eq!(lines(body_of("a.txt", "日本".as_bytes(), true)), ["日本"]);
+        assert_eq!(lines(body_of("a.txt", b"x\xff", true)), ["x\u{fffd}"]);
+    }
+
+    #[test]
+    fn a_minified_file_longer_than_the_cap_shows_what_was_read() {
+        let dir = std::env::temp_dir().join(format!("codemap-minified-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "var a=1;".repeat(PREVIEW_BYTES as usize / 8 + 100);
+        std::fs::write(dir.join("app.min.js"), &line).unwrap();
+        let shown = preview(&dir, "app.min.js");
+        assert!(shown.truncated);
+        assert_eq!(shown.lines(), 1);
+        assert_eq!(
+            shown.shown_line(0).map(|l| l.len()),
+            Some(PREVIEW_BYTES as usize)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn documents_start_wrapped_and_code_does_not_and_each_kind_keeps_its_choice() {
+        let mut wrapping = Wrapping::default();
+        assert!(wrapping.of(true) && !wrapping.of(false));
+        assert!(wrapping.turn(false));
+        assert!(wrapping.of(true) && wrapping.of(false));
+        assert!(!wrapping.turn(true));
+        assert!(!wrapping.of(true) && wrapping.of(false));
     }
 
     #[test]

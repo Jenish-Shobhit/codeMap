@@ -1,5 +1,6 @@
 pub mod app;
 pub mod ask;
+pub mod binary;
 pub mod blame;
 pub mod branches;
 pub mod commit;
@@ -13,6 +14,7 @@ pub mod history;
 pub mod hook;
 pub mod keys;
 pub mod open;
+pub mod own_app;
 pub mod run;
 pub mod status;
 pub mod store;

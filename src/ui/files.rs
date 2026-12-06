@@ -1,15 +1,24 @@
 use std::collections::BTreeSet;
+use std::time::UNIX_EPOCH;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
+use super::text::{self, Row as TextRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
-use crate::files::{ancestors, human_size, Body, FileKind, Preview, Row, PREVIEW_BYTES};
+use crate::binary::Binary;
+use crate::files::{
+    ancestors, human_size, Body, FileKind, Measures, Preview, Row, Seen, PREVIEW_BYTES,
+};
 use crate::git::{FileDiff, FileStatus};
 use crate::theme::Theme;
 use crate::util;
+
+const HEAD_GAP: usize = 3;
+const FEWEST_PATH_COLUMNS: usize = 12;
+const FACT_LABEL: usize = 10;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     app.ensure_preview();
@@ -81,6 +90,14 @@ pub(super) fn counts(line: Line<'static>, d: &FileDiff, t: &Theme, bg: Color) ->
     line
 }
 
+fn in_the_scope(noun: &str) -> String {
+    match noun {
+        "" => "in this scope".to_string(),
+        since if since.starts_with("since ") => since.to_string(),
+        noun => format!("in {noun}"),
+    }
+}
+
 fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
     let t = app.theme;
     let total = app.files.tree.count_under(&row.path);
@@ -92,17 +109,13 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         )
         .draw(buf, body.x, body.y, body.width);
     let changed = app.changed_under(&row.path);
-    let noun = if app.scope_info.noun.is_empty() {
-        "this scope".to_string()
-    } else {
-        app.scope_info.noun.clone()
-    };
+    let within = in_the_scope(&app.scope_info.noun);
     if changed.is_empty() {
         put(
             buf,
             body.x,
             body.y + 2,
-            &format!("nothing changed here in {noun}"),
+            &format!("nothing changed here {within}"),
             style(t.muted, t.body),
             body.width,
         );
@@ -112,7 +125,7 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         buf,
         body.x,
         body.y + 2,
-        &format!("changed in {noun}"),
+        &format!("changed {within}"),
         style(t.text2, t.body),
         body.width,
     );
@@ -131,85 +144,281 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
 
 fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
     let t = app.theme;
-    let mut head = Line::new().push(preview.path.clone(), bold(style(t.text, t.body)));
+    let below = Rect::new(body.x, body.y + 2, body.width, 1);
+    match &preview.body {
+        Body::Text(lines) => text_file(buf, body, app, preview, lines),
+        Body::Binary(binary) => {
+            head(buf, body, app, preview, None);
+            binary_page(buf, body, app, preview, binary);
+        }
+        Body::Empty => {
+            head(buf, body, app, preview, None);
+            note(buf, below, &t, "empty file");
+        }
+        Body::NotRegular => {
+            head(buf, body, app, preview, None);
+            note(buf, below, &t, "not a regular file");
+        }
+        Body::Unreadable(e) => {
+            head(buf, body, app, preview, None);
+            put(
+                buf,
+                below.x,
+                below.y,
+                &format!("cannot read this file: {e}"),
+                style(t.del, t.body),
+                below.width,
+            );
+        }
+    }
+}
+
+fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Option<&str>) {
+    let t = app.theme;
+    let path = || Line::new().push(preview.path.clone(), bold(style(t.text, t.body)));
     let size = human_size(preview.size);
     let facts = match &preview.body {
         Body::Text(lines) => format!("   {size} · {}", util::plural(lines.len(), "line", "lines")),
         _ => format!("   {size}"),
     };
-    head = head.push(facts, style(t.muted, t.body));
-    if let Some(d) = app.file_diff(&preview.path) {
-        head = head.push(
-            format!("   {}", d.status.letter()),
-            style(status_color(&t, d.status), t.body),
-        );
-        head = counts(head, d, &t, t.body);
-    }
-    head.draw(buf, body.x, body.y, body.width);
-    let lines = match &preview.body {
-        Body::Text(lines) => lines,
-        Body::Binary => {
-            let at = Rect::new(body.x, body.y + 2, body.width, 1);
-            note(buf, at, &t, "binary · b opens it in the browser");
-            return;
-        }
-        Body::Empty => {
-            let at = Rect::new(body.x, body.y + 2, body.width, 1);
-            note(buf, at, &t, "empty file");
-            return;
-        }
-        Body::NotRegular => {
-            let at = Rect::new(body.x, body.y + 2, body.width, 1);
-            note(buf, at, &t, "not a regular file");
-            return;
-        }
-        Body::Unreadable(e) => {
-            put(
-                buf,
-                body.x,
-                body.y + 2,
-                &format!("cannot read this file: {e}"),
-                style(t.del, t.body),
-                body.width,
-            );
-            return;
-        }
+    let with_status = |line: Line<'static>| match app.file_diff(&preview.path) {
+        Some(d) => counts(
+            line.push(
+                format!("   {}", d.status.letter()),
+                style(status_color(&t, d.status), t.body),
+            ),
+            d,
+            &t,
+            t.body,
+        ),
+        None => line,
     };
-    let view_h = body.height.saturating_sub(1) as usize;
+    let width = usize::from(body.width);
+    let place_width = place.map_or(0, util::width);
+    let room_for_left = match place {
+        Some(_) => width.saturating_sub(place_width + HEAD_GAP),
+        None => width,
+    };
+    let candidates = [
+        with_status(path().push(facts.clone(), style(t.muted, t.body))),
+        with_status(path()),
+        path(),
+    ];
+    let fitting = candidates
+        .into_iter()
+        .find(|line| line.width() <= room_for_left);
+    let shown_path = |room: usize| {
+        Line::new().push(
+            util::truncate_left(&preview.path, room),
+            bold(style(t.text, t.body)),
+        )
+    };
+    let (left, place) = match (fitting, place) {
+        (Some(left), place) => (left, place),
+        (None, Some(place)) if room_for_left >= FEWEST_PATH_COLUMNS => {
+            (shown_path(room_for_left), Some(place))
+        }
+        (None, _) => (
+            with_status(path().push(facts, style(t.muted, t.body))),
+            None,
+        ),
+    };
+    left.draw(buf, body.x, body.y, body.width);
+    if let Some(place) = place {
+        let x = body.x + body.width - place_width as u16;
+        put(
+            buf,
+            x,
+            body.y,
+            place,
+            style(t.muted, t.body),
+            place_width as u16,
+        );
+    }
+}
+
+struct ScreenRow {
+    line: usize,
+    first: bool,
+    row: TextRow,
+}
+
+struct Screen {
+    rows: Vec<ScreenRow>,
+    reached_the_end: bool,
+    longest: usize,
+}
+
+struct Window {
+    top: usize,
+    top_row: usize,
+    height: usize,
+    from: usize,
+    room: usize,
+}
+
+fn cut_screen(preview: &Preview, measures: &mut Measures, at: &Window) -> Screen {
+    let Window {
+        top,
+        height,
+        from,
+        room,
+        ..
+    } = *at;
+    let mut rows = Vec::new();
+    let mut longest = 0;
+    for line in top..(top + height).min(preview.lines()) {
+        let shown = preview.shown_line(line).unwrap_or_default();
+        longest = longest.max(measures.columns(preview, line, room));
+        rows.push(ScreenRow {
+            line,
+            first: true,
+            row: text::cut(&shown, preview.colours_of_line(line), from, room),
+        });
+    }
+    Screen {
+        rows,
+        reached_the_end: top + height >= preview.lines(),
+        longest,
+    }
+}
+
+fn wrapped_screen(preview: &Preview, measures: &mut Measures, at: &Window) -> Screen {
+    let Window {
+        top,
+        top_row,
+        height,
+        room,
+        ..
+    } = *at;
+    let mut rows = Vec::new();
+    for line in top..preview.lines() {
+        let shown = preview.shown_line(line).unwrap_or_default();
+        let ranges = measures.wraps(preview, line, room);
+        let skip = match line == top {
+            true => top_row.min(ranges.len().saturating_sub(1)),
+            false => 0,
+        };
+        for (k, range) in ranges.iter().cloned().enumerate().skip(skip) {
+            if rows.len() == height {
+                return Screen {
+                    rows,
+                    reached_the_end: false,
+                    longest: 0,
+                };
+            }
+            rows.push(ScreenRow {
+                line,
+                first: k == 0,
+                row: text::piece(&shown, preview.colours_of_line(line), range, room),
+            });
+        }
+    }
+    Screen {
+        rows,
+        reached_the_end: true,
+        longest: 0,
+    }
+}
+
+fn lines_shown(first: usize, last: usize, total: usize) -> String {
+    match first == last {
+        true => format!("line {first} of {total}"),
+        false => format!("lines {first}–{last} of {total}"),
+    }
+}
+
+fn place_in_the_file(
+    app: &App,
+    screen: &Screen,
+    total: usize,
+    room: usize,
+    wraps: bool,
+) -> Option<String> {
+    let top = app.files.preview_scroll;
+    let mut facts = Vec::new();
+    if wraps {
+        facts.push("wrapped".to_string());
+    }
+    let columns = app.files.columns;
+    if !wraps && columns > 0 {
+        facts.push(format!("columns {}–{}", columns + 1, columns + room));
+    }
+    let everything = top == 0 && app.files.preview_row == 0 && screen.reached_the_end;
+    if !everything {
+        let last = screen.rows.last().map_or(top, |row| row.line);
+        facts.push(lines_shown(top + 1, last + 1, total));
+    }
+    (!facts.is_empty()).then(|| facts.join(" · "))
+}
+
+fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lines: &[String]) {
+    let t = app.theme;
+    let height = usize::from(body.height.saturating_sub(1));
+    let digits = lines.len().to_string().len().max(4);
+    let gutter = digits + 3;
+    let room = usize::from(body.width).saturating_sub(gutter);
+    let wraps = app.files.wrapping.of(preview.reads_as_prose());
     app.files.preview_scroll = app.files.preview_scroll.min(lines.len().saturating_sub(1));
     let top = app.files.preview_scroll;
+    if wraps {
+        let rows_of_top = app.files.measures.rows(preview, top, room);
+        app.files.preview_row = app.files.preview_row.min(rows_of_top - 1);
+    } else {
+        app.files.preview_row = 0;
+    }
+    let at = Window {
+        top,
+        top_row: app.files.preview_row,
+        height,
+        from: app.files.columns,
+        room,
+    };
+    let screen = match wraps {
+        true => wrapped_screen(preview, &mut app.files.measures, &at),
+        false => cut_screen(preview, &mut app.files.measures, &at),
+    };
+    app.files.seen = Seen {
+        room,
+        rows: height,
+        longest: screen.longest,
+    };
+    let place = place_in_the_file(app, &screen, lines.len(), room, wraps);
+    head(buf, body, app, preview, place.as_deref());
     let added = app.added_lines(&preview.path);
-    let digits = lines.len().to_string().len().max(4);
     let focused = app.files.focus == Focus::Body;
-    for (i, text) in lines.iter().enumerate().skip(top).take(view_h) {
-        let y = body.y + 1 + (i - top) as u16;
-        let number = i as u32 + 1;
-        let is_added = added.contains(&number);
-        let is_top = focused && i == top;
-        let bg = match (is_top, is_added) {
+    for (k, shown) in screen.rows.iter().enumerate() {
+        let y = body.y + 1 + k as u16;
+        let number = shown.line + 1;
+        let is_added = added.contains(&(number as u32));
+        let bg = match (focused && shown.line == top, is_added) {
             (true, _) => t.active_row,
             (false, true) => t.add_bg,
             (false, false) => t.body,
         };
-        let gutter = Line::new()
+        let (number_text, mark) = match (shown.first, is_added) {
+            (true, true) => (format!("{number:>digits$}"), "+"),
+            (true, false) => (format!("{number:>digits$}"), " "),
+            (false, _) => (" ".repeat(digits), " "),
+        };
+        Line::new()
             .bg(bg)
-            .push(format!("{number:>digits$}"), style(t.muted, bg))
-            .push(if is_added { "+" } else { " " }, style(t.add, bg))
-            .push(" ", style(t.text, bg));
-        let gutter_width = gutter.width() as u16;
-        gutter.draw(buf, body.x, y, body.width);
-        let at = Rect::new(
-            body.x.saturating_add(gutter_width),
-            y,
-            body.width.saturating_sub(gutter_width),
-            1,
-        );
-        let shown = util::sanitize_line(text);
-        super::code::draw(buf, at, &shown, preview.colours_of_line(i), &t, bg);
+            .push(number_text, style(t.muted, bg))
+            .push(" ", style(t.text, bg))
+            .push(mark, style(t.add, bg))
+            .push(" ", style(t.text, bg))
+            .draw(buf, body.x, y, body.width);
+        if gutter > usize::from(body.width) {
+            continue;
+        }
+        if shown.row.more_before {
+            super::code::more_before(buf, body.x + gutter as u16 - 1, y, &t, bg);
+        }
+        let at = Rect::new(body.x + gutter as u16, y, room as u16, 1);
+        super::code::draw(buf, at, &shown.row, &t, bg);
     }
-    let shown_all = top + view_h >= lines.len();
-    if preview.truncated && shown_all && lines.len() - top < view_h {
-        let y = body.y + 1 + (lines.len() - top) as u16;
+    if preview.truncated && screen.reached_the_end && screen.rows.len() < height {
+        let y = body.y + 1 + screen.rows.len() as u16;
         put(
             buf,
             body.x,
@@ -218,6 +427,50 @@ fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
             style(t.muted, t.body),
             body.width,
         );
+    }
+}
+
+fn changed_at(preview: &Preview) -> Option<String> {
+    let secs = preview.modified?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let secs = i64::try_from(secs).ok()?;
+    Some(format!(
+        "{} · {}",
+        util::date_time(secs),
+        util::ago_in_words(secs, util::now_unix())
+    ))
+}
+
+fn binary_page(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, binary: &Binary) {
+    let t = app.theme;
+    let fact = |label: &str, value: String| {
+        Line::new()
+            .push(util::pad(label, FACT_LABEL), style(t.muted, t.body))
+            .push(value, style(t.text, t.body))
+    };
+    let kind = kind_color(&t, FileKind::of(preview.name(), false));
+    let mut lines = vec![
+        Some(Line::new().push(binary.kind, bold(style(kind, t.body)))),
+        None,
+    ];
+    if let Some(pixels) = binary.pixels {
+        lines.push(Some(fact(
+            "Pixels",
+            format!("{} × {}", pixels.width, pixels.height),
+        )));
+    }
+    lines.push(Some(fact("Size", human_size(preview.size))));
+    if let Some(changed) = changed_at(preview) {
+        lines.push(Some(fact("Changed", changed)));
+    }
+    lines.push(None);
+    lines.push(Some(
+        Line::new().push("o opens it in its own application", style(t.muted, t.body)),
+    ));
+    let bottom = body.y + body.height;
+    for (y, line) in (body.y + 2..bottom).zip(lines) {
+        if let Some(line) = line {
+            line.draw(buf, body.x, y, body.width);
+        }
     }
 }
 
@@ -281,5 +534,24 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
                 .push(util::pad(&label, name_w), name_style)
                 .push(format!(" {mark}"), style(mark_color, bg)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_sentence_reads_right_in_every_scope() {
+        assert_eq!(in_the_scope("this turn"), "in this turn");
+        assert_eq!(in_the_scope("this session"), "in this session");
+        assert_eq!(in_the_scope("since HEAD"), "since HEAD");
+        assert_eq!(in_the_scope(""), "in this scope");
+    }
+
+    #[test]
+    fn one_line_is_named_alone_and_several_as_a_range() {
+        assert_eq!(lines_shown(1, 1, 1), "line 1 of 1");
+        assert_eq!(lines_shown(106, 136, 439), "lines 106–136 of 439");
     }
 }

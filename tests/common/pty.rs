@@ -118,6 +118,8 @@ pub fn binary() -> String {
     std::env::var("CODEMAP_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_codemap").to_string())
 }
 
+pub const NO_OPENER: &str = "/codemap-test/no-such-opener";
+
 pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty {
     let mut master: libc::c_int = 0;
     let mut slave: libc::c_int = 0;
@@ -142,6 +144,7 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
     cmd.args(args)
         .env("TERM", "xterm-256color")
         .env(codemap::gh::PROGRAM_ENV, super::no_gh().program)
+        .env(codemap::open::OPENER_ENV, NO_OPENER)
         .env_remove("HERDR_ENV")
         .env_remove("HERDR_SOCKET_PATH")
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
