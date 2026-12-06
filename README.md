@@ -92,8 +92,9 @@ environment variables or the arguments of MCP servers.
 **Git** has five tabs. Stage a file or a hunk and commit; walk through the
 last turn hunk by hunk and send comments to the agent; read the history, one
 row per commit with its tree, branches and tags, find a commit with `/` and
-open one to walk through its files; switch, create, merge and delete branches;
-look at every worktree.
+open one to walk through its files; switch, create, merge and delete branches,
+each with its pull request, its age and what it has that main does not; look
+at every worktree, its agents and its last commit.
 
 ## Keys inside a popup
 

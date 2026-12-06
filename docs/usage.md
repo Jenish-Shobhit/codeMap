@@ -249,18 +249,30 @@ through a private copy of the index, and only the lines on screen are drawn.
 
 ## Branches
 
-<img src="assets/branches.svg" width="100%" alt="The Branches tab: four local branches, the current one marked with a dot, one of them two commits ahead of and one behind its upstream, each with its pull request number and a mark for passed, failed or running checks, and a line for the remote with its three branches. On the right the selected branch's upstream, its open pull request with three of four checks passed, and the three commits it has that main does not.">
+<img src="assets/branches.svg" width="100%" alt="The Branches tab: four local branches, the current one marked with a dot, one of them two commits ahead of and one behind its upstream, each with its pull request as a coloured chip with a mark for passed, failed or running checks, and how long ago its last commit was. Under them the remote's three branches by name. On the right the selected branch's upstream, a green bar for the three commits it is ahead of main, its open pull request with three of four checks passed, its last commit, the three commits it has that main does not with their author and age, and the one file that differs from main with a bar.">
 
 The fourth tab of the Git popup (`4`, or `--view branches`): the local
-branches, with a `●` on the current one. Beside each name is how far the
-branch is from its upstream (`↑2 ↓1`, nothing when they are in step, `no
-upstream` when it has none), then its pull request and a mark for its checks:
-`✓` passed, `✗` failed, `…` still running. A line under the list counts each
-remote's branches. The right side tells the selected branch in words: whether
-it is the current branch or checked out in another worktree, its upstream, its
-pull request with its state, base branch and how many checks passed, and the
-commits it has that the default branch does not, newest first. The default
-branch is where `origin/HEAD` points, else `main`, else `master`.
+branches, with a `●` on the current one. Each row has the name, how far the
+branch is from its upstream (`↑2 ↓1`, `in step`, or `no upstream`), its pull
+request as a chip coloured by its checks (green `✓` passed, red `✗` failed,
+yellow `…` still running, plain with no checks, in the branch colour once
+merged and grey once closed), and how long ago its last commit was made. The
+columns line up; when the list is narrow the name is cut first, then the
+upstream column goes, then the age, then the chip. Under the list each
+remote's branches are named, the one `origin/HEAD` points to first, as many as
+fit, and the rest counted; they cannot be selected.
+
+The right side tells the selected branch in words: whether it is the current
+branch or checked out in another worktree, its upstream, how far it is ahead
+of and behind the default branch (`↑3`, a green bar, `│`, a red bar, `↓2`, both
+bars on one scale), its pull request with its state, base branch and how many
+checks passed, and its last commit with its author and age. Below come the
+commits it has that the default branch does not, newest first, drawn as in
+History, and the files that differ from the default branch since the two
+parted, biggest first, each with its counts and a bar. Each list ends with
+`and N more` when it does not fit. These are read in the background when you
+select the branch, once until the list is read again. The default branch is
+where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
 `⏎` switches to the selected branch with `git switch`. When the agent in this
 worktree is working, codeMap asks first, because switching moves the files
@@ -301,18 +313,23 @@ anything on a remote, and never stashes, rebases or resets.
 
 ## Worktrees
 
-<img src="assets/worktrees.svg" width="100%" alt="The Worktrees tab: two worktrees, the one the popup shows marked with a dot, each with its branch, the agent working in it and a count of its uncommitted files and lines. On the right the selected worktree's branch, its upstream one commit ahead, the agent codex marked as working, one staged file and two that are not staged.">
+<img src="assets/worktrees.svg" width="100%" alt="The Worktrees tab: two worktrees, the one the popup shows marked with a dot, each with its branch as a coloured chip, the agent working in it and a count of its uncommitted files and lines. On the right the selected worktree's branch, its upstream one commit ahead, the agent codex marked as working, its last commit, one staged file and two that are not staged, each with a bar.">
 
 The fifth tab of the Git popup (`5`, or `--view worktrees`): every worktree of
 the repository, the main one first. Each takes two lines: its path, with a `●`
-on the worktree the popup is showing, then its branch (the short hash when
-`HEAD` is detached), the herdr agents working in it (`●` working, `○` idle)
-and what is uncommitted there, as in `3 files +62 −26`, or `clean`. The right
-side tells the selected worktree in words: its branch, its upstream and how
-far apart they are, each agent and its state, and its changed files under
-**staged** and **not staged** as the Status tab lists them, as many as fit. A
-locked worktree says so with the reason git recorded, and one whose folder is
-gone says that `git worktree prune` forgets it. Outside herdr the tab shows no
+on the worktree the popup is showing, then its branch as a chip, the herdr
+agents working in it (`●` working, `○` idle, or `no agent`) and what is
+uncommitted there, as in `3 files +62 −26`, or `clean`, with `locked` after it
+when git keeps the worktree locked. The chip is in the branch colour on the
+worktree the popup is showing, in a steady colour of its own for every other
+branch, and muted with the short hash when `HEAD` is detached. The right side
+tells the selected worktree in words: its branch, its upstream and how far
+apart they are, each agent and its state, its last commit (short hash, subject
+and age), and its changed files under **staged** and **not staged** as the
+Status tab lists them, as many as fit, each with a bar for its size, except an
+untracked file, which keeps its `?`, and a binary one. A locked
+worktree says so with the reason git recorded, and one whose folder is gone
+says that `git worktree prune` forgets it. Outside herdr the tab shows no
 agents.
 
 `⏎` points the whole popup at the selected worktree: Status, Review, History
