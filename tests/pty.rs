@@ -2,8 +2,12 @@ mod common;
 
 use std::time::Duration;
 
+use codemap::app::{App, Options, View};
+use codemap::keys;
+use common::keys_box::{every_listed_key_does_something, named, Step, KEYS_H, KEYS_W};
 use common::pty::*;
 use common::*;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 fn press(p: &mut Pty, key: &[u8], expect: &str) {
     let from = p.len();
@@ -1362,4 +1366,537 @@ fn files_lists_links_pipes_and_submodules_and_the_keys_say_why_they_do_nothing()
     );
     assert!(!opened.exists(), "nothing was opened");
     quits_with_q(p);
+}
+
+struct KeysWorld {
+    root: std::path::PathBuf,
+    state: std::path::PathBuf,
+    home: std::path::PathBuf,
+    config: std::path::PathBuf,
+    stubs: std::path::PathBuf,
+    log: std::path::PathBuf,
+    roots: Option<codemap::custom::Roots>,
+    _kept: Vec<TempDir>,
+    _repo: Option<KeysRepo>,
+}
+
+const RECORDS_AND_READS_STDIN: [&str; 3] = ["pbcopy", "wl-copy", "xclip"];
+const RECORDS: [&str; 6] = ["editor", "opener", "browser", "code", "open", "xdg-open"];
+
+fn recording_programs(stubs: &std::path::Path, log: &std::path::Path) {
+    let log = log.display();
+    for name in RECORDS {
+        let script = format!("#!/bin/sh\necho \"{name} $*\" >> '{log}'\nexit 0\n");
+        executable(&stubs.join(name), &script);
+    }
+    for name in RECORDS_AND_READS_STDIN {
+        let script = format!("#!/bin/sh\necho \"{name} $*\" >> '{log}'\ncat > /dev/null\n");
+        executable(&stubs.join(name), &script);
+    }
+}
+
+fn keys_world() -> KeysWorld {
+    let repo = keys_repo();
+    let home = TempDir::new("keys-home");
+    let stubs = TempDir::new("keys-stubs");
+    let log = stubs.path().join("ran.txt");
+    recording_programs(stubs.path(), &log);
+    KeysWorld {
+        root: repo.root.clone(),
+        state: repo.state.path().to_path_buf(),
+        home: home.path().to_path_buf(),
+        config: home.path().join(".config"),
+        stubs: stubs.path().to_path_buf(),
+        log,
+        roots: None,
+        _kept: vec![home, stubs],
+        _repo: Some(repo),
+    }
+}
+
+fn custom_keys_world() -> KeysWorld {
+    let (tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-state");
+    let stubs = TempDir::new("custom-keys-stubs");
+    let log = stubs.path().join("ran.txt");
+    recording_programs(stubs.path(), &log);
+    KeysWorld {
+        root: roots.repo.clone(),
+        state: state.path().to_path_buf(),
+        home: roots.home.clone(),
+        config: roots.config.clone(),
+        stubs: stubs.path().to_path_buf(),
+        log,
+        roots: Some(roots),
+        _kept: vec![tmp, state, stubs],
+        _repo: None,
+    }
+}
+
+impl KeysWorld {
+    fn app(&self, view: View) -> App {
+        if let Some(roots) = &self.roots {
+            return custom_app(roots, &self.state);
+        }
+        codemap::util::freeze_time(NOW);
+        let mut app = App::new(Options {
+            path: Some(self.root.clone()),
+            view,
+            context: None,
+            client: None,
+            store: codemap::store::Store::new(&self.state),
+            theme: dracula(),
+            gh: no_gh(),
+        });
+        app.load_blocking();
+        app
+    }
+
+    fn ran(&self) -> usize {
+        std::fs::read_to_string(&self.log)
+            .map(|ran| ran.lines().count())
+            .unwrap_or(0)
+    }
+
+    fn popup(&self, view: View) -> Pty {
+        let path = format!(
+            "{}:{}",
+            self.stubs.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let shown = |p: &std::path::Path| p.display().to_string();
+        let envs = [
+            ("CODEMAP_STATE_DIR", shown(&self.state)),
+            ("HOME", shown(&self.home)),
+            ("XDG_CONFIG_HOME", shown(&self.config)),
+            ("EDITOR", shown(&self.stubs.join("editor"))),
+            (codemap::open::OPENER_ENV, shown(&self.stubs.join("opener"))),
+            (
+                codemap::open::BROWSER_ENV,
+                shown(&self.stubs.join("browser")),
+            ),
+            ("PATH", path),
+        ];
+        let envs: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let root = shown(&self.root);
+        let args = [root.as_str(), "--view", view.name()];
+        spawn(&args, &envs, KEYS_W, KEYS_H)
+    }
+}
+
+struct Reach<'a> {
+    app: &'a mut App,
+    keys: Vec<KeyEvent>,
+}
+
+impl Reach<'_> {
+    fn press(&mut self, key: KeyEvent) {
+        keys::handle(self.app, key);
+        self.keys.push(key);
+    }
+
+    fn code(&mut self, code: KeyCode) {
+        self.press(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(&mut self, text: &str) {
+        for c in text.chars() {
+            let named = codemap::ui::help::named_key(&c.to_string());
+            self.press(named.unwrap_or(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+        }
+    }
+}
+
+type Route = fn(&mut Reach);
+
+fn nowhere(_: &mut Reach) {}
+
+fn to_the_long_source_in_files(r: &mut Reach) {
+    r.typed("/long.rs");
+    r.code(KeyCode::Enter);
+}
+
+fn to_the_long_source_in_status(r: &mut Reach) {
+    let staged = &r.app.status.staged;
+    let at = match staged.iter().position(|f| f.path == LONG_SOURCE) {
+        Some(at) => at,
+        None => {
+            let unstaged = &r.app.status.unstaged;
+            let at = unstaged.iter().position(|f| f.path == LONG_SOURCE);
+            staged.len() + at.expect("the long source is listed")
+        }
+    };
+    r.typed("g");
+    for _ in 0..at {
+        r.typed("j");
+    }
+}
+
+fn to_a_comment_in_review(r: &mut Reach) {
+    if r.app.drafts.is_empty() {
+        r.typed("jc");
+        r.typed("check this line");
+        r.code(KeyCode::Enter);
+    }
+    let rows = r.app.change_rows(r.app.changes.file);
+    let comment = rows
+        .iter()
+        .position(|row| matches!(row, codemap::app::CRow::Comment(_)))
+        .expect("a comment row");
+    let from = r.app.changes.row;
+    for _ in from..comment {
+        r.typed("j");
+    }
+}
+
+fn to_the_second_commit(r: &mut Reach) {
+    let commits = &r.app.history.commits;
+    let at = commits.iter().position(|c| c.subject == SECOND_COMMIT);
+    let at = at.expect("the second commit is listed");
+    r.typed("g");
+    for _ in 0..at {
+        r.typed("j");
+    }
+    r.code(KeyCode::Enter);
+}
+
+fn quiet(p: &Pty, for_ms: u64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen = p.len();
+    let mut still_since = std::time::Instant::now();
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        let now = p.len();
+        if now != seen {
+            seen = now;
+            still_since = std::time::Instant::now();
+        } else if seen > 0 && still_since.elapsed() >= Duration::from_millis(for_ms) {
+            return;
+        }
+    }
+}
+
+fn drew_since(p: &Pty, from: usize) -> bool {
+    let fresh = p.text_since(from);
+    !fresh
+        .replace("\x1b[?25l", "")
+        .replace("\x1b[?25h", "")
+        .is_empty()
+}
+
+const ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY: &[u8] = b"\x1b[27u";
+
+fn key_bytes(key: KeyEvent) -> Vec<u8> {
+    let held = key.modifiers.contains(KeyModifiers::CONTROL);
+    let named: &[u8] = match key.code {
+        KeyCode::Char(c) if held => return vec![(c as u8) & 0x1f],
+        KeyCode::Char(c) => return c.to_string().into_bytes(),
+        KeyCode::Enter => b"\r",
+        KeyCode::Esc => ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
+        KeyCode::Tab => b"\t",
+        KeyCode::BackTab => b"\x1b[Z",
+        KeyCode::Backspace => b"\x7f",
+        KeyCode::Up => b"\x1b[A",
+        KeyCode::Down => b"\x1b[B",
+        KeyCode::Right => b"\x1b[C",
+        KeyCode::Left => b"\x1b[D",
+        KeyCode::Home => b"\x1b[H",
+        KeyCode::End => b"\x1b[F",
+        KeyCode::PageUp => b"\x1b[5~",
+        KeyCode::PageDown => b"\x1b[6~",
+        KeyCode::F(12) => b"\x1b[24~",
+        other => panic!("no bytes for {other:?}"),
+    };
+    named.to_vec()
+}
+
+const SETTLED_MS: u64 = 40;
+const FIRST_PAINT_SETTLED_MS: u64 = 200;
+
+fn send_and_settle(p: &mut Pty, key: KeyEvent) {
+    p.send(&key_bytes(key));
+    quiet(p, SETTLED_MS);
+}
+
+struct Popup<'a> {
+    pty: Pty,
+    world: &'a KeysWorld,
+}
+
+impl Drop for Popup<'_> {
+    fn drop(&mut self) {
+        let _ = self.pty.child.kill();
+        let _ = self.pty.child.wait();
+    }
+}
+
+impl<'a> Popup<'a> {
+    fn open(world: &'a KeysWorld, view: View, route: &[KeyEvent]) -> Self {
+        let mut pty = world.popup(view);
+        quiet(&pty, FIRST_PAINT_SETTLED_MS);
+        for key in route {
+            send_and_settle(&mut pty, *key);
+        }
+        quiet(&pty, FIRST_PAINT_SETTLED_MS);
+        Popup { pty, world }
+    }
+
+    fn reacts_to(&mut self, key: KeyEvent) -> bool {
+        let from = self.pty.len();
+        let ran = self.world.ran();
+        self.pty.send(&key_bytes(key));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let reacted = loop {
+            let ended = self.ended();
+            if drew_since(&self.pty, from) || ended || self.world.ran() > ran {
+                break true;
+            }
+            if std::time::Instant::now() > deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        };
+        quiet(&self.pty, SETTLED_MS);
+        reacted
+    }
+
+    fn ended(&mut self) -> bool {
+        self.pty.child.try_wait().ok().flatten().is_some()
+    }
+
+    fn clear_the_message(&mut self) {
+        if self.ended() {
+            return;
+        }
+        let unlisted_everywhere = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+        send_and_settle(&mut self.pty, unlisted_everywhere);
+    }
+}
+
+fn every_listed_key_works_in_the_real_popup(name: &str, view: View, route: Route, custom: bool) {
+    let world = || match custom {
+        true => custom_keys_world(),
+        false => keys_world(),
+    };
+    let rehearsal = world();
+    let routes = std::cell::RefCell::new(Vec::new());
+    let open = || {
+        let mut app = rehearsal.app(view);
+        let mut reach = Reach {
+            app: &mut app,
+            keys: Vec::new(),
+        };
+        route(&mut reach);
+        routes.borrow_mut().push(reach.keys);
+        app
+    };
+    let steps = every_listed_key_does_something(name, &open);
+    let routes = routes.into_inner();
+    let stage = world();
+    let mut routes = routes.iter();
+    let mut popup: Option<Popup> = None;
+    let mut confirmed = Vec::new();
+    for step in steps {
+        match step {
+            Step::Opened => {
+                drop(popup.take());
+                let route = routes.next().expect("a route for every opening");
+                popup = Some(Popup::open(&stage, view, route));
+            }
+            Step::Pressed(pressed) if pressed.acted => {
+                let shown = popup.as_mut().expect("the popup is open");
+                assert!(
+                    shown.reacts_to(pressed.key),
+                    "{name}: the real popup did nothing for {:?}; screen:\n{}",
+                    named(&[pressed.key]),
+                    shown.pty.screen()
+                );
+                if !confirmed.contains(&pressed.key) {
+                    confirmed.push(pressed.key);
+                }
+                if pressed.leaves_a_message {
+                    shown.clear_the_message();
+                }
+            }
+            Step::Pressed(_) => {}
+        }
+    }
+    assert!(!confirmed.is_empty(), "{name}: no key was pressed");
+}
+
+fn into_the_preview(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.code(KeyCode::Tab);
+}
+
+fn blame_in_files(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.typed("A");
+}
+
+fn history_in_files(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.typed("L");
+}
+
+fn tab(r: &mut Reach) {
+    r.code(KeyCode::Tab);
+}
+
+fn blame_here(r: &mut Reach) {
+    r.typed("A");
+}
+
+fn history_here(r: &mut Reach) {
+    r.typed("L");
+}
+
+fn into_the_status_diff(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("l");
+}
+
+fn into_a_commit_diff(r: &mut Reach) {
+    to_the_second_commit(r);
+    r.code(KeyCode::Tab);
+}
+
+fn history_from_status(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("L");
+}
+
+fn into_a_diff_of_the_history(r: &mut Reach) {
+    history_from_status(r);
+    r.code(KeyCode::Enter);
+}
+
+fn blame_from_status(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("A");
+}
+
+fn into_the_commit_of_a_line(r: &mut Reach) {
+    blame_from_status(r);
+    r.typed("g");
+    r.code(KeyCode::Enter);
+}
+
+#[test]
+fn the_real_files_tree_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("files, the tree", View::Files, nowhere, false);
+}
+
+#[test]
+fn the_real_files_preview_answers_every_key_its_box_lists() {
+    let name = "files, the preview";
+    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, false);
+}
+
+#[test]
+fn a_real_blame_in_files_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("files, blame", View::Files, blame_in_files, false);
+}
+
+#[test]
+fn a_real_history_in_files_answers_every_key_its_box_lists() {
+    let name = "files, history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Files, history_in_files, false);
+}
+
+#[test]
+fn the_real_customisations_list_answers_every_key_its_box_lists() {
+    let name = "customisations, the list";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, nowhere, true);
+}
+
+#[test]
+fn a_real_customisation_read_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("customisations, a file", View::Custom, tab, true);
+}
+
+#[test]
+fn a_real_blame_in_customisations_answers_every_key_its_box_lists() {
+    let name = "customisations, blame";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, blame_here, true);
+}
+
+#[test]
+fn a_real_history_in_customisations_answers_every_key_its_box_lists() {
+    let name = "customisations, history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, history_here, true);
+}
+
+#[test]
+fn the_real_status_list_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("status, the list", View::Status, nowhere, false);
+}
+
+#[test]
+fn the_real_status_diff_answers_every_key_its_box_lists() {
+    let name = "status, the diff";
+    every_listed_key_works_in_the_real_popup(name, View::Status, into_the_status_diff, false);
+}
+
+#[test]
+fn the_real_review_diff_answers_every_key_its_box_lists() {
+    let name = "review, the diff";
+    every_listed_key_works_in_the_real_popup(name, View::Changes, to_a_comment_in_review, false);
+}
+
+#[test]
+fn the_real_review_file_list_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("review, the file list", View::Changes, tab, false);
+}
+
+#[test]
+fn the_real_history_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("history", View::History, nowhere, false);
+}
+
+#[test]
+fn the_files_of_a_real_commit_answer_every_key_their_box_lists() {
+    let name = "a commit, its files";
+    every_listed_key_works_in_the_real_popup(name, View::History, to_the_second_commit, false);
+}
+
+#[test]
+fn the_diff_of_a_real_commit_answers_every_key_its_box_lists() {
+    let name = "a commit, a diff";
+    every_listed_key_works_in_the_real_popup(name, View::History, into_a_commit_diff, false);
+}
+
+#[test]
+fn the_real_history_of_a_file_answers_every_key_its_box_lists() {
+    let name = "history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Status, history_from_status, false);
+}
+
+#[test]
+fn a_diff_in_the_real_history_of_a_file_answers_every_key_its_box_lists() {
+    let name = "history of a file, a diff";
+    let route = into_a_diff_of_the_history;
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, false);
+}
+
+#[test]
+fn a_real_blame_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("blame", View::Status, blame_from_status, false);
+}
+
+#[test]
+fn the_real_commit_of_a_blamed_line_answers_every_key_its_box_lists() {
+    let name = "blame, the commit of a line";
+    let route = into_the_commit_of_a_line;
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, false);
+}
+
+#[test]
+fn the_real_branches_tab_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("branches", View::Branches, nowhere, false);
+}
+
+#[test]
+fn the_real_worktrees_tab_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("worktrees", View::Worktrees, nowhere, false);
 }

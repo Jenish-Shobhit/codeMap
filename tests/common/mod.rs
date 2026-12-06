@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod keys_box;
 pub mod pty;
 
 use std::collections::BTreeMap;
@@ -563,6 +564,20 @@ pub fn custom_roots() -> (TempDir, codemap::custom::Roots) {
         home: p.join("home"),
         config: p.join("home/.config"),
     };
+    (tmp, roots)
+}
+
+pub fn keys_custom_roots() -> (TempDir, codemap::custom::Roots) {
+    let (tmp, roots) = custom_roots();
+    let wide = "Run the tests first, then read the diff, then read it again. ".repeat(4);
+    let rules: String = (1..=60).map(|n| format!("- rule {n}: {wide}\n")).collect();
+    let repo = roots.repo.as_path();
+    git(repo, &["init", "-q"]);
+    commits_as_test(repo);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "docs: the first rules"]);
+    write(repo, "CLAUDE.md", &format!("# demo\n\n{rules}"));
+    git(repo, &["commit", "-qam", "docs: every rule"]);
     (tmp, roots)
 }
 
