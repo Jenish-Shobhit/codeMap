@@ -205,6 +205,12 @@ system's light or dark appearance.
 codeMap looks for an editor. `codemap doctor` prints the one it picks in the
 environment you run it in.
 
+Outside herdr, or when codeMap is pinned, the editor takes over the terminal
+and the popup comes back when it closes. If the editor cannot start, the line
+at the foot of the popup says so, such as `could not start the editor nvim: No
+such file or directory (os error 2)`; if it ends with an error, the line says
+`the editor nvim exited with exit status: 1`.
+
 Inside herdr, the popup and the editor split take their environment from the
 herdr server, not from your shell: herdr's
 [CLI reference](https://herdr.dev/tui/docs/cli-reference/) says new panes keep

@@ -1,10 +1,12 @@
 use std::io::{self, Write};
+use std::path::Path;
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
-use ratatui::backend::CrosstermBackend;
+use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 
@@ -67,8 +69,7 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
             dirty = true;
         }
         if std::mem::take(&mut app.repaint) {
-            let size = terminal.size()?;
-            terminal.resize(Rect::new(0, 0, size.width, size.height))?;
+            paint_everything_next(&mut terminal)?;
             dirty = true;
         }
         if content_ms.is_none() && !app.is_loading() {
@@ -108,12 +109,9 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
                             }
                         }
                         None => {
-                            restore();
-                            if let Some(mut cmd) = open::editor_command(&path, at.line) {
-                                let _ = cmd.status();
-                            }
-                            enter()?;
-                            terminal.clear()?;
+                            let edited =
+                                lend_the_terminal(&mut terminal, || edit_here(&path, at.line))?;
+                            app.message = edited.err();
                         }
                     }
                     dirty = true;
@@ -267,6 +265,39 @@ fn pin(app: &App, placement: &'static str) -> Result<(), String> {
         .map_err(|e| format!("could not open a {placement}: {e}"))
 }
 
+fn paint_everything_next<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    let size = terminal.size()?;
+    terminal.resize(Rect::new(0, 0, size.width, size.height))
+}
+
+fn lend_the_terminal<B, T>(terminal: &mut Terminal<B>, program: impl FnOnce() -> T) -> io::Result<T>
+where
+    B: Backend<Error = io::Error>,
+{
+    restore();
+    let outcome = program();
+    enter()?;
+    paint_everything_next(terminal)?;
+    Ok(outcome)
+}
+
+fn edit_here(path: &Path, line: Option<u32>) -> Result<(), String> {
+    let Some(mut editor) = open::editor_command(path, line) else {
+        return Err("there is no editor to run".into());
+    };
+    let program = editor.get_program().to_string_lossy().into_owned();
+    editor_outcome(&program, editor.status())
+}
+
+fn editor_outcome(program: &str, ran: io::Result<ExitStatus>) -> Result<(), String> {
+    let program = crate::util::plain_line(program);
+    match ran {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("the editor {program} exited with {status}")),
+        Err(e) => Err(format!("could not start the editor {program}: {e}")),
+    }
+}
+
 fn editor_pane(app: &App) -> Option<(herdr::Client, String)> {
     if app.pinned {
         return None;
@@ -363,7 +394,10 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use ratatui::backend::{ClearType, TestBackend, WindowSize};
+    use ratatui::buffer::Cell;
+    use ratatui::layout::{Position, Size};
+    use ratatui::style::Style;
 
     fn at(path: &str, dir: bool) -> Location {
         Location {
@@ -398,5 +432,107 @@ mod tests {
     fn base64_encodes() {
         assert_eq!(super::base64(b"a.py:42"), "YS5weTo0Mg==");
         assert_eq!(super::base64(b"abc"), "YWJj");
+    }
+
+    #[test]
+    fn the_message_line_says_when_the_editor_did_not_start_or_failed() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(editor_outcome("vi", Ok(ExitStatus::from_raw(0))), Ok(()));
+        assert_eq!(
+            editor_outcome("vi", Ok(ExitStatus::from_raw(1 << 8))),
+            Err("the editor vi exited with exit status: 1".to_string())
+        );
+        assert_eq!(
+            editor_outcome("no\x1b[2Jvi", Err(io::ErrorKind::NotFound.into())),
+            Err("could not start the editor no·[2Jvi: entity not found".to_string())
+        );
+    }
+
+    struct SilentTerminal {
+        screen: TestBackend,
+        cells_drawn: usize,
+    }
+
+    fn never(impossible: std::convert::Infallible) -> io::Error {
+        match impossible {}
+    }
+
+    impl Backend for SilentTerminal {
+        type Error = io::Error;
+
+        fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+        where
+            I: Iterator<Item = (u16, u16, &'a Cell)>,
+        {
+            let cells: Vec<_> = content.collect();
+            self.cells_drawn += cells.len();
+            self.screen.draw(cells.into_iter()).map_err(never)
+        }
+
+        fn hide_cursor(&mut self) -> io::Result<()> {
+            self.screen.hide_cursor().map_err(never)
+        }
+
+        fn show_cursor(&mut self) -> io::Result<()> {
+            self.screen.show_cursor().map_err(never)
+        }
+
+        fn get_cursor_position(&mut self) -> io::Result<Position> {
+            Err(io::Error::other(
+                "The cursor position could not be read within a normal duration",
+            ))
+        }
+
+        fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+            self.screen.set_cursor_position(position).map_err(never)
+        }
+
+        fn clear(&mut self) -> io::Result<()> {
+            self.screen.clear().map_err(never)
+        }
+
+        fn clear_region(&mut self, clear_type: ClearType) -> io::Result<()> {
+            self.screen.clear_region(clear_type).map_err(never)
+        }
+
+        fn size(&self) -> io::Result<Size> {
+            self.screen.size().map_err(never)
+        }
+
+        fn window_size(&mut self) -> io::Result<WindowSize> {
+            self.screen.window_size().map_err(never)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.screen.flush().map_err(never)
+        }
+    }
+
+    #[test]
+    fn coming_back_paints_every_cell_without_asking_where_the_cursor_is() {
+        let fill = |frame: &mut ratatui::Frame| {
+            for y in 0..2 {
+                frame
+                    .buffer_mut()
+                    .set_string(0, y, "xxxxxx", Style::default());
+            }
+        };
+        let mut terminal = Terminal::new(SilentTerminal {
+            screen: TestBackend::new(6, 2),
+            cells_drawn: 0,
+        })
+        .unwrap();
+        terminal.draw(fill).unwrap();
+        terminal.backend_mut().cells_drawn = 0;
+        terminal.draw(fill).unwrap();
+        assert_eq!(terminal.backend().cells_drawn, 0, "an unchanged frame");
+
+        paint_everything_next(&mut terminal).unwrap();
+        terminal.draw(fill).unwrap();
+        assert_eq!(terminal.backend().cells_drawn, 12, "every cell again");
+        assert!(
+            terminal.clear().is_err(),
+            "ratatui's own clear asks where the cursor is"
+        );
     }
 }

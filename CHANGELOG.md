@@ -115,6 +115,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not fit is cut with `…`, and the ones left over are counted in a muted
   chip such as `+2`. The side and an opened commit list every name in full,
   over as many rows as they need (#63).
+- Outside herdr, or when codeMap is pinned, the popup comes back when the
+  editor closes, instead of sometimes ending with `The cursor position could
+  not be read within a normal duration`. codeMap no longer asks the terminal
+  where the cursor is: it clears the screen and draws all of it again. An
+  editor that cannot start, or that exits with an error, is named on the line
+  at the foot of the popup (#70).
 
 ## [0.2.0] - 2026-12-04
 

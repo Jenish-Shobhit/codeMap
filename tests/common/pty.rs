@@ -119,6 +119,7 @@ pub fn binary() -> String {
 }
 
 pub const NO_OPENER: &str = "/codemap-test/no-such-opener";
+pub const NO_EDITOR: &str = "/codemap-test/no-such-editor";
 
 pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty {
     let mut master: libc::c_int = 0;
@@ -145,6 +146,8 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
         .env("TERM", "xterm-256color")
         .env(codemap::gh::PROGRAM_ENV, super::no_gh().program)
         .env(codemap::open::OPENER_ENV, NO_OPENER)
+        .env_remove("VISUAL")
+        .env("EDITOR", NO_EDITOR)
         .env_remove("HERDR_ENV")
         .env_remove("HERDR_SOCKET_PATH")
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
@@ -200,7 +203,12 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
 
 impl Pty {
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.out.lock().unwrap()).into_owned()
+        self.text_since(0)
+    }
+
+    pub fn text_since(&self, from: usize) -> String {
+        let out = self.out.lock().unwrap();
+        String::from_utf8_lossy(&out[from.min(out.len())..]).into_owned()
     }
 
     pub fn screen(&self) -> String {

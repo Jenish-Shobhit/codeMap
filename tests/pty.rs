@@ -772,3 +772,178 @@ fn a_diff_in_the_status_tab_scrolls_sideways_and_wraps() {
         "scrolling a diff changes nothing"
     );
 }
+
+const THE_EDITOR_DREW: &str = "the editor drew this";
+const CURSOR_POSITION_REQUEST: &str = "\x1b[6n";
+
+fn recording_editor(dir: &std::path::Path) -> (String, std::path::PathBuf) {
+    let record = dir.join("edited.txt");
+    let editor = dir.join("editor");
+    executable(
+        &editor,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\nprintf '\\033[H\\033[2J{THE_EDITOR_DREW}\\n'\n",
+            record.display()
+        ),
+    );
+    (editor.display().to_string(), record)
+}
+
+fn edit_and_come_back(p: &mut Pty, key: &[u8], page: &str) {
+    let from = p.len();
+    p.send(key);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let the_editor_ran = p.text_since(from).contains(THE_EDITOR_DREW);
+        let screen_since_then = p.screen();
+        let back = the_editor_ran
+            && !screen_since_then.contains(THE_EDITOR_DREW)
+            && screen_since_then.contains(page);
+        if back {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "after {:?} the popup did not come back whole from the editor; screen:\n{screen_since_then}",
+            String::from_utf8_lossy(key)
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup is still open after the editor"
+    );
+}
+
+fn quits_cleanly_without_asking_where_the_cursor_is(mut p: Pty) {
+    p.send(b"q");
+    let status = p.wait_exit(Duration::from_secs(5)).expect("q quits");
+    assert_eq!(status.code(), Some(0), "{}", p.screen());
+    assert!(
+        !p.text().contains(CURSOR_POSITION_REQUEST),
+        "codeMap asked the terminal where the cursor is"
+    );
+}
+
+#[test]
+fn enter_in_files_runs_the_editor_and_the_popup_comes_back() {
+    let repo = repo_with(&[("a.txt", "one\ntwo\n"), ("b.txt", "beta words\n")]);
+    write(repo.path(), "a.txt", "one\ntwo\nthree\n");
+    let state = TempDir::new("pty-edit-files-state");
+    let bin = TempDir::new("pty-edit-files-editor");
+    let (editor, record) = recording_editor(bin.path());
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &[" files · 2", "a.txt", "b.txt", "3 + three"]);
+    edit_and_come_back(&mut p, b"\r", "3 + three");
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap(),
+        format!("+3\n{}\n", repo.path().join("a.txt").display()),
+        "the editor gets the line the turn added and the full path"
+    );
+    press(&mut p, b"j", "beta words");
+    quits_cleanly_without_asking_where_the_cursor_is(p);
+}
+
+#[test]
+fn e_in_status_runs_the_editor_at_the_change_and_the_popup_comes_back() {
+    let repo = repo_with(&[
+        ("app.py", "def main():\n    return 1\n"),
+        ("util.py", "def helper():\n    pass\n"),
+    ]);
+    let root = repo.path();
+    write(root, "app.py", "def main():\n    return 2\n");
+    write(root, "util.py", "def helper():\n    return 3\n");
+    let state = TempDir::new("pty-edit-status-state");
+    let bin = TempDir::new("pty-edit-status-editor");
+    let (editor, record) = recording_editor(bin.path());
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor)],
+        120,
+        30,
+    );
+    wait_for_all(&p, &["not staged · 2", "app.py   +1 −1    not staged"]);
+    edit_and_come_back(&mut p, b"e", "app.py   +1 −1    not staged");
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap(),
+        format!("+2\n{}\n", root.join("app.py").display())
+    );
+    press(&mut p, b"j", "util.py   +1 −1    not staged");
+    quits_cleanly_without_asking_where_the_cursor_is(p);
+}
+
+#[test]
+fn enter_in_customisations_runs_the_editor_at_the_line_read_and_the_popup_comes_back() {
+    let mut lines: Vec<String> = vec!["# demo".into(), String::new(), "First rule.".into()];
+    lines.extend((4..=60).map(|n| format!("line {n}")));
+    let repo = repo_with(&[("CLAUDE.md", &lines.join("\n"))]);
+    let home = TempDir::new("pty-edit-custom-home");
+    let state = TempDir::new("pty-edit-custom-state");
+    let bin = TempDir::new("pty-edit-custom-editor");
+    let (editor, record) = recording_editor(bin.path());
+    let home_s = home.path().display().to_string();
+    let config_s = home.path().join(".config").display().to_string();
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "customisations"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            ("HOME", &home_s),
+            ("XDG_CONFIG_HOME", &config_s),
+            ("EDITOR", &editor),
+        ],
+        120,
+        30,
+    );
+    wait_for_all(&p, &["Instructions", "CLAUDE.md", "   3  First rule."]);
+    press(&mut p, b"\t", "lines 1–");
+    press(&mut p, b"j", "lines 2–");
+    edit_and_come_back(&mut p, b"\r", "lines 2–");
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap(),
+        format!("+2\n{}\n", repo.path().join("CLAUDE.md").display())
+    );
+    press(&mut p, b"j", "lines 3–");
+    quits_cleanly_without_asking_where_the_cursor_is(p);
+}
+
+#[test]
+fn an_editor_that_cannot_start_is_named_on_the_message_line() {
+    let repo = repo_with(&[("a.txt", "alpha words\n"), ("b.txt", "beta words\n")]);
+    let state = TempDir::new("pty-edit-missing-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        120,
+        30,
+    );
+    wait_for_all(&p, &[" files · 2", "alpha words"]);
+    press(
+        &mut p,
+        b"\r",
+        &format!("could not start the editor {NO_EDITOR}"),
+    );
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup is still open"
+    );
+    press(&mut p, b"j", "beta words");
+    assert!(
+        !p.screen().contains("could not start the editor"),
+        "the next key clears the message\n{}",
+        p.screen()
+    );
+    quits_cleanly_without_asking_where_the_cursor_is(p);
+}
