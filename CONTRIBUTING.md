@@ -123,7 +123,7 @@ Some tests are `#[ignore]` because they need a release build, time, or a herdr
 server:
 
 ```sh
-cargo test --release --test perf -- --ignored --nocapture        # history of 2,000 commits, 512 KB previews in colour
+cargo test --release --test perf -- --ignored --nocapture        # history of 2,000 commits, 512 KB previews in colour, a diff of 20,000 lines
 CODEMAP_BIN=target/release/codemap \
   cargo test --test pty smoke -- --ignored --nocapture           # codeMap on its own repository
 ```
@@ -137,8 +137,10 @@ JSON and error messages, herdr's config and events, the files the
 Customisations popup reads, file names in the Files tree, the width helpers,
 the colouring of any file in the Files preview (`syntax`, which checks
 that every colour fits its line in every language), the kind and picture size
-of a file that is not text (`picture`), and how the preview cuts and wraps a
-long line (`layout`). It is a crate of its own,
+of a file that is not text (`picture`), how the preview cuts and wraps a
+long line (`layout`), the words a diff marks as changed between a removed and
+an added line (`words`), and the branch, upstream and last commit read for
+the Status tab (`tip`). It is a crate of its own,
 outside the root package, and needs a
 nightly compiler. CI pins the same nightly and cargo-fuzz version (the
 `fuzz` job in `.github/workflows/ci.yml`):

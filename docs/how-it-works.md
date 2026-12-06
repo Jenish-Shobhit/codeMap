@@ -18,7 +18,10 @@ flowchart LR
 **Reading the repository.** The popup paints its frame first, then worker
 threads ask git for the files it tracks or does not ignore, the diff in scope,
 what is staged and what is not, the commit log, the worktrees and the
-branches. The commit
+branches. With the status comes one more read for the top of the Status tab:
+on a branch, `git for-each-ref` for that branch's last commit and how far it
+is from its upstream; on a detached `HEAD`, `git log -1` for its commit. Both
+only read, and both run with the status, never while you move. The commit
 graph is laid out in lanes and drawn with box characters. A file's preview
 reads at most its first 512 KB and is coloured once, as it loads, by a small
 lexer per language in `src/syntax/`: it reads one line at a time and carries
@@ -27,6 +30,21 @@ but builds no syntax tree. It colours the cleaned text that is drawn (tabs
 expanded, control characters shown as `·`), so colour never changes which
 characters reach the screen. Hunks are named by the function line git prints
 in each hunk header.
+
+**Drawing a diff.** Only the rows on screen are built. Each hunk is coloured
+the first time it is drawn, in two runs: the removed side as the old file read
+it and the added side as the new file reads it, each with the unchanged lines
+around it, so a string or comment that a change opens or closes is coloured
+right on both sides. The colours are kept for the hunks of the diffs shown and
+forgotten whenever the diffs are read again. Within each run of removed and
+added lines, the first removed line pairs with the first added line, the
+second with the second, and so on. For each pair codeMap splits both lines
+into words, runs of spaces and single signs, keeps what the two lines start
+and end with in common, and in the middle looks for the longest run of
+shared words that holds at least three pieces and a word; the parts around it
+are compared the same way, a few levels deep. What is left on each side is
+lit as changed. A pair that keeps less than half of its text is not marked,
+since then the whole line changed.
 
 **Recording turns.** herdr runs `codemap hook` on every
 `pane.agent_status_changed` event. A change to `working` starts a turn; a
@@ -40,6 +58,7 @@ last 50 turns per agent are kept.
 | --- | --- |
 | Process start to first paint | 0.6 ms in process, full frame 5 ms after spawn |
 | History of 2,000 commits | about 20 ms |
+| A diff of 20,000 changed lines (40,000 rows), first frame and at its end | about 11 ms and 8 ms; 1 ms after that |
 | Hook, per turn boundary, as herdr's plugin log times it | about 100 ms |
 
 ## Privacy and safety
@@ -79,17 +98,17 @@ stash, no index changes and no objects.
 **codeMap changes your repository only through seven actions**: three in
 the Status tab, which act on the selected file or hunk, and four in the
 Branches tab, which act on the selected branch. `c` and `n` only open a box;
-the write happens on `⏎` there. They act in the worktree
-the popup is showing: the agent's, or the one you chose with `⏎` in the
+the write happens on `enter` there. They act in the worktree
+the popup is showing: the agent's, or the one you chose with `enter` in the
 Worktrees tab, which itself writes nothing.
 
 | Key | Tab | What it writes |
 | --- | --- | --- |
 | `space` | Status | the index, and the objects git stores for what is staged: it stages or unstages the selected file or hunk |
-| `c`, then `⏎` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
+| `c`, then `enter` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
 | `x` | Status | the working tree, after a question that only `y` confirms: it restores the selected file or hunk from the index, or deletes the selected untracked file. What is staged stays as it is, though git rewrites its index file when it restores a whole file. This cannot be undone |
-| `⏎` | Branches | `HEAD`, the index and the working tree: `git switch` checks out the selected branch. When the agent in this worktree is working, a question that only `y` confirms comes first. When git refuses, nothing changes |
-| `n`, then `⏎` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |
+| `enter` | Branches | `HEAD`, the index and the working tree: `git switch` checks out the selected branch. When the agent in this worktree is working, a question that only `y` confirms comes first. When git refuses, nothing changes |
+| `n`, then `enter` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |
 | `m` | Branches | after a question that only `y` confirms, the current branch, the index and the working tree: `git merge --no-edit` of the selected branch, as a fast-forward or a merge commit, with your hooks and signing program. A merge that stops part-way, on conflicts or on a hook that refuses the merge commit, stays as git left it, for you to finish or abort. A merge git refuses before it starts moves no branch and changes no file, though git may still record where `HEAD` was in its own `ORIG_HEAD` |
 | `D` | Branches | after a question that only `y` confirms, the selected local branch, with its reflog and upstream setting: `git branch -D`. The question counts the commits that are on no other local or remote-tracking branch and says they would become unreachable. The current branch and a branch checked out in another worktree are refused |
 
