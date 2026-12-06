@@ -627,7 +627,10 @@ mod tests {
         let named = |at: usize| (remotes[at].name.as_str(), remotes[at].branches.clone());
         assert_eq!(
             named(0),
-            ("origin", vec!["main".into(), "chore/release".into(), "docs/keys".into()])
+            (
+                "origin",
+                vec!["main".into(), "chore/release".into(), "docs/keys".into()]
+            )
         );
         assert_eq!(named(1), ("fork", vec!["topic".into()]));
         assert_eq!(named(2), ("empty", Vec::<String>::new()));

@@ -355,10 +355,7 @@ pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
 }
 
 pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<'static> {
-    let name = util::truncate_left(
-        &parts::shown(&change.path),
-        columns.name.saturating_sub(1),
-    );
+    let name = util::truncate_left(&parts::shown(&change.path), columns.name.saturating_sub(1));
     let counts = match change.binary {
         true => vec![("binary".to_string(), style(t.modified, t.body))],
         false => parts::counts(change.adds, change.dels, t, t.body),
@@ -372,19 +369,15 @@ pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<
     if !has_bar(change) {
         return line.extend(counts);
     }
-    line.extend(parts::fill_to(
-        counts,
-        COUNTS_WIDTH,
-        style(t.muted, t.body),
-    ))
-    .extend(parts::bar(
-        change.adds,
-        change.dels,
-        columns.largest,
-        BAR_CELLS,
-        t,
-        t.body,
-    ))
+    line.extend(parts::fill_to(counts, COUNTS_WIDTH, style(t.muted, t.body)))
+        .extend(parts::bar(
+            change.adds,
+            change.dels,
+            columns.largest,
+            BAR_CELLS,
+            t,
+            t.body,
+        ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -439,12 +432,7 @@ fn change_rows(uncommitted: &Uncommitted, room: usize) -> Vec<Row<'_>> {
     rows
 }
 
-fn changes_lines(
-    checkout: &Checkout,
-    width: usize,
-    room: usize,
-    t: &Theme,
-) -> Vec<Line<'static>> {
+fn changes_lines(checkout: &Checkout, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
     let uncommitted = match &checkout.changes {
         Changes::Missing => return Vec::new(),
         Changes::Unreadable(why) => {

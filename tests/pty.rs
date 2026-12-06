@@ -369,7 +369,7 @@ fn branches_tab_creates_a_branch_switches_back_and_deletes_it() {
         " local · 1",
         " ● main",
         " origin · 1 branch",
-        "main    current branch",
+        "main   current branch",
         "upstream      origin/main · in step",
     ] {
         assert!(screen.contains(needle), "missing {needle:?}\n{screen}");
@@ -460,11 +460,11 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
         &[
             " status   review   history   branches   worktrees ",
             " worktrees · 4",
-            "     main  2 files +5 −2",
-            "     docs  2 files +4",
-            "     gone  folder missing",
+            "      main   2 files +5 −2",
+            "      docs   2 files +4",
+            "      gone   folder missing",
             "every tab shows this worktree",
-            "? notes.md +3",
+            "? notes.md                  +3",
         ],
     );
     assert_eq!(marked_worktree(&screen), "work");
@@ -474,7 +474,7 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
     );
 
     press(&mut p, b"j", "⏎ shows this worktree in every tab");
-    assert!(p.screen().contains("A examples/first.md +2"));
+    assert!(p.screen().contains("A examples/first.md         +2"));
     press(&mut p, b"\r", "every tab now shows ");
     p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
         .expect("the list again, marked on the other worktree");

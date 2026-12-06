@@ -2,12 +2,12 @@
 
  worktrees · 1                                            <tmp>
  ● <tmp>                                                  every tab shows this worktree · the repository has no other
-     main  clean
+      main   clean
                                                           branch        main
                                                           upstream      none
+                                                          last commit   7973faa · initial · 2 minutes ago
 
                                                           nothing to commit, working tree clean
-
 
 
 

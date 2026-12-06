@@ -90,19 +90,35 @@ fn each_worktree_knows_the_last_commit_of_its_head() {
         (commit.sha, commit.subject, commit.author, commit.time > 0)
     };
     let head = |revision: &str| git(&repo.main, &["rev-parse", revision]).trim().to_string();
-    let initial = (head("main"), "initial".to_string(), "Test".to_string(), true);
+    let initial = (
+        head("main"),
+        "initial".to_string(),
+        "Test".to_string(),
+        true,
+    );
     assert_eq!(last(&repo.main), initial);
     assert_eq!(last(&repo.pinned), initial, "a detached head too");
     assert_eq!(last(&repo.gone), initial, "and one whose folder is gone");
     assert_eq!(
         last(&repo.docs),
-        (head("docs"), "docs: start the guide".into(), "Test".into(), true)
+        (
+            head("docs"),
+            "docs: start the guide".into(),
+            "Test".into(),
+            true
+        )
     );
     let docs = at(&checkouts, &repo.docs).last.clone().unwrap();
     assert!(docs.refs.is_empty() && docs.body.is_empty());
     assert!(worktree::last_commits(&repo.main, &[]).is_empty());
-    let refused = worktree::last_commits(&repo.main, &["--all", "HEAD", "0000000000000000000000000000000000000000"]);
-    assert!(refused.is_empty(), "only object ids that name a commit are asked about");
+    let refused = worktree::last_commits(
+        &repo.main,
+        &["--all", "HEAD", "0000000000000000000000000000000000000000"],
+    );
+    assert!(
+        refused.is_empty(),
+        "only object ids that name a commit are asked about"
+    );
 }
 
 #[test]

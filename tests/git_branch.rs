@@ -87,7 +87,10 @@ fn the_list_gives_each_branch_its_upstream_and_how_far_apart_they_are() {
     assert_eq!(read.default.as_deref(), Some("refs/heads/main"));
     let main = named(p, "main");
     assert_eq!(main.author, "Test");
-    assert_eq!(main.time.to_string(), git(p, &["log", "-1", "--format=%at", "main"]).trim());
+    assert_eq!(
+        main.time.to_string(),
+        git(p, &["log", "-1", "--format=%at", "main"]).trim()
+    );
 }
 
 #[test]
@@ -237,7 +240,13 @@ fn told(found: &Unique) -> Vec<String> {
         .iter()
         .map(|c| {
             let binary = if c.binary { " binary" } else { "" };
-            format!("{} {} +{} -{}{binary}", c.status.letter(), c.path, c.adds, c.dels)
+            format!(
+                "{} {} +{} -{}{binary}",
+                c.status.letter(),
+                c.path,
+                c.adds,
+                c.dels
+            )
         })
         .collect()
 }

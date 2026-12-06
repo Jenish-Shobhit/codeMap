@@ -1,20 +1,20 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
  local · 5                                                local-only
-   feat/ahead  ↑2           #14 ✓
-   feat/both   ↑2 ↓1        #12 ✗                         upstream      none
-   local-only  no upstream  #9 …                          pull request  #9 docs: notes for the next release
- ● main                                                                 open · into release/1.x · 0 of 2 checks passed …
-   merged      no upstream  #8 ✓
-                                                          3 commits not on main
- origin · 3 branches                                      91a63b2 docs: note 3
-                                                          f4dfdbc docs: note 2
-                                                          8988148 docs: note 1
+   feat/ahead    ↑2                        #14 ✓     2m
+   feat/both     ↑2 ↓1                     #12 ✗     2m   upstream      none
+   local-only    no upstream               #9 …      2m   against main  ↑3 ██████████ │ ↓0
+ ● main          in step                             2m   pull request  #9 docs: notes for the next release
+   merged        no upstream               #8 ✓      2m                 open · into release/1.x · 0 of 2 checks passed …
+                                                          last commit   91a63b2 · Test · 2 minutes ago
+ origin · 3 branches
+   origin/main                                            3 commits not on main
+   origin/feat/ahead                                      ● 91a63b2 docs: note 3                                                               Test         2m
+   origin/feat/both                                       ● f4dfdbc docs: note 2                                                               Test         2m
+                                                          ● 8988148 docs: note 1                                                               Test         2m
 
-
-
-
-
+                                                          1 file differs from main   +1
+                                                          A notes.md                  +1         █████
 
 
 

@@ -1,12 +1,12 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
- local · 1                                                main    current branch
- ● main  no upstream
+ local · 1                                                main   current branch
+ ● main    no upstream                               2m
                                                           upstream      none
                                                           no pull request information · this repository has no remote
+                                                          last commit   7973faa · Test · 2 minutes ago
 
                                                           main is the default branch
-
 
 
 

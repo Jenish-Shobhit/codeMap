@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::branch::{self, short_sha, Upstream};
 use super::graph::{self, is_object_id, Commit, LOG_FORMAT};
-use super::{
-    discover, run, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree,
-};
+use super::{discover, run, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {

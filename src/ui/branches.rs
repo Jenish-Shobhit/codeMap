@@ -18,6 +18,7 @@ const LABEL: usize = 14;
 const MOST_REMOTES: usize = 4;
 const MARK: usize = 2;
 const GAP: usize = 2;
+const AFTER_NAME: usize = 4;
 const AGE_WIDTH: usize = 4;
 const TRAILING: usize = 1;
 const FEWEST_NAME_LETTERS: usize = 8;
@@ -141,10 +142,10 @@ const LEAST_NEEDED_FIRST: [Column; 3] = [Column::Track, Column::Age, Column::Chi
 
 impl Columns {
     fn beside_the_name(&self) -> usize {
-        let shown: usize = [self.track, self.chip, self.age]
+        let shown: usize = [(self.track, AFTER_NAME), (self.chip, GAP), (self.age, GAP)]
             .iter()
-            .filter(|width| **width > 0)
-            .map(|width| width + GAP)
+            .filter(|(width, _)| *width > 0)
+            .map(|(width, gap)| width + gap)
             .sum();
         MARK + shown + TRAILING
     }
@@ -227,7 +228,7 @@ fn branch_line(
         (util::pad(&parts::shown(&branch.name), at.name), name),
     ];
     if at.track > 0 {
-        left.push(gap());
+        left.push((" ".repeat(AFTER_NAME), plain));
         left.extend(parts::fill_to(row.track, at.track, plain));
     }
     let mut right: Vec<Span> = Vec::new();
@@ -263,10 +264,13 @@ fn listed(total: usize, have: usize, cap: usize, room: usize) -> (usize, usize) 
     let fits = cap.min(room);
     let shown = match total <= fits {
         true => total,
-        false => fits.saturating_sub(1),
+        false => fits.saturating_sub(1).max(fits.min(1)),
     };
     let shown = shown.min(have);
-    (shown, total - shown)
+    match shown < fits {
+        true => (shown, total - shown),
+        false => (shown, 0),
+    }
 }
 
 fn remote_lines(remote: &Remote, room: usize, width: usize, t: &Theme) -> Vec<Line<'static>> {
@@ -521,7 +525,13 @@ struct Space {
     now: i64,
 }
 
-fn commit_lines(unique: &Unique, default: &str, room: usize, space: Space, t: &Theme) -> Vec<Line<'static>> {
+fn commit_lines(
+    unique: &Unique,
+    default: &str,
+    room: usize,
+    space: Space,
+    t: &Theme,
+) -> Vec<Line<'static>> {
     let title = format!(
         "{} not on {default}",
         util::plural(unique.total, "commit", "commits")
@@ -567,12 +577,13 @@ fn file_lines(
     }
     let added = files.iter().map(|f| f.adds).fold(0, usize::saturating_add);
     let removed = files.iter().map(|f| f.dels).fold(0, usize::saturating_add);
+    let differ = match files.len() {
+        1 => "1 file differs".to_string(),
+        many => format!("{many} files differ"),
+    };
     let title = Line::new()
         .push(
-            format!(
-                "{} differ from {default}",
-                util::plural(files.len(), "file", "files")
-            ),
+            format!("{differ} from {default}"),
             bold(style(t.text, t.body)),
         )
         .push("   ", style(t.text, t.body))
@@ -598,13 +609,16 @@ fn compared_lines(unique: &Unique, default: &str, space: Space, t: &Theme) -> Ve
     };
     let commits_wanted = unique.total.min(COMMITS_IN_THE_SIDE);
     let lists = space.room.saturating_sub(TITLES_AROUND_THE_LISTS);
-    let for_commits = commits_wanted.min((lists / 2).max(lists.saturating_sub(files_wanted)));
+    let for_commits = match lists {
+        0 => commits_wanted.min(space.room.saturating_sub(1)),
+        _ => commits_wanted.min((lists / 2).max(lists.saturating_sub(files_wanted))),
+    };
     let mut lines = commit_lines(unique, default, for_commits, space, t);
     lines.push(Line::new());
     lines.extend(file_lines(
         &unique.files,
         default,
-        lists - for_commits,
+        lists.saturating_sub(for_commits),
         space.width,
         t,
     ));
@@ -763,7 +777,7 @@ mod tests {
         };
         assert_eq!(columns(widest, 55), widest);
         assert_eq!(
-            columns(widest, 40),
+            columns(widest, 42),
             Columns { name: 9, ..widest },
             "the name is cut first"
         );
@@ -828,8 +842,9 @@ mod tests {
         assert_eq!(listed(12, 12, 8, 4), (3, 9));
         assert_eq!(listed(40, 30, 8, 50), (7, 33));
         assert_eq!(listed(2, 2, 8, 2), (2, 0), "an exact fit");
-        assert_eq!(listed(5, 5, 8, 0), (0, 5));
         assert_eq!(listed(5, 5, usize::MAX, 3), (2, 3));
+        assert_eq!(listed(5, 5, 8, 1), (1, 0), "the title already counts them");
+        assert_eq!(listed(5, 5, 8, 0), (0, 0));
     }
 
     fn commit(n: usize) -> Commit {
@@ -889,9 +904,6 @@ mod tests {
             ..unique
         };
         let lines = text(&compared_lines(&unrelated, "main", space(40), &t));
-        assert_eq!(
-            lines.last().unwrap(),
-            "git: fatal: main...x: no merge base"
-        );
+        assert_eq!(lines.last().unwrap(), "git: fatal: main...x: no merge base");
     }
 }
