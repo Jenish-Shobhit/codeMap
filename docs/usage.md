@@ -128,13 +128,13 @@ or last line, `w` stops wrapping long lines or wraps them again, and while
 they do not wrap `l` `h` scroll sideways and `0` `$` jump to the first column
 or the end of the longest line. The top line says where you are, as
 `lines 9–33 of 62`, or `columns 17–110 · lines 9–33 of 62` once you scroll
-right. `⏎` opens the file in your editor at the highlighted line, and `⎋`,
-`⌫`, `tab` or `h` at the left edge go back to the list. The choice of `w`
+right. `enter` opens the file in your editor at the highlighted line, and `esc`,
+`backspace`, `tab` or `h` at the left edge go back to the list. The choice of `w`
 holds for every file until codeMap closes.
 
 `/` finds an entry by name in the scope you are on, as in Files: what you type
 shows on the last row, the list keeps only the entries that match with their
-counts, `↑` `↓` pick, `⏎` keeps the one you found and `⎋` goes back to where
+counts, `↑` `↓` pick, `enter` keeps the one you found and `esc` goes back to where
 you were.
 
 It shows names, descriptions and counts, and the text of instruction, skill,
