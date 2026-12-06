@@ -120,6 +120,7 @@ pub fn binary() -> String {
 
 pub const NO_OPENER: &str = "/codemap-test/no-such-opener";
 pub const NO_EDITOR: &str = "/codemap-test/no-such-editor";
+pub const NO_BROWSER: &str = "/codemap-test/no-such-browser";
 
 pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty {
     let mut master: libc::c_int = 0;
@@ -148,6 +149,7 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
         .env("TERM", "xterm-256color")
         .env(codemap::gh::PROGRAM_ENV, super::no_gh().program)
         .env(codemap::open::OPENER_ENV, NO_OPENER)
+        .env(codemap::open::BROWSER_ENV, NO_BROWSER)
         .env_remove("VISUAL")
         .env("EDITOR", NO_EDITOR)
         .env_remove("HERDR_ENV")

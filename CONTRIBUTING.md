@@ -75,12 +75,12 @@ write into a temporary directory (`fake_gh`, `gh_printing` in
 `tests/common/mod.rs`); the pseudo-terminal helper sets `CODEMAP_GH` the same
 way for the binary it starts. No test starts a real application either: view
 tests only look at the action a key returns, the pseudo-terminal helper sets
-`CODEMAP_OPENER` and `EDITOR` to programs that do not exist, and the tests of
-`o`, of the editor and of every key in the box point `EDITOR`,
-`CODEMAP_OPENER` and `CODEMAP_BROWSER` at scripts that record their
-arguments, with `code`, `open`, `xdg-open`, `pbcopy`, `wl-copy` and `xclip`
-put first on `PATH` the same way, so no key opens an editor, a browser,
-GitHub or the file manager, or touches your clipboard.
+`CODEMAP_OPENER`, `CODEMAP_BROWSER` and `EDITOR` to programs that do not
+exist, and the tests of `o`, of the editor and of every key in the box point
+them at scripts that record their arguments, with `code`, `open`,
+`xdg-open`, `pbcopy`, `wl-copy` and `xclip` put first on `PATH` the same
+way, so no key opens an editor, a browser, GitHub or the file manager, or
+touches your clipboard.
 
 The test of every key in the box rehearses each pane in-process first
 (`tests/common/keys_box.rs`): it presses the listed keys in the box's order,
