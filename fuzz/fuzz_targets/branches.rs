@@ -20,13 +20,22 @@ fuzz_target!(|data: &[u8]| {
     assert!(remotes.len() <= names.lines().count());
     for remote in &remotes {
         assert!(remote.branches.len() <= refs.lines().count());
-        assert!(remote.branches.iter().all(|name| name != "HEAD" && !name.is_empty()));
+        assert!(remote
+            .branches
+            .iter()
+            .all(|name| name != "HEAD" && !name.is_empty()));
     }
 
     let files = branch::parse_files_differ(&out);
-    let raw_entries = out.split('\0').filter(|field| field.starts_with(':')).count();
+    let raw_entries = out
+        .split('\0')
+        .filter(|field| field.starts_with(':'))
+        .count();
     assert!(files.len() <= raw_entries);
-    let sizes: Vec<usize> = files.iter().map(|f| f.adds.saturating_add(f.dels)).collect();
+    let sizes: Vec<usize> = files
+        .iter()
+        .map(|f| f.adds.saturating_add(f.dels))
+        .collect();
     assert!(sizes.windows(2).all(|pair| pair[0] >= pair[1]));
     for file in &files {
         assert!(!(file.binary && (file.adds > 0 || file.dels > 0)));
