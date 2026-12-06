@@ -2,6 +2,7 @@ pub mod blame;
 pub mod branch;
 pub mod diff;
 pub mod graph;
+pub mod tip;
 pub mod worktree;
 pub mod write;
 
@@ -384,6 +385,7 @@ pub fn diff_head(info: &RepoInfo, scratch: &Path) -> Result<Vec<FileDiff>, GitEr
 pub struct Status {
     pub staged: Vec<FileDiff>,
     pub unstaged: Vec<FileDiff>,
+    pub tip: tip::Tip,
 }
 
 pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
@@ -398,7 +400,11 @@ pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     }
     staged.sort_by(|a, b| a.path.cmp(&b.path));
     unstaged.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Status { staged, unstaged })
+    Ok(Status {
+        staged,
+        unstaged,
+        tip: tip::tip(info),
+    })
 }
 
 pub fn show_commit(root: &Path, sha: &str) -> Result<Vec<FileDiff>, GitError> {

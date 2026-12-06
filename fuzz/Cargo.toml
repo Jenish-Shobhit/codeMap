@@ -156,3 +156,10 @@ path = "fuzz_targets/words.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tip"
+path = "fuzz_targets/tip.rs"
+test = false
+doc = false
+bench = false

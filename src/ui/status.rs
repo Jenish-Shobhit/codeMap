@@ -288,6 +288,7 @@ mod tests {
         state.load(Ok(git::Status {
             staged: staged.iter().map(|p| file(p)).collect(),
             unstaged: unstaged.iter().map(|p| file(p)).collect(),
+            ..Default::default()
         }));
         state
     }
