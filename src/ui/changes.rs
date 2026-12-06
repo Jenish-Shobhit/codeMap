@@ -316,7 +316,45 @@ struct FileRow<'a> {
     total: usize,
 }
 
-fn file_line(row: FileRow, width: usize, t: &Theme) -> Line<'static> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowWidths {
+    counts: usize,
+    reviewed: usize,
+}
+
+fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
+    match file.binary {
+        true => vec![("bin".to_string(), style(t.modified, bg))],
+        false => parts::counts(file.adds(), file.dels(), t, bg),
+    }
+}
+
+fn reviewed_mark(done: usize, total: usize) -> String {
+    match (done, total) {
+        (_, 0) => String::new(),
+        (d, n) if d == n => format!("✓ {d}/{n}"),
+        (d, n) => format!("{d}/{n}"),
+    }
+}
+
+fn row_widths(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> RowWidths {
+    let widest_counts = files
+        .iter()
+        .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
+        .max()
+        .unwrap_or(0);
+    let widest_reviewed = counts
+        .iter()
+        .map(|&(d, n)| util::width(&reviewed_mark(d, n)))
+        .max()
+        .unwrap_or(0);
+    RowWidths {
+        counts: COUNTS.max(widest_counts),
+        reviewed: REVIEWED.max(widest_reviewed),
+    }
+}
+
+fn file_line(row: FileRow, widths: RowWidths, width: usize, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
@@ -325,23 +363,16 @@ fn file_line(row: FileRow, width: usize, t: &Theme) -> Line<'static> {
     } = row;
     let bg = if selected { t.active_row } else { t.rail };
     let name_w = width
-        .saturating_sub(2 + COUNTS + BEFORE_REVIEWED + REVIEWED + 1)
+        .saturating_sub(2 + widths.counts + BEFORE_REVIEWED + widths.reviewed + 1)
         .max(4);
     let name = parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path));
     let name_look = match selected {
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let counts = match file.binary {
-        true => vec![("bin".to_string(), style(t.modified, bg))],
-        false => parts::counts(file.adds(), file.dels(), t, bg),
-    };
-    let pad = COUNTS.saturating_sub(parts::spans_width(&counts));
-    let reviewed = match (done, total) {
-        (_, 0) => String::new(),
-        (d, n) if d == n => format!("✓ {d}/{n}"),
-        (d, n) => format!("{d}/{n}"),
-    };
+    let counts = counts_of(file, t, bg);
+    let pad = widths.counts.saturating_sub(parts::spans_width(&counts));
+    let reviewed = reviewed_mark(done, total);
     let reviewed_look = match total > 0 && done == total {
         true => style(t.add, bg),
         false => style(t.muted, bg),
@@ -356,7 +387,10 @@ fn file_line(row: FileRow, width: usize, t: &Theme) -> Line<'static> {
         .push(" ".repeat(pad), style(t.text, bg))
         .extend(counts)
         .push(" ".repeat(BEFORE_REVIEWED), style(t.text, bg))
-        .push(format!("{reviewed:>REVIEWED$}"), reviewed_look)
+        .push(
+            format!("{reviewed:>w$}", w = widths.reviewed),
+            reviewed_look,
+        )
 }
 
 fn foot(app: &App) -> Option<String> {
@@ -415,6 +449,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &App) {
             .or_default()
             .push(i);
     }
+    let widths = row_widths(&app.diffs, &counts, &t);
     let foot = foot(app);
     let footer = u16::from(foot.is_some()) * 2 + if app.drafts.is_empty() { 0 } else { 2 };
     'outer: for (dir, idxs) in &groups {
@@ -438,7 +473,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &App) {
                 done,
                 total,
             };
-            r.line(file_line(row, width, &t));
+            r.line(file_line(row, widths, width, &t));
         }
     }
     if !app.drafts.is_empty() {

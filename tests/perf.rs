@@ -171,3 +171,58 @@ fn a_preview_of_512_kib_is_read_and_coloured_within_100ms() {
         slowest.as_secs_f64() * 1000.0
     );
 }
+
+#[test]
+#[ignore]
+fn a_diff_of_20000_changed_lines_draws_within_100ms_at_its_top_and_its_end() {
+    let _alone = alone();
+    let line =
+        |n: usize, word: &str| format!("    let line_{n} = compute({n}, \"{word} value\");\n");
+    let old: String = (1..=20_000).map(|n| line(n, "old")).collect();
+    let new: String = (1..=20_000).map(|n| line(n, "new")).collect();
+    let repo = repo_with(&[("src/big.rs", &old)]);
+    write(repo.path(), "src/big.rs", &new);
+    let state = TempDir::new("perf-diff-state");
+    let mut app = App::new(Options {
+        path: Some(repo.path().to_path_buf()),
+        view: View::Status,
+        context: None,
+        client: None,
+        store: codemap::store::Store::new(state.path()),
+        theme: dracula(),
+        gh: no_gh(),
+    });
+    app.load_blocking();
+    let press = |app: &mut App, c: char| {
+        codemap::keys::handle(
+            app,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(c),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        )
+    };
+    press(&mut app, 'l');
+    let t0 = Instant::now();
+    let top = codemap::ui::render_text(&mut app, 180, 50);
+    let at_the_top = t0.elapsed();
+    assert!(top.contains("compute(1, \"old value\")"), "{top}");
+    press(&mut app, 'G');
+    let t1 = Instant::now();
+    let end = codemap::ui::render_text(&mut app, 180, 50);
+    let at_the_end = t1.elapsed();
+    assert!(end.contains("compute(20000, \"new value\")"), "{end}");
+    press(&mut app, 'k');
+    let t2 = Instant::now();
+    codemap::ui::render_text(&mut app, 180, 50);
+    let again = t2.elapsed();
+    println!(
+        "perf: a diff of 40000 rows, first frame {:.1} ms, at the end {:.1} ms, next frame {:.1} ms",
+        at_the_top.as_secs_f64() * 1000.0,
+        at_the_end.as_secs_f64() * 1000.0,
+        again.as_secs_f64() * 1000.0
+    );
+    assert!(at_the_top < Duration::from_millis(100), "{at_the_top:?}");
+    assert!(at_the_end < Duration::from_millis(100), "{at_the_end:?}");
+    assert!(again < Duration::from_millis(20), "{again:?}");
+}

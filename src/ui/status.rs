@@ -246,21 +246,31 @@ fn top_showing(rows: &[ListRow], selected: usize, top: usize, height: usize) -> 
 
 struct Columns {
     name: usize,
+    counts: usize,
     bar: usize,
 }
 
 impl Columns {
-    fn fit(width: usize) -> Columns {
+    fn fit(width: usize, widest_counts: usize) -> Columns {
         let bar = match width {
             w if w >= 40 => 8,
             w if w >= 30 => 4,
             _ => 0,
         };
         let after_bar = usize::from(bar > 0);
+        let counts = COUNTS.max(widest_counts + 1);
         Columns {
-            name: width.saturating_sub(2 + COUNTS + bar + after_bar).max(4),
+            name: width.saturating_sub(2 + counts + bar + after_bar).max(4),
+            counts,
             bar,
         }
+    }
+}
+
+fn counts_width(file: &FileDiff, t: &Theme) -> usize {
+    match file.binary {
+        true => 3,
+        false => parts::spans_width(&parts::counts(file.adds(), file.dels(), t, t.rail)),
     }
 }
 
@@ -291,10 +301,10 @@ fn file_line(
         )
         .push(util::pad(&name, columns.name), name_style);
     if file.binary {
-        return line.push(util::pad("bin", COUNTS), style(t.modified, bg));
+        return line.push(util::pad("bin", columns.counts), style(t.modified, bg));
     }
     let counts = parts::counts(file.adds(), file.dels(), t, bg);
-    let line = line.extend(parts::fill_to(counts, COUNTS, style(t.text, bg)));
+    let line = line.extend(parts::fill_to(counts, columns.counts, style(t.text, bg)));
     match columns.bar {
         0 => line,
         cells => line.extend(parts::bar(file.adds(), file.dels(), largest, cells, t, bg)),
@@ -457,13 +467,14 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let height = usize::from(rail.room());
     app.status.list_scroll = top_showing(&rows, app.status.sel, app.status.list_scroll, height);
     let focused = app.status.focus == Focus::Rail;
-    let columns = Columns::fit(width);
     let files: Vec<&FileDiff> = app
         .status
         .staged
         .iter()
         .chain(&app.status.unstaged)
         .collect();
+    let widest = files.iter().map(|f| counts_width(f, &t)).max().unwrap_or(0);
+    let columns = Columns::fit(width, widest);
     let largest = files.iter().map(|f| f.adds() + f.dels()).max().unwrap_or(0);
     for row in rows.iter().skip(app.status.list_scroll).take(height) {
         match row {
@@ -595,10 +606,14 @@ mod tests {
     #[test]
     fn file_rows_keep_their_columns_in_any_rail() {
         for width in [20, 27, 30, 39, 40, 57] {
-            let columns = Columns::fit(width);
-            let used = 2 + columns.name + COUNTS + columns.bar;
-            assert!(used <= width || columns.name == 4, "{width}");
+            for widest in [0, 6, 13] {
+                let columns = Columns::fit(width, widest);
+                let used = 2 + columns.name + columns.counts + columns.bar;
+                assert!(used <= width || columns.name == 4, "{width}");
+                assert!(columns.counts > widest);
+            }
         }
-        assert_eq!(Columns::fit(57).name, 36);
+        assert_eq!(Columns::fit(57, 6).name, 36);
+        assert_eq!(Columns::fit(57, 13).counts, 14);
     }
 }

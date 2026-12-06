@@ -140,7 +140,13 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         .max()
         .unwrap_or(0);
     let width = usize::from(body.width);
-    let room_for_name = width.saturating_sub(2 + FOLDER_COUNTS + FOLDER_BAR);
+    let widest_counts = changed
+        .iter()
+        .map(|d| parts::spans_width(&parts::counts(d.adds(), d.dels(), &t, t.body)))
+        .max()
+        .unwrap_or(0);
+    let counts_w = FOLDER_COUNTS.max(widest_counts + 1);
+    let room_for_name = width.saturating_sub(2 + counts_w + FOLDER_BAR);
     let name_w = (longest + 2).max(FOLDER_NAME).min(room_for_name).max(4);
     let largest = changed
         .iter()
@@ -156,7 +162,7 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
                 style(status_color(&t, d.status), t.body),
             )
             .push(util::pad(&inside(d), name_w), style(t.text, t.body))
-            .extend(parts::fill_to(counts, FOLDER_COUNTS, style(t.text, t.body)))
+            .extend(parts::fill_to(counts, counts_w, style(t.text, t.body)))
             .extend(parts::bar(
                 d.adds(),
                 d.dels(),
