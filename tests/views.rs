@@ -8,7 +8,7 @@ use codemap::ui;
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 use ratatui::Terminal;
 
 const W: u16 = 160;
@@ -123,7 +123,9 @@ fn changes_view_review_and_comment() {
     let t = text(&mut app);
     for needle in [
         "agents",
-        "claude w1:p2",
+        "○ claude  w1:p2                         3 files +62 −26",
+        "reviewed 0 of 8 hunks",
+        "M __init__.py                           +1 −2      0/1",
         "this turn · 3 files",
         "M open_selector.py",
         "M selector.py",
@@ -158,7 +160,8 @@ fn changes_view_review_and_comment() {
     assert_eq!(c.path, "panemorph/actions/open_selector.py");
     assert!(c.end >= c.start);
     let t = text(&mut app);
-    assert!(t.contains("⎿ this loop has no timeout"), "{t}");
+    assert!(t.contains("▎ your comment on lines "), "{t}");
+    assert!(t.contains("▎ this loop has no timeout"), "{t}");
     assert!(t.contains("draft  1 comment"), "{t}");
     key(&mut app, KeyCode::Char('P'));
     assert!(app.message.as_deref().unwrap().contains("not inside herdr"));
@@ -840,9 +843,10 @@ fn files_tree_folds_and_summarises_folders() {
     let t = text(&mut app);
     for needle in [
         "panemorph/   10 files",
-        "changed in this turn",
-        "M __init__.py +1 −2",
-        "M actions/open_selector.py +50 −13",
+        "changed in this turn   +62 −26",
+        "M __init__.py               +1 −2     █",
+        "M actions/open_selector.py  +50 −13   ████████",
+        "M actions/selector.py       +11 −11   ███",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -2242,19 +2246,22 @@ fn status_view_lists_staged_and_unstaged_files() {
     );
     assert!(!header.contains("turn 3"), "the turn is the review tab's");
     for needle in [
-        " staged · 4",
-        "M __init__.py          +1 −2",
+        "main   no upstream",
+        "last 058bf10 Merge branch 'docs'",
+        "4 staged · 4 not staged · 1 of them new",
+        " staged · 4                          +4 −91",
+        "M __init__.py                       +1 −2     █",
         "R checkup.py",
-        "D topology.py          −89",
-        "A undo.py              +3",
-        " not staged · 4",
-        "? notes.md             +3",
-        "M __init__.py          +2",
-        "M open_selector.py     +50 −13",
-        "M selector.py          +11 −11",
+        "D topology.py                       −89       ████████",
+        "A undo.py                           +3        █",
+        " not staged · 4                      +66 −24",
+        "? notes.md                          +3        █",
+        "M __init__.py                       +2        █",
+        "M open_selector.py                  +50 −13   ██████",
+        "M selector.py                       +11 −11   ██",
         "panemorph/__init__.py   +1 −2    staged",
-        "@@ top level · 1–3",
-        "   3+ __version__ = \"0.1.2\"",
+        "@@ lines 1–3",
+        "     3 + __version__ = \"0.1.2\"",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -2288,7 +2295,7 @@ fn status_selection_moves_through_both_groups() {
     key(&mut app, KeyCode::Char('j'));
     let t = text(&mut app);
     assert!(
-        t.contains("panemorph/checkup.py  ← panemorph/doctor.py      staged"),
+        t.contains("panemorph/checkup.py  ← panemorph/doctor.py    staged"),
         "{t}"
     );
     assert!(t.contains("renamed, content unchanged"), "{t}");
@@ -2296,7 +2303,7 @@ fn status_selection_moves_through_both_groups() {
     let t = text(&mut app);
     assert!(t.contains("panemorph/topology.py   −89    staged"), "{t}");
     assert!(
-        t.contains("   1− from __future__ import annotations"),
+        t.contains("   1      − from __future__ import annotations"),
         "{t}"
     );
     key(&mut app, KeyCode::Char('j'));
@@ -2308,7 +2315,7 @@ fn status_selection_moves_through_both_groups() {
         t.contains("panemorph/__init__.py   +2    not staged"),
         "{t}"
     );
-    assert!(t.contains("   5+ __all__ = [\"__version__\"]"), "{t}");
+    assert!(t.contains("     5 + __all__ = [\"__version__\"]"), "{t}");
     assert!(!t.contains("0.1.0"), "the staged half stays out\n{t}");
     key(&mut app, KeyCode::Up);
     assert!(shown(&mut app).contains("notes.md"));
@@ -2347,23 +2354,21 @@ fn status_body_scrolls_and_escape_returns_to_the_list() {
         "{t}"
     );
     assert!(
-        t.contains("   1  from __future__ import annotations"),
+        t.contains("   1    1   from __future__ import annotations"),
         "{t}"
     );
     assert_eq!(key(&mut app, KeyCode::Tab), Action::Redraw);
     assert_eq!(app.status.focus, Focus::Body);
     let t = text(&mut app);
-    assert!(t.contains("not staged    hunk 1 of"), "{t}");
+    assert!(t.contains("not staged") && t.contains("hunk 1 of 3"), "{t}");
     assert!(!t.contains("tab files") && !t.contains("j k scroll"), "{t}");
     for _ in 0..4 {
         key(&mut app, KeyCode::Char('j'));
     }
     assert_eq!((app.status.sel, app.status.scroll), (6, 4));
-    let t = text(&mut app);
-    assert!(t.contains("›   4+ import json"), "{t}");
-    assert!(!t.contains("   3  import os"), "{t}");
+    assert_eq!(cursor_row(&mut app), "4 + import json");
     key(&mut app, KeyCode::Char('k'));
-    assert!(text(&mut app).contains("›   3  import os"));
+    assert_eq!(cursor_row(&mut app), "3 3 import os");
     keys::handle(
         &mut app,
         KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
@@ -2633,11 +2638,11 @@ fn status_of_a_repository_with_no_commits() {
     for needle in [
         "no commits yet",
         " staged · 1",
-        "A first.py             +2",
+        "A first.py                          +2        █",
         " not staged · 1",
-        "? second.py            +1",
+        "? second.py                         +1        █",
         "first.py   +2    staged",
-        "   1+ def hello():",
+        "     1 + def hello():",
     ] {
         assert!(frame.contains(needle), "missing {needle:?}\n{frame}");
     }
@@ -2710,7 +2715,13 @@ fn heading(app: &mut App) -> String {
     let row: String = (body.x..W)
         .map(|x| buf[(x, body.y)].symbol().to_string())
         .collect();
-    row.trim().to_string()
+    let parts: Vec<&str> = row
+        .trim()
+        .split("      ")
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join("    ")
 }
 
 fn select(app: &mut App, path: &str, staged: bool) {
@@ -2732,19 +2743,43 @@ fn select(app: &mut App, path: &str, staged: bool) {
     assert_eq!(app.status.selected_is_staged(), staged);
 }
 
-fn bar_rows(app: &mut App) -> Vec<String> {
+fn cursor_row(app: &mut App) -> String {
     let buf = draw(app, W, H);
-    let accent = app.theme.accent;
-    let x = ui::areas(buf.area, View::Status).body.x - 1;
-    (0..H)
-        .filter(|&y| buf[(x, y)].symbol() == "│" && buf[(x, y)].fg == accent)
+    let body = ui::areas(buf.area, app.view).body;
+    let lit = app.theme.active_row;
+    let rows: Vec<String> = (body.y..H)
+        .filter(|&y| buf[(body.x, y)].bg == lit)
         .map(|y| {
-            let row: String = (x + 1..W)
+            let row: String = (body.x..W)
                 .map(|x| buf[(x, y)].symbol().to_string())
                 .collect();
-            row.trim().to_string()
+            row.split_whitespace().collect::<Vec<_>>().join(" ")
         })
-        .collect()
+        .collect();
+    rows.join("\n")
+}
+
+fn hunk_under_cursor(app: &mut App) -> Vec<String> {
+    let buf = draw(app, W, H);
+    let body = ui::areas(buf.area, View::Status).body;
+    let words = |y: u16| -> String {
+        let row: String = (body.x..W)
+            .map(|x| buf[(x, y)].symbol().to_string())
+            .collect();
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let heading = |y: u16| words(y).starts_with("@@ ");
+    let strong = |y: u16| buf[(body.x, y)].modifier.contains(Modifier::BOLD);
+    let Some(start) = (body.y..H).find(|&y| heading(y) && strong(y)) else {
+        return Vec::new();
+    };
+    let mut rows = vec![words(start)];
+    rows.extend(
+        (start + 1..H)
+            .map(words)
+            .take_while(|row| !row.is_empty() && !row.starts_with("@@ ")),
+    );
+    rows
 }
 
 #[test]
@@ -2783,7 +2818,10 @@ fn space_stages_the_selected_file_and_moves_to_the_next() {
         ]
     );
     key(&mut app, KeyCode::Char(' '));
-    assert_eq!(heading(&mut app), "f.txt   +3 −3    not staged");
+    assert_eq!(
+        heading(&mut app),
+        "f.txt   +3 −3    not staged    hunk 1 of 3"
+    );
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(app.message.as_deref(), Some("staged gone.py"));
@@ -2791,7 +2829,7 @@ fn space_stages_the_selected_file_and_moves_to_the_next() {
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(
         heading(&mut app),
-        "f.txt   +3 −3    not staged",
+        "f.txt   +3 −3    not staged    hunk 1 of 3",
         "the last file of the list gives way to the one above"
     );
     assert_eq!(
@@ -2808,7 +2846,7 @@ fn space_stages_the_selected_file_and_moves_to_the_next() {
     assert_eq!(app.status.unstaged.len(), 0);
     assert_eq!(
         heading(&mut app),
-        "f.txt   +3 −3    staged",
+        "f.txt   +3 −3    staged    hunk 1 of 3",
         "with nothing left the selection follows the file"
     );
     assert_eq!(app.status.focus, Focus::Rail);
@@ -2827,7 +2865,7 @@ fn space_unstages_a_staged_file() {
     assert_eq!(heading(&mut app), "notes.md   +3    staged");
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(app.message.as_deref(), Some("unstaged notes.md"));
-    assert_eq!(heading(&mut app), "f.txt   +3 −3    staged");
+    assert_eq!(heading(&mut app), "f.txt   +3 −3    staged    hunk 1 of 3");
     assert_eq!(
         porcelain(p),
         [
@@ -2848,11 +2886,11 @@ fn a_staged_rename_unstages_both_of_its_names() {
     let p = repo.path();
     git(p, &["mv", "old_name.py", "new_name.py"]);
     let mut app = work_app(p, &state);
-    assert_eq!(heading(&mut app), "new_name.py  ← old_name.py      staged");
+    assert_eq!(heading(&mut app), "new_name.py  ← old_name.py    staged");
     key(&mut app, KeyCode::Tab);
     assert_eq!(
         heading(&mut app),
-        "new_name.py  ← old_name.py      staged",
+        "new_name.py  ← old_name.py    staged",
         "no hunk under the cursor: space takes the whole file"
     );
     key(&mut app, KeyCode::Char(' '));
@@ -2864,22 +2902,29 @@ fn the_hunk_cursor_follows_the_top_row_of_the_diff() {
     let (repo, state) = work_repo();
     let mut app = work_app(repo.path(), &state);
     select(&mut app, "f.txt", false);
-    assert_eq!(bar_rows(&mut app), [""; 0], "the list acts on whole files");
-    assert_eq!(heading(&mut app), "f.txt   +3 −3    not staged");
+    assert_eq!(
+        hunk_under_cursor(&mut app),
+        [""; 0],
+        "the list acts on whole files"
+    );
+    assert_eq!(
+        heading(&mut app),
+        "f.txt   +3 −3    not staged    hunk 1 of 3"
+    );
     key(&mut app, KeyCode::Tab);
     assert_eq!(
         heading(&mut app),
         "f.txt   +3 −3    not staged    hunk 1 of 3"
     );
     assert_eq!(
-        bar_rows(&mut app),
+        hunk_under_cursor(&mut app),
         [
-            "@@ top level · 1–4",
-            "1− line 1",
-            "1+ line 1 changed",
-            "2  line 2",
-            "3  line 3",
-            "4  line 4"
+            "@@ lines 1–4",
+            "1 − line 1",
+            "1 + line 1 changed",
+            "2 2 line 2",
+            "3 3 line 3",
+            "4 4 line 4"
         ]
     );
     key(&mut app, KeyCode::Char(']'));
@@ -2889,13 +2934,17 @@ fn the_hunk_cursor_follows_the_top_row_of_the_diff() {
     );
     let t = text(&mut app);
     snapshot("status_hunk_cursor", &normalize(&t, repo.path()));
-    assert_eq!(bar_rows(&mut app).len(), 9);
-    assert_eq!(bar_rows(&mut app)[5], "15+ line 15 changed");
+    assert_eq!(hunk_under_cursor(&mut app).len(), 9);
+    assert_eq!(hunk_under_cursor(&mut app)[5], "15 + line 15 changed");
     for _ in 0..3 {
         key(&mut app, KeyCode::Char('j'));
     }
     assert_eq!(app.status.hunk_at_cursor(), Some(1), "inside the hunk");
-    assert_eq!(bar_rows(&mut app).len(), 6, "what is left of it on screen");
+    assert_eq!(
+        hunk_under_cursor(&mut app).len(),
+        9,
+        "the view stays put while the cursor is on screen"
+    );
     key(&mut app, KeyCode::Char('['));
     assert_eq!(app.status.scroll, 6, "back to the heading of this hunk");
     key(&mut app, KeyCode::Char('['));
@@ -2914,7 +2963,7 @@ fn the_hunk_cursor_follows_the_top_row_of_the_diff() {
         "there is no hunk below"
     );
     key(&mut app, KeyCode::Esc);
-    assert_eq!(bar_rows(&mut app), [""; 0]);
+    assert_eq!(hunk_under_cursor(&mut app), [""; 0]);
     assert_eq!(key(&mut app, KeyCode::Char(']')), Action::None);
 }
 
@@ -2938,7 +2987,7 @@ fn space_in_the_diff_stages_and_unstages_the_hunk_under_the_cursor() {
     );
     let t = text(&mut app);
     assert!(t.contains(" staged · 1") && t.contains("M f.txt"), "{t}");
-    assert!(t.contains("│@@ line 26 · 27–30"), "{t}");
+    assert_eq!(hunk_under_cursor(&mut app)[0], "@@ line 26 · 27–30");
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(in_index(p, "f.txt"), numbered(&[15, 30]));
     assert_eq!(
@@ -2980,7 +3029,7 @@ fn space_in_the_diff_takes_the_whole_file_where_a_hunk_means_nothing() {
     assert_eq!(heading(&mut app), "notes.md   +3    untracked");
     let t = text(&mut app);
     assert!(!t.contains("hunk 1 of 1"), "{t}");
-    assert_eq!(bar_rows(&mut app), [""; 0]);
+    assert_eq!(hunk_under_cursor(&mut app), [""; 0]);
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(app.message.as_deref(), Some("staged notes.md"));
     assert_eq!(porcelain(p)[4], "A  notes.md");
@@ -3053,8 +3102,8 @@ fn c_opens_the_commit_box_only_when_something_is_staged() {
         "╭─ commit to main ─",
         "subject  █",
         "body",
-        "2 files staged",
-        "⏎ commit   tab body   ⌃u clear   ⎋ close, keeps the draft",
+        "2 files staged   +2 −2",
+        "enter commit   tab body   ctrl u clear   esc close, keeps the draft",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -3062,6 +3111,9 @@ fn c_opens_the_commit_box_only_when_something_is_staged() {
         !t.contains("space stage"),
         "the hints under the box are off\n{t}"
     );
+    for symbol in ["⏎", "⎋", "⌃", "⌫"] {
+        assert!(!t.contains(symbol), "keys are named in words\n{t}");
+    }
     chars(&mut app, "fix: q? 1 x y");
     assert_eq!(app.commit.subject, "fix: q? 1 x y");
     assert!(app.commit.open && !app.show_help && app.view == View::Status);
@@ -3094,8 +3146,8 @@ fn the_commit_box_edits_a_subject_and_a_body() {
         "subject  fix: count from two",
         "body     One was never right.",
         "         Counting starts at two.█",
-        "1 file staged",
-        "⏎ new line   tab subject",
+        "1 file staged   +1 −1",
+        "enter new line   tab subject   ctrl u clear   esc close, keeps the draft",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -3330,7 +3382,10 @@ fn x_asks_before_it_discards_a_file() {
         porcelain(p),
         [" M b.py", " M f.txt", " D gone.py", "?? notes.md"]
     );
-    assert_eq!(heading(&mut app), "b.py   +1 −1    not staged");
+    assert_eq!(
+        heading(&mut app),
+        "b.py   +1 −1    not staged    hunk 1 of 1"
+    );
     assert!(
         app.diffs.iter().all(|d| d.path != "a.py"),
         "the review diff is read again"
@@ -6149,7 +6204,7 @@ fn the_popup_follows_the_agent_working_in_the_worktree_it_shows() {
         header.ends_with("● docs · codex   docs   turn 4 · 2m"),
         "{header}"
     );
-    for needle in ["codex w2:p1", "this turn · 1 file", "A turn.md"] {
+    for needle in ["codex  w2:p1", "this turn · 1 file", "A turn.md"] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains("guide.md"), "only what the turn wrote\n{t}");
@@ -6493,7 +6548,7 @@ fn l_in_the_status_tab_shows_the_history_of_that_file_and_escape_comes_back() {
     key(&mut app, KeyCode::Enter);
     assert!(app.shown_history().show_diff);
     let t = text(&mut app);
-    assert!(t.contains("feat: count on start   ⌫ back"), "{t}");
+    assert!(t.contains("feat: count on start "), "{t}");
     assert!(t.contains("src/app.rs"), "{t}");
     assert!(t.contains("count();"), "{t}");
     assert!(!t.contains("Counts."), "{t}");
@@ -6503,8 +6558,8 @@ fn l_in_the_status_tab_shows_the_history_of_that_file_and_escape_comes_back() {
     key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Enter);
     let t = text(&mut app);
-    assert!(t.contains("src/main.rs\n"), "{t}");
-    assert!(t.contains("  renamed from src/app.rs"), "{t}");
+    assert!(t.contains("src/main.rs in that commit"), "{t}");
+    assert!(t.contains("   renamed from src/app.rs"), "{t}");
     key(&mut app, KeyCode::Backspace);
     assert!(text(&mut app).contains("R src/app.rs → src/main.rs"));
     key(&mut app, KeyCode::Enter);
@@ -7122,8 +7177,9 @@ fn enter_shows_what_the_line_s_commit_did_and_back_keeps_the_line() {
     key(&mut app, KeyCode::Enter);
     let t = text(&mut app);
     for needle in [
-        "feat: exit with a code   ⌫ back",
-        "src/main.rs  +1 −1",
+        "  feat: exit with a code   ",
+        "Grace Hopper · 21 Sep 2026",
+        "src/main.rs in that commit   +1 −1",
         "fn main() -> ExitCode {",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
@@ -7138,7 +7194,7 @@ fn enter_shows_what_the_line_s_commit_did_and_back_keeps_the_line() {
     assert!(selected_row(&mut app).contains("1 ›"));
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Enter);
-    assert!(text(&mut app).contains("initial   ⌫ back"));
+    assert!(text(&mut app).contains("  initial   "));
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Redraw);
     assert!(app.blame.is_some() && blame_page(&app).diff.is_none());
     assert_eq!(blame_page(&app).selected_number(), 2);
@@ -7811,8 +7867,15 @@ fn a_comment_line_never_covers_the_line_it_is_about() {
     }
     let under_the_cursor = last_row_of_body(&mut app);
     assert!(
-        under_the_cursor.starts_with("›  53+"),
+        under_the_cursor.starts_with("       53 + "),
         "{under_the_cursor:?}"
+    );
+    assert_eq!(
+        cursor_row(&mut app),
+        under_the_cursor
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
     );
     key(&mut app, KeyCode::Char('c'));
     assert!(app.input.is_some());
@@ -7835,7 +7898,7 @@ fn a_comment_line_never_covers_the_line_it_is_about() {
     assert_eq!(row_above_the_last(&mut app), under_the_cursor);
     let freed = last_row_of_body(&mut app);
     assert!(
-        freed.starts_with("   54+"),
+        freed.starts_with("       54 + "),
         "the diff takes the row back: {freed:?}"
     );
 }
@@ -8741,8 +8804,11 @@ fn a_folder_says_what_changed_in_the_scope_shown() {
     assert!(!t.contains(" in since"), "{t}");
     app.select_path("src");
     let t = text(&mut app);
-    assert!(t.contains("changed since HEAD"), "{t}");
-    assert!(t.contains("M b.rs +1 −1"), "{t}");
+    assert!(t.contains("changed since HEAD   +1 −1"), "{t}");
+    assert!(
+        t.contains("M b.rs                    +1 −1     ████████"),
+        "{t}"
+    );
 }
 
 #[test]

@@ -41,9 +41,12 @@ pub fn heading(hunk: &Hunk, t: &Theme, bg: Color, strong: bool) -> Line<'static>
         true => bold(style(t.renamed, bg)),
         false => style(t.renamed, bg),
     };
-    let range = format!("{}–{}", hunk.new_start, hunk.new_end());
+    let (range, lines) = match (hunk.new_start, hunk.new_end()) {
+        (start, end) if start == end => (start.to_string(), "line"),
+        (start, end) => (format!("{start}–{end}"), "lines"),
+    };
     let said = match parts::shown(&hunk.section) {
-        section if section.trim().is_empty() => format!("@@ lines {range}"),
+        section if section.trim().is_empty() => format!("@@ {lines} {range}"),
         section => format!(
             "@@ {} · {range}",
             util::truncate(section.trim(), LONGEST_SECTION)
@@ -589,7 +592,7 @@ pub fn commit_files(
 pub fn commit_line(
     short: &str,
     subject: &str,
-    facts: String,
+    facts: &[String],
     width: u16,
     t: &Theme,
 ) -> Line<'static> {
@@ -598,7 +601,12 @@ pub fn commit_line(
         ("  ".into(), style(t.text, t.body)),
     ];
     left.extend(parts::subject_spans(subject, t, t.body, false));
-    let right = vec![(facts, style(t.muted, t.body))];
+    let room = usize::from(width).saturating_sub(parts::spans_width(&left) + 2);
+    let right = facts
+        .iter()
+        .find(|said| util::width(said) <= room)
+        .map(|said| vec![(said.clone(), style(t.muted, t.body))])
+        .unwrap_or_default();
     Line::new().extend(spread(
         left,
         right,
@@ -734,6 +742,8 @@ rename to new.rs
         let said = |h: &Hunk| heading(h, &t, t.body, false).spans[0].0.clone();
         assert_eq!(said(&files[0].hunks[0]), "@@ fn main · 1–3");
         assert_eq!(said(&files[0].hunks[1]), "@@ lines 10–12");
+        let one = diff::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -7 +7 @@\n-x\n+y\n");
+        assert_eq!(said(&one[0].hunks[0]), "@@ line 7");
     }
 
     #[test]

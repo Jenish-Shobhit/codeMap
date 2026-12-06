@@ -287,16 +287,18 @@ fn diff(buf: &mut Buffer, body: Rect, page: &mut BlamePage, t: &Theme, look: &mu
     let found = blamed.commits.iter().find(|c| c.sha == sha);
     let (short, subject, facts) = found
         .map(|c| {
-            let facts = format!(
-                "{} · {} · {}",
-                util::sanitize_line(&c.author),
-                util::date(c.time),
-                util::ago_in_words(c.time, util::now_unix())
-            );
+            let author = util::sanitize_line(&c.author);
+            let ago = util::ago_in_words(c.time, util::now_unix());
+            let facts = vec![
+                format!("{author} · {} · {ago}", util::date(c.time)),
+                format!("{author} · {ago}"),
+                ago,
+            ];
             (c.short().to_string(), c.summary.clone(), facts)
         })
         .unwrap_or_default();
-    diff::commit_line(&short, &subject, facts, body.width, t).draw(buf, body.x, body.y, body.width);
+    diff::commit_line(&short, &subject, &facts, body.width, t)
+        .draw(buf, body.x, body.y, body.width);
     let Some(shown) = page.diff.as_mut() else {
         return;
     };

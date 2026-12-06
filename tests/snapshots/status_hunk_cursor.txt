@@ -1,28 +1,28 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
- staged · 0                               f.txt   +3 −3    not staged    hunk 2 of 3
-                                         │@@ line 11 · 12–18
- not staged · 5                          │   12  line 12
- ./                                      │   13  line 13
- M a.py                 +1 −1            │   14  line 14
- M b.py                 +1 −1            │   15− line 15
- M f.txt                +3 −3            │   15+ line 15 changed
- D gone.py              −1               │   16  line 16
- ? notes.md             +3               │   17  line 17
-                                         │   18  line 18
-                                          @@ line 26 · 27–30
-                                             27  line 27
-                                             28  line 28
-                                             29  line 29
-                                             30− line 30
-                                             30+ line 30 changed
-
-
-
-
-
-
-
+  main   no upstream                                      f.txt   +3 −3    not staged                                                               hunk 2 of 3
+ last 7ebd3bf initial                                 2m
+ ███████████████████████████████████████████████████████  @@ lines 1–4
+ 0 staged · 5 not staged · 1 of them new                     1      − line 1
+                                                                  1 + line 1 changed
+ staged · 0                                                  2    2   line 2
+                                                             3    3   line 3
+ not staged · 5                      +8 −6                   4    4   line 4
+ ./                                                       @@ line 11 · 12–18
+ M a.py                              +1 −1     ███          12   12   line 12
+ M b.py                              +1 −1     ███          13   13   line 13
+ M f.txt                             +3 −3     ████████     14   14   line 14
+ D gone.py                           −1        ██           15      − line 15
+ ? notes.md                          +3        ████              15 + line 15 changed
+                                                            16   16   line 16
+                                                            17   17   line 17
+                                                            18   18   line 18
+                                                          @@ line 26 · 27–30
+                                                            27   27   line 27
+                                                            28   28   line 28
+                                                            29   29   line 29
+                                                            30      − line 30
+                                                                 30 + line 30 changed
 
 
 

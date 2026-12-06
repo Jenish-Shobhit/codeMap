@@ -7,6 +7,7 @@ use super::files::status_color;
 use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
+use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
 use crate::status::{diff_rows, DiffRow, StatusState};
 use crate::theme::Theme;
@@ -95,9 +96,13 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     };
     app.sideways
         .follow(&format!("status {staged} {}", file.path));
+    let hunks = match takes_hunks(file) {
+        true => file.hunks.len(),
+        false => 0,
+    };
     let at_the_right = diff::facts_at_the_right(
         app.sideways.place(),
-        diff::hunk_of(under_cursor.map_or(0, |h| h + 1), file.hunks.len(), &t),
+        diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t),
         &t,
     );
     let top_line = diff::spread(
@@ -159,7 +164,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
                     true => t.active_row,
                     false => t.body,
                 };
-                let strong = focused && under_cursor == Some(h);
+                let strong = focused && hunks > 0 && under_cursor == Some(h);
                 diff::heading(&file.hunks[h], &t, bg, strong).draw(buf, area.x, y, area.width);
                 1
             }

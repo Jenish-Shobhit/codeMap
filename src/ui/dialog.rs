@@ -9,12 +9,13 @@ use crate::git::FileDiff;
 use crate::theme::Theme;
 use crate::util;
 
-const WIDTH: u16 = 78;
+const COMMIT_WIDTH: u16 = 78;
+const QUESTION_WIDTH: u16 = 74;
 const BODY_ROWS: usize = 6;
 const LABEL: u16 = 9;
 
-fn centred(area: Rect, rows: u16) -> Rect {
-    let w = WIDTH.min(area.width.saturating_sub(4));
+fn centred(area: Rect, rows: u16, width: u16) -> Rect {
+    let w = width.min(area.width.saturating_sub(4));
     let h = (rows + 2).min(area.height.saturating_sub(2));
     Rect::new(
         area.x + (area.width - w) / 2,
@@ -31,8 +32,9 @@ struct Dialog<'a> {
 }
 
 impl<'a> Dialog<'a> {
-    fn open(buf: &'a mut Buffer, area: Rect, title: &str, rows: u16, t: &Theme) -> Self {
-        let r = centred(area, rows);
+    fn open(buf: &'a mut Buffer, area: Rect, title: &str, size: (u16, u16), t: &Theme) -> Self {
+        let (width, rows) = size;
+        let r = centred(area, rows, width);
         fill(buf, r, t.rail);
         frame(buf, r, style(t.rule, t.rail));
         put(
@@ -96,7 +98,8 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
     let fits = (area.height as usize).saturating_sub(around_body + 4);
     let body_rows = body.len().min(BODY_ROWS).min(fits).max(1);
     let rows = around_body + body_rows;
-    let mut d = Dialog::open(buf, area, &app.commit_title(), rows as u16, &t);
+    let size = (COMMIT_WIDTH, rows as u16);
+    let mut d = Dialog::open(buf, area, &app.commit_title(), size, &t);
     let room = d.inner.width.saturating_sub(LABEL + 1) as usize;
     let on_subject = commit.field == Field::Subject;
     d.gap();
@@ -136,15 +139,19 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
         ("new line", "subject")
     };
     let mut keys = Line::new();
-    for (key, does) in [
+    let named = [
         ("enter", enter),
         ("tab", tab),
         ("ctrl u", "clear"),
         ("esc", "close, keeps the draft"),
-    ] {
+    ];
+    for (i, (key, does)) in named.into_iter().enumerate() {
+        if i > 0 {
+            keys = keys.push("   ", style(t.muted, t.rail));
+        }
         keys = keys
             .push(key, style(t.text2, t.rail))
-            .push(format!(" {does}   "), style(t.muted, t.rail));
+            .push(format!(" {does}"), style(t.muted, t.rail));
     }
     d.row(keys);
 }
@@ -164,12 +171,14 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 }
 
 pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
-    let width = WIDTH.min(area.width.saturating_sub(4)).saturating_sub(4) as usize;
+    let width = QUESTION_WIDTH
+        .min(area.width.saturating_sub(4))
+        .saturating_sub(4) as usize;
     let lines = |text: &str| wrapped(&util::sanitize_line(text), width.max(1));
     let question = lines(&asked.question());
     let caution = asked.caution().map(|c| lines(&c)).unwrap_or_default();
     let rows = question.len() + caution.len() + 3;
-    let mut d = Dialog::open(buf, area, asked.title(), rows as u16, t);
+    let mut d = Dialog::open(buf, area, asked.title(), (QUESTION_WIDTH, rows as u16), t);
     d.gap();
     for line in question {
         d.row(Line::new().push(line, bold(style(t.text, t.rail))));

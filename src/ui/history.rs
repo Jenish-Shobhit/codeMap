@@ -266,13 +266,14 @@ fn opened_in_a_file(buf: &mut Buffer, body: Rect, app: &mut App) {
         .unwrap_or_default();
     app.sideways.follow(&format!("file {path} {}", c.sha));
     let now = util::now_unix();
-    let facts = format!(
-        "{} · {} · {}",
-        parts::shown(&c.author),
-        util::date(c.time),
-        util::ago_in_words(c.time, now)
-    );
-    diff::commit_line(c.short(), &c.subject, facts, body.width, &t)
+    let author = parts::shown(&c.author);
+    let ago = util::ago_in_words(c.time, now);
+    let facts = [
+        format!("{author} · {} · {ago}", util::date(c.time)),
+        format!("{author} · {ago}"),
+        ago,
+    ];
+    diff::commit_line(c.short(), &c.subject, &facts, body.width, &t)
         .draw(buf, body.x, body.y, body.width);
     let area = diff::below(body, 2);
     let shown = app.shown_history();

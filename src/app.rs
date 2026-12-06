@@ -1506,11 +1506,13 @@ fn head_changes(
     info: &mut ScopeInfo,
 ) -> Result<Vec<FileDiff>, String> {
     info.noun = "since HEAD".into();
-    info.header = match &repo.head {
-        Some(h) => format!("since HEAD · {}", &h[..h.len().min(7)]),
-        None => "no commits yet".into(),
+    (info.header, info.rail) = match &repo.head {
+        Some(h) => (
+            format!("since HEAD · {}", &h[..h.len().min(7)]),
+            String::new(),
+        ),
+        None => ("no commits yet".into(), "no commits yet".into()),
     };
-    info.rail = String::new();
     let scratch = store.shadow(repo).dir;
     git::diff_head(repo, &scratch).map_err(|e| e.0)
 }

@@ -1,34 +1,34 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
- staged · 1                               b.py   +1 −1    not staged
- ./                                       @@ top level · 1–1
- M a.py                 +1 −1                 1− y = 1
-                                              1+ y = 2
- not staged · 4
+  main   no upstream                                      b.py   +1 −1    not staged                                                                hunk 1 of 1
+ last 7ebd3bf initial                                 2m
+ ███████████████████████████████████████████████████████  @@ line 1
+ 1 staged · 4 not staged · 1 of them new                     1      − y = 1
+                                                                  1 + y = 2
+ staged · 1                          +1 −1
  ./
- M b.py                 +1 −1
- M f.txt                +3 −3
- D gone.py              −1
- ? notes.md             +3
+ M a.py                              +1 −1     ███
+
+ not staged · 4                      +7 −5
+ ./
+ M b.py                              +1 −1     ███
+ M f.txt                             +3 −3     ████████
+ D gone.py                           −1        ██
+ ? notes.md                          +3        ████
 
 
-
-
-
-
-
-                                           ╭─ commit to main ───────────────────────────────────────────────────────╮
-                                           │                                                                        │
-                                           │ subject  fix: count from two                                           │
-                                           │                                                                        │
-                                           │ body     One was never right.                                          │
-                                           │                                                                        │
-                                           │          Counting starts at two.█                                      │
-                                           │                                                                        │
-                                           │ 1 file staged                                                          │
-                                           │                                                                        │
-                                           │ ⏎ new line   tab subject   ⌃u clear   ⎋ close, keeps the draft         │
-                                           ╰────────────────────────────────────────────────────────────────────────╯
+                                         ╭─ commit to main ───────────────────────────────────────────────────────────╮
+                                         │                                                                            │
+                                         │ subject  fix: count from two                                               │
+                                         │                                                                            │
+                                         │ body     One was never right.                                              │
+                                         │                                                                            │
+                                         │          Counting starts at two.█                                          │
+                                         │                                                                            │
+                                         │ 1 file staged   +1 −1                                                      │
+                                         │                                                                            │
+                                         │ enter new line   tab subject   ctrl u clear   esc close, keeps the draft   │
+                                         ╰────────────────────────────────────────────────────────────────────────────╯
 
 
 
