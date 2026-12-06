@@ -131,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where the cursor is: it clears the screen and draws all of it again. An
   editor that cannot start, or that exits with an error, is named on the line
   at the foot of the popup (#70).
+- A test of blame on a long file no longer fails on a slow machine: it counts
+  the rows each frame builds instead of timing them (#58).
 
 ## [0.2.0] - 2026-12-04
 

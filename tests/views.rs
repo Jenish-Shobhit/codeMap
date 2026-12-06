@@ -7800,40 +7800,52 @@ fn a_blames_only_where_there_is_a_file_and_says_why_elsewhere() {
     );
 }
 
+fn rows_of_the_blame(app: &mut App) -> usize {
+    text(app).lines().filter(|l| l.starts_with(" █ ")).count()
+}
+
 #[test]
 fn a_long_file_scrolls_one_screen_at_a_time() {
-    let lines: String = (1..=20_000).map(|n| format!("line {n}\n")).collect();
+    let lines: String = (1..=100_000).map(|n| format!("{n}\n")).collect();
     let repo = repo_with(&[("long.txt", lines.as_str())]);
     let state = TempDir::new("blame-long");
     let mut app = app_at(repo.path(), &state, View::Files);
     app.select_path("long.txt");
     key(&mut app, KeyCode::Char('A'));
-    assert_eq!(blame_page(&app).line_count(), 20_000);
-    assert!(text(&mut app).contains("blame long.txt · 20000 lines"));
-    let started = std::time::Instant::now();
+    assert_eq!(blame_page(&app).line_count(), 100_000);
+    assert!(text(&mut app).contains("blame long.txt · 100000 lines"));
+    let on_screen = rows_of_the_blame(&mut app);
+    assert!(on_screen > 0);
+    let only_the_screen = |app: &mut App| {
+        assert_eq!(rows_of_the_blame(app), on_screen);
+        assert_eq!(blame_page(app).built, on_screen, "only the rows on screen");
+    };
     for _ in 0..200 {
         key(&mut app, KeyCode::Char('j'));
-        text(&mut app);
+        only_the_screen(&mut app);
     }
     for _ in 0..50 {
         key(&mut app, KeyCode::PageDown);
-        text(&mut app);
+        only_the_screen(&mut app);
     }
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
-        "{:?}",
-        started.elapsed()
-    );
     assert_eq!(blame_page(&app).selected_number(), 1 + 200 + 50 * 30);
-    assert!(selected_row(&mut app).contains("1701 › line 1701"));
+    assert!(selected_row(&mut app).contains("1701 › 1701"));
     key(&mut app, KeyCode::Char('G'));
     let t = text(&mut app);
-    assert!(t.contains("20000 › line 20000"), "{t}");
-    assert!(!t.contains("line 1701"), "{t}");
+    assert!(t.contains("100000 › 100000"), "{t}");
+    assert!(!t.contains(" 1701 "), "{t}");
+    only_the_screen(&mut app);
+    key(&mut app, KeyCode::Char('w'));
+    for _ in 0..20 {
+        key(&mut app, KeyCode::Char('k'));
+        only_the_screen(&mut app);
+    }
+    key(&mut app, KeyCode::Char('w'));
     ctrl(&mut app, 'u');
-    assert_eq!(blame_page(&app).selected_number(), 20_000 - 15);
+    assert_eq!(blame_page(&app).selected_number(), 100_000 - 20 - 15);
     key(&mut app, KeyCode::Home);
     assert_eq!(blame_page(&app).selected_number(), 1);
+    only_the_screen(&mut app);
     key(&mut app, KeyCode::Up);
     assert_eq!(blame_page(&app).selected_number(), 1);
 }
