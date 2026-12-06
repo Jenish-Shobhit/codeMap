@@ -2,6 +2,7 @@ pub mod check;
 
 use std::path::Path;
 
+use super::diff::unquote;
 use super::{run, GitError};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,8 +123,6 @@ impl Reach {
     }
 }
 
-const FIELD: char = '\u{1f}';
-const RECORD: char = '\u{1e}';
 const LOG_FORMAT: &str = "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s%x00%b%x00";
 const LOG_FIELDS: usize = 7;
 
@@ -197,37 +196,6 @@ pub fn is_object_id(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn parse_commit(rec: &str) -> Option<Commit> {
-    let rec = rec.trim_start_matches('\n');
-    if rec.trim().is_empty() {
-        return None;
-    }
-    let mut f = rec.split(FIELD);
-    let sha = f.next()?.trim().to_string();
-    if !is_object_id(&sha) {
-        return None;
-    }
-    let parents = f
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    let refs = decorations(f.next().unwrap_or(""));
-    let author = f.next().unwrap_or("").to_string();
-    let time = f.next().unwrap_or("0").trim().parse().unwrap_or(0);
-    let subject = f.next().unwrap_or("").trim_end().to_string();
-    Some(Commit {
-        sha,
-        parents,
-        refs,
-        author,
-        time,
-        subject,
-        body: String::new(),
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileCommit {
     pub commit: Commit,
@@ -253,9 +221,8 @@ pub fn file_log(root: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>
             "--decorate=full",
             "--no-show-signature",
             "--name-status",
-            "-z",
             &n,
-            "--format=%x1e%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s",
+            FILE_LOG_FORMAT,
             "--",
             path,
         ],
@@ -263,15 +230,18 @@ pub fn file_log(root: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>
     Ok(parse_file_log(&out, path))
 }
 
+const FILE_LOG_FORMAT: &str = "--format=%x00%H%x00%P%x00%D%x00%an%x00%at%x00%s";
+const FILE_RECORD_START: &str = "\n\0";
+const FILE_LOG_FIELDS: usize = 6;
+
 pub fn parse_file_log(out: &str, path: &str) -> Vec<FileCommit> {
     let mut known_as = path.to_string();
     let mut commits = Vec::new();
-    for rec in out.split(RECORD) {
-        let (head, changes) = rec.split_once('\0').unwrap_or((rec, ""));
-        let Some(commit) = parse_commit(head) else {
+    for record in file_records(out) {
+        let Some((commit, name_status)) = file_commit_of(record) else {
             continue;
         };
-        let (mut paths, copied) = changed_paths(changes.strip_prefix('\n').unwrap_or(changes));
+        let (mut paths, copied) = changed_paths(name_status);
         match paths.first() {
             Some(older_name) => known_as = older_name.clone(),
             None => paths.push(known_as.clone()),
@@ -285,14 +255,38 @@ pub fn parse_file_log(out: &str, path: &str) -> Vec<FileCommit> {
     commits
 }
 
+fn file_records(out: &str) -> impl Iterator<Item = &str> {
+    let mut chunks = out.split(FILE_RECORD_START);
+    let first = chunks.next().and_then(|chunk| chunk.strip_prefix('\0'));
+    first.into_iter().chain(chunks)
+}
+
+fn file_commit_of(record: &str) -> Option<(Commit, &str)> {
+    let fields: Vec<&str> = record.splitn(FILE_LOG_FIELDS, '\0').collect();
+    let [sha, parents, refs, author, time, subject_and_changes] = fields[..] else {
+        return None;
+    };
+    let (subject, name_status) = subject_and_changes
+        .split_once('\n')
+        .unwrap_or((subject_and_changes, ""));
+    let commit = commit_of(&[sha, parents, refs, author, time, subject, ""])?;
+    Some((commit, name_status))
+}
+
 fn changed_paths(name_status: &str) -> (Vec<String>, bool) {
-    let mut fields = name_status.split('\0').filter(|f| !f.is_empty());
     let mut paths = Vec::new();
     let mut copied = false;
-    while let Some(status) = fields.next() {
+    for line in name_status.split('\n').filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t');
+        let status = fields.next().unwrap_or_default();
         copied |= status.starts_with('C');
         let named = if status.starts_with(['R', 'C']) { 2 } else { 1 };
-        paths.extend(fields.by_ref().take(named).map(str::to_string));
+        paths.extend(
+            fields
+                .take(named)
+                .filter(|name| !name.is_empty())
+                .map(unquote),
+        );
     }
     (paths, copied)
 }
@@ -816,19 +810,18 @@ mod tests {
     fn a_file_log_keeps_the_name_the_file_had_in_each_commit() {
         let sha = |c: char| c.to_string().repeat(40);
         let record = |c: char, subject: &str, changes: &str| {
-            format!(
-                "\u{1e}{}\u{1f}\u{1f}\u{1f}Test\u{1f}1789000000\u{1f}{subject}\0\n{changes}",
-                sha(c)
-            )
+            let head = [sha(c).as_str(), "", "", "Test", "1789000000", subject].join("\0");
+            format!("\0{head}\n{changes}")
         };
         let out = [
-            record('4', "edit", "M\0new name.rs\0"),
+            record('5', "tidy", "\nM\t\"[a]\\t*.rs\"\n"),
+            record('4', "edit", "\nR100\tnew name.rs\t\"[a]\\t*.rs\"\n"),
             record('3', "merge", ""),
-            record('2', "rename", "R100\0[a]*.rs\0new name.rs\0"),
-            record('1', "add", "A\0[a]*.rs\0"),
+            record('2', "rename", "\nR100\t[a]*.rs\tnew name.rs\n"),
+            record('1', "add", "\nA\t[a]*.rs\n"),
         ]
         .concat();
-        let commits = parse_file_log(&out, "new name.rs");
+        let commits = parse_file_log(&out, "[a]\t*.rs");
         let shown: Vec<(&str, Vec<&str>, Option<&str>)> = commits
             .iter()
             .map(|c| {
@@ -842,14 +835,46 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("edit", vec!["new name.rs"], None),
+                ("tidy", vec!["[a]\t*.rs"], None),
+                (
+                    "edit",
+                    vec!["new name.rs", "[a]\t*.rs"],
+                    Some("new name.rs")
+                ),
                 ("merge", vec!["new name.rs"], None),
                 ("rename", vec!["[a]*.rs", "new name.rs"], Some("[a]*.rs")),
                 ("add", vec!["[a]*.rs"], None),
             ]
         );
-        assert_eq!(commits[0].commit.sha, sha('4'));
+        assert_eq!(commits[0].commit.sha, sha('5'));
         assert!(parse_file_log("", "a.rs").is_empty());
+    }
+
+    #[test]
+    fn a_file_log_record_starts_only_at_a_nul_that_begins_a_line() {
+        let sha = |c: char| c.to_string().repeat(40);
+        let subject = format!("a\u{1e}{}\u{1f}\u{1f}\u{1f}x\u{1f}0\u{1f}b\tc\0d", sha('9'));
+        let head = |c: char, subject: &str| {
+            [sha(c).as_str(), "", "", "Test", "1789000000", subject].join("\0")
+        };
+        let out = format!(
+            "\0{}\n\nM\ta.rs\n\0{}\n\nA\ta.rs\n",
+            head('2', &subject),
+            head('1', "first")
+        );
+        let commits = parse_file_log(&out, "a.rs");
+        let read: Vec<(&str, &str)> = commits
+            .iter()
+            .map(|c| (c.commit.sha.as_str(), c.commit.subject.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (sha('2').as_str(), subject.as_str()),
+                (sha('1').as_str(), "first")
+            ]
+        );
+        assert!(parse_file_log(&format!("{}\n", head('3', "s")), "a.rs").is_empty());
     }
 
     #[test]

@@ -29,7 +29,11 @@ fn history_of(data: &[u8]) -> Vec<Commit> {
         commits.push(Commit {
             sha: sha(i),
             parents,
-            refs: if head & 0x80 != 0 { vec!["HEAD -> refs/heads/main".into()] } else { Vec::new() },
+            refs: if head & 0x80 != 0 {
+                vec!["HEAD -> refs/heads/main".into()]
+            } else {
+                Vec::new()
+            },
             ..Commit::default()
         });
     }
@@ -51,7 +55,9 @@ fn assert_drawn_right(commits: &[Commit]) {
             .collect();
         let breaks = check::breaks(&grid);
         assert!(breaks.is_empty(), "{breaks:#?}");
-        assert!(grid.iter().all(|row| row.len() == fit.width() && row.len() <= budget.max(1)));
+        assert!(grid
+            .iter()
+            .all(|row| row.len() == fit.width() && row.len() <= budget.max(1)));
     }
     for row in &rows {
         let _ = GraphRow::text(row);

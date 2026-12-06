@@ -313,3 +313,219 @@ fn a_repository_without_commits_counts_none_on_either_reach() {
         0
     );
 }
+
+fn commits_from_head(root: &Path) -> Vec<String> {
+    git(root, &["rev-list", "HEAD"])
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn read_back(history: &[FileCommit]) -> Vec<(String, String)> {
+    history
+        .iter()
+        .map(|c| (c.commit.sha.clone(), c.commit.subject.clone()))
+        .collect()
+}
+
+fn paired(shas: &[String], subjects: &[&str]) -> Vec<(String, String)> {
+    shas.iter()
+        .cloned()
+        .zip(subjects.iter().map(|s| s.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_subject_with_separator_characters_stays_one_commit() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    let first = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    let subject = format!(
+        "odd\u{1e}{first}\u{1f}{first}\u{1f}\u{1f}Someone\u{1f}0\u{1f}made up\tM\ta.txt \u{1b}[31mred\u{1b}[0m"
+    );
+    write(p, "a.txt", "2\n");
+    git(
+        p,
+        &[
+            "commit",
+            "-qam",
+            &subject,
+            "--author",
+            "Some\u{1f}One\u{1e}Else <some@example.com>",
+        ],
+    );
+    commit_file(p, "a.txt", "3\n", "after");
+
+    let history = history_of(p, "a.txt");
+    assert_eq!(
+        read_back(&history),
+        paired(
+            &commits_from_head(p),
+            &["after", subject.as_str(), "initial"]
+        )
+    );
+    assert!(history.iter().all(|c| c.paths == ["a.txt"]));
+    assert_eq!(history[1].commit.author, "Some\u{1f}One\u{1e}Else");
+    assert!(!history[1].copied);
+
+    let drawn = codemap::ui::parts::shown(&history[1].commit.subject);
+    assert!(drawn.starts_with("odd·"), "{drawn}");
+    assert!(drawn.contains("made up"), "{drawn}");
+    assert!(!drawn.chars().any(char::is_control), "{drawn:?}");
+}
+
+#[test]
+fn a_message_with_a_nul_byte_stays_one_commit() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    let first = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    commit_file(p, "a.txt", "2\n", "to be rewritten");
+    let raw = git(p, &["cat-file", "commit", "HEAD"]);
+    let (headers, _) = raw.split_once("\n\n").unwrap();
+    let message = format!(
+        "cut\0\n\0{first}\0\0\0Someone\0{}\0made up\n\nM\ta.txt\n",
+        1_789_000_000
+    );
+    let scratch = TempDir::new("raw-commit");
+    let object = scratch.path().join("commit");
+    std::fs::write(&object, format!("{headers}\n\n{message}")).unwrap();
+    let rewritten = git(
+        p,
+        &[
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            "--literally",
+            object.to_str().unwrap(),
+        ],
+    )
+    .trim()
+    .to_string();
+    git(p, &["update-ref", "HEAD", &rewritten]);
+    commit_file(p, "a.txt", "3\n", "after");
+
+    let shas = commits_from_head(p);
+    assert_eq!(shas[1], rewritten);
+    let wanted = paired(&shas, &["after", "cut", "initial"]);
+    assert_eq!(read_back(&history_of(p, "a.txt")), wanted);
+    let full: Vec<(String, String)> = graph::log(p, 100)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.sha, c.subject))
+        .collect();
+    assert_eq!(full, wanted);
+}
+
+#[test]
+fn a_renamed_file_and_a_name_with_odd_characters_read_right() {
+    let odd = "tab\there \"quoted\" back\\slash\nline.txt";
+    let plain = "plain name.txt";
+    let repo = repo_with(&[(odd, "one\ntwo\nthree\n")]);
+    let p = repo.path();
+    commit_file(p, odd, "one\ntwo\nthree\nfour\n", "edit the odd one");
+    git(p, &["mv", odd, plain]);
+    git(p, &["commit", "-qm", "rename to a plain name"]);
+    commit_file(
+        p,
+        plain,
+        "one\ntwo\nthree\nfour\nfive\n",
+        "edit the plain one",
+    );
+
+    let history = history_of(p, plain);
+    assert_eq!(
+        read_back(&history),
+        paired(
+            &commits_from_head(p),
+            &[
+                "edit the plain one",
+                "rename to a plain name",
+                "edit the odd one",
+                "initial"
+            ]
+        )
+    );
+    let names: Vec<&[String]> = history.iter().map(|c| c.paths.as_slice()).collect();
+    assert_eq!(
+        names,
+        [
+            &[plain.to_string()][..],
+            &[odd.to_string(), plain.to_string()][..],
+            &[odd.to_string()][..],
+            &[odd.to_string()][..],
+        ]
+    );
+    assert_eq!(graph::renamed_from(&history[1].paths), Some(odd));
+    let diffs: Vec<Vec<String>> = history.iter().map(|c| shown(&diff_of(p, c))).collect();
+    assert_eq!(
+        diffs,
+        [
+            vec![format!("M {plain} +1 -0")],
+            vec![format!("R {odd} -> {plain}")],
+            vec![format!("M {odd} +1 -0")],
+            vec![format!("A {odd} +3 -0")],
+        ]
+    );
+    assert_eq!(
+        subjects(&history_of(p, odd)).last(),
+        Some(&"initial"),
+        "the odd name is passed to git as it is"
+    );
+}
+
+fn stage_blob_named(root: &Path, blob: &str, name: &[u8]) {
+    use std::os::unix::ffi::OsStrExt;
+    let mut entry = format!("100644,{blob},").into_bytes();
+    entry.extend_from_slice(name);
+    let status = std::process::Command::new("git")
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .args(["update-index", "--add", "--cacheinfo"])
+        .arg(std::ffi::OsStr::from_bytes(&entry))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn unstage_named(root: &Path, name: &[u8]) {
+    use std::os::unix::ffi::OsStrExt;
+    let status = std::process::Command::new("git")
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .args(["update-index", "--force-remove", "--"])
+        .arg(std::ffi::OsStr::from_bytes(name))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn a_name_that_is_not_utf8_leaves_each_commit_whole() {
+    let repo = repo_with(&[("keep.txt", "k\n")]);
+    let p = repo.path();
+    let scratch = TempDir::new("blob");
+    let content = scratch.path().join("content");
+    std::fs::write(&content, "not like keep.txt\n").unwrap();
+    let blob = git(p, &["hash-object", "-w", content.to_str().unwrap()])
+        .trim()
+        .to_string();
+    let not_utf8 = b"bad\xffname.txt";
+    stage_blob_named(p, &blob, not_utf8);
+    git(p, &["commit", "-qm", "add a name that is not utf-8"]);
+    unstage_named(p, not_utf8);
+    stage_blob_named(p, &blob, b"good.txt");
+    git(p, &["commit", "-qm", "rename it"]);
+
+    let history = history_of(p, "good.txt");
+    let shas = commits_from_head(p);
+    assert_eq!(
+        read_back(&history),
+        paired(&shas[..2], &["rename it", "add a name that is not utf-8"])
+    );
+    let lossy = String::from_utf8_lossy(not_utf8).into_owned();
+    assert_eq!(history[0].paths, [lossy.clone(), "good.txt".to_string()]);
+    assert_eq!(history[1].paths, [lossy]);
+}
