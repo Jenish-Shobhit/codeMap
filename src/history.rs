@@ -349,8 +349,14 @@ impl App {
     }
 
     pub fn update_find(&mut self, query: &str) {
+        if let Some(&first) = self.narrow(query).first() {
+            self.select_commit(first);
+        }
+    }
+
+    fn narrow(&mut self, query: &str) -> &[usize] {
         let Some(find) = self.history.find.as_mut() else {
-            return;
+            return &[];
         };
         find.matches = self
             .history
@@ -360,9 +366,7 @@ impl App {
             .filter(|(_, c)| matches_words(c, query))
             .map(|(i, _)| i)
             .collect();
-        if let Some(&first) = find.matches.first() {
-            self.select_commit(first);
-        }
+        &find.matches
     }
 
     pub fn find_move(&mut self, delta: i64) {
@@ -404,7 +408,13 @@ impl App {
             .filter(|input| input.kind == InputKind::FindCommit)
             .map(|input| input.text.clone())
             .unwrap_or_default();
-        self.update_find(&query);
+        let sel = self.history.sel;
+        let matches = self.narrow(&query);
+        if !matches.contains(&sel) {
+            if let Some(&first) = matches.first() {
+                self.select_commit(first);
+            }
+        }
     }
 
     pub fn toggle_reach(&mut self) {

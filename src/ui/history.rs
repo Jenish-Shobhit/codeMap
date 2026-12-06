@@ -225,49 +225,54 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         }
         return;
     }
-    let shown = app.shown_history_mut();
-    let sel = shown.sel.min(shown.commits.len() - 1);
-    let c = shown.commits[sel].clone();
+    if app.shown_history().show_diff {
+        opened_in_a_file(buf, body, app);
+        return;
+    }
+    let shown = app.shown_history();
+    let c = &shown.commits[shown.sel.min(shown.commits.len() - 1)];
     let files = shown
         .detail
         .as_ref()
         .filter(|(s, _)| *s == c.sha)
-        .map(|(_, d)| d.clone());
-    if shown.show_diff {
-        let head = Line::new()
-            .push(c.short().to_string(), style(t.muted, t.body))
-            .push(
-                format!(" {}", parts::shown(&c.subject)),
-                bold(style(t.text, t.body)),
-            )
-            .push("   ⌫ back", style(t.muted, t.body));
-        head.draw(buf, body.x, body.y, body.width);
-        match files {
-            Some(files) => {
-                let area = Rect::new(
-                    body.x,
-                    body.y + 2,
-                    body.width,
-                    body.height.saturating_sub(2),
-                );
-                let total = changes::render_diff_list(buf, area, &files, shown.diff_scroll, &t);
-                shown.diff_scroll = shown.diff_scroll.min(total.saturating_sub(1));
-            }
-            None => {
-                put(
-                    buf,
-                    body.x,
-                    body.y + 2,
-                    "reading the diff…",
-                    style(t.muted, t.body),
-                    body.width,
-                );
-            }
-        }
+        .map(|(_, d)| d.as_slice());
+    side(buf, body, c, files, app.file_history.is_some(), &t);
+}
+
+fn opened_in_a_file(buf: &mut Buffer, body: Rect, app: &mut App) {
+    let t = app.theme;
+    let shown = app.shown_history_mut();
+    let sel = shown.sel.min(shown.commits.len().saturating_sub(1));
+    let Some(c) = shown.commits.get(sel).cloned() else {
         return;
-    }
-    let in_a_file = app.file_history.is_some();
-    side(buf, body, &c, files.as_deref(), in_a_file, &t);
+    };
+    let head = Line::new()
+        .push(c.short().to_string(), style(t.muted, t.body))
+        .push(
+            format!(" {}", parts::shown(&c.subject)),
+            bold(style(t.text, t.body)),
+        )
+        .push("   ⌫ back", style(t.muted, t.body));
+    head.draw(buf, body.x, body.y, body.width);
+    let Some((_, files)) = shown.detail.as_ref().filter(|(s, _)| *s == c.sha) else {
+        put(
+            buf,
+            body.x,
+            body.y + 2,
+            "reading the diff…",
+            style(t.muted, t.body),
+            body.width,
+        );
+        return;
+    };
+    let area = Rect::new(
+        body.x,
+        body.y + 2,
+        body.width,
+        body.height.saturating_sub(2),
+    );
+    let total = changes::render_diff_list(buf, area, files, shown.diff_scroll, &t);
+    shown.diff_scroll = shown.diff_scroll.min(total.saturating_sub(1));
 }
 
 pub const FACTS_BETWEEN: &str = " · ";
@@ -433,11 +438,10 @@ fn side(
         for f in files {
             top.push(named_then(f, t));
         }
-        top.extend(
-            shown_file
-                .map(|f| changes::file_diff_rows(f, t))
-                .unwrap_or_default(),
-        );
+        let room = h.saturating_sub(top.len());
+        if let Some(f) = shown_file {
+            top.extend(changes::file_diff_window(f, t, 0, room));
+        }
         changes::draw_rows(buf, body, &top, 0);
         return;
     }
@@ -480,7 +484,8 @@ fn side(
     top.push(Line::new().push("─".repeat(w.saturating_sub(1)), style(t.rule, t.body)));
     if let Some(f) = shown_file {
         top.push(diff_head(f, t, bold(style(t.text, t.body))));
-        top.extend(changes::file_diff_rows(f, t));
+        let room = h.saturating_sub(top.len());
+        top.extend(changes::file_diff_window(f, t, 0, room));
     }
     changes::draw_rows(buf, body, &top, 0);
 }

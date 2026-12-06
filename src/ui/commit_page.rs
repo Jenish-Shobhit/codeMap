@@ -6,6 +6,7 @@ use super::parts;
 use super::{bold, changes, put, style, Areas, Line};
 use crate::app::{App, Focus};
 use crate::git::{Commit, FileDiff};
+use crate::history::diff_row_count;
 use crate::theme::Theme;
 use crate::util;
 
@@ -13,18 +14,24 @@ const COUNTS_WIDTH: usize = 10;
 const AFTER_BAR: usize = 4;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
+    if let Some(listed) = app.open_commit_files().map(<[FileDiff]>::len) {
+        app.history.file = app.history.file.min(listed.saturating_sub(1));
+    }
+    let rows = app.open_commit_file().map_or(0, diff_row_count);
+    app.history.diff_scroll = app.history.diff_scroll.min(rows.saturating_sub(1));
+    draw(buf, a, app);
+}
+
+fn draw(buf: &mut Buffer, a: &Areas, app: &App) {
     let t = app.theme;
     let sel = app
         .history
         .sel
         .min(app.history.commits.len().saturating_sub(1));
-    let Some(commit) = app.history.commits.get(sel).cloned() else {
+    let Some(commit) = app.history.commits.get(sel) else {
         return;
     };
-    let files = app.open_commit_files().map(<[FileDiff]>::to_vec);
-    if let Some(files) = &files {
-        app.history.file = app.history.file.min(files.len().saturating_sub(1));
-    }
+    let files = app.open_commit_files();
     let focus = app.history.focus;
     let chosen = app.history.file;
     let files_here = if a.rail.width > 0 {
@@ -36,15 +43,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     };
     if files_here.width > 0 {
         let inset = usize::from(a.rail.width > 0);
-        let lines = summary(
-            &commit,
-            files.as_deref(),
-            chosen,
-            focus,
-            files_here,
-            inset,
-            &t,
-        );
+        let lines = summary(commit, files, chosen, focus, files_here, inset, &t);
         draw_lines(buf, files_here, inset, &lines);
     }
     if files_here == a.body {
@@ -78,15 +77,14 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         Focus::Rail => bold(style(t.text, t.body)),
     };
     history::diff_head(file, &t, look).draw(buf, body.x, body.y, body.width);
-    let rows = changes::file_diff_rows(file, &t);
     let area = Rect::new(
         body.x,
         body.y.saturating_add(2),
         body.width,
         body.height.saturating_sub(2),
     );
-    app.history.diff_scroll = app.history.diff_scroll.min(rows.len().saturating_sub(1));
-    changes::draw_rows(buf, area, &rows, app.history.diff_scroll);
+    let shown = changes::file_diff_window(file, &t, app.history.diff_scroll, area.height as usize);
+    changes::draw_rows(buf, area, &shown, 0);
 }
 
 fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {
