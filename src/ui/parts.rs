@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ratatui::style::{Color, Style};
 
 use super::{bold, style};
@@ -18,7 +20,7 @@ pub fn chip(name: &str, fill: Color, t: &Theme) -> Span {
 }
 
 pub fn chip_width(name: &str) -> usize {
-    util::width(&shown(name)) + 2
+    util::width(&shown(name)) + CHIP_PADDING
 }
 
 fn ref_look(label: &Label, t: &Theme) -> Style {
@@ -47,8 +49,8 @@ fn ref_chip_cut_to(label: &Label, name_cells: usize, t: &Theme) -> Span {
     ref_chip_showing(label, &util::truncate(&shown(&label.name), name_cells), t)
 }
 
-pub const BETWEEN_CHIPS: &str = " ";
-pub const SHORTEST_CUT_NAME: usize = 8;
+const BETWEEN_CHIPS: &str = " ";
+const SHORTEST_CUT_NAME: usize = 8;
 const CHIP_PADDING: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,28 +63,32 @@ enum Place {
     RemoteOfALocalBeside,
 }
 
-fn place(label: &Label, beside: &[Label]) -> Place {
+fn place(label: &Label, locals_beside: &HashSet<&str>) -> Place {
     match label.kind {
         _ if label.current => Place::Head,
         RefKind::Local => Place::Local,
         RefKind::Tag => Place::Tag,
-        RefKind::Remote if repeats_a_local(label, beside) => Place::RemoteOfALocalBeside,
+        RefKind::Remote if repeats_a_local(label, locals_beside) => Place::RemoteOfALocalBeside,
         RefKind::Remote => Place::Remote,
         RefKind::Other => Place::Other,
     }
 }
 
-fn repeats_a_local(remote: &Label, beside: &[Label]) -> bool {
-    remote.name.split_once('/').is_some_and(|(_, branch)| {
-        beside
-            .iter()
-            .any(|label| label.kind == RefKind::Local && label.name == branch)
-    })
+fn repeats_a_local(remote: &Label, locals_beside: &HashSet<&str>) -> bool {
+    remote
+        .name
+        .split_once('/')
+        .is_some_and(|(_, branch)| locals_beside.contains(branch))
 }
 
 pub fn in_chip_order(labels: &[Label]) -> Vec<Label> {
+    let locals: HashSet<&str> = labels
+        .iter()
+        .filter(|label| label.kind == RefKind::Local)
+        .map(|label| label.name.as_str())
+        .collect();
     let mut ordered = labels.to_vec();
-    ordered.sort_by_key(|label| place(label, labels));
+    ordered.sort_by_key(|label| place(label, &locals));
     ordered
 }
 
@@ -101,7 +107,7 @@ fn more_chip_width(hidden: usize) -> usize {
     }
 }
 
-pub fn fitted_chips(labels: &[Label], room: usize, t: &Theme, bg: Color) -> Vec<Span> {
+fn fitted_chips(labels: &[Label], room: usize, t: &Theme, bg: Color) -> Vec<Span> {
     let ordered = in_chip_order(labels);
     let gap_w = util::width(BETWEEN_CHIPS);
     let whole: usize = ordered.iter().map(|l| gap_w + chip_width(&l.name)).sum();
@@ -163,10 +169,11 @@ struct ChipRows {
     room: usize,
     used: usize,
     width: usize,
+    gap: Span,
 }
 
 impl ChipRows {
-    fn place(&mut self, chip: Span, t: &Theme, bg: Color) {
+    fn place(&mut self, chip: Span) {
         let gap_w = util::width(BETWEEN_CHIPS);
         let chip_w = util::width(&chip.0);
         let on_a_fresh_full_row = self.used == 0 && self.room >= self.width;
@@ -180,7 +187,7 @@ impl ChipRows {
             return;
         };
         if self.used > 0 {
-            row.push(gap(t, bg));
+            row.push(self.gap.clone());
             self.used += gap_w;
         }
         row.push(chip);
@@ -203,10 +210,11 @@ pub fn chip_rows(
         room: first_row,
         used: 0,
         width,
+        gap: gap(t, bg),
     };
     for label in in_chip_order(labels) {
         for piece in pieces(&shown(&label.name), width.saturating_sub(CHIP_PADDING)) {
-            rows.place(ref_chip_showing(&label, &piece, t), t, bg);
+            rows.place(ref_chip_showing(&label, &piece, t));
         }
     }
     rows.rows
@@ -681,7 +689,11 @@ mod tests {
         let mark = Style::default().fg(Color::Indexed(201));
         let many: Vec<Label> = agents_on_one_commit()
             .into_iter()
-            .chain([head("main"), label("v1.0.0-日本語", RefKind::Tag)])
+            .chain([
+                head("main"),
+                label("v1.0.0-日本語", RefKind::Tag),
+                label("origin/👩\u{200d}👡-⚠\u{fe0f}", RefKind::Remote),
+            ])
             .collect();
         let label_lists: [&[Label]; 3] = [&[], &many[..1], &many];
         for room in 0..=90 {
@@ -689,6 +701,7 @@ mod tests {
                 "",
                 "fix",
                 "feat: 日本語のテキスト and more words",
+                "fix: 👩\u{200d}👡 and ⚠\u{fe0f} 👩\u{200d}👡👩\u{200d}👡👩\u{200d}👡 words",
                 &"x".repeat(120),
             ] {
                 for labels in label_lists {
@@ -701,15 +714,15 @@ mod tests {
                         t.rail,
                     );
                     assert!(spans_width(&row) <= room, "{room} {text:?} {row:?}");
-                    let subject_cells: usize = row
+                    let beside_the_subject: usize = row
                         .iter()
-                        .filter(|(_, look)| *look == mark)
+                        .filter(|(_, look)| *look != mark)
                         .map(|(s, _)| util::width(s))
                         .sum();
                     let share = util::width(text).min(room.div_ceil(2));
                     assert!(
-                        subject_cells + 1 >= share,
-                        "{room} {text:?}: {subject_cells} < {share}"
+                        beside_the_subject + share <= room,
+                        "{room} {text:?}: {beside_the_subject} + {share} > {room}"
                     );
                     let chips: Vec<&Span> = row
                         .iter()
