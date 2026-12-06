@@ -13,8 +13,8 @@
                                                                                                   ────────────────────────────────────────────────────────────
                                                                                                   panemorph/actions/__init__.py   +2
                                                                                                   @@ lines 1–2
-                                                                                                      1+ """Executable paneMorph actions declared by the Herdr…
-                                                                                                      2+
+                                                                                                          1 + """Executable paneMorph actions declared by the …
+                                                                                                          2 +
 
 
 
