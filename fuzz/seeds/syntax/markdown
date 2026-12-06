@@ -1,0 +1,23 @@
+---
+name: seed
+---
+# Title
+
+Some **bold**, __also__, `code`, `` a ` tick `` and [a link](https://x.y/a//b).
+[![badge](https://x.y/b.svg)](https://x.y) and <https://x.y> and https://x.y/c.
+- item
+  1. [ ] task
+> quote
+| a | b |
+|---|:-:|
+Setext
+===
+```rust
+fn main() { let s = "x"; }
+```
+~~~
+plain
+~~~
+<!-- a comment
+over lines -->
+[r]: https://x.y "title"

@@ -128,3 +128,10 @@ path = "fuzz_targets/outgoing.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "syntax"
+path = "fuzz_targets/syntax.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,9 @@
+#[derive(Debug)]
+pub struct Parser<'a> { text: &'a str }
+impl<'a> Parser<'a> {
+    fn next(&mut self) -> Option<char> {
+        let raw = r#"a "quoted" # thing"#; let c = '\''; let n = 0x1F + 2.5e-3;
+        /* outer /* inner */ still */ println!("{}", raw); 'outer: loop { break 'outer; }
+        None
+    }
+}
