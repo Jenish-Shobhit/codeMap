@@ -36,12 +36,23 @@ pub struct RowMark {
     pub selected: bool,
 }
 
+fn lines_named(hunk: &Hunk) -> (u32, u32) {
+    match hunk.new_lines {
+        0 => (
+            hunk.old_start,
+            hunk.old_start
+                .saturating_add(hunk.old_lines.saturating_sub(1)),
+        ),
+        _ => (hunk.new_start, hunk.new_end()),
+    }
+}
+
 pub fn heading(hunk: &Hunk, t: &Theme, bg: Color, strong: bool) -> Line<'static> {
     let look = match strong {
         true => bold(style(t.renamed, bg)),
         false => style(t.renamed, bg),
     };
-    let (range, lines) = match (hunk.new_start, hunk.new_end()) {
+    let (range, lines) = match lines_named(hunk) {
         (start, end) if start == end => (start.to_string(), "line"),
         (start, end) => (format!("{start}–{end}"), "lines"),
     };
@@ -744,6 +755,14 @@ rename to new.rs
         assert_eq!(said(&files[0].hunks[1]), "@@ lines 10–12");
         let one = diff::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -7 +7 @@\n-x\n+y\n");
         assert_eq!(said(&one[0].hunks[0]), "@@ line 7");
+        let gone = diff::parse(
+            "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-x\n-y\n-z\n",
+        );
+        assert_eq!(
+            said(&gone[0].hunks[0]),
+            "@@ lines 1–3",
+            "a hunk that only removes names the lines it removed"
+        );
     }
 
     #[test]
