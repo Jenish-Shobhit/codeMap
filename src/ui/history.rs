@@ -5,7 +5,7 @@ use ratatui::style::Color;
 use super::parts::{self, Span};
 use super::{bold, changes, commit_page, put, style, Areas, Line, Rail};
 use crate::app::{App, HISTORY_LIMIT};
-use crate::git::graph::{Fit, Glyph, Mark, Reach, RefKind};
+use crate::git::graph::{Fit, Glyph, Mark, Reach, RefKind, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::theme::Theme;
@@ -102,7 +102,8 @@ pub fn graph_spans(glyphs: &[Glyph], t: &Theme, bg: Color) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     for glyph in glyphs {
         let look = match glyph.mark {
-            Mark::Commit => bold(style(t.text, bg)),
+            Mark::Commit if glyph.ch == HEAD_COMMIT => bold(style(t.add, bg)),
+            Mark::Commit => bold(style(lane_color(t, glyph.lane), bg)),
             Mark::Hidden => style(t.muted, bg),
             Mark::Line => style(lane_color(t, glyph.lane), bg),
         };

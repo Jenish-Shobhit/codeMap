@@ -230,6 +230,17 @@ fn history_view() {
         !t.contains("\n worktrees") && !t.contains("/paneMorph  main"),
         "the worktrees have a tab of their own\n{t}"
     );
+    let theme = app.theme;
+    assert_eq!(
+        colour_of(&mut app, "◉"),
+        Some(theme.add),
+        "the commit HEAD is on is green"
+    );
+    assert_eq!(
+        colour_of(&mut app, "●"),
+        Some(theme.config),
+        "a commit takes the colour of its lane"
+    );
     snapshot("history", &normalize(&t, pm.tmp.path()));
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char('j'));
