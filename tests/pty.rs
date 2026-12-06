@@ -1040,3 +1040,33 @@ fn review_opens_on_the_first_file_of_its_list_and_its_keys_move_down_the_list() 
     press(&mut p, b"k", "top line two");
     quits_with_q(p);
 }
+
+#[test]
+fn review_s_file_list_follows_the_selected_file_past_the_bottom_of_the_popup() {
+    let repo = repo_with(&[("README.md", "readme\n")]);
+    let root = repo.path();
+    let names = (0..20)
+        .map(|i| format!("f{i:02}.txt"))
+        .chain((0..10).map(|i| format!("src/g{i:02}.txt")))
+        .chain((0..4).map(|i| format!("src/ui/h{i}.txt")));
+    for name in names {
+        write(root, &name, &format!("the text of {name}\n"));
+    }
+    let state = TempDir::new("pty-review-many-state");
+    let mut p = review_on(root, &state, 164, 16);
+    wait_for_all(&p, &["since HEAD · 34 files", "A f00.txt", "↓ more"]);
+    for _ in 0..19 {
+        p.send(b"}");
+    }
+    press(&mut p, b"}", "the text of src/g00.txt");
+    let screen = wait_for_all(&p, &["A g00.txt", "src/", "↑ more", "↓ more"]);
+    assert!(!screen.contains("A f00.txt"), "{screen}");
+    p.send(b"\t");
+    for _ in 0..13 {
+        p.send(b"j");
+    }
+    press(&mut p, b"j", "the text of src/ui/h3.txt");
+    let screen = wait_for_all(&p, &["A h3.txt", "src/", "↑ more"]);
+    assert!(!screen.contains("↓ more"), "{screen}");
+    quits_with_q(p);
+}

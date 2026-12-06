@@ -10253,3 +10253,95 @@ fn review_keeps_the_selected_file_when_the_scope_changes_or_the_list_is_read_aga
         "gone: the last row in its place"
     );
 }
+
+fn many_changed_files() -> Vec<String> {
+    let top = (0..20).map(|i| format!("f{i:02}.txt"));
+    let src = (0..10).map(|i| format!("src/g{i:02}.txt"));
+    let ui = (0..4).map(|i| format!("src/ui/h{i}.txt"));
+    top.chain(src).chain(ui).collect()
+}
+
+fn list_shows_the_selected_file(app: &mut App, w: u16, h: u16, paths: &[String]) -> Vec<String> {
+    let selected = selected_review_path(app);
+    let rows = rail_rows_at(app, w, h);
+    let list = &rows[1..];
+    let first = list[0].replace("↑ more", "");
+    assert!(first.trim_end().ends_with('/'), "{rows:#?}");
+    let drawn = drawn_files(app, w, h);
+    let at = paths.iter().position(|p| *p == drawn[0]).unwrap();
+    assert_eq!(drawn, paths[at..at + drawn.len()], "{rows:#?}");
+    assert!(drawn.contains(&selected), "{selected} {rows:#?}");
+    let name = selected.rsplit('/').next().unwrap();
+    let (_, row) = selected_rail_row(app, w, h).unwrap();
+    assert!(row.starts_with(&format!("A {name}")), "{row}");
+    rows
+}
+
+#[test]
+fn review_s_file_list_follows_the_selected_file_and_says_when_rows_are_hidden() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths = many_changed_files();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    let (w, h) = (164, 16);
+    let more = |rows: &[String]| {
+        (
+            rows[1].ends_with("↑ more"),
+            rows.iter().any(|r| r.ends_with("↓ more")),
+        )
+    };
+
+    let first = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&first), (false, true), "{first:#?}");
+    assert_eq!(first.len(), 14);
+    assert!(first[13].ends_with("↓ more"), "the last row: {first:#?}");
+
+    for _ in 0..20 {
+        key(&mut app, KeyCode::Char('}'));
+    }
+    assert_eq!(selected_review_path(&app), "src/g00.txt");
+    let moved = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&moved), (true, true), "{moved:#?}");
+
+    app.select_file(25);
+    let middle = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&middle), (true, true), "{middle:#?}");
+
+    app.select_file(paths.len() - 1);
+    let last = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&last), (true, false), "{last:#?}");
+    assert_eq!(last[1], format!("src/{}↑ more", " ".repeat(46)));
+    assert!(last[13].starts_with("A h3.txt"), "{last:#?}");
+
+    app.select_file(3);
+    let back = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(back[1], format!("./{}↑ more", " ".repeat(48)));
+    app.select_file(0);
+    assert_eq!(list_shows_the_selected_file(&mut app, w, h, &paths), first);
+
+    for at in [0, 17, 33] {
+        app.select_file(at);
+        fits_small_windows(&mut app, "review with many files");
+    }
+}
+
+#[test]
+fn review_s_file_list_of_a_thousand_files_shows_any_selected_file() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths: Vec<String> = (0..1000)
+        .map(|i| format!("d{}/f{:02}.txt", i / 100, i % 100))
+        .collect();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    for at in [0, 1, 99, 100, 500, 998, 999] {
+        app.select_file(at);
+        let rows = list_shows_the_selected_file(&mut app, 164, 34, &paths);
+        let hidden_above = at > 1;
+        assert_eq!(rows[1].ends_with("↑ more"), hidden_above, "{rows:#?}");
+        assert_eq!(rows[31].ends_with("↓ more"), at < 998, "{rows:#?}");
+    }
+    app.changes.focus = Focus::Rail;
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Char('k'));
+    }
+    assert_eq!(selected_review_path(&app), "d9/f96.txt");
+    list_shows_the_selected_file(&mut app, 164, 34, &paths);
+}

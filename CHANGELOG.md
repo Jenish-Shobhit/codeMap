@@ -139,6 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and up it, where they used to follow the plain order of the paths and could
   jump up the list. Changing the scope with `s`, or a new read of the
   changes, keeps the selected file selected while it is still there (#75).
+- Review's file list follows the selected file when there are more files than
+  rows, as Status does, where it used to stay on its first rows. Its top row
+  always names the folder of the files under it, `↑ more` at its right says
+  there are rows above, and `↓ more` on its last row that there are rows
+  below (#76).
 
 ## [0.2.0] - 2026-12-04
 
