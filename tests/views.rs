@@ -39,10 +39,14 @@ fn row_from(buf: &ratatui::buffer::Buffer, x: u16, y: u16) -> String {
     row.trim_end().to_string()
 }
 
-fn last_row_of_body_at(app: &mut App, w: u16, h: u16) -> String {
+fn body_row(app: &mut App, w: u16, h: u16, y: u16) -> String {
     let buf = draw(app, w, h);
-    let body = ui::areas(buf.area, app.page()).body;
-    row_from(&buf, body.x, h - 1)
+    let body = ui::page_areas(buf.area, app).body;
+    row_from(&buf, body.x, y)
+}
+
+fn last_row_of_body_at(app: &mut App, w: u16, h: u16) -> String {
+    body_row(app, w, h, h - 1)
 }
 
 fn last_row_of_body(app: &mut App) -> String {
@@ -6923,9 +6927,7 @@ fn every_page_gives_its_last_row_to_the_content() {
 }
 
 fn row_above_the_last(app: &mut App) -> String {
-    let buf = draw(app, W, H);
-    let body = ui::areas(buf.area, app.page()).body;
-    row_from(&buf, body.x, H - 2)
+    body_row(app, W, H, H - 2)
 }
 
 #[test]
