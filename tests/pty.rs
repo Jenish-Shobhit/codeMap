@@ -305,8 +305,8 @@ fn status_tab_stages_a_file_and_commits_it() {
         "a pasted x and y discard nothing"
     );
 
-    press(&mut p, b"c", "commit to main");
-    assert!(p.screen().contains("1 file staged"), "{}", p.screen());
+    press(&mut p, b"c", "1 file staged");
+    assert!(p.screen().contains("commit to main"), "{}", p.screen());
     press(&mut p, b"fix: return two", "subject  fix: return two");
     press(&mut p, b"\r", "committed ");
     let screen = p.screen();
