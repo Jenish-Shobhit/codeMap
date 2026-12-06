@@ -79,6 +79,10 @@ impl Reading {
         };
     }
 
+    pub fn rows_of(&mut self, line: usize, room: usize) -> usize {
+        self.measures.rows(&self.text, line, room)
+    }
+
     pub fn screen(&mut self, at: Window) -> Screen {
         match at.wraps {
             true => self.wrapped_screen(at),

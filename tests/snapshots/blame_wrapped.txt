@@ -1,0 +1,16 @@
+  files                                                                blame src/keys.rs · 58 lines
+
+ 60d2a5b  feat: name the keys again   Test · 21 Sep 2026, 9:44 PM · 2 minutes ago           wrapped
+
+ █ 7bcd10d Test   21 Sep 2026    1   pub const KEYS: &[(&str, &str)] = &[
+ █                               2       ("key 00", "open the file at the line in your editor;
+ █                                   inside herdr in a split beside the agent, and the popup
+ █                                   closes"),
+ █ 60d2a5b Test   21 Sep 2026    3 ›     ("key  1", "open the file in VS Code with `code -g
+ █                                   path:line`; needs `code` on your `PATH` and nothing else at
+ █                                   all"),
+ █ 7bcd10d Test   21 Sep 2026    4       ("key 02", "copy `path:line`, or the path when there is no
+ █                                   line, to the clipboard through the terminal and pbcopy"),
+ █                               5       ("key 03", "short"),
+ █                               6       ("key 04", "open the file at the line in your editor;
+ wrapping long lines in blame

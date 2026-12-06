@@ -215,10 +215,11 @@ and C1 controls, `DEL`): ratatui drops them, and most views first show them
 as `·`. Customisations, History's commit subjects, messages, authors,
 branch and tag names and file names, and in Branches and Worktrees the branch
 and remote names, pull request titles, commit subjects, authors, agent names
-and file names, show bidi and other format characters as `·` too; elsewhere
-they are drawn as they are, so a file name or a worktree's path can show
-reordered. The Files preview colours a file after this cleaning and changes
-only the colour of what it draws, never the characters. codeMap writes one
+and file names, and in Blame the authors, commit subjects and the file name,
+show bidi and other format characters as `·` too; elsewhere they are drawn
+as they are, so a file name or a worktree's path can show reordered. The
+Files preview and Blame colour a file after this cleaning and change only the
+colour of what they draw, never the characters. codeMap writes one
 sequence
 itself: the clipboard escape (OSC 52) with base64 of the cleaned text, when
 no clipboard program runs. A panic message is printed after the screen is

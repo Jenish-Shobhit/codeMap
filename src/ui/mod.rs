@@ -679,21 +679,45 @@ const BLAME: Sections = &[
         "blame",
         &[
             ("enter →", "what the line's commit did to the file"),
-            ("backspace ←", "in that diff, back to the same line"),
-            ("space", "in that diff, down 30 rows"),
-            ("esc", "back to where A was pressed"),
             ("B", "the line's commit on GitHub"),
             ("y", "copy the commit's full sha"),
+            ("L", "history of the file"),
             ("e   E   b", "open the file at the selected line"),
             ("o", "open the file in its own application"),
-            ("L", "history of the file"),
+            ("esc", "back to where A was pressed"),
         ],
     ),
     (
         "long lines",
         &[
-            ("l →   h ←", "in that diff, scroll sideways"),
-            ("", "h at the left edge goes back to the same line"),
+            ("l   h", "scroll sideways"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
+        ],
+    ),
+    ("moving", MOVING),
+];
+
+const BLAME_COMMIT: Sections = &[
+    (
+        "in the commit of a line",
+        &[
+            ("backspace", "back to the same line of the blame"),
+            ("enter", "back to the same line as well"),
+            ("space", "down 30 rows"),
+            ("B", "the commit on GitHub"),
+            ("y", "copy the commit's full sha"),
+            ("L", "history of the file"),
+            ("e   E   b", "open the file at the selected line"),
+            ("o", "open the file in its own application"),
+            ("esc", "close the diff"),
+        ],
+    ),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "scroll sideways"),
+            ("", "h ← at the left edge go back to the same line"),
             ("0   $", "first column, end of the longest line"),
             ("w", "wrap long lines, or unwrap"),
         ],
@@ -784,6 +808,7 @@ fn page_keys(app: &App) -> Sections {
         View::History => HISTORY,
         View::Branches => BRANCHES,
         View::Worktrees => WORKTREES,
+        View::Blame if app.blame.as_ref().is_some_and(|page| page.diff.is_some()) => BLAME_COMMIT,
         View::Blame => BLAME,
     }
 }
@@ -917,7 +942,7 @@ pub fn buffer_text(buf: &Buffer) -> String {
 mod tests {
     use super::*;
 
-    const EVERY_SECTION_LIST: [Sections; 10] = [
+    const EVERY_SECTION_LIST: [Sections; 11] = [
         FILES,
         CUSTOMISATIONS,
         STATUS,
@@ -926,6 +951,7 @@ mod tests {
         HISTORY_COMMIT,
         FILE_HISTORY,
         BLAME,
+        BLAME_COMMIT,
         BRANCHES,
         WORKTREES,
     ];

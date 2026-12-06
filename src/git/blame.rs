@@ -37,6 +37,7 @@ impl BlameCommit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlameLine {
     pub number: u32,
+    pub original: u32,
     pub commit: Option<usize>,
     pub text: String,
 }
@@ -68,16 +69,27 @@ fn is_not_committed(sha: &str) -> bool {
     sha.bytes().all(|b| b == b'0')
 }
 
-fn header(line: &str) -> Option<(&str, u32)> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Header<'a> {
+    sha: &'a str,
+    original: u32,
+    number: u32,
+}
+
+fn header(line: &str) -> Option<Header<'_>> {
     let mut fields = line.split(' ');
     let sha = fields.next()?;
-    let _original: u32 = fields.next()?.parse().ok()?;
+    let original: u32 = fields.next()?.parse().ok()?;
     let number: u32 = fields.next()?.parse().ok()?;
     let group = fields.next();
     if fields.next().is_some() || group.is_some_and(|n| n.parse::<u32>().is_err()) {
         return None;
     }
-    (is_object_id(sha) && number > 0).then_some((sha, number))
+    (is_object_id(sha) && original > 0 && number > 0).then_some(Header {
+        sha,
+        original,
+        number,
+    })
 }
 
 fn previous_name(value: &str) -> Option<String> {
@@ -88,20 +100,22 @@ fn previous_name(value: &str) -> Option<String> {
 pub fn parse_porcelain(out: &str) -> Blamed {
     let mut blamed = Blamed::default();
     let mut known: HashMap<String, usize> = HashMap::new();
-    let mut current: Option<(Option<usize>, u32)> = None;
+    let mut current: Option<(Option<usize>, Header)> = None;
     for line in out.split('\n') {
         if let Some(text) = line.strip_prefix('\t') {
-            if let Some((commit, number)) = current.take() {
+            if let Some((commit, at)) = current.take() {
                 let text = text.strip_suffix('\r').unwrap_or(text).to_string();
                 blamed.lines.push(BlameLine {
-                    number,
+                    number: at.number,
+                    original: at.original,
                     commit,
                     text,
                 });
             }
             continue;
         }
-        if let Some((sha, number)) = header(line) {
+        if let Some(found) = header(line) {
+            let sha = found.sha;
             let commit = (!is_not_committed(sha)).then(|| {
                 *known.entry(sha.to_string()).or_insert_with(|| {
                     blamed.commits.push(BlameCommit {
@@ -111,7 +125,7 @@ pub fn parse_porcelain(out: &str) -> Blamed {
                     blamed.commits.len() - 1
                 })
             });
-            current = Some((commit, number));
+            current = Some((commit, found));
             continue;
         }
         let Some((Some(at), _)) = current else {
@@ -235,17 +249,26 @@ pub fn blame(
 mod tests {
     use super::*;
 
+    fn at(sha: &str, original: u32, number: u32) -> Option<Header<'_>> {
+        Some(Header {
+            sha,
+            original,
+            number,
+        })
+    }
+
     #[test]
     fn a_header_needs_a_full_object_id_and_line_numbers() {
         let sha = "a".repeat(40);
-        assert_eq!(header(&format!("{sha} 3 4 2")), Some((sha.as_str(), 4)));
-        assert_eq!(header(&format!("{sha} 3 4")), Some((sha.as_str(), 4)));
+        assert_eq!(header(&format!("{sha} 3 4 2")), at(&sha, 3, 4));
+        assert_eq!(header(&format!("{sha} 3 4")), at(&sha, 3, 4));
         let long = "b".repeat(64);
-        assert_eq!(header(&format!("{long} 1 1 1")), Some((long.as_str(), 1)));
+        assert_eq!(header(&format!("{long} 1 1 1")), at(&long, 1, 1));
         for bad in [
             format!("{} 1 1 1", "a".repeat(39)),
             format!("--output=x{} 1 1 1", "a".repeat(30)),
             format!("{sha} 1 0 1"),
+            format!("{sha} 0 1 1"),
             format!("{sha} x 1 1"),
             format!("{sha} 1 1 x"),
             format!("{sha} 1 1 1 1"),
@@ -266,6 +289,7 @@ mod tests {
         let blamed = parse_porcelain(&out);
         assert_eq!(blamed.lines.len(), 1);
         assert_eq!(blamed.lines[0].number, 2);
+        assert_eq!(blamed.lines[0].original, 1);
         assert_eq!(blamed.lines[0].text, "kept");
         assert_eq!(blamed.commits.len(), 1);
         assert_eq!(blamed.commits[0].author, "A");

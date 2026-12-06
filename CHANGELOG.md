@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commit box shows how many lines the staged files add and remove, and a
   folder in Files totals what changed inside it and gives each changed file a
   bar (#59).
+- Blame writes each commit once at the top of its block of lines, and again
+  on the first row on screen. A strip at the left steps from grey for the
+  oldest commits to the accent colour for the newest, green for lines not
+  committed yet. The top line names the selected line's commit with its
+  subject, author, date and age. The code is in colours, `l` and `h` scroll
+  long lines sideways, `0` and `$` jump to the first column and to the end of
+  the longest line, and `w` wraps them. In a narrow popup the author gives way
+  first, then the date, then the sha. `enter` marks the blamed line in its
+  commit's diff and opens the diff on it, and `G` and `End` now work there
+  too (#65).
 
 ### Changed
 
@@ -121,6 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where the cursor is: it clears the screen and draws all of it again. An
   editor that cannot start, or that exits with an error, is named on the line
   at the foot of the popup (#70).
+- A test of blame on a long file no longer fails on a slow machine: it counts
+  the rows each frame builds instead of timing them (#58).
 
 ## [0.2.0] - 2026-12-04
 
