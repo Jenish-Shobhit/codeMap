@@ -461,8 +461,8 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
     );
     assert_eq!(marked_worktree(&screen), "work");
     assert!(
-        !p.text().contains("\x1b[?2004h"),
-        "a tab that writes nothing does not ask for marked pastes"
+        p.text().contains("\x1b[?2004h"),
+        "every tab asks the terminal to mark pasted text, so a paste is never read as keys"
     );
 
     press(&mut p, b"j", "⏎ shows this worktree in every tab");
@@ -566,4 +566,92 @@ fn smoke_own_repo() {
     p.send(b"\x1b");
     p.wait_exit(Duration::from_secs(5));
     println!("{}", std::fs::read_to_string(&trace).unwrap_or_default());
+}
+
+fn recording_opener(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let record = dir.join("opened.txt");
+    let opener = dir.join("opener");
+    std::fs::write(
+        &opener,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (opener, record)
+}
+
+#[test]
+fn files_preview_scrolls_sideways_wraps_and_asks_before_it_opens_a_script() {
+    let long = format!("fn main() {{ let words = \"{}\"; }}\n", "far ".repeat(60));
+    let repo = repo_with(&[
+        ("install.sh", "#!/bin/sh\necho hi from the script\n"),
+        ("notes.txt", "plain words\n"),
+        ("src/main.rs", &long),
+    ]);
+    let state = TempDir::new("pty-files-state");
+    let bin = TempDir::new("pty-files-opener");
+    let (opener, record) = recording_opener(bin.path());
+    let state_s = state.path().display().to_string();
+    let opener_s = opener.display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            (codemap::open::OPENER_ENV, &opener_s),
+        ],
+        120,
+        30,
+    );
+    wait_for_all(&p, &[" files · 3", "▸ src/", "install.sh", "notes.txt"]);
+    press(&mut p, b"l", "▾ src/");
+    press(&mut p, b"j", "src/main.rs");
+    p.send(b"l");
+    std::thread::sleep(Duration::from_millis(100));
+    press(&mut p, b"l", "columns 17–");
+    press_until_gone(&mut p, b"h", "columns 17–");
+    press(
+        &mut p,
+        b"w",
+        "wrapping long lines in code and configuration",
+    );
+    assert!(p.screen().contains("wrapped"), "{}", p.screen());
+    press(
+        &mut p,
+        b"w",
+        "not wrapping long lines in code and configuration",
+    );
+    p.send(b"h");
+    std::thread::sleep(Duration::from_millis(100));
+    press(&mut p, b"j", "echo hi from the script");
+
+    press(&mut p, b"o", "open install.sh in its own application?");
+    assert!(p
+        .screen()
+        .contains("the system may run this file instead of showing it"));
+    press(&mut p, b"n", "nothing opened");
+    press(&mut p, b"o", "y opens");
+    press(&mut p, b"\x1b[200~y\x1b[201~", "nothing opened");
+    assert!(
+        !record.exists(),
+        "a script opens only after a typed y; nothing ran"
+    );
+
+    press(&mut p, b"j", "plain words");
+    press(&mut p, b"o", "opened notes.txt");
+    let opened = std::fs::read_to_string(&record).unwrap_or_default();
+    assert_eq!(
+        opened,
+        format!("{}\n", repo.path().join("notes.txt").display()),
+        "a plain text file opens at once, by its full path as one argument"
+    );
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
 }

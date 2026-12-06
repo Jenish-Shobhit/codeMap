@@ -1,0 +1,49 @@
+
+ files · 1                                        README.md   1 KB · 36 lines                                                                           wrapped
+   README.md                                         1   # codeMap
+                                                     2
+                                                     3   **Your agents' files, what they changed, and what they run with.** Every popup opens over the focused
+                                                         agent's worktree, and every key works the same way in each of them, so a habit learned in one carries
+                                                         over to the others.
+                                                     4
+                                                     5   See [the keys](docs/keys.md) for every key, [usage](docs/usage.md) for the longer story, and
+                                                         https://github.com/Jenish-Shobhit/codeMap/releases/latest for the newest release.
+                                                     6
+                                                     7   - item 1: a short line
+                                                     8   - item 2: a short line
+                                                     9   - item 3: a short line
+                                                    10   - item 4: a short line
+                                                    11   - item 5: a short line
+                                                    12   - item 6: a short line
+                                                    13   - item 7: a short line
+                                                    14   - item 8: a short line
+                                                    15   - item 9: a short line
+                                                    16   - item 10: a short line
+                                                    17   - item 11: a short line
+                                                    18   - item 12: a short line
+                                                    19   - item 13: a short line
+                                                    20   - item 14: a short line
+                                                    21   - item 15: a short line
+                                                    22   - item 16: a short line
+                                                    23   - item 17: a short line
+                                                    24   - item 18: a short line
+                                                    25   - item 19: a short line
+                                                    26   - item 20: a short line
+                                                    27   - item 21: a short line
+                                                    28   - item 22: a short line
+                                                    29   - item 23: a short line
+                                                    30   - item 24: a short line
+                                                    31   - item 25: a short line
+                                                    32   - item 26: a short line
+                                                    33   - item 27: a short line
+                                                    34   - item 28: a short line
+                                                    35   - item 29: a short line
+                                                    36   - item 30: a short line
+
+
+
+
+
+
+
+

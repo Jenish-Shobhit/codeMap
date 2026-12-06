@@ -340,7 +340,7 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
     let digits = lines.len().to_string().len().max(4);
     let gutter = digits + 3;
     let room = usize::from(body.width).saturating_sub(gutter);
-    let wraps = app.preview_wraps();
+    let wraps = app.files.wrapping.of(preview.reads_as_prose());
     app.files.preview_scroll = app.files.preview_scroll.min(lines.len().saturating_sub(1));
     let top = app.files.preview_scroll;
     if wraps {
