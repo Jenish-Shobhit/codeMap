@@ -616,6 +616,36 @@ fn empty_repo_state() {
 }
 
 #[test]
+fn an_empty_review_names_the_commit_head_is_on_not_the_newest_of_any_branch() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["switch", "-q", "-c", "side"]);
+    write(p, "b.txt", "b\n");
+    git(p, &["add", "-A"]);
+    let later = git_command(p, &["commit", "-q", "-m", "feat: the newest, on side"])
+        .env("GIT_AUTHOR_DATE", "2026-09-22T09:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-09-22T09:00:00Z")
+        .output()
+        .unwrap();
+    assert!(later.status.success(), "{later:?}");
+    git(p, &["switch", "-q", "main"]);
+    let state = TempDir::new("review-head-state");
+    let mut app = app_at(p, &state, View::History);
+    let newest = app.history.commits.first().map(|c| c.subject.clone());
+    assert_eq!(newest.as_deref(), Some("feat: the newest, on side"));
+    app.view = View::Changes;
+    let t = text(&mut app);
+    assert!(t.contains("no changes since HEAD · initial"), "{t}");
+    assert!(!t.contains("the newest"), "{t}");
+
+    app.status.tip = Default::default();
+    let t = text(&mut app);
+    assert!(t.contains("no changes since HEAD"), "{t}");
+    assert!(!t.contains("no changes since HEAD · "), "{t}");
+}
+
+#[test]
 fn loading_state_paints_the_frame_first() {
     let pm = panemorph_repo();
     codemap::util::freeze_time(NOW);
