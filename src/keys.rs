@@ -123,7 +123,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             if matches!(
                 page,
                 View::Files | View::Custom | View::Status | View::Changes
-            ) =>
+            ) || (page == View::History && app.commit_is_open()) =>
         {
             app.open_file_history();
             return Action::Redraw;
@@ -168,6 +168,14 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
                 kind: InputKind::Filter,
                 text: String::new(),
             });
+            return Action::Redraw;
+        }
+        KeyCode::Char('/') if in_the_commit_list(app, page) => {
+            app.start_find();
+            return Action::Redraw;
+        }
+        KeyCode::Char('a') if !ctrl && in_the_commit_list(app, page) => {
+            app.toggle_reach();
             return Action::Redraw;
         }
         KeyCode::Char('p') if !ctrl => return Action::Pin("split"),
@@ -217,6 +225,13 @@ pub fn paste(app: &mut App, text: &str) -> Action {
         name.text.extend(text.chars().filter(|c| !c.is_control()));
         return Action::Redraw;
     }
+    let finding = |input: &&mut Input| input.kind == InputKind::FindCommit;
+    if let Some(query) = app.input.as_mut().filter(finding) {
+        query.text.extend(text.chars().filter(|c| !c.is_control()));
+        let text = query.text.clone();
+        app.update_find(&text);
+        return Action::Redraw;
+    }
     Action::None
 }
 
@@ -263,10 +278,14 @@ fn open(app: &App, opener: Opener) -> Action {
     }
 }
 
+fn in_the_commit_list(app: &App, page: View) -> bool {
+    page == View::History && app.file_history.is_none() && !app.history.show_diff
+}
+
 fn blame_opens_here(app: &App, page: View) -> bool {
     match page {
         View::Files | View::Custom | View::Status | View::Changes => true,
-        View::History => app.file_history.is_some(),
+        View::History => app.file_history.is_some() || app.commit_is_open(),
         View::Branches | View::Worktrees | View::Blame => false,
     }
 }
@@ -365,6 +384,7 @@ fn toggle_focus(app: &mut App) {
         View::Files => &mut app.files.focus,
         View::Status => &mut app.status.focus,
         View::Changes => &mut app.changes.focus,
+        View::History if app.commit_is_open() => &mut app.history.focus,
         View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => return,
     };
     *focus = match *focus {
@@ -378,17 +398,25 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
         return Action::None;
     };
     let filtering = input.kind == InputKind::Filter;
+    let finding = input.kind == InputKind::FindCommit;
     match key.code {
         KeyCode::Esc => {
             app.input = None;
             if filtering {
                 app.finish_filter(false);
             }
+            if finding {
+                app.finish_find(false);
+            }
         }
         KeyCode::Enter => match input.kind.clone() {
             InputKind::Filter => {
                 app.input = None;
                 app.finish_filter(true);
+            }
+            InputKind::FindCommit => {
+                app.input = None;
+                app.finish_find(true);
             }
             InputKind::Comment {
                 path,
@@ -408,12 +436,12 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
         },
         KeyCode::Up if filtering => app.files_move(-1),
         KeyCode::Down if filtering => app.files_move(1),
+        KeyCode::Up if finding => app.find_move(-1),
+        KeyCode::Down if finding => app.find_move(1),
         KeyCode::Backspace => {
             input.text.pop();
             let text = input.text.clone();
-            if filtering {
-                app.update_filter(&text);
-            }
+            typed(app, &text, filtering, finding);
         }
         KeyCode::Char(c) => {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -424,13 +452,20 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
                 input.text.push(c);
             }
             let text = input.text.clone();
-            if filtering {
-                app.update_filter(&text);
-            }
+            typed(app, &text, filtering, finding);
         }
         _ => return Action::None,
     }
     Action::Redraw
+}
+
+fn typed(app: &mut App, text: &str, filtering: bool, finding: bool) {
+    if filtering {
+        app.update_filter(text);
+    }
+    if finding {
+        app.update_find(text);
+    }
 }
 
 fn custom_key(app: &mut App, key: KeyEvent) -> Action {
@@ -607,7 +642,47 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
     Action::Redraw
 }
 
+fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
+    match key.code {
+        KeyCode::Backspace | KeyCode::Delete | KeyCode::Left => app.history.show_diff = false,
+        KeyCode::Char(']') => app.commit_hunk(true),
+        KeyCode::Char('[') => app.commit_hunk(false),
+        KeyCode::Char(' ') => app.commit_diff_scroll(30),
+        KeyCode::Enter | KeyCode::Right if app.history.focus == Focus::Rail => {
+            app.history.focus = Focus::Body
+        }
+        _ => {
+            let Some(rows) = moved_by(key) else {
+                return Action::None;
+            };
+            match app.history.focus {
+                Focus::Rail => app.commit_file_move(rows),
+                Focus::Body => app.commit_diff_scroll(rows),
+            }
+        }
+    }
+    Action::Redraw
+}
+
+fn moved_by(key: KeyEvent) -> Option<i64> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    Some(match key.code {
+        KeyCode::Char('d') if ctrl => 15,
+        KeyCode::Char('u') if ctrl => -15,
+        KeyCode::Up | KeyCode::Char('k') if !ctrl => -1,
+        KeyCode::Down | KeyCode::Char('j') if !ctrl => 1,
+        KeyCode::PageDown => 30,
+        KeyCode::PageUp => -30,
+        KeyCode::Char('g') | KeyCode::Home if !ctrl => i64::MIN,
+        KeyCode::Char('G') | KeyCode::End if !ctrl => i64::MAX,
+        _ => return None,
+    })
+}
+
 fn history_key(app: &mut App, key: KeyEvent) -> Action {
+    if app.commit_is_open() {
+        return commit_page_key(app, key);
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shown = app.shown_history_mut();
     if shown.show_diff {

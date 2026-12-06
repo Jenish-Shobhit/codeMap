@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the last row with its own keys, and a message shows there until the next
   key. The header names the scope in every case, including
   `since HEAD · no turn checkpoint yet`.
+- History draws the commit tree on the commit's own row, with no rows between
+  commits, a lane and a colour for each branch, `◉` on `HEAD`'s commit, and
+  lanes that narrow and then fold into `…` when there is no room. Each row
+  shows the sha, the subject with its kind in colour, chips for branches and
+  tags, the author and the age. The side shows the whole message and each
+  file with a bar. `⏎` opens a commit as a page of its own: its files on the
+  left, the chosen file's diff on the right, `tab` between them and `]` `[`
+  between hunks. `/` finds a commit by words, author or sha, and `a` shows
+  only the current branch. A file's history uses the same rows.
 
 ## [0.2.0] - 2026-12-04
 

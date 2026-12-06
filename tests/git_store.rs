@@ -208,10 +208,13 @@ fn graph_of_branches_and_merge() {
     assert_eq!(commits[0].parents.len(), 2);
     let rows = git::graph::layout(&commits);
     let text: Vec<String> = rows.iter().map(|r| r.text()).collect();
-    assert_eq!(text[0], "●");
-    assert_eq!(text[1], "├─╮");
-    assert!(text.iter().any(|t| t == "├─╯"), "{text:?}");
-    assert_eq!(rows.iter().filter(|r| r.commit.is_some()).count(), 4);
+    assert_eq!(text.len(), 4, "one row per commit");
+    assert_eq!(text[0], "●──╮");
+    assert_eq!(text[3], "●──╯");
+    assert!(
+        git::graph::check::problems(&commits, &rows).is_empty(),
+        "{text:?}"
+    );
 
     let merge_files = git::show_commit(p, &commits[0].sha).unwrap();
     assert_eq!(merge_files.len(), 1);

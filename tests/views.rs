@@ -39,10 +39,14 @@ fn row_from(buf: &ratatui::buffer::Buffer, x: u16, y: u16) -> String {
     row.trim_end().to_string()
 }
 
-fn last_row_of_body_at(app: &mut App, w: u16, h: u16) -> String {
+fn body_row(app: &mut App, w: u16, h: u16, y: u16) -> String {
     let buf = draw(app, w, h);
-    let body = ui::areas(buf.area, app.page()).body;
-    row_from(&buf, body.x, h - 1)
+    let body = ui::page_areas(buf.area, app).body;
+    row_from(&buf, body.x, y)
+}
+
+fn last_row_of_body_at(app: &mut App, w: u16, h: u16) -> String {
+    body_row(app, w, h, h - 1)
 }
 
 fn last_row_of_body(app: &mut App) -> String {
@@ -210,12 +214,15 @@ fn history_view() {
     let t = text(&mut app);
     for needle in [
         "4 commits · 2 branches · 1 worktree · HEAD main",
-        "Merge branch 'docs'  main",
-        "├─╮",
-        "│ ● ",
-        "├─╯",
-        "tag: v0.1.0",
-        "M README.md",
+        "history · 4 commits · all branches",
+        " ◉──╮ 058bf10 Merge branch 'docs'  main ",
+        " │  ● 2144159 docs: describe workflows  docs ",
+        " ●──╯ ab0eaac feat: implement pane and tab workflows  v0.1.0 ",
+        " ●    faa2961 feat: add Herdr API client",
+        "058bf10 · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago",
+        "1 file                      +1 −1",
+        "M README.md                 +1 −1      █████",
+        "README.md   +1 −1",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -223,16 +230,324 @@ fn history_view() {
         !t.contains("\n worktrees") && !t.contains("/paneMorph  main"),
         "the worktrees have a tab of their own\n{t}"
     );
+    let theme = app.theme;
+    assert_eq!(
+        colour_of(&mut app, "◉"),
+        Some(theme.add),
+        "the commit HEAD is on is green"
+    );
+    assert_eq!(
+        colour_of(&mut app, "●"),
+        Some(theme.config),
+        "a commit takes the colour of its lane"
+    );
     snapshot("history", &normalize(&t, pm.tmp.path()));
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Enter);
     let t = text(&mut app);
     assert!(app.history.show_diff);
-    assert!(t.contains("feat: implement pane and tab workflows"), "{t}");
-    assert!(t.contains("panemorph/actions/extract.py  +27"), "{t}");
+    for needle in [
+        " ab0eaac   v0.1.0 ",
+        " feat: implement pane and tab workflows",
+        " Test · 21 Sep 2026, 9:44 PM · 2 minutes ago",
+        " 4 files                             +195",
+        " A panemorph/actions/extract.py      +27       ██",
+        "panemorph/actions/__init__.py   +2",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    snapshot("history_commit", &normalize(&t, pm.tmp.path()));
+    key(&mut app, KeyCode::Char('j'));
+    let t = text(&mut app);
+    assert!(t.contains("panemorph/actions/extract.py   +27"), "{t}");
     key(&mut app, KeyCode::Backspace);
     assert!(!app.history.show_diff);
+    assert_eq!(app.history.sel, 2, "the same commit stays selected");
+}
+
+fn panemorph_with_a_spike() -> (PmRepo, String) {
+    let pm = panemorph_repo();
+    let p = pm.root.as_path();
+    let spike = git(
+        p,
+        &[
+            "commit-tree",
+            "-p",
+            "v0.1.0",
+            "-m",
+            "fix: a spike that never merged",
+            "-m",
+            "It tried a second layout planner.",
+            "v0.1.0^{tree}",
+        ],
+    )
+    .trim()
+    .to_string();
+    git(p, &["branch", "spike", &spike]);
+    (pm, spike)
+}
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+}
+
+fn selected_subject(app: &App) -> String {
+    app.history.commits[app.history.sel].subject.clone()
+}
+
+#[test]
+fn slash_narrows_the_history_to_the_commits_that_match() {
+    let (pm, spike) = panemorph_with_a_spike();
+    let mut app = app_for(&pm, View::History, true);
+    let t = text(&mut app);
+    assert!(t.contains("history · 5 commits · all branches"), "{t}");
+    assert!(t.contains("fix: a spike that never merged  spike "), "{t}");
+    let before = app.history.sel;
+
+    key(&mut app, KeyCode::Char('/'));
+    typed(&mut app, "planner");
+    let t = text(&mut app);
+    for needle in [
+        "matches · 2",
+        "/ planner█   ↑ ↓ pick · enter go · esc cancel",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    for lane in ['│', '╮', '╯', '◉'] {
+        assert!(
+            !t.contains(lane),
+            "a narrowed list has no lanes: {lane}\n{t}"
+        );
+    }
+    snapshot("history_find", &normalize(&t, pm.tmp.path()));
+    let first = selected_subject(&app);
+    key(&mut app, KeyCode::Down);
+    assert_ne!(selected_subject(&app), first);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(selected_subject(&app), first);
+    key(&mut app, KeyCode::Down);
+    let picked = selected_subject(&app);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.input.is_none() && app.history.find.is_none());
+    assert_eq!(selected_subject(&app), picked);
+    assert!(text(&mut app).contains("history · 5 commits"));
+
+    let at = app.history.sel;
+    key(&mut app, KeyCode::Char('/'));
+    typed(&mut app, "nothing like this");
+    let t = text(&mut app);
+    assert!(
+        t.contains("matches · 0") && t.contains("no commit matches"),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(
+        app.history.sel, at,
+        "esc goes back to the commit it started on"
+    );
+    assert_ne!(at, before);
+
+    key(&mut app, KeyCode::Char('/'));
+    typed(&mut app, &spike[..7]);
+    assert!(text(&mut app).contains("matches · 1"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.history.commits[app.history.sel].sha, spike);
+
+    key(&mut app, KeyCode::Char('/'));
+    typed(&mut app, "TEST workflows");
+    let found: Vec<String> = app
+        .history
+        .find
+        .as_ref()
+        .unwrap()
+        .matches
+        .iter()
+        .map(|&i| app.history.commits[i].subject.clone())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "docs: describe workflows",
+            "feat: implement pane and tab workflows"
+        ],
+        "every word must match: the author and the words of the message"
+    );
+    key(&mut app, KeyCode::Esc);
+}
+
+#[test]
+fn a_shows_only_this_branch_and_keeps_the_selected_commit() {
+    let (pm, spike) = panemorph_with_a_spike();
+    let mut app = app_for(&pm, View::History, true);
+    let tagged = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == "feat: implement pane and tab workflows")
+        .unwrap();
+    while app.history.sel < tagged {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    key(&mut app, KeyCode::Char('a'));
+    let t = text(&mut app);
+    assert!(t.contains("history · 4 commits · only main"), "{t}");
+    assert!(!t.contains("spike"), "{t}");
+    assert_eq!(
+        selected_subject(&app),
+        "feat: implement pane and tab workflows"
+    );
+    snapshot("history_only_main", &normalize(&t, pm.tmp.path()));
+
+    key(&mut app, KeyCode::Char('a'));
+    let t = text(&mut app);
+    assert!(t.contains("history · 5 commits · all branches"), "{t}");
+    assert!(app.history.commits.iter().any(|c| c.sha == spike));
+    assert_eq!(
+        selected_subject(&app),
+        "feat: implement pane and tab workflows"
+    );
+
+    let at_spike = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.sha == spike)
+        .unwrap();
+    app.select_commit(at_spike);
+    key(&mut app, KeyCode::Char('a'));
+    assert_eq!(
+        app.history.sel, 0,
+        "a commit no longer listed gives way to the top"
+    );
+}
+
+#[test]
+fn an_opened_commit_chooses_a_file_steps_into_its_diff_and_comes_back() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    let sel = app.history.sel;
+    key(&mut app, KeyCode::Right);
+    assert!(app.history.show_diff);
+    assert_eq!(app.focus(), Focus::Rail);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.history.file, 2);
+    let t = text(&mut app);
+    assert!(
+        t.contains("panemorph/actions/open_selector.py   +64"),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.focus(), Focus::Body);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.history.diff_scroll, 2);
+    assert_eq!(
+        app.history.file, 2,
+        "j in the diff scrolls, it does not choose a file"
+    );
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.history.diff_scroll > 2);
+    key(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.history.diff_scroll, 0);
+    key(&mut app, KeyCode::Char(']'));
+    assert_eq!(
+        app.history.diff_scroll, 0,
+        "one hunk: nowhere further to go"
+    );
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.focus(), Focus::Rail);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.focus(), Focus::Body);
+    key(&mut app, KeyCode::Char('?'));
+    let t = text(&mut app);
+    assert!(t.contains("in a commit"), "{t}");
+    key(&mut app, KeyCode::Esc);
+    assert!(app.history.show_diff && !app.show_help);
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy(app.history.commits[sel].sha.clone())
+    );
+    for back in [KeyCode::Esc, KeyCode::Backspace, KeyCode::Left] {
+        key(&mut app, KeyCode::Enter);
+        assert!(app.history.show_diff);
+        key(&mut app, back);
+        assert!(!app.history.show_diff, "{back:?}");
+        assert_eq!(app.history.sel, sel, "{back:?}");
+        assert_eq!(app.view, View::History);
+    }
+    assert_eq!(key(&mut app, KeyCode::Char('/')), Action::Redraw);
+    assert!(app.input.is_some());
+    key(&mut app, KeyCode::Esc);
+}
+
+fn diff_cannot_be_read(app: &mut App) {
+    let shown = app.shown_history_mut();
+    shown.commits[shown.sel].sha = "0".repeat(40);
+    text(app);
+    assert!(app.message.take().is_some(), "the error shows");
+}
+
+#[test]
+fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    diff_cannot_be_read(&mut app);
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None, "no new ask on the next frames");
+    key(&mut app, KeyCode::Right);
+    assert!(app.history.show_diff);
+    let said = app.message.clone().expect("opening it asks again");
+    assert_eq!(last_row_of_body(&mut app), said);
+    app.message = None;
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None);
+
+    let (repo, state) = file_history_repo();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    select(&mut app, "src/main.rs", false);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    diff_cannot_be_read(&mut app);
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None, "nor in the history of one file");
+}
+
+#[test]
+fn the_history_pages_fit_any_window() {
+    let (pm, _) = panemorph_with_a_spike();
+    let mut list = app_for(&pm, View::History, true);
+    let mut finding = app_for(&pm, View::History, true);
+    key(&mut finding, KeyCode::Char('/'));
+    typed(&mut finding, "fe");
+    let mut opened = app_for(&pm, View::History, true);
+    key(&mut opened, KeyCode::Char('j'));
+    key(&mut opened, KeyCode::Enter);
+    let mut in_the_diff = app_for(&pm, View::History, true);
+    key(&mut in_the_diff, KeyCode::Enter);
+    key(&mut in_the_diff, KeyCode::Tab);
+    for app in [&mut list, &mut finding, &mut opened, &mut in_the_diff] {
+        for w in (0..=180u16).step_by(7).chain([40, 60, 69, 70, 71]) {
+            for h in [0u16, 1, 3, 6, 8, 12, 20, 34] {
+                let _ = draw(app, w, h);
+            }
+        }
+    }
+    let small = ui::buffer_text(&draw(&mut opened, 60, 12));
+    assert!(
+        small.contains("1 file"),
+        "the files take the page when there is no room for two\n{small}"
+    );
+    let small = ui::buffer_text(&draw(&mut in_the_diff, 60, 12));
+    assert!(small.contains("README.md   +1 −1"), "{small}");
 }
 
 #[test]
@@ -5369,9 +5684,10 @@ fn l_in_the_status_tab_shows_the_history_of_that_file_and_escape_comes_back() {
     }
     assert!(!t.contains("? keys"), "{t}");
     assert!(!t.contains("docs: say what it does"), "{t}");
-    for graph_line in ['│', '├', '╯', '╮', '●'] {
+    for graph_line in ['│', '├', '╯', '╮', '─'] {
         assert!(!t.contains(graph_line), "no graph: {graph_line}\n{t}");
     }
+    assert!(t.contains(" ● "), "each commit is a plain dot\n{t}");
     let stale = app.file_history.as_ref().unwrap().ask - 1;
     app.apply(codemap::app::Msg::FileHistory {
         ask: stale,
@@ -5834,6 +6150,7 @@ fn the_header_does_not_claim_an_exact_count_at_the_cap() {
                     author: "Test".into(),
                     time: 0,
                     subject: format!("commit {i}"),
+                    body: String::new(),
                 },
                 paths: vec!["src/main.rs".to_string()],
                 copied: false,
@@ -6656,9 +6973,7 @@ fn every_page_gives_its_last_row_to_the_content() {
 }
 
 fn row_above_the_last(app: &mut App) -> String {
-    let buf = draw(app, W, H);
-    let body = ui::areas(buf.area, app.page()).body;
-    row_from(&buf, body.x, H - 2)
+    body_row(app, W, H, H - 2)
 }
 
 #[test]
@@ -6901,9 +7216,36 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     );
 
     let mut history = app_for(&pm, View::History, true);
-    let page = ["1", "5", "enter", "backspace", "space", "B", "y"];
+    let page = ["1", "5", "enter", "B", "y", "/", "a"];
     let named = the_box_names("history", &mut history, &with_the_common(&page, &[&MOVING]));
     assert!(!named.iter().any(|k| k == "tab"), "{named:?}");
+    key(&mut history, KeyCode::Enter);
+    assert!(history.history.show_diff);
+    let page = [
+        "j",
+        "k",
+        "tab",
+        "enter",
+        "]",
+        "[",
+        "space",
+        "backspace",
+        "←",
+        "esc",
+        "B",
+        "y",
+        "e",
+        "E",
+        "b",
+        "L",
+        "A",
+    ];
+    let named = the_box_names(
+        "a commit",
+        &mut history,
+        &with_the_common(&page, &[&MOVING]),
+    );
+    assert!(!named.iter().any(|k| k == "/"), "{named:?}");
 
     let (repo, state) = blame_repo();
     let mut of_a_file = app_at(repo.path(), &state, View::Status);

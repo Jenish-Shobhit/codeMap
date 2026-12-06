@@ -156,23 +156,51 @@ waiting on a question, codeMap says so and keeps the draft.
 
 ## History
 
-<img src="assets/history.svg" width="100%" alt="The History view: a commit graph with two merged branches and a tag, a header that counts the commits, branches and worktrees, and the selected commit's files on the right.">
+<img src="assets/history.svg" width="100%" alt="The History view: one row per commit with the tree drawn on it, two merged branches, chips for the branches and a tag, the author and age of each commit, a header that counts the commits, branches and worktrees, and on the right the selected commit's message, files and first diff.">
 
-The commit graph with branches, tags and `HEAD`. The header counts the
-commits, the branches and the worktrees. `⏎` shows a commit's diff. `B` opens
-the selected commit on GitHub and `y` copies its full sha. Before it opens a
-page, codeMap checks in the local repository that a branch on `origin`
-already holds the commit, and says "this commit is not on origin yet" instead
-of opening a page that does not exist; it does not fetch.
+One row per commit, with the commit tree drawn on that row: each branch keeps
+its own lane and colour, `◉` is the commit `HEAD` points at, a lane that
+starts at a merge turns down with `╮`, and a lane that ends at the commit it
+branched from turns in with `╯`. Every line that leaves the bottom of a row
+meets a line at the top of the next, and every lane leads to the commit's
+parents and nowhere else. When there are more lanes than room, the lanes
+narrow first, and then the ones past the edge fold into a last column marked
+`…`. Each row has the short sha, the subject with its Conventional Commit kind
+in colour (`feat`, `fix`, `docs`, `test`), chips for local branches, remote
+branches and tags, the author and how long ago. The list's title says how many
+commits it holds, all branches or only the current one, and when the 2,000
+most recent are only part of the history.
+
+On the right, the selected commit: its whole subject and message, the short
+sha, author, date and age, its chips, the files it changed with their lines
+added and removed and a bar for each, and the first file's diff. `⏎` opens the
+commit: its files on the left and the chosen file's diff on the right. `j` `k`
+choose a file, `tab` steps into the diff and back, `]` `[` jump between hunks,
+and `⌫`, `←` or `⎋` go back to the history on the same commit. `e`, `E` and
+`b` open the chosen file, `L` shows its history and `A` its blame.
+
+<img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
+
+`/` finds a commit: type words from its message, part of its author's name,
+or the start of its sha, and the list narrows to the commits that match every
+word. `↑` `↓` pick one, `⏎` goes there, `⎋` goes back to where you were. `a`
+shows only the commits of the current branch, and `a` again all branches.
+
+`B` opens the selected commit on GitHub and `y` copies its full sha. Before it
+opens a page, codeMap checks in the local repository that a branch on
+`origin` already holds the commit, and says "this commit is not on origin
+yet" instead of opening a page that does not exist; it does not fetch.
 
 <img src="assets/file-history.svg" width="100%" alt="The history of README.md over the Files popup: a header that says history of README.md and 2 commits, the two commits that touched it listed without a graph, and on the right the selected commit with README.md changed by one line.">
 
 `L` on a file in Files, Status or Review, or on a file inside the repository
 in Customisations, shows the history of that file alone: the commits that
-touched it, following renames, as a plain list, since a path-limited history
-leaves out the commits in between and a graph of it would draw branches that
-are not there. The header names the file. `⏎` shows what the selected commit
-did to that file only, under the name it had in that commit. `⎋` goes back to
+touched it, following renames, as a plain list of the same rows as History,
+since a path-limited history leaves out the commits in between and a graph of
+it would draw branches that are not there. The header names the file. On the
+right, the selected commit with what it did to this file. `⏎` shows what the
+selected commit did to that file only, under the name it had in that commit.
+`⎋` goes back to
 the tab and the selection `L` was pressed on; in the Git popup the number keys
 still switch tabs, so `3` always shows the full history. Over Files and
 Customisations, which have no History tab, the file's history is a page over

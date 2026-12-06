@@ -1,8 +1,11 @@
+pub mod check;
+
 use std::path::Path;
 
+use super::diff::unquote;
 use super::{run, GitError};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commit {
     pub sha: String,
     pub parents: Vec<String>,
@@ -10,6 +13,22 @@ pub struct Commit {
     pub author: String,
     pub time: i64,
     pub subject: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    pub name: String,
+    pub kind: RefKind,
+    pub current: bool,
 }
 
 impl Commit {
@@ -23,77 +42,158 @@ impl Commit {
             .any(|r| r == "HEAD" || r.starts_with("HEAD -> "))
     }
 
+    pub fn chips(&self) -> Vec<Label> {
+        self.refs.iter().filter_map(|r| label_of(r)).collect()
+    }
+
     pub fn labels(&self) -> Vec<String> {
-        self.refs
-            .iter()
-            .map(|r| r.strip_prefix("HEAD -> ").unwrap_or(r).to_string())
-            .filter(|r| r != "HEAD")
+        self.chips()
+            .into_iter()
+            .map(|label| match label.kind {
+                RefKind::Tag => format!("tag: {}", label.name),
+                _ => label.name,
+            })
             .collect()
+    }
+
+    pub fn distinct_parents(&self) -> Vec<&str> {
+        let mut seen: Vec<&str> = Vec::with_capacity(self.parents.len());
+        for parent in &self.parents {
+            if !seen.contains(&parent.as_str()) {
+                seen.push(parent);
+            }
+        }
+        seen
     }
 }
 
-const FIELD: char = '\u{1f}';
-const RECORD: char = '\u{1e}';
+fn label_of(decoration: &str) -> Option<Label> {
+    let (current, name) = match decoration.strip_prefix("HEAD -> ") {
+        Some(branch) => (true, branch),
+        None => (false, decoration),
+    };
+    let label = |name: &str, kind: RefKind| {
+        Some(Label {
+            name: name.to_string(),
+            kind,
+            current,
+        })
+    };
+    if name == "HEAD" || name.is_empty() {
+        return None;
+    }
+    if let Some(tag) = name.strip_prefix("tag: ") {
+        return label(tag.strip_prefix("refs/tags/").unwrap_or(tag), RefKind::Tag);
+    }
+    if let Some(local) = name.strip_prefix("refs/heads/") {
+        return label(local, RefKind::Local);
+    }
+    if let Some(remote) = name.strip_prefix("refs/remotes/") {
+        if remote.ends_with("/HEAD") {
+            return None;
+        }
+        return label(remote, RefKind::Remote);
+    }
+    match name.strip_prefix("refs/") {
+        Some(other) => label(other, RefKind::Other),
+        None => label(name, RefKind::Local),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reach {
+    #[default]
+    AllBranches,
+    OnlyHead,
+}
+
+impl Reach {
+    pub fn other(self) -> Reach {
+        match self {
+            Reach::AllBranches => Reach::OnlyHead,
+            Reach::OnlyHead => Reach::AllBranches,
+        }
+    }
+
+    fn revisions(self) -> &'static [&'static str] {
+        match self {
+            Reach::AllBranches => &["--all", "--"],
+            Reach::OnlyHead => &["HEAD", "--"],
+        }
+    }
+}
+
+const LOG_FORMAT: &str = "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s%x00%b%x00";
+const LOG_FIELDS: usize = 7;
 
 pub fn log(root: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
+    log_reaching(root, limit, Reach::AllBranches)
+}
+
+pub fn log_reaching(root: &Path, limit: usize, reach: Reach) -> Result<Vec<Commit>, GitError> {
     let n = format!("-n{limit}");
-    let out = run(
-        root,
-        &[
-            "log",
-            "--all",
-            "--topo-order",
-            "--decorate=short",
-            &n,
-            "--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e",
-        ],
-    )?;
-    Ok(parse_log(&out))
+    let mut args = vec![
+        "log",
+        "--topo-order",
+        "--decorate=full",
+        "--no-show-signature",
+        &n,
+        LOG_FORMAT,
+    ];
+    args.extend(reach.revisions());
+    Ok(parse_log(&run(root, &args)?))
+}
+
+pub fn count_reaching(root: &Path, reach: Reach) -> usize {
+    let mut args = vec!["rev-list", "--count"];
+    args.extend(reach.revisions());
+    run(root, &args)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 pub fn parse_log(out: &str) -> Vec<Commit> {
-    out.split(RECORD).filter_map(parse_commit).collect()
+    let mut fields = out.split('\0');
+    let mut commits = Vec::new();
+    loop {
+        let record: Vec<&str> = fields.by_ref().take(LOG_FIELDS).collect();
+        if record.len() < LOG_FIELDS {
+            return commits;
+        }
+        commits.extend(commit_of(&record));
+    }
+}
+
+fn commit_of(fields: &[&str]) -> Option<Commit> {
+    let [sha, parents, refs, author, time, subject, body] = fields else {
+        return None;
+    };
+    let sha = sha.trim_start_matches('\n').trim();
+    if !is_object_id(sha) {
+        return None;
+    }
+    Some(Commit {
+        sha: sha.to_string(),
+        parents: parents.split_whitespace().map(str::to_string).collect(),
+        refs: decorations(refs),
+        author: author.to_string(),
+        time: time.trim().parse().unwrap_or(0),
+        subject: subject.trim_end().to_string(),
+        body: body.trim_start_matches('\n').trim_end().to_string(),
+    })
+}
+
+fn decorations(refs: &str) -> Vec<String> {
+    refs.split(", ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub fn is_object_id(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn parse_commit(rec: &str) -> Option<Commit> {
-    let rec = rec.trim_start_matches('\n');
-    if rec.trim().is_empty() {
-        return None;
-    }
-    let mut f = rec.split(FIELD);
-    let sha = f.next()?.trim().to_string();
-    if !is_object_id(&sha) {
-        return None;
-    }
-    let parents = f
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    let refs = f
-        .next()
-        .unwrap_or("")
-        .split(", ")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    let author = f.next().unwrap_or("").to_string();
-    let time = f.next().unwrap_or("0").trim().parse().unwrap_or(0);
-    let subject = f.next().unwrap_or("").trim_end().to_string();
-    Some(Commit {
-        sha,
-        parents,
-        refs,
-        author,
-        time,
-        subject,
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,11 +218,11 @@ pub fn file_log(root: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>
             "--literal-pathspecs",
             "log",
             "--follow",
-            "--decorate=short",
+            "--decorate=full",
+            "--no-show-signature",
             "--name-status",
-            "-z",
             &n,
-            "--format=%x1e%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s",
+            FILE_LOG_FORMAT,
             "--",
             path,
         ],
@@ -130,15 +230,18 @@ pub fn file_log(root: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>
     Ok(parse_file_log(&out, path))
 }
 
+const FILE_LOG_FORMAT: &str = "--format=%x00%H%x00%P%x00%D%x00%an%x00%at%x00%s";
+const FILE_RECORD_START: &str = "\n\0";
+const FILE_LOG_FIELDS: usize = 6;
+
 pub fn parse_file_log(out: &str, path: &str) -> Vec<FileCommit> {
     let mut known_as = path.to_string();
     let mut commits = Vec::new();
-    for rec in out.split(RECORD) {
-        let (head, changes) = rec.split_once('\0').unwrap_or((rec, ""));
-        let Some(commit) = parse_commit(head) else {
+    for record in file_records(out) {
+        let Some((commit, name_status)) = file_commit_of(record) else {
             continue;
         };
-        let (mut paths, copied) = changed_paths(changes.strip_prefix('\n').unwrap_or(changes));
+        let (mut paths, copied) = changed_paths(name_status);
         match paths.first() {
             Some(older_name) => known_as = older_name.clone(),
             None => paths.push(known_as.clone()),
@@ -152,195 +255,356 @@ pub fn parse_file_log(out: &str, path: &str) -> Vec<FileCommit> {
     commits
 }
 
+fn file_records(out: &str) -> impl Iterator<Item = &str> {
+    let mut chunks = out.split(FILE_RECORD_START);
+    let first = chunks.next().and_then(|chunk| chunk.strip_prefix('\0'));
+    first.into_iter().chain(chunks)
+}
+
+fn file_commit_of(record: &str) -> Option<(Commit, &str)> {
+    let fields: Vec<&str> = record.splitn(FILE_LOG_FIELDS, '\0').collect();
+    let [sha, parents, refs, author, time, subject_and_changes] = fields[..] else {
+        return None;
+    };
+    let (subject, name_status) = subject_and_changes
+        .split_once('\n')
+        .unwrap_or((subject_and_changes, ""));
+    let commit = commit_of(&[sha, parents, refs, author, time, subject, ""])?;
+    Some((commit, name_status))
+}
+
 fn changed_paths(name_status: &str) -> (Vec<String>, bool) {
-    let mut fields = name_status.split('\0').filter(|f| !f.is_empty());
     let mut paths = Vec::new();
     let mut copied = false;
-    while let Some(status) = fields.next() {
+    for line in name_status.split('\n').filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t');
+        let status = fields.next().unwrap_or_default();
         copied |= status.starts_with('C');
         let named = if status.starts_with(['R', 'C']) { 2 } else { 1 };
-        paths.extend(fields.by_ref().take(named).map(str::to_string));
+        paths.extend(
+            fields
+                .take(named)
+                .filter(|name| !name.is_empty())
+                .map(unquote),
+        );
     }
     (paths, copied)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Joins {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl Joins {
+    pub const ACROSS: Joins = Joins {
+        up: false,
+        down: false,
+        left: true,
+        right: true,
+    };
+
+    pub fn is_empty(self) -> bool {
+        self == Joins::default()
+    }
+
+    pub fn crosses(self) -> bool {
+        self.up && self.down && self.left && self.right
+    }
+
+    pub fn ends_or_starts_a_lane(self) -> bool {
+        self.up != self.down
+    }
+
+    pub fn line(self) -> char {
+        match (self.up, self.down, self.left, self.right) {
+            (false, false, false, false) => ' ',
+            (true, true, false, false) => '│',
+            (false, false, true, true) => '─',
+            (true, true, true, true) => '┼',
+            (false, true, true, false) => '╮',
+            (true, false, true, false) => '╯',
+            (false, true, false, true) => '╭',
+            (true, false, false, true) => '╰',
+            (true, true, false, true) => '├',
+            (true, true, true, false) => '┤',
+            (false, true, true, true) => '┬',
+            (true, false, true, true) => '┴',
+            (true, false, false, false) => '╵',
+            (false, true, false, false) => '╷',
+            (false, false, true, false) => '╴',
+            (false, false, false, true) => '╶',
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphRow {
-    pub cells: Vec<char>,
-    pub colors: Vec<usize>,
-    pub commit: Option<usize>,
+    pub column: usize,
+    pub slots: Vec<Joins>,
+}
+
+pub const COMMIT: char = '●';
+pub const HEAD_COMMIT: char = '◉';
+pub const HIDDEN_LANES: char = '…';
+pub const LANE_SPACING: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Line,
+    Commit,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glyph {
+    pub ch: char,
+    pub joins: Joins,
+    pub lane: usize,
+    pub mark: Mark,
+}
+
+impl Glyph {
+    const BLANK: Glyph = Glyph {
+        ch: ' ',
+        joins: Joins {
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+        },
+        lane: 0,
+        mark: Mark::Line,
+    };
+
+    pub fn commit(head: bool, lane: usize) -> Glyph {
+        Glyph {
+            ch: if head { HEAD_COMMIT } else { COMMIT },
+            joins: Joins::default(),
+            lane,
+            mark: Mark::Commit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fit {
+    pub spacing: usize,
+    pub lanes: usize,
+    pub capped: bool,
+}
+
+impl Fit {
+    pub const PLAIN: Fit = Fit {
+        spacing: 1,
+        lanes: 0,
+        capped: true,
+    };
+
+    pub fn new(widest: usize, budget: usize) -> Fit {
+        for spacing in [LANE_SPACING, 2, 1] {
+            if lanes_width(widest, spacing) <= budget {
+                return Fit {
+                    spacing,
+                    lanes: widest,
+                    capped: false,
+                };
+            }
+        }
+        Fit {
+            spacing: 1,
+            lanes: budget.saturating_sub(1),
+            capped: true,
+        }
+    }
+
+    pub fn width(self) -> usize {
+        if self.capped {
+            self.lanes + 1
+        } else {
+            lanes_width(self.lanes, self.spacing)
+        }
+    }
+}
+
+fn lanes_width(lanes: usize, spacing: usize) -> usize {
+    match lanes {
+        0 => 0,
+        n => (n - 1) * spacing + 1,
+    }
 }
 
 impl GraphRow {
+    pub fn glyphs(&self, fit: Fit, head: bool) -> Vec<Glyph> {
+        let mut out = vec![Glyph::BLANK; fit.width()];
+        let drawn = fit.lanes.min(self.slots.len());
+        for (s, joins) in self.slots.iter().enumerate().take(drawn) {
+            let x = s * fit.spacing;
+            out[x] = if s == self.column {
+                Glyph {
+                    joins: *joins,
+                    ..Glyph::commit(head, s)
+                }
+            } else {
+                Glyph {
+                    ch: joins.line(),
+                    joins: *joins,
+                    lane: s,
+                    mark: Mark::Line,
+                }
+            };
+            if joins.right {
+                let owner = self.run_owner(s);
+                for cell in out.iter_mut().skip(x + 1).take(fit.spacing - 1) {
+                    *cell = Glyph {
+                        ch: '─',
+                        joins: Joins::ACROSS,
+                        lane: owner,
+                        mark: Mark::Line,
+                    };
+                }
+            }
+        }
+        if fit.capped {
+            out[fit.lanes] = self.overflow(fit.lanes, head);
+        }
+        out
+    }
+
+    fn overflow(&self, from: usize, head: bool) -> Glyph {
+        let joined = from
+            .checked_sub(1)
+            .and_then(|s| self.slots.get(s))
+            .is_some_and(|j| j.right);
+        let joins = Joins {
+            left: joined,
+            ..Joins::default()
+        };
+        if self.column >= from {
+            return Glyph {
+                joins,
+                ..Glyph::commit(head, self.column)
+            };
+        }
+        let hidden = self.slots.iter().skip(from).any(|j| !j.is_empty());
+        match hidden {
+            true => Glyph {
+                ch: HIDDEN_LANES,
+                joins,
+                lane: from,
+                mark: Mark::Hidden,
+            },
+            false => Glyph::BLANK,
+        }
+    }
+
+    fn run_owner(&self, s: usize) -> usize {
+        self.slots
+            .iter()
+            .enumerate()
+            .skip(s + 1)
+            .find(|(_, j)| j.ends_or_starts_a_lane())
+            .map_or(s + 1, |(t, _)| t)
+    }
+
     pub fn text(&self) -> String {
-        self.cells.iter().collect::<String>().trim_end().to_string()
+        let fit = Fit {
+            spacing: LANE_SPACING,
+            lanes: self.slots.len(),
+            capped: false,
+        };
+        let drawn: String = self.glyphs(fit, false).iter().map(|g| g.ch).collect();
+        drawn.trim_end().to_string()
     }
 }
 
 pub fn layout(commits: &[Commit]) -> Vec<GraphRow> {
-    let mut lanes: Vec<Option<String>> = Vec::new();
-    let mut lane_color: Vec<usize> = Vec::new();
-    let mut next_color = 0usize;
-    let mut rows = Vec::new();
-
-    for (idx, commit) in commits.iter().enumerate() {
-        let expecting: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.as_deref() == Some(commit.sha.as_str()))
-            .map(|(i, _)| i)
-            .collect();
-        let col = match expecting.first() {
-            Some(&c) => c,
-            None => {
-                let free = lanes.iter().position(Option::is_none);
-                match free {
-                    Some(f) => {
-                        lanes[f] = Some(commit.sha.clone());
-                        lane_color[f] = next_color;
-                        next_color += 1;
-                        f
-                    }
-                    None => {
-                        lanes.push(Some(commit.sha.clone()));
-                        lane_color.push(next_color);
-                        next_color += 1;
-                        lanes.len() - 1
-                    }
-                }
-            }
-        };
-
-        if expecting.len() > 1 {
-            let last = *expecting.last().unwrap();
-            let mut row = blank_row(&lanes, &lane_color);
-            for (j, lane) in lanes.iter().enumerate().take(last + 1).skip(col) {
-                let cell = j * 2;
-                let glyph = if j == col {
-                    '├'
-                } else if j == last {
-                    '╯'
-                } else if expecting.contains(&j) {
-                    '┴'
-                } else if lane.is_some() {
-                    '┼'
-                } else {
-                    '─'
-                };
-                row.cells[cell] = glyph;
-                if j < last {
-                    row.cells[cell + 1] = '─';
-                    row.colors[cell + 1] = lane_color[expecting[1]];
-                }
-                if j != col {
-                    row.colors[cell] = lane_color[expecting[1]];
-                }
-            }
-            rows.push(row);
-            for &j in &expecting[1..] {
-                lanes[j] = None;
-            }
-        }
-
-        let mut row = blank_row(&lanes, &lane_color);
-        row.cells[col * 2] = '●';
-        row.commit = Some(idx);
-        rows.push(row);
-
-        let mut parents = commit.parents.iter();
-        lanes[col] = parents.next().cloned();
-        let extra: Vec<String> = parents.cloned().collect();
-        if !extra.is_empty() {
-            let mut targets = Vec::new();
-            for p in &extra {
-                if let Some(existing) = lanes.iter().position(|l| l.as_deref() == Some(p.as_str()))
-                {
-                    targets.push((existing, false));
-                } else {
-                    let free = lanes
-                        .iter()
-                        .enumerate()
-                        .skip(col + 1)
-                        .find(|(_, l)| l.is_none())
-                        .map(|(i, _)| i);
-                    let slot = match free {
-                        Some(f) => f,
-                        None => {
-                            lanes.push(None);
-                            lane_color.push(0);
-                            lanes.len() - 1
-                        }
-                    };
-                    lanes[slot] = Some(p.clone());
-                    lane_color[slot] = next_color;
-                    next_color += 1;
-                    targets.push((slot, true));
-                }
-            }
-            let mut row = blank_row(&lanes, &lane_color);
-            for (t, opened) in targets {
-                let (lo, hi) = if t > col { (col, t) } else { (t, col) };
-                for (j, lane) in lanes.iter().enumerate().take(hi + 1).skip(lo) {
-                    let cell = j * 2;
-                    let glyph = if j == col {
-                        if t > col {
-                            '├'
-                        } else {
-                            '┤'
-                        }
-                    } else if j == t {
-                        if opened {
-                            if t > col {
-                                '╮'
-                            } else {
-                                '╭'
-                            }
-                        } else if t > col {
-                            '┤'
-                        } else {
-                            '├'
-                        }
-                    } else if lane.is_some() {
-                        '┼'
-                    } else {
-                        '─'
-                    };
-                    row.cells[cell] = glyph;
-                    if j < hi {
-                        row.cells[cell + 1] = '─';
-                        row.colors[cell + 1] = lane_color[t];
-                    }
-                    if j != col {
-                        row.colors[cell] = lane_color[t];
-                    }
-                }
-            }
-            rows.push(row);
-        }
-        while lanes.last().is_some_and(Option::is_none) {
-            lanes.pop();
-            lane_color.pop();
-        }
-    }
-    rows
+    let mut lanes: Vec<Option<&str>> = Vec::new();
+    commits
+        .iter()
+        .map(|commit| place(&mut lanes, commit))
+        .collect()
 }
 
-fn blank_row(lanes: &[Option<String>], lane_color: &[usize]) -> GraphRow {
-    let width = lanes.len().max(1) * 2;
-    let mut cells = vec![' '; width];
-    let mut colors = vec![0; width];
-    for (j, lane) in lanes.iter().enumerate() {
-        if lane.is_some() {
-            cells[j * 2] = '│';
+fn place<'a>(lanes: &mut Vec<Option<&'a str>>, commit: &'a Commit) -> GraphRow {
+    let sha = commit.sha.as_str();
+    let ending: Vec<usize> = lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, lane)| **lane == Some(sha))
+        .map(|(s, _)| s)
+        .collect();
+    let column = match ending.first() {
+        Some(&s) => s,
+        None => free_slot(lanes, 0, &[]),
+    };
+    let parents = commit.distinct_parents();
+    let mut starting: Vec<usize> = Vec::new();
+    for _ in parents.iter().skip(1) {
+        let slot = free_slot(lanes, column + 1, &starting);
+        starting.push(slot);
+    }
+    let slots = joins_of(lanes, sha, column, &ending, &starting, !parents.is_empty());
+    for &s in &ending {
+        lanes[s] = None;
+    }
+    lanes[column] = parents.first().copied();
+    for (&s, &parent) in starting.iter().zip(parents.iter().skip(1)) {
+        lanes[s] = Some(parent);
+    }
+    while lanes.last().is_some_and(Option::is_none) {
+        lanes.pop();
+    }
+    GraphRow { column, slots }
+}
+
+fn free_slot(lanes: &mut Vec<Option<&str>>, from: usize, taken: &[usize]) -> usize {
+    let slot = (from..)
+        .find(|s| !taken.contains(s) && lanes.get(*s).is_none_or(Option::is_none))
+        .unwrap_or(from);
+    if lanes.len() <= slot {
+        lanes.resize(slot + 1, None);
+    }
+    slot
+}
+
+fn joins_of(
+    lanes: &[Option<&str>],
+    sha: &str,
+    column: usize,
+    ending: &[usize],
+    starting: &[usize],
+    has_parent: bool,
+) -> Vec<Joins> {
+    let mut slots: Vec<Joins> = lanes
+        .iter()
+        .map(|lane| match lane {
+            Some(target) if *target == sha => Joins {
+                up: true,
+                ..Joins::default()
+            },
+            Some(_) => Joins {
+                up: true,
+                down: true,
+                ..Joins::default()
+            },
+            None => Joins::default(),
+        })
+        .collect();
+    slots[column].down = has_parent;
+    for &s in starting {
+        slots[s].down = true;
+    }
+    if let Some(&end) = ending.iter().skip(1).chain(starting).max() {
+        for s in column..end {
+            slots[s].right = true;
+            slots[s + 1].left = true;
         }
-        colors[j * 2] = lane_color.get(j).copied().unwrap_or(0);
-        colors[j * 2 + 1] = colors[j * 2];
     }
-    GraphRow {
-        cells,
-        colors,
-        commit: None,
-    }
+    slots
 }
 
 #[cfg(test)]
@@ -351,23 +615,38 @@ mod tests {
         Commit {
             sha: format!("{sha:0<40}"),
             parents: parents.iter().map(|p| format!("{p:0<40}")).collect(),
-            refs: vec![],
             author: "a".into(),
-            time: 0,
             subject: sha.into(),
+            ..Commit::default()
         }
+    }
+
+    fn drawn(commits: &[Commit]) -> Vec<String> {
+        let rows = layout(commits);
+        let problems = check::problems(commits, &rows);
+        assert!(problems.is_empty(), "{problems:#?}");
+        rows.iter().map(GraphRow::text).collect()
     }
 
     #[test]
     fn linear_history_is_one_lane() {
         let commits = vec![c("c3", &["c2"]), c("c2", &["c1"]), c("c1", &[])];
-        let rows = layout(&commits);
-        let text: Vec<String> = rows.iter().map(GraphRow::text).collect();
-        assert_eq!(text, vec!["●", "●", "●"]);
+        assert_eq!(drawn(&commits), ["●", "●", "●"]);
     }
 
     #[test]
-    fn branches_join_on_their_base() {
+    fn a_side_branch_ends_into_the_commit_it_started_from() {
+        let commits = vec![
+            c("a1", &["b0"]),
+            c("s1", &["b0"]),
+            c("b0", &["z"]),
+            c("z", &[]),
+        ];
+        assert_eq!(drawn(&commits), ["●", "│  ●", "●──╯", "●"]);
+    }
+
+    #[test]
+    fn three_branches_from_one_commit_end_in_one_row() {
         let commits = vec![
             c("a1", &["b0"]),
             c("a2", &["b0"]),
@@ -375,51 +654,174 @@ mod tests {
             c("b0", &["z"]),
             c("z", &[]),
         ];
-        let rows = layout(&commits);
-        let text: Vec<String> = rows.iter().map(GraphRow::text).collect();
-        assert_eq!(text[0], "●");
-        assert_eq!(text[1], "│ ●");
-        assert_eq!(text[2], "│ │ ●");
-        assert_eq!(text[3], "├─┴─╯");
-        assert_eq!(text[4], "●");
-        assert_eq!(rows.iter().filter(|r| r.commit.is_some()).count(), 5);
+        assert_eq!(drawn(&commits), ["●", "│  ●", "│  │  ●", "●──┴──╯", "●"]);
     }
 
     #[test]
-    fn merge_opens_a_lane() {
+    fn a_merge_opens_a_lane_that_ends_at_the_base() {
         let commits = vec![
             c("m", &["a", "b"]),
             c("b", &["base"]),
             c("a", &["base"]),
             c("base", &[]),
         ];
+        assert_eq!(drawn(&commits), ["●──╮", "│  ●", "●  │", "●──╯"]);
+    }
+
+    #[test]
+    fn an_octopus_merge_opens_a_lane_for_each_parent() {
+        let commits = vec![
+            c("o", &["p1", "p2", "p3", "p4"]),
+            c("p1", &["r"]),
+            c("p2", &["r"]),
+            c("p3", &["r"]),
+            c("p4", &["r"]),
+            c("r", &[]),
+        ];
+        assert_eq!(
+            drawn(&commits),
+            [
+                "●──┬──┬──╮",
+                "●  │  │  │",
+                "│  ●  │  │",
+                "│  │  ●  │",
+                "│  │  │  ●",
+                "●──┴──┴──╯",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_lane_crosses_a_lane_that_passes() {
+        let commits = vec![
+            c("x", &["m"]),
+            c("y", &["z"]),
+            c("m", &["p", "q"]),
+            c("q", &["z"]),
+            c("p", &["z"]),
+            c("z", &[]),
+        ];
+        assert_eq!(
+            drawn(&commits),
+            ["●", "│  ●", "●──┼──╮", "│  │  ●", "●  │  │", "●──┴──╯"]
+        );
+    }
+
+    #[test]
+    fn an_ending_lane_crosses_a_lane_that_passes() {
+        let commits = vec![
+            c("a", &["m"]),
+            c("b", &["z"]),
+            c("s", &["m"]),
+            c("m", &["z"]),
+            c("z", &[]),
+        ];
+        assert_eq!(drawn(&commits), ["●", "│  ●", "│  │  ●", "●──┼──╯", "●──╯"]);
+    }
+
+    #[test]
+    fn a_merge_that_is_also_a_fork_point_ends_and_opens_lanes_in_one_run() {
+        let commits = vec![
+            c("main", &["m"]),
+            c("topic", &["m"]),
+            c("m", &["a", "b"]),
+            c("b", &["a"]),
+            c("a", &[]),
+        ];
+        assert_eq!(
+            drawn(&commits),
+            ["●", "│  ●", "●──┴──╮", "│     ●", "●─────╯"]
+        );
+    }
+
+    #[test]
+    fn roots_end_their_lanes_and_unrelated_histories_sit_side_by_side() {
+        let commits = vec![
+            c("a1", &["a0"]),
+            c("b1", &["b0"]),
+            c("a0", &[]),
+            c("b0", &[]),
+            c("c0", &[]),
+        ];
+        assert_eq!(drawn(&commits), ["●", "│  ●", "●  │", "   ●", "●"]);
         let rows = layout(&commits);
-        let text: Vec<String> = rows.iter().map(GraphRow::text).collect();
-        assert_eq!(text[0], "●");
-        assert_eq!(text[1], "├─╮");
-        assert_eq!(text[2], "│ ●");
-        assert_eq!(text[3], "● │");
-        assert_eq!(text[4], "├─╯");
-        assert_eq!(text[5], "●");
+        assert!(!rows[2].slots[0].down && !rows[3].slots[0].up);
+    }
+
+    #[test]
+    fn a_history_cut_by_the_limit_leaves_its_lanes_open_at_the_bottom() {
+        let commits = vec![c("m", &["a", "b"]), c("a", &["older"])];
+        assert_eq!(drawn(&commits), ["●──╮", "●  │"]);
+        let rows = layout(&commits);
+        assert!(rows[1].slots[0].down && rows[1].slots[1].down);
+    }
+
+    #[test]
+    fn a_parent_named_twice_gets_one_lane() {
+        let commits = vec![c("m", &["a", "a"]), c("a", &[])];
+        assert_eq!(drawn(&commits), ["●", "●"]);
+    }
+
+    #[test]
+    fn head_is_drawn_as_a_ring() {
+        let rows = layout(&[c("a", &[])]);
+        let fit = Fit::new(1, 10);
+        assert_eq!(rows[0].glyphs(fit, true)[0].ch, HEAD_COMMIT);
+        assert_eq!(rows[0].glyphs(fit, false)[0].ch, COMMIT);
+    }
+
+    #[test]
+    fn lanes_narrow_before_they_are_capped_with_a_mark() {
+        let commits = vec![
+            c("o", &["p1", "p2", "p3", "p4"]),
+            c("p1", &["r"]),
+            c("p2", &["r"]),
+            c("p3", &["r"]),
+            c("p4", &["r"]),
+            c("r", &[]),
+        ];
+        let rows = layout(&commits);
+        let widest = rows.iter().map(|r| r.slots.len()).max().unwrap();
+        assert_eq!(widest, 4);
+        let at = |budget: usize| -> Vec<String> {
+            let fit = Fit::new(widest, budget);
+            rows.iter()
+                .map(|r| r.glyphs(fit, false).iter().map(|g| g.ch).collect())
+                .collect()
+        };
+        assert_eq!(at(10)[0], "●──┬──┬──╮");
+        assert_eq!(at(9)[0], "●─┬─┬─╮");
+        assert_eq!(at(6)[0], "●┬┬╮");
+        assert_eq!(
+            at(3),
+            ["●┬…", "●│…", "│●…", "││●", "││●", "●┴…"],
+            "the third lane and beyond fold into the last column"
+        );
+        assert_eq!(at(1), ["●"; 6], "no room for lanes: a plain commit each");
+        for budget in 0..16 {
+            let fit = Fit::new(widest, budget);
+            let grid: Vec<Vec<Glyph>> = rows.iter().map(|r| r.glyphs(fit, false)).collect();
+            assert!(check::breaks(&grid).is_empty(), "{budget}");
+            assert!(grid.iter().all(|g| g.len() <= budget.max(1)), "{budget}");
+        }
     }
 
     #[test]
     fn a_file_log_keeps_the_name_the_file_had_in_each_commit() {
         let sha = |c: char| c.to_string().repeat(40);
         let record = |c: char, subject: &str, changes: &str| {
-            format!(
-                "\u{1e}{}\u{1f}\u{1f}\u{1f}Test\u{1f}1789000000\u{1f}{subject}\0\n{changes}",
-                sha(c)
-            )
+            let head = [sha(c).as_str(), "", "", "Test", "1789000000", subject].join("\0");
+            format!("\0{head}\n{changes}")
         };
         let out = [
-            record('4', "edit", "M\0new name.rs\0"),
+            record('5', "tidy", "\nM\t\"[a]\\t*.rs\"\n"),
+            record('4', "edit", "\nR100\tnew name.rs\t\"[a]\\t*.rs\"\n"),
             record('3', "merge", ""),
-            record('2', "rename", "R100\0[a]*.rs\0new name.rs\0"),
-            record('1', "add", "A\0[a]*.rs\0"),
+            record('2', "rename", "\nR100\t[a]*.rs\tnew name.rs\n"),
+            record('1', "add", "\nA\t[a]*.rs\n"),
         ]
         .concat();
-        let commits = parse_file_log(&out, "new name.rs");
+        let commits = parse_file_log(&out, "[a]\t*.rs");
         let shown: Vec<(&str, Vec<&str>, Option<&str>)> = commits
             .iter()
             .map(|c| {
@@ -433,23 +835,92 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("edit", vec!["new name.rs"], None),
+                ("tidy", vec!["[a]\t*.rs"], None),
+                (
+                    "edit",
+                    vec!["new name.rs", "[a]\t*.rs"],
+                    Some("new name.rs")
+                ),
                 ("merge", vec!["new name.rs"], None),
                 ("rename", vec!["[a]*.rs", "new name.rs"], Some("[a]*.rs")),
                 ("add", vec!["[a]*.rs"], None),
             ]
         );
-        assert_eq!(commits[0].commit.sha, sha('4'));
+        assert_eq!(commits[0].commit.sha, sha('5'));
         assert!(parse_file_log("", "a.rs").is_empty());
     }
 
     #[test]
-    fn parses_log_records() {
-        let out = "1111111111111111111111111111111111111111\u{1f}2222222222222222222222222222222222222222\u{1f}HEAD -> main, tag: v1\u{1f}Jenish\u{1f}1789000000\u{1f}fix: things\u{1e}\n";
-        let commits = parse_log(out);
+    fn a_file_log_record_starts_only_at_a_nul_that_begins_a_line() {
+        let sha = |c: char| c.to_string().repeat(40);
+        let subject = format!("a\u{1e}{}\u{1f}\u{1f}\u{1f}x\u{1f}0\u{1f}b\tc\0d", sha('9'));
+        let head = |c: char, subject: &str| {
+            [sha(c).as_str(), "", "", "Test", "1789000000", subject].join("\0")
+        };
+        let out = format!(
+            "\0{}\n\nM\ta.rs\n\0{}\n\nA\ta.rs\n",
+            head('2', &subject),
+            head('1', "first")
+        );
+        let commits = parse_file_log(&out, "a.rs");
+        let read: Vec<(&str, &str)> = commits
+            .iter()
+            .map(|c| (c.commit.sha.as_str(), c.commit.subject.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (sha('2').as_str(), subject.as_str()),
+                (sha('1').as_str(), "first")
+            ]
+        );
+        assert!(parse_file_log(&format!("{}\n", head('3', "s")), "a.rs").is_empty());
+    }
+
+    #[test]
+    fn parses_log_records_with_their_whole_message() {
+        let out = [
+            "1111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222",
+            "HEAD -> refs/heads/main, refs/remotes/origin/main, refs/remotes/origin/HEAD, tag: refs/tags/v1, refs/heads/feat/x",
+            "Jenish",
+            "1789000000",
+            "fix: things",
+            "Why it matters.\n\n\u{1e}\u{1f} Closes #4.\n",
+            "\n",
+        ]
+        .join("\0");
+        let commits = parse_log(&out);
         assert_eq!(commits.len(), 1);
-        assert!(commits[0].is_head());
-        assert_eq!(commits[0].labels(), vec!["main", "tag: v1"]);
-        assert_eq!(commits[0].short(), "1111111");
+        let commit = &commits[0];
+        assert!(commit.is_head());
+        assert_eq!(
+            commit.labels(),
+            ["main", "origin/main", "tag: v1", "feat/x"]
+        );
+        let kinds: Vec<(RefKind, bool)> =
+            commit.chips().iter().map(|l| (l.kind, l.current)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (RefKind::Local, true),
+                (RefKind::Remote, false),
+                (RefKind::Tag, false),
+                (RefKind::Local, false)
+            ]
+        );
+        assert_eq!(commit.short(), "1111111");
+        assert_eq!(commit.body, "Why it matters.\n\n\u{1e}\u{1f} Closes #4.");
+    }
+
+    #[test]
+    fn a_record_cut_short_or_with_a_bad_sha_is_dropped() {
+        let whole = |sha: &str| format!("{sha}\0\0\0a\00\0s\0b\0\n");
+        let out = format!("{}{}", whole("not a sha"), whole(&"3".repeat(40)));
+        let commits = parse_log(&out);
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].sha, "3".repeat(40));
+        assert!(parse_log(&"4".repeat(40)).is_empty());
+        assert!(parse_log("").is_empty());
     }
 }

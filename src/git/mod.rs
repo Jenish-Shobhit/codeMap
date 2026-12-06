@@ -489,13 +489,6 @@ pub fn parse_worktrees(out: &str) -> Vec<Worktree> {
     list
 }
 
-pub fn count_commits(root: &Path) -> usize {
-    run(root, &["rev-list", "--all", "--count"])
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

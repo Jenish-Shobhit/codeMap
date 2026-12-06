@@ -152,13 +152,13 @@ new branch name, appears on the last row with its own keys while you type.
 | `q` | close |
 | `⎋` | step back, see below; with nothing to step back from, close |
 | ⌃C | close, even while you type |
-| `tab` or ⇧`tab` | in Files, Status and Review: switch between the list and the body |
+| `tab` or ⇧`tab` | in Files, Status, Review and an opened commit: switch between the list and the body |
 | `p` | inside herdr: pin codeMap as a split that follows the focused pane |
 | `T` | inside herdr: open codeMap in its own tab |
 
-`⎋` steps back, in this order: out of a commit diff, out of a blame or a
-file's history, out of a line selection in Review, out of the preview in
-Files or the diff in Status.
+`⎋` steps back, in this order: out of an opened commit or a commit diff, out
+of a blame or a file's history, out of a line selection in Review, out of the
+preview in Files or the diff in Status.
 
 ### Moving
 
@@ -170,17 +170,18 @@ Files or the diff in Status.
 | `PgDn` / `PgUp` | down / up 30 rows |
 | `g` or `Home` | to the first row |
 | `G` or `End` | to the last row |
-| `space` | in the Files preview and in a commit diff in History or blame: down 30 rows |
+| `space` | in the Files preview and in a commit diff in History, a file's history or blame: down 30 rows |
 
 These work in every list and diff, with four exceptions: Customisations has
 no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓` and `⏎`; a
-commit diff in History has no `g` `G` `Home` `End`; a commit diff in blame has
-`g` and `Home` but no `G` or `End`.
+commit diff in a file's history has no `g` `G` `Home` `End`; a commit diff in
+blame has `g` and `Home` but no `G` or `End`.
 
 ### On a file
 
 These work on the selected file in Files, Customisations, Status and Review.
-`e`, `E` and `b` also work in a file's history and in blame.
+`e`, `E` and `b` also work in a file's history and in blame. In an opened
+commit, `e`, `E`, `b`, `L` and `A` work on the chosen file.
 
 | Key | Action |
 | --- | --- |
@@ -269,12 +270,28 @@ After `P` or `S` the popup closes; a pinned codeMap stays. In the file list
 
 | Key | Action |
 | --- | --- |
-| `⏎` or `→` | show the selected commit's diff |
-| `⏎`, `⌫`, `←` or `⎋` | in the diff: back to the commits |
+| `⏎` or `→` | open the selected commit: its files on the left, the chosen file's diff on the right; in a file's history, show what the commit did to the file |
+| `/` | in History: find a commit by the words of its message, its author or the start of its sha; `↑` `↓` pick, `⏎` goes there, `⎋` goes back to where you were |
+| `a` | in History: all branches, or only the current one; the selected commit stays selected when it is still listed |
 | `B` | open the commit on GitHub, once a branch on `origin` has it |
 | `y` | copy the commit's full sha |
 | `A` | in a file's history: blame the file |
 | `⎋` | in a file's history: back to where `L` was pressed |
+
+In an opened commit:
+
+| Key | Action |
+| --- | --- |
+| `j` `k` | choose a file; once in the diff, scroll it |
+| `tab`, `⏎` or `→` | into the diff; `tab` again goes back to the files |
+| `]` / `[` | next / previous hunk |
+| `space` | down 30 rows of the diff |
+| `⌫`, `←` or `⎋` | back to the history, on the same commit |
+| `e` `E` `b` | open the chosen file |
+| `L` `A` | the chosen file's history, its blame |
+
+In a file's history, `⏎`, `⌫`, `←` or `⎋` in the diff go back to the
+commits.
 
 ### Blame
 

@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                              5 commits · 3 branches · 1 worktree · HEAD main
+
+ matches · 2                                                                                      fix: a spike that never merged
+ ● 51b78f2 fix: a spike that never merged  spike                                Test         2m   51b78f2 · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+ ● faa2961 feat: add Herdr API client and topology planner                      Test         2m    spike
+
+                                                                                                  It tried a second layout planner.
+
+                                                                                                  no files changed
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                  / planner█   ↑ ↓ pick · enter go · esc cancel

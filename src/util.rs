@@ -43,7 +43,7 @@ pub fn now_unix_ms() -> u128 {
 }
 
 pub fn ago(then: i64, now: i64) -> String {
-    let secs = (now - then).max(0);
+    let secs = now.saturating_sub(then).max(0);
     if secs < 60 {
         format!("{secs}s")
     } else if secs < 3600 {
@@ -57,6 +57,24 @@ pub fn ago(then: i64, now: i64) -> String {
     } else {
         format!("{}y", secs / (86_400 * 365))
     }
+}
+
+pub fn ago_in_words(then: i64, now: i64) -> String {
+    let secs = now.saturating_sub(then).max(0);
+    let (n, one, many) = if secs < 60 {
+        return "just now".to_string();
+    } else if secs < 3600 {
+        (secs / 60, "minute", "minutes")
+    } else if secs < 86_400 {
+        (secs / 3600, "hour", "hours")
+    } else if secs < 86_400 * 60 {
+        (secs / 86_400, "day", "days")
+    } else if secs < 86_400 * 730 {
+        (secs / (86_400 * 30), "month", "months")
+    } else {
+        (secs / (86_400 * 365), "year", "years")
+    };
+    format!("{} ago", plural(n as usize, one, many))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -497,6 +515,23 @@ mod tests {
         assert_eq!(ago(0, 120), "2m");
         assert_eq!(ago(0, 7200), "2h");
         assert_eq!(ago(0, 86_400 * 3), "3d");
+        assert_eq!(
+            ago(i64::MIN, i64::MAX),
+            format!("{}y", i64::MAX / (86_400 * 365))
+        );
+        assert_eq!(ago(i64::MAX, 0), "0s");
+    }
+
+    #[test]
+    fn ago_in_words_counts_the_largest_unit() {
+        assert_eq!(ago_in_words(0, 30), "just now");
+        assert_eq!(ago_in_words(0, 60), "1 minute ago");
+        assert_eq!(ago_in_words(0, 7200), "2 hours ago");
+        assert_eq!(ago_in_words(0, 86_400 * 2), "2 days ago");
+        assert_eq!(ago_in_words(0, 86_400 * 70), "2 months ago");
+        assert_eq!(ago_in_words(0, 86_400 * 800), "2 years ago");
+        assert_eq!(ago_in_words(100, 0), "just now");
+        assert!(ago_in_words(i64::MIN, i64::MAX).ends_with("years ago"));
     }
 
     #[test]

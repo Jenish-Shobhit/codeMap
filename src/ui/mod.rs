@@ -2,10 +2,12 @@ mod blame;
 mod branches;
 mod changes;
 mod code;
+mod commit_page;
 mod custom;
 mod dialog;
 mod files;
 mod history;
+pub mod parts;
 mod status;
 mod worktrees;
 
@@ -38,6 +40,19 @@ pub fn areas(area: Rect, view: View) -> Areas {
     } else {
         ((w as u32 * 30 / 100) as u16).clamp(28, 40)
     };
+    areas_with_rail(area, rail_w)
+}
+
+pub fn page_areas(area: Rect, app: &App) -> Areas {
+    if app.page() == View::History && app.commit_is_open() && area.width >= 70 {
+        let rail_w = ((area.width as u32 * 71 / 200) as u16).clamp(40, 64);
+        return areas_with_rail(area, rail_w);
+    }
+    areas(area, app.page())
+}
+
+fn areas_with_rail(area: Rect, rail_w: u16) -> Areas {
+    let w = area.width;
     let content_y = area.y + 2.min(area.height);
     let content_h = area.height.saturating_sub(2);
     Areas {
@@ -78,7 +93,7 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
         return;
     }
     let page = app.page();
-    let mut a = areas(area, page);
+    let mut a = page_areas(area, app);
     let last_line = bottom_line(app, a.body.width);
     let last_row = last_line.as_ref().map(|_| take_last_row(&mut a.body));
     if a.rail.width > 0 {
@@ -154,6 +169,7 @@ pub fn bold(s: Style) -> Style {
 pub struct Line<'a> {
     pub spans: Vec<(String, Style)>,
     pub bg: Option<Color>,
+    pub fill: Option<Color>,
     _p: std::marker::PhantomData<&'a ()>,
 }
 
@@ -162,6 +178,7 @@ impl<'a> Line<'a> {
         Line {
             spans: Vec::new(),
             bg: None,
+            fill: None,
             _p: std::marker::PhantomData,
         }
     }
@@ -169,15 +186,23 @@ impl<'a> Line<'a> {
         self.spans.push((s.into(), st));
         self
     }
+    pub fn extend(mut self, spans: impl IntoIterator<Item = (String, Style)>) -> Self {
+        self.spans.extend(spans);
+        self
+    }
     pub fn bg(mut self, c: Color) -> Self {
         self.bg = Some(c);
+        self
+    }
+    pub fn fill(mut self, c: Color) -> Self {
+        self.fill = Some(c);
         self
     }
     pub fn width(&self) -> usize {
         self.spans.iter().map(|(s, _)| util::width(s)).sum()
     }
     pub fn draw(&self, buf: &mut Buffer, x: u16, y: u16, w: u16) {
-        if let Some(bg) = self.bg {
+        if let Some(bg) = self.bg.or(self.fill) {
             fill(buf, Rect::new(x, y, w, 1), bg);
         }
         let mut cx = x;
@@ -377,7 +402,9 @@ fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {
     match kind {
-        InputKind::Filter => ("/ ".to_string(), "↑ ↓ pick · enter go · esc cancel"),
+        InputKind::Filter | InputKind::FindCommit => {
+            ("/ ".to_string(), "↑ ↓ pick · enter go · esc cancel")
+        }
         InputKind::Comment {
             path, start, end, ..
         } => {
@@ -540,11 +567,29 @@ const HISTORY: Sections = &[
     (
         "history",
         &[
-            ("enter →", "show the commit's diff"),
-            ("backspace ←", "in the diff, back to the commits"),
-            ("space", "in the diff, down 30 rows"),
+            ("enter →", "open the commit: its files and their diffs"),
             ("B", "open the commit on GitHub"),
-            ("y", "copy its full sha"),
+            ("y", "copy the full sha"),
+            ("/", "find a commit by words, author or sha"),
+            ("a", "all branches, or only this one"),
+        ],
+    ),
+    ("moving", MOVING),
+];
+
+const HISTORY_COMMIT: Sections = &[
+    (
+        "in a commit",
+        &[
+            ("j   k", "choose a file; in the diff, scroll"),
+            ("tab   enter", "into the diff; tab again, back to the files"),
+            ("]   [", "next, previous hunk"),
+            ("space", "in the diff: down 30 rows"),
+            ("backspace ← esc", "back to the history"),
+            ("B", "the commit on GitHub"),
+            ("y", "copy the full sha"),
+            ("e   E   b", "open the chosen file"),
+            ("L   A", "history of the chosen file, blame"),
         ],
     ),
     ("moving", MOVING),
@@ -662,6 +707,7 @@ fn page_keys(app: &App) -> Sections {
         View::Status => STATUS,
         View::Changes => REVIEW,
         View::History if app.file_history.is_some() => FILE_HISTORY,
+        View::History if app.commit_is_open() => HISTORY_COMMIT,
         View::History => HISTORY,
         View::Branches => BRANCHES,
         View::Worktrees => WORKTREES,
@@ -754,6 +800,7 @@ impl App {
             View::Custom => Focus::Rail,
             View::Status => self.status.focus,
             View::Changes => self.changes.focus,
+            View::History if self.commit_is_open() => self.history.focus,
             View::History => Focus::Body,
             View::Branches | View::Worktrees => Focus::Rail,
             View::Blame => Focus::Body,
@@ -796,12 +843,13 @@ pub fn buffer_text(buf: &Buffer) -> String {
 mod tests {
     use super::*;
 
-    const EVERY_SECTION_LIST: [Sections; 9] = [
+    const EVERY_SECTION_LIST: [Sections; 10] = [
         FILES,
         CUSTOMISATIONS,
         STATUS,
         REVIEW,
         HISTORY,
+        HISTORY_COMMIT,
         FILE_HISTORY,
         BLAME,
         BRANCHES,

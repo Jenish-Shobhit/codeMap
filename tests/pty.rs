@@ -73,7 +73,7 @@ fn keys_first_paint_and_escape() {
         .expect("changes content");
     press(&mut p, b"}", "open_selector.py");
     press(&mut p, b" ", "✓ reviewed");
-    press(&mut p, b"3", "tag: v0.1.0");
+    press(&mut p, b"3", "history · 4 commits · all branches");
     press(&mut p, b"1", "not staged · 3");
     press(&mut p, b"2", "since HEAD");
     press(&mut p, b"?", "type the comments into the agent's prompt");
@@ -117,6 +117,45 @@ fn keys_first_paint_and_escape() {
         painted < Duration::from_millis(1500),
         "frame visible after {painted:?}"
     );
+}
+
+#[test]
+fn history_opens_a_commit_steps_into_its_diff_and_finds_a_commit() {
+    let pm = panemorph_repo();
+    let state = pm.state.path().display().to_string();
+    let root = pm.root.display().to_string();
+    let mut p = spawn(
+        &[&root, "--view", "history"],
+        &[("CODEMAP_STATE_DIR", &state)],
+        150,
+        44,
+    );
+    p.wait_for(
+        "history · 4 commits · all branches",
+        0,
+        Duration::from_secs(5),
+    )
+    .expect("the history");
+    wait_for_all(&p, &["◉──╮", "│  ●", "●──╯", " v0.1.0 ", "1 file"]);
+    press(&mut p, b"jj", "4 files");
+    press_until_gone(&mut p, b"\r", "history · 4 commits");
+    wait_for_all(
+        &p,
+        &[" ab0eaac   v0.1.0", "panemorph/actions/__init__.py   +2"],
+    );
+    press(&mut p, b"j", "panemorph/actions/extract.py   +27");
+    p.send(b"\t");
+    press_until_gone(&mut p, b"j", "@@ lines 1–27");
+    press(&mut p, b"\x7f", "history · 4 commits · all branches");
+    press(&mut p, b"/", "pick");
+    press(&mut p, b"describe", "matches · 1");
+    press(&mut p, b"\r", "history · 4 commits · all branches");
+    wait_for_all(&p, &["2144159 · Test · "]);
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
 }
 
 #[test]
