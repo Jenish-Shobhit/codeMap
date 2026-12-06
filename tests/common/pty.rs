@@ -140,6 +140,8 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
         )
     };
     assert_eq!(rc, 0, "openpty failed");
+    kept_from_other_children(master);
+    kept_from_other_children(slave);
     let slave = unsafe { OwnedFd::from_raw_fd(slave) };
     let mut cmd = Command::new(binary());
     cmd.args(args)
@@ -198,6 +200,21 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
         started,
         cols,
         rows,
+    }
+}
+
+fn kept_from_other_children(fd: libc::c_int) {
+    let rc = unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    assert_eq!(
+        rc, 0,
+        "could not keep a pseudo-terminal from other children"
+    );
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

@@ -1669,13 +1669,6 @@ struct Popup<'a> {
     world: &'a KeysWorld,
 }
 
-impl Drop for Popup<'_> {
-    fn drop(&mut self) {
-        let _ = self.pty.child.kill();
-        let _ = self.pty.child.wait();
-    }
-}
-
 impl<'a> Popup<'a> {
     fn open(world: &'a KeysWorld, view: View, route: &[KeyEvent]) -> Self {
         let mut pty = world.popup(view);
