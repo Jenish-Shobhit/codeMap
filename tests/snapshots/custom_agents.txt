@@ -1,0 +1,50 @@
+  project   global   tools   other agents                                                                                                                  demo
+
+ In this repository                                     1   AGENTS.md                                                            instructions · this repository
+   AGENTS.md                                 instructions   <tmp>/demo/AGENTS.md
+ Codex                                                  1
+   AGENTS.md                                 instructions   Run the tests first.
+
+                                                            Size  3 lines
+
+                                                            ────────────────────────────────────────────────────────────────────────────────────────────────
+                                                               1  # Agents
+                                                               2
+                                                               3  Run the tests first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,43 +1,73 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::{bold, put, style, Areas, Line, Rail};
+use super::{bold, code, parts, put, style, Areas, Line, Rail};
 use crate::app::App;
-use crate::custom::{Group, Item, Scope};
+use crate::custom::{CustomState, Item, Scope};
+use crate::files::Seen;
+use crate::reading::{Reading, Screen, Window};
+use crate::theme::Theme;
 use crate::util;
 
-const NAME_WIDTH: usize = 22;
+const FEWEST_RAIL: usize = 30;
+const RAIL_SHARE: usize = 38;
+const RAIL_MARGINS: usize = 2;
+const INDENT: &str = "  ";
+const GAP: usize = 2;
+const FEWEST_HINT: usize = 6;
+const MEASURE: usize = 96;
 const DESC_LINES: usize = 6;
+const HEAD_GAP: &str = "   ";
+const FEWEST_NAME: usize = 12;
+const FEWEST_DIGITS: usize = 4;
+const NUMBER_GAP: &str = "  ";
+const TEXT_TOP: u16 = 3;
+
+pub fn rail_width(width: u16, custom: &CustomState) -> u16 {
+    let most = usize::from(width) * RAIL_SHARE / 100;
+    let wanted = custom.widest_row(INDENT.len(), GAP) + RAIL_MARGINS;
+    let chosen = wanted.min(most).max(FEWEST_RAIL);
+    u16::try_from(chosen).unwrap_or(width)
+}
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;
     if !app.custom.loaded {
+        note(buf, body, &t, "reading customisations…");
+        return;
+    }
+    app.custom.ensure_page();
+    app.custom.scroll = rail(buf, a.rail, &app.custom, &t);
+    if body.height == 0 || body.width == 0 {
+        return;
+    }
+    let Some(item) = app.custom.selected().cloned() else {
+        let finding = app.custom.find.is_some() && !app.custom.items().is_empty();
+        let said = match finding {
+            true => "no entry matches",
+            false => nothing(app.custom.scope),
+        };
+        note(buf, body, &t, said);
+        return;
+    };
+    match app.custom.inside {
+        true => inside(buf, body, app, &item),
+        false => detail(buf, body, app, &item),
+    }
+}
+
+fn note(buf: &mut Buffer, body: Rect, t: &Theme, text: &str) {
+    if body.height > 0 {
         put(
             buf,
             body.x,
             body.y,
-            "reading customisations…",
+            text,
             style(t.muted, t.body),
             body.width,
         );
-        return;
     }
-    let groups = app.custom.groups().to_vec();
-    let selected = app.custom.selected_index();
-    app.custom.scroll = rail(buf, a.rail, app, &groups, selected);
-    if let Some(item) = app.custom.selected().cloned() {
-        detail(buf, body, app, &item);
-        return;
-    }
-    put(
-        buf,
-        body.x,
-        body.y,
-        nothing(app.custom.scope),
-        style(t.muted, t.body),
-        body.width,
-    );
 }
 
 fn nothing(scope: Scope) -> &'static str {
@@ -49,117 +79,163 @@ fn nothing(scope: Scope) -> &'static str {
     }
 }
 
-fn rail(buf: &mut Buffer, area: Rect, app: &App, groups: &[Group], selected: usize) -> usize {
+fn rail(buf: &mut Buffer, area: Rect, custom: &CustomState, t: &Theme) -> usize {
     if area.width == 0 {
-        return app.custom.scroll;
+        return custom.scroll;
     }
-    let t = app.theme;
-    let width = (area.width as usize).saturating_sub(2);
+    let width = usize::from(area.width).saturating_sub(RAIL_MARGINS);
+    let selected = custom.selected_index();
+    let finding = custom.find.is_some();
     let mut rows: Vec<(Line, bool)> = Vec::new();
-    let mut item_index = 0;
-    for g in groups {
-        let count = g.items.len().to_string();
-        let tone = if g.items.is_empty() { t.muted } else { t.text2 };
-        let title = util::pad(&g.title, width.saturating_sub(count.len()));
-        rows.push((
-            Line::new()
-                .push(title, bold(style(tone, t.rail)))
-                .push(count, style(tone, t.rail)),
-            false,
-        ));
-        for item in &g.items {
-            let chosen = item_index == selected;
-            let bg = if chosen { t.active_row } else { t.rail };
-            let name_w = NAME_WIDTH.min(width.saturating_sub(2));
-            let name_style = if chosen {
-                bold(style(t.text, bg))
-            } else {
-                style(t.text, bg)
-            };
-            rows.push((
-                Line::new()
-                    .bg(bg)
-                    .push("  ", style(t.muted, bg))
-                    .push(util::pad(&item.name, name_w), name_style)
-                    .push(format!(" {}", item.hint), style(t.muted, bg)),
-                chosen,
-            ));
-            item_index += 1;
+    let mut first_of_group = 0;
+    for group in custom.groups() {
+        let shown: Vec<(usize, &Item)> = (first_of_group..)
+            .zip(&group.items)
+            .filter(|(_, item)| custom.shows(item))
+            .collect();
+        first_of_group += group.items.len();
+        if finding && shown.is_empty() {
+            continue;
+        }
+        rows.push((title_line(&group.title, shown.len(), width, t), false));
+        for (at, item) in shown {
+            let chosen = at == selected;
+            rows.push((item_line(item, width, chosen, t), chosen));
         }
     }
-    let height = area.height as usize;
+    let height = usize::from(area.height);
     let chosen_row = rows.iter().position(|(_, chosen)| *chosen).unwrap_or(0);
-    let mut scroll = app.custom.scroll.min(rows.len().saturating_sub(1));
+    let mut scroll = custom.scroll.min(rows.len().saturating_sub(1));
     if chosen_row <= scroll {
         scroll = chosen_row.saturating_sub(1);
     } else if height > 0 && chosen_row >= scroll + height {
         scroll = chosen_row + 1 - height;
     }
-    let mut r = Rail::new(buf, area, t);
+    let mut r = Rail::new(buf, area, *t);
     for (line, _) in rows.into_iter().skip(scroll).take(height) {
         r.line(line);
     }
     scroll
 }
 
-fn wrap(text: &str, width: usize, limit: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        if !current.is_empty() && util::width(&current) + 1 + util::width(word) > width {
-            out.push(std::mem::take(&mut current));
-        }
-        if !current.is_empty() {
-            current.push(' ');
-        }
-        current.push_str(word);
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    if out.len() > limit {
-        out.truncate(limit);
-        if let Some(last) = out.last_mut() {
-            last.push('…');
-        }
-    }
-    out
+fn title_line(title: &str, count: usize, width: usize, t: &Theme) -> Line<'static> {
+    let (title_look, count_look) = match count {
+        0 => (bold(style(t.muted, t.rail)), style(t.muted, t.rail)),
+        _ => (bold(style(t.accent, t.rail)), bold(style(t.text, t.rail))),
+    };
+    let count = count.to_string();
+    let title = util::truncate(title, width.saturating_sub(count.len() + 1));
+    let pad = width.saturating_sub(util::width(&title) + count.len());
+    Line::new()
+        .push(title, title_look)
+        .push(" ".repeat(pad), style(t.text, t.rail))
+        .push(count, count_look)
 }
 
-fn detail(buf: &mut Buffer, body: Rect, app: &App, item: &Item) {
-    let t = app.theme;
-    let width = body.width as usize;
-    let bottom = body.y + body.height;
-    let kind_w = util::width(&item.kind) as u16;
+fn item_line(item: &Item, width: usize, chosen: bool, t: &Theme) -> Line<'static> {
+    let bg = match chosen {
+        true => t.active_row,
+        false => t.rail,
+    };
+    let name_look = match chosen {
+        true => bold(style(t.text, bg)),
+        false => style(t.text, bg),
+    };
+    let room = width.saturating_sub(INDENT.len());
+    let (name, hint) = name_and_hint(&item.name, &item.hint, room);
+    let pad = room.saturating_sub(util::width(&name) + util::width(&hint));
+    Line::new()
+        .bg(bg)
+        .push(INDENT, style(t.muted, bg))
+        .push(name, name_look)
+        .push(" ".repeat(pad), style(t.muted, bg))
+        .push(hint, style(t.muted, bg))
+}
+
+fn name_and_hint(name: &str, hint: &str, room: usize) -> (String, String) {
+    let name_w = util::width(name);
+    let hint_w = util::width(hint);
+    if hint.is_empty() || name_w + GAP + FEWEST_HINT.min(hint_w) > room {
+        return (util::truncate(name, room), String::new());
+    }
+    let hint = util::truncate(hint, room - name_w - GAP);
+    (name.to_string(), hint)
+}
+
+fn head(buf: &mut Buffer, body: Rect, t: &Theme, name: &str, rights: &[String]) {
+    let width = usize::from(body.width);
+    let gap = HEAD_GAP.len();
+    let name_w = util::width(name);
+    let fits = rights
+        .iter()
+        .find(|right| name_w + gap + util::width(right) <= width);
+    let squeezed = || {
+        rights
+            .last()
+            .filter(|right| util::width(right) + gap + FEWEST_NAME <= width)
+    };
+    let right = fits.or_else(squeezed);
+    let right_w = right.map_or(0, |right| util::width(right));
+    let name_room = match right {
+        Some(_) => width - right_w - gap,
+        None => width,
+    };
     put(
         buf,
         body.x,
         body.y,
-        &item.name,
+        &util::truncate(name, name_room),
         bold(style(t.text, t.body)),
-        body.width.saturating_sub(kind_w + 2),
+        name_room as u16,
     );
-    if kind_w < body.width {
+    if let Some(right) = right {
+        let x = body.x + (width - right_w) as u16;
         put(
             buf,
-            body.x + body.width - kind_w,
+            x,
             body.y,
-            &item.kind,
+            right,
             style(t.muted, t.body),
-            kind_w,
+            right_w as u16,
         );
     }
+}
+
+fn path_line(buf: &mut Buffer, body: Rect, t: &Theme, item: &Item) {
+    if body.height < 2 {
+        return;
+    }
+    let path = util::plain_line(&util::tilde(&item.path));
     put(
         buf,
         body.x,
         body.y + 1,
-        &util::truncate_left(&util::plain_line(&util::tilde(&item.path)), width),
+        &util::truncate_left(&path, usize::from(body.width)),
         style(t.muted, t.body),
         body.width,
     );
-    let mut y = body.y + 3;
+}
+
+fn description(desc: &str, width: usize) -> Vec<String> {
+    let mut lines = parts::wrap(desc, width);
+    if lines.len() > DESC_LINES {
+        lines.truncate(DESC_LINES);
+        if let Some(last) = lines.last_mut() {
+            *last = util::truncate(&format!("{last}…"), width);
+        }
+    }
+    lines
+}
+
+fn detail(buf: &mut Buffer, body: Rect, app: &mut App, item: &Item) {
+    let t = app.theme;
+    let width = usize::from(body.width);
+    let bottom = body.y + body.height;
+    head(buf, body, &t, &item.name, std::slice::from_ref(&item.kind));
+    path_line(buf, body, &t, item);
+    let mut y = body.y + TEXT_TOP;
     if let Some(desc) = &item.desc {
-        for line in wrap(desc, width.min(88), DESC_LINES) {
+        for line in description(desc, width.min(MEASURE)) {
             if y >= bottom {
                 return;
             }
@@ -179,32 +255,225 @@ fn detail(buf: &mut Buffer, body: Rect, app: &App, item: &Item) {
             return;
         }
         Line::new()
-            .push(util::pad(key, key_w + 2), style(t.text2, t.body))
+            .push(util::pad(key, key_w + 2), style(t.muted, t.body))
             .push(value.clone(), style(t.text, t.body))
             .draw(buf, body.x, y, body.width);
         y += 1;
     }
-    if item.excerpt.is_empty() || y + 2 >= bottom {
+    let wraps = app.custom.wraps();
+    let Some(page) = app.custom.page.as_mut() else {
+        return;
+    };
+    let below = Rect::new(body.x, y + 1, body.width, bottom.saturating_sub(y + 1));
+    match &mut page.read {
+        Err(why) => note(buf, below, &t, &format!("cannot read it now: {why}")),
+        Ok(reading) => the_head_of_the_text(buf, below, reading, wraps, &t),
+    }
+}
+
+fn the_head_of_the_text(
+    buf: &mut Buffer,
+    area: Rect,
+    reading: &mut Reading,
+    wraps: bool,
+    t: &Theme,
+) {
+    if reading.first >= reading.lines() || area.height < 2 {
         return;
     }
-    y += 1;
     put(
         buf,
-        body.x,
-        y,
-        &"─".repeat(width.min(88)),
+        area.x,
+        area.y,
+        &"─".repeat(usize::from(area.width).min(MEASURE)),
         style(t.rule, t.body),
-        body.width,
+        area.width,
     );
-    y += 1;
-    for (number, text) in &item.excerpt {
-        if y >= bottom {
+    let rows = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
+    let digits = digits_for(reading.lines());
+    let room = usize::from(rows.width).saturating_sub(digits + NUMBER_GAP.len());
+    let screen = reading.screen(Window {
+        top: reading.first,
+        top_row: 0,
+        height: usize::from(rows.height),
+        from: 0,
+        room,
+        wraps,
+    });
+    draw_rows(buf, rows, &screen, digits, None, t);
+}
+
+fn inside(buf: &mut Buffer, body: Rect, app: &mut App, item: &Item) {
+    let t = app.theme;
+    let wraps = app.custom.wraps();
+    let kind = item.kind.clone();
+    path_line(buf, body, &t, item);
+    let area = Rect::new(
+        body.x,
+        body.y + TEXT_TOP.min(body.height),
+        body.width,
+        body.height.saturating_sub(TEXT_TOP),
+    );
+    let reading = match app.custom.page.as_mut().map(|page| &mut page.read) {
+        Some(Ok(reading)) => reading,
+        Some(Err(why)) => {
+            head(buf, body, &t, &item.name, &[kind]);
+            note(buf, area, &t, &format!("cannot read it now: {why}"));
             return;
         }
+        None => {
+            head(buf, body, &t, &item.name, &[kind]);
+            return;
+        }
+    };
+    if reading.lines() == 0 {
+        head(buf, body, &t, &item.name, &[kind]);
+        note(buf, area, &t, "empty file");
+        return;
+    }
+    let digits = digits_for(reading.lines());
+    let room = usize::from(area.width).saturating_sub(digits + NUMBER_GAP.len());
+    reading.fit(room, wraps);
+    let screen = reading.screen(Window {
+        top: reading.top,
+        top_row: reading.row,
+        height: usize::from(area.height),
+        from: if wraps { 0 } else { reading.columns },
+        room,
+        wraps,
+    });
+    reading.seen = Seen {
+        room,
+        rows: usize::from(area.height),
+        longest: screen.longest,
+    };
+    let place = place_in_the_file(reading, &screen, room, wraps);
+    head(
+        buf,
+        body,
+        &t,
+        &item.name,
+        &[format!("{place}{HEAD_GAP}{kind}"), place],
+    );
+    draw_rows(buf, area, &screen, digits, Some(reading.top), &t);
+}
+
+fn digits_for(lines: usize) -> usize {
+    lines.to_string().len().max(FEWEST_DIGITS)
+}
+
+fn lines_shown(first: usize, last: usize, total: usize) -> String {
+    match first == last {
+        true => format!("line {first} of {total}"),
+        false => format!("lines {first}–{last} of {total}"),
+    }
+}
+
+fn place_in_the_file(reading: &Reading, screen: &Screen, room: usize, wraps: bool) -> String {
+    let mut facts = Vec::new();
+    if !wraps && reading.columns > 0 {
+        let first = reading.columns + 1;
+        facts.push(format!("columns {first}–{}", reading.columns + room));
+    }
+    let last = screen.last_line().unwrap_or(reading.top);
+    facts.push(lines_shown(reading.top + 1, last + 1, reading.lines()));
+    facts.join(" · ")
+}
+
+fn draw_rows(
+    buf: &mut Buffer,
+    area: Rect,
+    screen: &Screen,
+    digits: usize,
+    cursor: Option<usize>,
+    t: &Theme,
+) {
+    let gutter = digits + NUMBER_GAP.len();
+    let room = usize::from(area.width).saturating_sub(gutter);
+    for (y, shown) in (area.y..area.y + area.height).zip(&screen.rows) {
+        let bg = match cursor == Some(shown.line) {
+            true => t.active_row,
+            false => t.body,
+        };
+        let number = match shown.first {
+            true => format!("{:>digits$}", shown.line + 1),
+            false => " ".repeat(digits),
+        };
         Line::new()
-            .push(format!("{number:>4}  "), style(t.muted, t.body))
-            .push(util::sanitize_line(text), style(t.text2, t.body))
-            .draw(buf, body.x, y, body.width);
-        y += 1;
+            .bg(bg)
+            .push(number, style(t.muted, bg))
+            .push(NUMBER_GAP, style(t.text, bg))
+            .draw(buf, area.x, y, area.width);
+        if room == 0 {
+            continue;
+        }
+        let x = area.x + gutter as u16;
+        if shown.row.more_before {
+            code::more_before(buf, x - 1, y, t, bg);
+        }
+        code::draw(buf, Rect::new(x, y, room as u16, 1), &shown.row, t, bg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_written_in_full_and_its_hint_gives_way_first() {
+        let name = "security-findings-stay-private-until-released";
+        assert_eq!(
+            name_and_hint(name, "feedback", 60),
+            (name.to_string(), "feedback".to_string())
+        );
+        assert_eq!(
+            name_and_hint(name, "a much longer hint than fits", 60),
+            (name.to_string(), "a much longe…".to_string())
+        );
+        assert_eq!(
+            name_and_hint(name, "feedback", 50),
+            (name.to_string(), String::new())
+        );
+        let (cut, hint) = name_and_hint(name, "feedback", 20);
+        assert_eq!((util::width(&cut), hint.as_str()), (20, ""));
+        assert!(cut.ends_with('…'));
+        assert_eq!(
+            name_and_hint("CLAUDE.md", "", 4),
+            ("CLA…".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn a_name_and_its_hint_never_take_more_than_the_room() {
+        let names = ["", "x", "日本語の名前", "a-very-long-name-with-dashes"];
+        let hints = ["", "Bash", "opus · 14 allowed · 2 denied", "説明の文"];
+        for name in names {
+            for hint in hints {
+                for room in 0..50 {
+                    let (n, h) = name_and_hint(name, hint, room);
+                    let gap = if h.is_empty() { 0 } else { GAP };
+                    let used = util::width(&n) + gap + util::width(&h);
+                    assert!(used <= room, "{name:?} {hint:?} in {room}: {n:?} {h:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_description_stops_after_six_lines_with_a_mark() {
+        let desc = "word ".repeat(200);
+        let lines = description(desc.trim(), 20);
+        assert_eq!(lines.len(), DESC_LINES);
+        assert!(lines.last().unwrap().ends_with('…'));
+        assert!(lines.iter().all(|line| util::width(line) <= 20));
+        assert_eq!(description("short", 20), ["short"]);
+    }
+
+    #[test]
+    fn the_place_names_one_line_alone_and_several_as_a_range() {
+        assert_eq!(lines_shown(9, 33, 62), "lines 9–33 of 62");
+        assert_eq!(lines_shown(4, 4, 4), "line 4 of 4");
+        assert_eq!(digits_for(7), 4);
+        assert_eq!(digits_for(123_456), 6);
     }
 }

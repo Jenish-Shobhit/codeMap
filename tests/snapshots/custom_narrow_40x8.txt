@@ -1,0 +1,8 @@
+  project   global   tools   other agen…
+
+ CLAUDE.md       instructions · project
+ <tmp>/demo/CLAUDE.md
+
+ A small service with a review
+ workflow.
+

@@ -98,7 +98,7 @@ only after a question that a plain `y` answers. [Keys](keys.md#the-editor-the-br
 
 ## Customisations
 
-<img src="assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, two skills, an agent, a command, a hook and an MCP server listed with counts, and the selected skill's description, size and first lines on the right.">
+<img src="assets/customisations.svg" width="100%" alt="The Customisations popup on its project scope: instructions, settings, two skills, an agent, a command, a hook and an MCP server listed with counts, and the selected skill's description, size and text with line numbers on the right.">
 
 What the agent in front of you runs with, read from the files that define it.
 Four scopes, on `1` to `4`:
@@ -115,14 +115,38 @@ up. The popup opens on the project when the repository has a `.claude` folder
 or a `CLAUDE.md`, and on global otherwise. Backup copies such as
 `config.toml.bak` are counted, not listed.
 
-It shows names, descriptions and counts. It never shows the values of
-environment variables, or the arguments or addresses of MCP servers beyond the
-host. From tool configuration it shows each file's name and size and a few
-chosen values: herdr's theme, prefix key, number of key bindings and plugin
-names; yazi's opener names and counts of rules and keys; the theme and font
-of Ghostty and the font of kitty; and the first line with text of neovim's
-`init.lua` or `init.vim`. Of shell, tmux and git configuration it shows only
-the name and size.
+Names are written in full. The list grows to fit its longest row, up to about
+two fifths of the popup; when a row still does not fit, its muted hint gives
+way before its name is cut.
+
+Under the facts of an instruction file, skill, agent, command or memory file
+comes its text, with line numbers and in colours from your herdr theme:
+Markdown headings, `**bold**`, code and list marks. Long lines wrap, and the
+text starts at the first line after the front matter. `tab` steps into the
+file to read all of it from the top: `j` `k` scroll, `g` `G` go to the first
+or last line, `w` stops wrapping long lines or wraps them again, and while
+they do not wrap `l` `h` scroll sideways and `0` `$` jump to the first column
+or the end of the longest line. The top line says where you are, as
+`lines 9–33 of 62`, or `columns 17–110 · lines 9–33 of 62` once you scroll
+right. `⏎` opens the file in your editor at the highlighted line, and `⎋`,
+`⌫`, `tab` or `h` at the left edge go back to the list. The choice of `w`
+holds for every file until codeMap closes.
+
+`/` finds an entry by name in the scope you are on, as in Files: what you type
+shows on the last row, the list keeps only the entries that match with their
+counts, `↑` `↓` pick, `⏎` keeps the one you found and `⎋` goes back to where
+you were.
+
+It shows names, descriptions and counts, and the text of instruction, skill,
+agent, command and memory files, which the agent reads as well. It never
+shows the text of settings, hooks, MCP servers, plugins or tool
+configuration, the values of environment variables, or the arguments or
+addresses of MCP servers beyond the host; `tab` on one of those says its text
+is not shown. From tool configuration it shows each file's name and size and
+a few chosen values: herdr's theme, prefix key, number of key bindings and
+plugin names; yazi's opener names and counts of rules and keys; the theme and
+font of Ghostty and the font of kitty. Of neovim, shell, tmux and git
+configuration it shows only the name and size.
 
 ## Status
 

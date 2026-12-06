@@ -663,3 +663,71 @@ fn files_preview_scrolls_sideways_wraps_and_asks_before_it_opens_a_script() {
         .expect("q quits")
         .success());
 }
+
+#[test]
+fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
+    let mut lines: Vec<String> = vec!["# demo".into(), String::new(), "First rule.".into()];
+    lines.extend((4..=60).map(|n| format!("line {n}")));
+    lines.push(format!("wide{}", " word".repeat(60)));
+    let claude = lines.join("\n");
+    let repo = repo_with(&[
+        ("CLAUDE.md", &claude),
+        (
+            ".claude/agents/planner.md",
+            "---\nname: planner\ndescription: Plans the work.\n---\n\nPlan first.\n",
+        ),
+    ]);
+    let home = TempDir::new("pty-custom-home");
+    let state = TempDir::new("pty-custom-state");
+    let home_s = home.path().display().to_string();
+    let config_s = home.path().join(".config").display().to_string();
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "customisations"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            ("HOME", &home_s),
+            ("XDG_CONFIG_HOME", &config_s),
+        ],
+        120,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &["Instructions", "CLAUDE.md", "planner", "   3  First rule."],
+    );
+    press(&mut p, b"\t", "lines 1–");
+    press(&mut p, b"j", "lines 2–");
+    press(&mut p, b"k", "lines 1–");
+    press(&mut p, b"G", "line 61 of 61");
+    press(&mut p, b"g", "lines 1–");
+    press(&mut p, b"w", "not wrapping long lines");
+    press(&mut p, b"G", "line 61 of 61");
+    press(&mut p, b"l", "columns 17–");
+    press(&mut p, b"$", "–304 · line 61 of 61");
+    press_until_gone(&mut p, b"0", "columns");
+    press(&mut p, b"l", "columns 17–");
+    press_until_gone(&mut p, b"h", "columns");
+    press_until_gone(&mut p, b"h", "line 61 of 61");
+    press(&mut p, b"\t", "line 61 of 61");
+    press_until_gone(&mut p, b"\x1b", "line 61 of 61");
+    press(&mut p, b"\t", "line 61 of 61");
+    press_until_gone(&mut p, b"\x7f", "line 61 of 61");
+    press(&mut p, b"/", "pick");
+    press(&mut p, b"plan", "   6  Plan first.");
+    press_until_gone(&mut p, b"\r", "pick");
+    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    press(&mut p, b"/", "pick");
+    press(&mut p, b"\x1b[200~CLAUDE\x1b[201~", "   3  First rule.");
+    press_until_gone(&mut p, b"\x1b", "pick");
+    press(&mut p, b"/", "pick");
+    press(&mut p, b"zzz", "no entry matches");
+    press_until_gone(&mut p, b"\x1b", "no entry matches");
+    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
+}

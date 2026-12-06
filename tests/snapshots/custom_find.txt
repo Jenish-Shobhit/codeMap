@@ -1,0 +1,50 @@
+  project   global   tools   other agents                                                                                                                  demo
+
+ Agents                                                 1   planner                                                                             agent · project
+   planner                Plans the work before any edit.   <tmp>/demo/.claude/agents/planner.md
+
+                                                            Plans the work before any edit.
+
+                                                            Model  opus
+                                                            Tools  Read, Grep
+                                                            Size   8 lines
+
+                                                            ────────────────────────────────────────────────────────────────────────────────────────────────
+                                                               8  Plan first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                            / plan█   ↑ ↓ pick · enter go · esc cancel

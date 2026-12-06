@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Pictures, PDFs, audio, video, plain text and Markdown open at once; a
   script, an app or any other file the system might run opens only after a
   question (#48).
+- Customisations shows the text of the selected instruction, skill, agent,
+  command or memory file under its facts, with line numbers, colours and long
+  lines wrapped. `tab` steps into the file to read all of it: `j` `k` `g` `G`
+  scroll, `w` wraps or unwraps long lines, `l` `h` `0` `$` scroll sideways,
+  `⏎` opens it in the editor at the highlighted line, and `⎋` or `⌫` go back.
+  The top line says where you are, such as `lines 9–33 of 62`. `/` finds an
+  entry by name, as in Files (#60).
 
 ### Changed
 
@@ -58,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their author and age, and the files that differ from main with a bar each.
   Worktrees shows each branch as a chip, says `no agent` where none works,
   and adds the last commit and a bar beside each changed file (#57).
+- Customisations writes names in full, and its list grows to fit them, up to
+  about two fifths of the popup; a row's hint sits at its right edge and gives
+  way before the name. Kinds are titled in the accent colour with their count;
+  an empty kind keeps its title and `0`, muted (#60).
 
 ### Fixed
 

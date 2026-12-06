@@ -6,6 +6,7 @@ use crate::app::{App, Focus, Input, InputKind, Location, Outcome, View};
 use crate::commit::Field;
 use crate::custom::Scope;
 use crate::open::{Browser, Opener};
+use crate::reading::Reading;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -68,6 +69,10 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             }
             if app.view == View::Status && app.status.focus == Focus::Body {
                 app.status.focus = Focus::Rail;
+                return Action::Redraw;
+            }
+            if page == View::Custom && app.custom.inside {
+                app.custom.step_out();
                 return Action::Redraw;
             }
             return quit(app);
@@ -172,6 +177,14 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             });
             return Action::Redraw;
         }
+        KeyCode::Char('/') if page == View::Custom => {
+            app.custom.start_find();
+            app.input = Some(Input {
+                kind: InputKind::FindEntry,
+                text: String::new(),
+            });
+            return Action::Redraw;
+        }
         KeyCode::Char('/') if in_the_commit_list(app, page) => {
             app.start_find();
             return Action::Redraw;
@@ -233,6 +246,7 @@ pub fn paste(app: &mut App, text: &str) -> Action {
     match input.kind {
         InputKind::Filter => app.update_filter(&typed),
         InputKind::FindCommit => app.update_find(&typed),
+        InputKind::FindEntry => app.custom.update_find(&typed),
         InputKind::Comment { .. } | InputKind::BranchName => {}
     }
     Action::Redraw
@@ -402,6 +416,12 @@ fn help_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn toggle_focus(app: &mut App) {
+    if app.page() == View::Custom {
+        if let Some(said) = app.custom.tab() {
+            app.message = Some(said);
+        }
+        return;
+    }
     let focus = match app.page() {
         View::Files => &mut app.files.focus,
         View::Status => &mut app.status.focus,
@@ -419,8 +439,10 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
     let Some(input) = app.input.as_mut() else {
         return Action::None;
     };
-    let filtering = input.kind == InputKind::Filter;
-    let finding = input.kind == InputKind::FindCommit;
+    let kind = input.kind.clone();
+    let filtering = kind == InputKind::Filter;
+    let finding = kind == InputKind::FindCommit;
+    let entry = input.kind == InputKind::FindEntry;
     match key.code {
         KeyCode::Esc => {
             app.input = None;
@@ -429,6 +451,9 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
             }
             if finding {
                 app.finish_find(false);
+            }
+            if entry {
+                app.custom.finish_find(false);
             }
         }
         KeyCode::Enter => match input.kind.clone() {
@@ -439,6 +464,10 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
             InputKind::FindCommit => {
                 app.input = None;
                 app.finish_find(true);
+            }
+            InputKind::FindEntry => {
+                app.input = None;
+                app.custom.finish_find(true);
             }
             InputKind::Comment {
                 path,
@@ -460,10 +489,12 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Down if filtering => app.files_move(1),
         KeyCode::Up if finding => app.find_move(-1),
         KeyCode::Down if finding => app.find_move(1),
+        KeyCode::Up if entry => app.custom.move_by(-1),
+        KeyCode::Down if entry => app.custom.move_by(1),
         KeyCode::Backspace => {
             input.text.pop();
             let text = input.text.clone();
-            typed(app, &text, filtering, finding);
+            typed(app, &text, &kind);
         }
         KeyCode::Char(c) => {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -474,23 +505,53 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
                 input.text.push(c);
             }
             let text = input.text.clone();
-            typed(app, &text, filtering, finding);
+            typed(app, &text, &kind);
         }
         _ => return Action::None,
     }
     Action::Redraw
 }
 
-fn typed(app: &mut App, text: &str, filtering: bool, finding: bool) {
-    if filtering {
-        app.update_filter(text);
-    }
-    if finding {
-        app.update_find(text);
+fn typed(app: &mut App, text: &str, kind: &InputKind) {
+    match kind {
+        InputKind::Filter => app.update_filter(text),
+        InputKind::FindCommit => app.update_find(text),
+        InputKind::FindEntry => app.custom.update_find(text),
+        InputKind::Comment { .. } | InputKind::BranchName => {}
     }
 }
 
+fn custom_text_key(app: &mut App, key: KeyEvent) -> Action {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let sideways = !app.custom.wraps();
+    let custom = &mut app.custom;
+    match key.code {
+        KeyCode::Char('d') if ctrl => custom.scroll_text(15),
+        KeyCode::Char('u') if ctrl => custom.scroll_text(-15),
+        KeyCode::Up | KeyCode::Char('k') => custom.scroll_text(-1),
+        KeyCode::Down | KeyCode::Char('j') => custom.scroll_text(1),
+        KeyCode::PageDown | KeyCode::Char(' ') => custom.scroll_text(30),
+        KeyCode::PageUp => custom.scroll_text(-30),
+        KeyCode::Char('g') | KeyCode::Home => custom.text_top(),
+        KeyCode::Char('G') | KeyCode::End => custom.text_end(),
+        KeyCode::Right | KeyCode::Char('l') if sideways => custom.sideways(Reading::right),
+        KeyCode::Left | KeyCode::Char('h') if !custom.at_the_left_edge() => {
+            custom.sideways(Reading::left)
+        }
+        KeyCode::Left | KeyCode::Char('h') | KeyCode::Backspace => custom.step_out(),
+        KeyCode::Char('0') if sideways => custom.sideways(Reading::first_column),
+        KeyCode::Char('$') if sideways => custom.sideways(Reading::last_column),
+        KeyCode::Char('w') if !ctrl => app.message = Some(custom.toggle_wrap().to_string()),
+        KeyCode::Enter => return edit(app),
+        _ => return Action::None,
+    }
+    Action::Redraw
+}
+
 fn custom_key(app: &mut App, key: KeyEvent) -> Action {
+    if app.custom.inside {
+        return custom_text_key(app, key);
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     match key.code {
         KeyCode::Char('d') if ctrl => app.custom.move_by(10),

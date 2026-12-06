@@ -316,6 +316,7 @@ impl HistoryState {
 pub enum InputKind {
     Filter,
     FindCommit,
+    FindEntry,
     Comment {
         path: String,
         start: u32,
@@ -729,6 +730,7 @@ impl App {
             .roots
             .clone()
             .unwrap_or_else(|| Roots::from_env(&self.root));
+        self.custom.roots = Some(roots.clone());
         self.spawn(move |tx| {
             let scanned = custom::Scope::ALL
                 .map(|scope| (scope, custom::scan(scope, &roots)))
@@ -1181,7 +1183,7 @@ impl App {
             View::Files => self.file_location(),
             View::Custom => self.custom.selected().map(|item| Location {
                 path: item.path.display().to_string(),
-                line: None,
+                line: self.custom.line(),
                 dir: item.dir,
             }),
             View::Status => self.status.location(),
