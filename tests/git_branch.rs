@@ -80,10 +80,14 @@ fn the_list_gives_each_branch_its_upstream_and_how_far_apart_they_are() {
         read.remotes,
         [Remote {
             name: "origin".into(),
-            branches: 3
-        }]
+            branches: vec!["main".into(), "feat/ahead".into(), "feat/both".into()]
+        }],
+        "the branch origin/HEAD names comes first"
     );
     assert_eq!(read.default.as_deref(), Some("refs/heads/main"));
+    let main = named(p, "main");
+    assert_eq!(main.author, "Test");
+    assert_eq!(main.time.to_string(), git(p, &["log", "-1", "--format=%at", "main"]).trim());
 }
 
 #[test]
@@ -195,18 +199,20 @@ fn the_commits_a_branch_has_that_the_default_branch_does_not() {
     let p = remoted.root.as_path();
     let unique =
         |name: &str, shown| branch::unique_commits(p, name, "refs/heads/main", shown).unwrap();
-    let subjects =
-        |found: &Unique| -> Vec<String> { found.commits.iter().map(|(_, s)| s.clone()).collect() };
+    let subjects = |found: &Unique| -> Vec<String> {
+        found.commits.iter().map(|c| c.subject.clone()).collect()
+    };
     let notes = unique("local-only", 30);
-    assert_eq!(notes.total, 3);
+    assert_eq!((notes.total, notes.behind), (3, 0));
     assert_eq!(
         subjects(&notes),
         ["docs: note 3", "docs: note 2", "docs: note 1"],
         "newest first"
     );
-    let newest = &notes.commits[0].0;
-    assert_eq!(newest.len(), 7);
-    assert!(tip(p, "local-only").starts_with(newest.as_str()));
+    let newest = &notes.commits[0];
+    assert_eq!(newest.sha, tip(p, "local-only"));
+    assert_eq!((newest.author.as_str(), newest.refs.len()), ("Test", 0));
+    assert!(newest.time > 0);
     let capped = unique("local-only", 2);
     assert_eq!(
         (capped.total, subjects(&capped)),
@@ -221,6 +227,71 @@ fn the_commits_a_branch_has_that_the_default_branch_does_not() {
         branch::unique_commits(p, "feat/ahead", "refs/remotes/origin/feat/ahead", 30).unwrap();
     assert_eq!(against_the_remote.total, 2);
     assert!(branch::unique_commits(p, "no-such-branch", "refs/heads/main", 30).is_err());
+}
+
+fn told(found: &Unique) -> Vec<String> {
+    found
+        .files
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let binary = if c.binary { " binary" } else { "" };
+            format!("{} {} +{} -{}{binary}", c.status.letter(), c.path, c.adds, c.dels)
+        })
+        .collect()
+}
+
+#[test]
+fn a_branch_is_compared_with_main_from_where_the_two_parted() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    commit_file(p, "keep.py", "a\nb\nc\n", "feat: keep");
+    write(p, "old.md", "one\ntwo\nthree\nfour\nfive\n");
+    commit_file(p, "gone.txt", "x\n", "chore: more files");
+    git(p, &["switch", "-q", "-c", "feat/files"]);
+    commit_file(p, "keep.py", "a\nB\nc\nd\n", "feat: change keep");
+    git(p, &["rm", "-q", "gone.txt"]);
+    git(p, &["mv", "old.md", "new.md"]);
+    write(p, "logo.bin", "\0\u{1}\u{2}");
+    write(p, "we ird name.py", "x = 1\n");
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "feat: move things"]);
+    git(p, &["switch", "-q", "main"]);
+    commit_file(p, "main.py", "m = 1\n", "feat: only on main");
+    commit_file(p, "keep.py", "A\nb\nc\n", "fix: main changes keep too");
+    git(p, &["branch", "-q", "same", "main"]);
+    let before = everything(p);
+    let found = branch::unique_commits(p, "feat/files", "refs/heads/main", 30).unwrap();
+    assert_eq!((found.total, found.behind), (2, 2));
+    assert_eq!(
+        told(&found),
+        [
+            "M keep.py +2 -1",
+            "D gone.txt +0 -1",
+            "A we ird name.py +1 -0",
+            "A logo.bin +0 -0 binary",
+            "R new.md +0 -0",
+        ],
+        "biggest first, and main's own change to keep.py is not in it"
+    );
+    let merged = branch::unique_commits(p, "main", "refs/heads/feat/files", 30).unwrap();
+    assert_eq!((merged.total, merged.behind), (2, 2));
+    let same = branch::unique_commits(p, "same", "refs/heads/main", 30).unwrap();
+    assert_eq!(same, Unique::default());
+    assert_eq!(before, everything(p), "comparing writes nothing");
+}
+
+#[test]
+fn a_branch_with_no_commit_in_common_with_main_still_counts_its_commits() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    git(p, &["switch", "-q", "--orphan", "pages"]);
+    commit_file(p, "index.html", "<p>hi</p>\n", "docs: a page");
+    git(p, &["switch", "-q", "-f", "main"]);
+    let found = branch::unique_commits(p, "pages", "refs/heads/main", 30).unwrap();
+    assert_eq!((found.total, found.behind, found.commits.len()), (1, 1, 1));
+    assert!(found.files.is_err(), "{:?}", found.files);
 }
 
 #[test]

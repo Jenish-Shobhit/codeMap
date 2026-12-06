@@ -290,6 +290,7 @@ mod tests {
             locked: None,
             prunable: None,
             changes: Changes::Read(Default::default()),
+            last: None,
         }
     }
 

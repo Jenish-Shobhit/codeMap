@@ -4,18 +4,27 @@ use ratatui::style::Color;
 
 use super::branches::upstream_words;
 use super::files::status_color;
+use super::history::BAR_CELLS;
+use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::App;
 use crate::git::branch::short_sha;
 use crate::git::worktree::{Change, Changes, Checkout, Uncommitted};
+use crate::git::FileStatus;
 use crate::theme::Theme;
 use crate::util;
 use crate::worktrees::{shown_path, Agent, Entry, WorktreesState};
 
 const LABEL: usize = 14;
 const ROWS_EACH: usize = 2;
-const WIDEST_PATH: usize = 60;
+const INDENT: &str = "    ";
 const GAP: &str = "  ";
+const AFTER_AGENTS: &str = "   ";
+const BETWEEN_FACTS: &str = " · ";
+const FEWEST_CHIP_LETTERS: usize = 10;
+const FEWEST_SUBJECT_LETTERS: usize = 4;
+const COUNTS_WIDTH: usize = 11;
+const FEWEST_NAME_WIDTH: usize = 26;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
@@ -46,7 +55,7 @@ fn notice(app: &App) -> Option<(String, Color)> {
     app.worktrees
         .error
         .as_ref()
-        .map(|e| (format!("git: {}", util::sanitize_line(e)), t.del))
+        .map(|e| (format!("git: {}", parts::shown(e)), t.del))
 }
 
 fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
@@ -97,53 +106,94 @@ fn path_line(
         .push(util::truncate_left(&shown_path(&checkout.path), room), path)
 }
 
-fn summary(checkout: &Checkout, t: &Theme) -> Vec<(String, Color)> {
+pub fn steady_color(name: &str, t: &Theme) -> Color {
+    let palette = [t.renamed, t.config, t.modified];
+    palette[(util::fnv64(name.as_bytes()) % palette.len() as u64) as usize]
+}
+
+pub fn chip_fill(checkout: &Checkout, shown: bool, t: &Theme) -> Color {
+    match &checkout.branch {
+        None => t.muted,
+        Some(_) if shown => t.branch,
+        Some(name) => steady_color(name, t),
+    }
+}
+
+fn branch_chip(checkout: &Checkout, shown: bool, letters: usize, t: &Theme) -> Span {
+    let label = util::truncate(&parts::shown(&checkout.head_label()), letters);
+    parts::chip(&label, chip_fill(checkout, shown, t), t)
+}
+
+fn state_spans(checkout: &Checkout, t: &Theme, bg: Color) -> Vec<Span> {
     let uncommitted = match &checkout.changes {
-        Changes::Missing => return vec![("folder missing".into(), t.modified)],
-        Changes::Unreadable(_) => return vec![("unreadable".into(), t.del)],
+        Changes::Missing => return vec![("folder missing".into(), style(t.modified, bg))],
+        Changes::Unreadable(_) => return vec![("unreadable".into(), style(t.del, bg))],
         Changes::Read(uncommitted) => uncommitted,
     };
     if uncommitted.is_clean() {
-        return vec![("clean".into(), t.muted)];
+        return vec![("clean".into(), style(t.muted, bg))];
     }
-    let mut spans = vec![(util::plural(uncommitted.files(), "file", "files"), t.text2)];
-    if uncommitted.adds() > 0 {
-        spans.push((format!(" +{}", uncommitted.adds()), t.add));
-    }
-    if uncommitted.dels() > 0 {
-        spans.push((format!(" −{}", uncommitted.dels()), t.del));
+    let mut spans = vec![(
+        util::plural(uncommitted.files(), "file", "files"),
+        style(t.muted, bg),
+    )];
+    let counts = parts::counts(uncommitted.adds(), uncommitted.dels(), t, bg);
+    if !counts.is_empty() {
+        spans.push((" ".into(), style(t.muted, bg)));
+        spans.extend(counts);
     }
     spans
 }
 
-fn detail_line(entry: &Entry, selected: bool, t: &Theme) -> Line<'static> {
+fn agent_spans(state: &WorktreesState, entry: &Entry, t: &Theme, bg: Color) -> Vec<Span> {
+    if !state.agents_known {
+        return Vec::new();
+    }
+    if entry.agents.is_empty() {
+        return vec![
+            ("no agent".into(), style(t.muted, bg)),
+            (BETWEEN_FACTS.into(), style(t.muted, bg)),
+        ];
+    }
+    let mut spans = Vec::new();
+    for (i, agent) in entry.agents.iter().enumerate() {
+        if i > 0 {
+            spans.push((GAP.into(), style(t.muted, bg)));
+        }
+        let (mark, tone) = dot(agent, t);
+        spans.push((mark.into(), style(tone, bg)));
+        spans.push((parts::shown(&agent.name), style(t.text, bg)));
+    }
+    spans.push((AFTER_AGENTS.into(), style(t.muted, bg)));
+    spans
+}
+
+fn detail_line(
+    state: &WorktreesState,
+    entry: &Entry,
+    shown: bool,
+    selected: bool,
+    width: usize,
+    t: &Theme,
+) -> Line<'static> {
     let bg = if selected { t.active_row } else { t.rail };
     let checkout = &entry.checkout;
-    let head = if checkout.branch.is_some() {
-        t.branch
-    } else {
-        t.text2
-    };
     let plain = style(t.muted, bg);
-    let mut line = Line::new()
-        .bg(bg)
-        .push("    ", plain)
-        .push(util::sanitize_line(&checkout.head_label()), style(head, bg));
-    for agent in &entry.agents {
-        let (mark, tone) = dot(agent, t);
-        line = line
-            .push(GAP, plain)
-            .push(mark, style(tone, bg))
-            .push(util::sanitize_line(&agent.name), style(t.text2, bg));
-    }
-    line = line.push(GAP, plain);
-    for (text, color) in summary(checkout, t) {
-        line = line.push(text, style(color, bg));
-    }
+    let letters = (width / 2).max(FEWEST_CHIP_LETTERS);
+    let mut facts = agent_spans(state, entry, t, bg);
+    facts.extend(state_spans(checkout, t, bg));
     if checkout.locked.is_some() {
-        line = line.push(GAP, plain).push("locked", style(t.modified, bg));
+        facts.push((BETWEEN_FACTS.into(), plain));
+        facts.push(("locked".into(), plain));
     }
-    line
+    let chip = branch_chip(checkout, shown, letters, t);
+    let used = util::width(INDENT) + util::width(&chip.0) + util::width(GAP);
+    Line::new()
+        .fill(bg)
+        .push(INDENT, plain)
+        .extend([chip])
+        .push(GAP, plain)
+        .extend(parts::clip(facts, width.saturating_sub(used)))
 }
 
 fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
@@ -161,7 +211,7 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         let selected = i == state.sel;
         let shown = app.shows(&entry.checkout);
         rail.line(path_line(&entry.checkout, shown, selected, width, &t));
-        rail.line(detail_line(entry, selected, &t));
+        rail.line(detail_line(state, entry, shown, selected, width, &t));
     }
     top
 }
@@ -189,9 +239,9 @@ fn standing(app: &App, checkout: &Checkout, t: &Theme) -> Line<'static> {
 fn branch_line(checkout: &Checkout, t: &Theme) -> Line<'static> {
     let line = labelled("branch", t);
     match (&checkout.branch, &checkout.head) {
-        (Some(branch), Some(_)) => line.push(util::sanitize_line(branch), style(t.branch, t.body)),
+        (Some(branch), Some(_)) => line.push(parts::shown(branch), style(t.branch, t.body)),
         (Some(branch), None) => line
-            .push(util::sanitize_line(branch), style(t.branch, t.body))
+            .push(parts::shown(branch), style(t.branch, t.body))
             .push(" · no commits yet", style(t.muted, t.body)),
         (None, Some(head)) => line.push(
             format!("none · HEAD is detached at {}", short_sha(head)),
@@ -219,7 +269,7 @@ fn agent_lines(state: &WorktreesState, entry: &Entry, t: &Theme) -> Vec<Line<'st
     let longest = entry
         .agents
         .iter()
-        .map(|agent| util::width(&agent.name))
+        .map(|agent| util::width(&parts::shown(&agent.name)))
         .max()
         .unwrap_or(0);
     entry
@@ -232,15 +282,38 @@ fn agent_lines(state: &WorktreesState, entry: &Entry, t: &Theme) -> Vec<Line<'st
             labelled(if i == 0 { "agents" } else { "" }, t)
                 .push(mark, style(tone, t.body))
                 .push(
-                    util::pad(&util::sanitize_line(&agent.name), longest),
+                    util::pad(&parts::shown(&agent.name), longest),
                     style(t.text, t.body),
                 )
                 .push(
-                    format!("  {}", util::sanitize_line(status)),
+                    format!("  {}", parts::shown(status)),
                     style(t.muted, t.body),
                 )
         })
         .collect()
+}
+
+fn last_commit_line(
+    checkout: &Checkout,
+    width: usize,
+    now: i64,
+    t: &Theme,
+) -> Option<Line<'static>> {
+    let commit = checkout.last.as_ref()?;
+    let text = style(t.text, t.body);
+    let mut facts = vec![commit.short().to_string()];
+    let age = (commit.time > 0).then(|| util::ago_in_words(commit.time, now));
+    let around: usize = facts
+        .iter()
+        .chain(age.iter())
+        .map(|fact| util::width(fact) + util::width(BETWEEN_FACTS))
+        .sum();
+    let room = width.saturating_sub(LABEL + around);
+    if room >= FEWEST_SUBJECT_LETTERS && !commit.subject.is_empty() {
+        facts.push(util::truncate(&parts::shown(&commit.subject), room));
+    }
+    facts.extend(age);
+    Some(labelled("last commit", t).push(facts.join(BETWEEN_FACTS), text))
 }
 
 fn said_by_git(label: &str, why: &Option<String>, t: &Theme) -> Option<Line<'static>> {
@@ -248,24 +321,107 @@ fn said_by_git(label: &str, why: &Option<String>, t: &Theme) -> Option<Line<'sta
     let said = if why.is_empty() {
         "yes".to_string()
     } else {
-        util::sanitize_line(why)
+        parts::shown(why)
     };
     Some(labelled(label, t).push(said, style(t.modified, t.body)))
 }
 
+pub struct ChangeColumns {
+    pub name: usize,
+    pub largest: usize,
+}
+
+fn has_bar(change: &Change) -> bool {
+    change.status != FileStatus::Untracked && !change.binary
+}
+
+pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
+    let longest = listed
+        .iter()
+        .map(|change| util::width(&parts::shown(&change.path)))
+        .max()
+        .unwrap_or(0);
+    let largest = listed
+        .iter()
+        .filter(|change| has_bar(change))
+        .map(|change| change.adds.saturating_add(change.dels))
+        .max()
+        .unwrap_or(0);
+    let room = width.saturating_sub(2 + COUNTS_WIDTH + BAR_CELLS + 1);
+    ChangeColumns {
+        name: (longest + 2).max(FEWEST_NAME_WIDTH).min(room),
+        largest,
+    }
+}
+
+pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<'static> {
+    let name = util::truncate_left(
+        &parts::shown(&change.path),
+        columns.name.saturating_sub(1),
+    );
+    let counts = match change.binary {
+        true => vec![("binary".to_string(), style(t.modified, t.body))],
+        false => parts::counts(change.adds, change.dels, t, t.body),
+    };
+    let line = Line::new()
+        .push(
+            format!("{} ", change.status.letter()),
+            style(status_color(t, change.status), t.body),
+        )
+        .push(util::pad(&name, columns.name), style(t.text, t.body));
+    if !has_bar(change) {
+        return line.extend(counts);
+    }
+    line.extend(parts::fill_to(
+        counts,
+        COUNTS_WIDTH,
+        style(t.muted, t.body),
+    ))
+    .extend(parts::bar(
+        change.adds,
+        change.dels,
+        columns.largest,
+        BAR_CELLS,
+        t,
+        t.body,
+    ))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Staged,
+    NotStaged,
+}
+
+impl Group {
+    fn title(self) -> &'static str {
+        match self {
+            Group::Staged => "staged",
+            Group::NotStaged => "not staged",
+        }
+    }
+
+    fn color(self, t: &Theme) -> Color {
+        match self {
+            Group::Staged => t.add,
+            Group::NotStaged => t.modified,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row<'a> {
-    Title(&'static str, usize),
+    Title(Group, usize),
     File(&'a Change),
     Gap,
     More(usize),
 }
 
 fn change_rows(uncommitted: &Uncommitted, room: usize) -> Vec<Row<'_>> {
-    let mut rows = vec![Row::Title("staged", uncommitted.staged.len())];
+    let mut rows = vec![Row::Title(Group::Staged, uncommitted.staged.len())];
     rows.extend(uncommitted.staged.iter().map(Row::File));
     rows.push(Row::Gap);
-    rows.push(Row::Title("not staged", uncommitted.unstaged.len()));
+    rows.push(Row::Title(Group::NotStaged, uncommitted.unstaged.len()));
     rows.extend(uncommitted.unstaged.iter().map(Row::File));
     if rows.len() <= room {
         return rows;
@@ -283,31 +439,16 @@ fn change_rows(uncommitted: &Uncommitted, room: usize) -> Vec<Row<'_>> {
     rows
 }
 
-fn change_line(change: &Change, path_width: usize, t: &Theme) -> Line<'static> {
-    let path = util::truncate_left(&util::sanitize_line(&change.path), path_width);
-    let mut line = Line::new()
-        .push(
-            format!("{} ", change.status.letter()),
-            style(status_color(t, change.status), t.body),
-        )
-        .push(util::pad(&path, path_width), style(t.text, t.body));
-    if change.binary {
-        return line.push(" bin", style(t.modified, t.body));
-    }
-    if change.adds > 0 {
-        line = line.push(format!(" +{}", change.adds), style(t.add, t.body));
-    }
-    if change.dels > 0 {
-        line = line.push(format!(" −{}", change.dels), style(t.del, t.body));
-    }
-    line
-}
-
-fn changes_lines(checkout: &Checkout, body: Rect, room: usize, t: &Theme) -> Vec<Line<'static>> {
+fn changes_lines(
+    checkout: &Checkout,
+    width: usize,
+    room: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
     let uncommitted = match &checkout.changes {
         Changes::Missing => return Vec::new(),
         Changes::Unreadable(why) => {
-            let said = format!("git: {}", util::sanitize_line(why));
+            let said = format!("git: {}", parts::shown(why));
             return vec![Line::new().push(said, style(t.del, t.body))];
         }
         Changes::Read(uncommitted) => uncommitted,
@@ -316,23 +457,21 @@ fn changes_lines(checkout: &Checkout, body: Rect, room: usize, t: &Theme) -> Vec
         return vec![muted("nothing to commit, working tree clean", t)];
     }
     let rows = change_rows(uncommitted, room);
-    let longest = rows
+    let listed: Vec<&Change> = rows
         .iter()
         .filter_map(|row| match row {
-            Row::File(change) => Some(util::width(&change.path)),
+            Row::File(change) => Some(*change),
             _ => None,
         })
-        .max()
-        .unwrap_or(0);
-    let path_width = longest
-        .min((body.width as usize).saturating_sub(16))
-        .clamp(8, WIDEST_PATH);
+        .collect();
+    let columns = change_columns(&listed, width);
     rows.iter()
         .map(|row| match row {
-            Row::Title(title, files) => {
-                Line::new().push(format!("{title} · {files}"), bold(style(t.text2, t.body)))
-            }
-            Row::File(change) => change_line(change, path_width, t),
+            Row::Title(group, files) => Line::new().push(
+                format!("{} · {files}", group.title()),
+                bold(style(group.color(t), t.body)),
+            ),
+            Row::File(change) => change_line(change, &columns, t),
             Row::Gap => Line::new(),
             Row::More(files) => muted(format!("and {files} more"), t),
         })
@@ -342,7 +481,8 @@ fn changes_lines(checkout: &Checkout, body: Rect, room: usize, t: &Theme) -> Vec
 fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
     let t = app.theme;
     let checkout = &entry.checkout;
-    let path = util::truncate_left(&shown_path(&checkout.path), body.width as usize);
+    let width = body.width as usize;
+    let path = util::truncate_left(&shown_path(&checkout.path), width);
     let mut lines = vec![
         Line::new().push(path, bold(style(t.text, t.body))),
         standing(app, checkout, &t),
@@ -351,18 +491,20 @@ fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
         upstream_line(checkout, &t),
     ];
     lines.extend(agent_lines(&app.worktrees, entry, &t));
+    lines.extend(last_commit_line(checkout, width, util::now_unix(), &t));
     lines.extend(said_by_git("locked", &checkout.locked, &t));
     lines.extend(said_by_git("prunable", &checkout.prunable, &t));
     lines.push(Line::new());
     let room = (body.height as usize).saturating_sub(lines.len());
-    lines.extend(changes_lines(checkout, body, room, &t));
+    lines.extend(changes_lines(checkout, width, room, &t));
     lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::FileStatus;
+    use crate::git::Commit;
+    use std::path::PathBuf;
 
     fn change(path: &str) -> Change {
         Change {
@@ -384,12 +526,29 @@ mod tests {
     fn told(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .map(|row| match row {
-                Row::Title(title, files) => format!("{title} · {files}"),
+                Row::Title(group, files) => format!("{} · {files}", group.title()),
                 Row::File(change) => change.path.clone(),
                 Row::Gap => String::new(),
                 Row::More(files) => format!("and {files} more"),
             })
             .collect()
+    }
+
+    fn words(line: &Line) -> String {
+        line.spans.iter().map(|(s, _)| s.as_str()).collect()
+    }
+
+    fn checkout(branch: Option<&str>) -> Checkout {
+        Checkout {
+            path: PathBuf::from("/code/repo"),
+            head: Some("580bef7c9a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f".into()),
+            branch: branch.map(str::to_string),
+            upstream: None,
+            locked: None,
+            prunable: None,
+            changes: Changes::Read(Uncommitted::default()),
+            last: None,
+        }
     }
 
     #[test]
@@ -439,5 +598,82 @@ mod tests {
         assert_eq!(told(&change_rows(&many, 2)), ["and 5 more"]);
         assert_eq!(told(&change_rows(&many, 1)), ["and 5 more"]);
         assert!(change_rows(&many, 0).is_empty());
+    }
+
+    #[test]
+    fn a_changed_file_has_a_bar_and_an_untracked_or_binary_one_does_not() {
+        let t = Theme::from_config_text("");
+        let edited = Change {
+            adds: 4,
+            dels: 2,
+            ..change("src/app.rs")
+        };
+        let new = Change {
+            status: FileStatus::Untracked,
+            adds: 3,
+            ..change("notes.md")
+        };
+        let picture = Change {
+            binary: true,
+            adds: 0,
+            ..change("logo.png")
+        };
+        let columns = change_columns(&[&edited, &new, &picture], 80);
+        assert_eq!((columns.name, columns.largest), (26, 6));
+        let bar = parts::BAR_CELL.repeat(BAR_CELLS);
+        assert_eq!(
+            words(&change_line(&edited, &columns, &t)),
+            format!("M {:<26}{:<11}{bar}", "src/app.rs", "+4 −2")
+        );
+        assert_eq!(
+            words(&change_line(&new, &columns, &t)),
+            format!("? {:<26}+3", "notes.md")
+        );
+        assert_eq!(
+            words(&change_line(&picture, &columns, &t)),
+            format!("M {:<26}binary", "logo.png")
+        );
+        let narrow = change_columns(&[&edited], 30);
+        assert_eq!(narrow.name, 30 - 2 - COUNTS_WIDTH - BAR_CELLS - 1);
+    }
+
+    #[test]
+    fn the_last_commit_gives_way_to_its_sha_and_age() {
+        let t = Theme::from_config_text("");
+        let now = 1_790_027_160;
+        let mut on_main = checkout(Some("main"));
+        assert!(last_commit_line(&on_main, 100, now, &t).is_none());
+        on_main.last = Some(Commit {
+            sha: "580bef7c9a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f".into(),
+            subject: "docs: bring CLAUDE.md and the help text up to date".into(),
+            time: now - 2 * 86_400,
+            ..Commit::default()
+        });
+        let line = |width| words(&last_commit_line(&on_main, width, now, &t).unwrap());
+        assert_eq!(
+            line(100),
+            "last commit   580bef7 · docs: bring CLAUDE.md and the help text up to date · 2 days ago"
+        );
+        assert_eq!(
+            line(50),
+            "last commit   580bef7 · docs: bring … · 2 days ago"
+        );
+        assert_eq!(line(20), "last commit   580bef7 · 2 days ago");
+    }
+
+    #[test]
+    fn the_shown_worktree_has_the_branch_colour_and_a_detached_one_is_muted() {
+        let t = Theme::from_config_text("");
+        let on_main = checkout(Some("main"));
+        assert_eq!(chip_fill(&on_main, true, &t), t.branch);
+        let other = chip_fill(&on_main, false, &t);
+        assert_ne!(other, t.branch);
+        assert_eq!(other, steady_color("main", &t), "the same every time");
+        assert_eq!(chip_fill(&checkout(None), false, &t), t.muted);
+        assert_eq!(chip_fill(&checkout(None), true, &t), t.muted);
+        for name in ["docs/keys", "feat/graph", "fix/x", "a", ""] {
+            let fill = steady_color(name, &t);
+            assert!([t.renamed, t.config, t.modified].contains(&fill), "{name}");
+        }
     }
 }
