@@ -226,11 +226,7 @@ fn status_tab_shows_what_is_staged_and_what_is_not() {
         assert!(screen.contains(needle), "missing {needle:?}\n{screen}");
     }
     press(&mut p, b"G", "util.py   +1 −1    not staged");
-    press(
-        &mut p,
-        b"\t",
-        "util.py   +1 −1    not staged    hunk 1 of 1",
-    );
+    press(&mut p, b"\t", "hunk 1 of 1");
     press(&mut p, b"]", "hunk 1 of 1");
     press(
         &mut p,
@@ -730,4 +726,49 @@ fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
         .wait_exit(Duration::from_secs(5))
         .expect("q quits")
         .success());
+}
+
+#[test]
+fn a_diff_in_the_status_tab_scrolls_sideways_and_wraps() {
+    let words = |n: usize| format!("fn main() {{ let words = \"{}\"; }}\n", "far ".repeat(n));
+    let repo = repo_with(&[("src/main.rs", &words(40))]);
+    let root = repo.path();
+    write(root, "src/main.rs", &words(41));
+    let before = (fingerprint(root), tree_bytes(root));
+    let state = TempDir::new("pty-sideways-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &["not staged · 1", "hunk 1 of 1"]);
+    p.send(b"l");
+    std::thread::sleep(Duration::from_millis(100));
+    press(&mut p, b"l", "columns 17–");
+    press(&mut p, b"$", "columns ");
+    press_until_gone(&mut p, b"0", "columns ");
+    press(&mut p, b"w", "wrapping long lines in diffs");
+    assert!(
+        p.screen().contains("wrapped · hunk 1 of 1"),
+        "{}",
+        p.screen()
+    );
+    press(&mut p, b"w", "not wrapping long lines in diffs");
+    p.send(b"h");
+    std::thread::sleep(Duration::from_millis(100));
+    press(&mut p, b"?", "long lines");
+    press_until_gone(&mut p, b"\x1b", "long lines");
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
+    assert_eq!(
+        (fingerprint(root), tree_bytes(root)),
+        before,
+        "scrolling a diff changes nothing"
+    );
 }

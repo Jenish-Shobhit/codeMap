@@ -1,9 +1,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use super::diff::{self, Painter};
 use super::history::{self, FileColumns, BAR_CELLS};
 use super::parts;
-use super::{bold, changes, put, style, Areas, Line};
+use super::{bold, put, style, Areas, Line};
 use crate::app::{App, Focus};
 use crate::git::{Commit, FileDiff};
 use crate::history::diff_row_count;
@@ -19,18 +20,27 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
     let rows = app.open_commit_file().map_or(0, diff_row_count);
     app.history.diff_scroll = app.history.diff_scroll.min(rows.saturating_sub(1));
-    draw(buf, a, app);
+    let sel = app
+        .history
+        .sel
+        .min(app.history.commits.len().saturating_sub(1));
+    let owner = match (app.history.commits.get(sel), app.open_commit_file()) {
+        (Some(c), Some(f)) => format!("commit {} {}", c.sha, f.path),
+        _ => String::new(),
+    };
+    app.sideways.follow(&owner);
+    if let Some((room, longest)) = draw(buf, a, app) {
+        app.sideways.seen(room, longest);
+    }
 }
 
-fn draw(buf: &mut Buffer, a: &Areas, app: &App) {
+fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<(usize, usize)> {
     let t = app.theme;
     let sel = app
         .history
         .sel
         .min(app.history.commits.len().saturating_sub(1));
-    let Some(commit) = app.history.commits.get(sel) else {
-        return;
-    };
+    let commit = app.history.commits.get(sel)?;
     let files = app.open_commit_files();
     let focus = app.history.focus;
     let chosen = app.history.file;
@@ -47,7 +57,7 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) {
         draw_lines(buf, files_here, inset, &lines);
     }
     if files_here == a.body {
-        return;
+        return None;
     }
     let body = a.body;
     let Some(files) = files else {
@@ -59,7 +69,7 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) {
             style(t.muted, t.body),
             body.width,
         );
-        return;
+        return None;
     };
     let Some(file) = files.get(chosen) else {
         put(
@@ -70,21 +80,40 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) {
             style(t.muted, t.body),
             body.width,
         );
-        return;
+        return None;
     };
     let look = match focus {
         Focus::Body => bold(style(t.accent, t.body)),
         Focus::Rail => bold(style(t.text, t.body)),
     };
-    history::diff_head(file, &t, look).draw(buf, body.x, body.y, body.width);
-    let area = Rect::new(
-        body.x,
-        body.y.saturating_add(2),
-        body.width,
-        body.height.saturating_sub(2),
+    let scroll = app.history.diff_scroll;
+    let rows = diff::Rows::new(std::slice::from_ref(file), false);
+    let hunk = rows.hunk_at(scroll).map_or(1, |(_, h)| h + 1);
+    let right = diff::facts_at_the_right(
+        app.sideways.place(),
+        diff::hunk_of(hunk, file.hunks.len(), &t),
+        &t,
     );
-    let shown = changes::file_diff_window(file, &t, app.history.diff_scroll, area.height as usize);
-    changes::draw_rows(buf, area, &shown, 0);
+    let head = diff::spread(
+        history::diff_head(file, &t, look).spans,
+        right,
+        usize::from(body.width),
+        style(t.text, t.body),
+    );
+    Line::new()
+        .extend(head)
+        .draw(buf, body.x, body.y, body.width);
+    let area = diff::below(body, 2);
+    let digits = diff::digits_of([file]);
+    let mut painter = Painter::new(
+        &t,
+        app.paint.borrow_mut(),
+        digits,
+        &app.sideways,
+        area.width,
+    );
+    diff::one_file(buf, area, file, scroll, &mut painter);
+    Some((painter.room(), painter.longest))
 }
 
 fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {

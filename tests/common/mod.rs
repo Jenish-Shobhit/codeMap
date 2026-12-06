@@ -36,7 +36,7 @@ impl Drop for TempDir {
     }
 }
 
-fn git_command(dir: &Path, args: &[&str]) -> Command {
+pub fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .env("GIT_AUTHOR_NAME", "Test")

@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
+
+  main   no upstream                                      src/keys.rs   +2 −2    not staged                                        columns 17–105 · hunk 1 of 2
+ last 7bcd10d initial                                 2m
+ ███████████████████████████████████████████████████████  @@ lines 1–6
+ 0 staged · 1 not staged                                     1    1  …&[(&str, &str)] = &[
+                                                             2    2  …open the file at the line in your editor; inside herdr in a split beside the agent, and …
+ staged · 0                                                  3      −…open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothi…
+                                                                  3 +…open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothi…
+ not staged · 1                      +2 −2                   4    4  …copy `path:line`, or the path when there is no line, to the clipboard through the termin…
+ src/                                                        5    5  …short"),
+ M keys.rs                           +2 −2     ████████      6    6  …open the file at the line in your editor; inside herdr in a split beside the agent, and …
+                                                          @@ pub const KEYS: &[(&str, &str)] = &[ · 40–46
+                                                            40   40  …copy `path:line`, or the path when there is no line, to the clipboard through the termin…
+                                                            41   41  …short"),
+                                                            42   42  …open the file at the line in your editor; inside herdr in a split beside the agent, and …
+                                                            43      −…open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothi…
+                                                                 43 +…open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothi…
+                                                            44   44  …copy `path:line`, or the path when there is no line, to the clipboard through the termin…
+                                                            45   45  …short"),
+                                                            46   46  …open the file at the line in your editor; inside herdr in a split beside the agent, and …
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

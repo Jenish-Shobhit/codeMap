@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
+
+  main   no upstream                                      src/keys.rs   +2 −2    not staged                                               wrapped · hunk 1 of 2
+ last 7bcd10d initial                                 2m
+ ███████████████████████████████████████████████████████  @@ lines 1–6
+ 0 staged · 1 not staged                                     1    1   pub const KEYS: &[(&str, &str)] = &[
+                                                             2    2       ("key 00", "open the file at the line in your editor; inside herdr in a split beside
+ staged · 0                                                           the agent, and the popup closes"),
+                                                             3      −     ("key 01", "open the file in VS Code with `code -g path:line`; needs `code` on your
+ not staged · 1                      +2 −2                            `PATH` and nothing else at all"),
+ src/                                                             3 +     ("key  1", "open the file in VS Code with `code -g path:line`; needs `code` on your
+ M keys.rs                           +2 −2     ████████               `PATH` and nothing else at all"),
+                                                             4    4       ("key 02", "copy `path:line`, or the path when there is no line, to the clipboard
+                                                                      through the terminal and pbcopy"),
+                                                             5    5       ("key 03", "short"),
+                                                             6    6       ("key 04", "open the file at the line in your editor; inside herdr in a split beside
+                                                                      the agent, and the popup closes"),
+                                                          @@ pub const KEYS: &[(&str, &str)] = &[ · 40–46
+                                                            40   40       ("key 38", "copy `path:line`, or the path when there is no line, to the clipboard
+                                                                      through the terminal and pbcopy"),
+                                                            41   41       ("key 39", "short"),
+                                                            42   42       ("key 40", "open the file at the line in your editor; inside herdr in a split beside
+                                                                      the agent, and the popup closes"),
+                                                            43      −     ("key 41", "open the file in VS Code with `code -g path:line`; needs `code` on your
+                                                                      `PATH` and nothing else at all"),
+                                                                 43 +     ("key 4l", "open the file in VS Code with `code -g path:line`; needs `code` on your
+                                                                      `PATH` and nothing else at all"),
+                                                            44   44       ("key 42", "copy `path:line`, or the path when there is no line, to the clipboard
+                                                                      through the terminal and pbcopy"),
+                                                            45   45       ("key 43", "short"),
+                                                            46   46       ("key 44", "open the file at the line in your editor; inside herdr in a split beside
+                                                                      the agent, and the popup closes"),
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                          wrapping long lines in diffs

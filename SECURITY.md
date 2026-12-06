@@ -52,11 +52,11 @@ Only these change the repository the popup shows: files and index only in
 its worktree; commits, merges and deleted branches in refs all worktrees share.
 
 - Status: `space` stages or unstages the selected file or hunk (a hunk that
-  changed since it was read is refused); `c` opens the commit box, where `⏎`
+  changed since it was read is refused); `c` opens the commit box, where `enter`
   on the subject runs `git commit`; `x` asks, then restores the file or hunk
   from the index, or deletes the untracked file: one file, never a folder,
   and a link, not its target.
-- Branches: `⏎` runs `git switch --no-guess`, asking only while the agent
+- Branches: `enter` runs `git switch --no-guess`, asking only while the agent
   works; `n` runs `git switch -c` with the name you typed; `m` asks, then
   runs `git merge --no-edit`; `D` asks, counting the commits that would
   become unreachable, then runs `git branch -D`, and is refused for the

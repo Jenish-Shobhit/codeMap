@@ -12,14 +12,14 @@ This uses the [default bindings](keys.md#the-default-bindings).
 2. `space` marks the hunk under the cursor as reviewed and moves to the next
    hunk.
 3. To ask for a change, press `v` on a line, move with `j` or `k` to select
-   more, then press `c`, type the comment and press `⏎`. `P` types every
+   more, then press `c`, type the comment and press `enter`. `P` types every
    comment into the agent's prompt and closes the popup; you send it.
 4. Press `q` to close, then ⌃⌥E for Files. Changed files carry a mark such
    as `M`, `A` or `R`. `j` `k` move, `l` opens a folder and `tab` steps into
    the preview. `e` opens the file in your editor beside the agent and closes
    the popup.
 5. Press ⌃⌥G for Status. `j` `k` pick a file, `space` stages it, `c` opens the
-   commit box: type the subject and press `⏎` to commit.
+   commit box: type the subject and press `enter` to commit.
 
 `?` lists the keys of the page you are on; `j` `k` scroll the list. No line
 of keys sits at the foot of a popup, so the list and the diff reach the last
@@ -83,7 +83,7 @@ the tree. The line numbers and the `+` marks stay where they are, and a muted
 breaks at spaces, inside a word only when the word is longer than the row,
 and keeps its number on its first row. Markdown and plain text start wrapped,
 code and configuration do not, and codeMap keeps your choice for each kind
-until it closes. Scrolling moves by rows, and `⏎` opens the editor at the
+until it closes. Scrolling moves by rows, and `enter` opens the editor at the
 line of the highlighted row. A file of one very long line, such as minified
 JavaScript, shows its first 512 KB and says so.
 
@@ -128,13 +128,13 @@ or last line, `w` stops wrapping long lines or wraps them again, and while
 they do not wrap `l` `h` scroll sideways and `0` `$` jump to the first column
 or the end of the longest line. The top line says where you are, as
 `lines 9–33 of 62`, or `columns 17–110 · lines 9–33 of 62` once you scroll
-right. `⏎` opens the file in your editor at the highlighted line, and `⎋`,
-`⌫`, `tab` or `h` at the left edge go back to the list. The choice of `w`
+right. `enter` opens the file in your editor at the highlighted line, and `esc`,
+`backspace`, `tab` or `h` at the left edge go back to the list. The choice of `w`
 holds for every file until codeMap closes.
 
 `/` finds an entry by name in the scope you are on, as in Files: what you type
 shows on the last row, the list keeps only the entries that match with their
-counts, `↑` `↓` pick, `⏎` keeps the one you found and `⎋` goes back to where
+counts, `↑` `↓` pick, `enter` keeps the one you found and `esc` goes back to where
 you were.
 
 It shows names, descriptions and counts, and the text of instruction, skill,
@@ -150,28 +150,63 @@ configuration it shows only the name and size.
 
 ## Status
 
-<img src="assets/status.svg" width="100%" alt="The Status tab: two files under staged and two under not staged, one of them untracked and marked with a question mark, and the staged diff of selector.py on the right with added lines on a green band and removed lines on a red band.">
+<img src="assets/status.svg" width="100%" alt="The Status tab: at the top the branch main, its last commit and a bar of what changed, then two staged files and two not staged, one of them untracked, each with its counts and a bar, and on the right the staged diff of selector.py with old and new line numbers, the code in colour, and added lines on a green band and removed lines on a red band.">
 
 The first tab of the Git popup: what `git status` reports, as two lists.
+Above them, the branch, how far it is from its upstream (`↑2 ↓0
+origin/feat/graph`, `no upstream`, or `gone` once the upstream branch was
+deleted) and its last commit with its age; a detached `HEAD` and a repository
+with no commits yet say so. Then one bar splits what changed into staged
+(green), not staged (yellow) and new files (blue-green), and a line counts
+them: `3 staged · 3 not staged · 1 of them new`. A clean tree has no bar.
+
 **staged** is the index against `HEAD`, and **not staged** is the working tree
-against the index, with untracked files marked `?`. A file that is partly
-staged is in both lists, each time with its own diff. `j` and `k` move through
-both lists, `tab` steps into the selected file's diff and `⎋` comes back. `2`
-to `5` switch to Review, History, Branches and Worktrees.
+against the index, with untracked files marked `?`. Each title carries the
+lines its files add and remove, and each file its own counts and a bar sized
+against the largest change in the lists. A file that is partly staged is in
+both lists, each time with its own diff. `j` and `k` move through both lists,
+`tab` or `l` steps into the selected file's diff and `esc` comes back. `2` to
+`5` switch to Review, History, Branches and Worktrees.
 
 `space` stages the selected file, or unstages it when it is in the staged
-list. In the diff, `]` and `[` move between hunks, a bar marks the hunk under
-the cursor, and `space` stages or unstages that hunk alone. Where one hunk
-means nothing on its own (an untracked, added, deleted, renamed or binary
-file), `space` takes the whole file.
+list. In the diff, `]` and `[` move between hunks, the heading of the hunk
+under the cursor is bold, and `space` stages or unstages that hunk alone.
+Where one hunk means nothing on its own (an untracked, added, deleted, renamed
+or binary file), `space` takes the whole file, and the top line counts no
+hunks.
 
-<img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying two files are staged, and the keys that commit, change field, clear and close.">
+### Reading a diff
 
-`c` opens the commit box for what is staged. Type the subject, press `tab` for
-the body and `⏎` in the subject to commit; your hooks and signing settings
-apply as with any commit. If git refuses, the box shows what git said and
-keeps your text. `⎋` closes the box and keeps the draft until a commit
-succeeds.
+Every diff in the Git popup looks the same: in Status, Review, an opened
+commit, the history of a file and blame. The top line names the file and the
+lines it adds and removes; in Status a chip says `staged`, `not staged` or
+`untracked`, and the right end says `hunk 2 of 4` (in Review, `✓ 1 of 4
+reviewed`). Each hunk starts with a heading in blue-green: the function git
+names for it and the lines it covers, as in `@@ fn render · 120–148`, or
+`@@ lines 1–12` when git names none. Each line has two muted numbers, its line
+in the old file and in the new one, then `−` or `+`, then the code in the
+colours of the Files preview. Removed lines sit on a red band and added lines
+on a green one. Where a removed line and the added line that replaces it share
+most of their text, the words that differ are lit more strongly, so a change
+of one word stands out in a long line. The cursor row has its own band.
+
+`l` and `h` scroll long lines sideways, `0` and `$` jump to the first column
+and to the end of the longest line on screen, and the top line says
+`columns 17–112`. The numbers stay where they are, and a muted `…` shows the
+side that has more. `h` at the left edge goes back: to the file list in Status
+and Review, and to the page the diff was opened from elsewhere. `w` wraps long
+lines instead (`wrapped` on the top line) and `w` again stops; the choice holds
+for every diff until codeMap closes. Only the rows on screen are built, so a
+diff of 20,000 lines moves as quickly as a short one.
+
+<img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying how many files are staged and the lines they add and remove, and the keys that commit, change field, clear and close, named in words.">
+
+`c` opens the commit box for what is staged, with the number of files and the
+lines they add and remove. Type the subject, press `tab` for the body and
+`enter` in the subject to commit; in the body `enter` starts a new line, and
+`ctrl u` clears the field. Your hooks and signing settings apply as with any
+commit. If git refuses, the box shows what git said and keeps your text. `esc`
+closes the box and keeps the draft until a commit succeeds.
 
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
@@ -183,15 +218,24 @@ branch other than by the commit you make.
 
 ## Review
 
-<img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the first hunk marked reviewed, added lines on a green band, and a comment under line 45 in the draft.">
+<img src="assets/changes.svg" width="100%" alt="The Review tab on open_selector.py: the agent and what it changed, reviewed 1 of 8 hunks with a bar that is green for the part reviewed, each file with how many of its hunks are reviewed, and on the right the diff with old and new line numbers, the first hunk marked reviewed, and a comment in yellow under lines 43 to 45.">
 
 The agent's last turn, file by file and hunk by hunk, on the `review` tab.
+The list starts with the agents in this worktree and what each changed. Under
+them, `this turn · 3 files` says what counts, `reviewed 2 of 8 hunks` how far
+you are, and a bar fills with green as you go. Each file ends with how many of
+its hunks you reviewed, `✓ 3/3` in green once all are. The diff is drawn as
+[in Status](#reading-a-diff), with `✓ 2 of 3 reviewed` for the file at the
+right of its top line; `l` in the list steps into it, and `h` at its left edge
+comes back.
+
 `s` widens the scope to
 the agent's whole session, then to everything since `HEAD`. `space` marks a
 hunk reviewed and moves to the next one; the mark stays until the hunk
 changes, and `space` on a reviewed hunk removes it. Select lines with `v`,
-press `c`, and write a comment. `P` types the draft into the agent's prompt as
-one message for you to send:
+press `c`, and write a comment. It shows in yellow under the line it is
+about, as `▎ your comment on line 45` and then its text. `P` types the draft
+into the agent's prompt as one message for you to send:
 
 ```text
 Review comments from codeMap:
@@ -221,17 +265,19 @@ most recent are only part of the history.
 
 On the right, the selected commit: its whole subject and message, the short
 sha, author, date and age, its chips, the files it changed with their lines
-added and removed and a bar for each, and the first file's diff. `⏎` opens the
-commit: its files on the left and the chosen file's diff on the right. `j` `k`
-choose a file, `tab` steps into the diff and back, `]` `[` jump between hunks,
-and `⌫`, `←` or `⎋` go back to the history on the same commit. `e`, `E`, `b`
-and `o` open the chosen file, `L` shows its history and `A` its blame.
+added and removed and a bar for each, and the first file's diff. `enter` opens
+the commit: its files on the left and the chosen file's diff on the right,
+drawn [as in Status](#reading-a-diff). `j` `k` choose a file, `tab` or `l`
+steps into the diff and `tab` back, `]` `[` jump between hunks, `l` `h` scroll
+long lines sideways, and `backspace`, `esc`, or `h` at the left edge go back to
+the history on the same commit. `e`, `E`, `b` and `o` open the chosen file,
+`L` shows its history and `A` its blame.
 
 <img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
 
 `/` finds a commit: type words from its message, part of its author's name,
 or the start of its sha, and the list narrows to the commits that match every
-word. `↑` `↓` pick one, `⏎` goes there, `⎋` goes back to where you were. `a`
+word. `↑` `↓` pick one, `enter` goes there, `esc` goes back to where you were. `a`
 shows only the commits of the current branch, and `a` again all branches.
 
 `B` opens the selected commit on GitHub and `y` copies its full sha. Before it
@@ -246,9 +292,10 @@ in Customisations, shows the history of that file alone: the commits that
 touched it, following renames, as a plain list of the same rows as History,
 since a path-limited history leaves out the commits in between and a graph of
 it would draw branches that are not there. The header names the file. On the
-right, the selected commit with what it did to this file. `⏎` shows what the
-selected commit did to that file only, under the name it had in that commit.
-`⎋` goes back to
+right, the selected commit with what it did to this file. `enter` shows what
+the selected commit did to that file only, under the name it had in that
+commit; `backspace`, or `h` at the left edge, goes back to the commits. `esc`
+goes back to
 the tab and the selection `L` was pressed on; in the Git popup the number keys
 still switch tabs, so `3` always shows the full history. Over Files and
 Customisations, which have no History tab, the file's history is a page over
@@ -263,8 +310,9 @@ editor's. Each line shows the commit that last changed it: its short id,
 author and date, once for each run of lines from the same commit. Lines that
 are not committed yet say so. The page opens on the line `e` would open, in
 Review the line under the cursor, and the strip above the lines names the
-selected line's commit and subject. `⏎` shows what that commit did to the
-file, `B` opens it on GitHub with the same checks as History, `y` copies its
+selected line's commit and subject. `enter` shows what that commit did to the
+file, and `backspace`, or `h` at the left edge of that diff, comes back to the
+same line. `B` opens the commit on GitHub with the same checks as History, `y` copies its
 sha, `e`, `E` and `b` open the file at the line, `o` opens it in its own
 application, and `L` shows the file's history. A new or untracked file, a
 deleted one, a binary one, an empty one and one over 1 MB say why there is
@@ -298,7 +346,7 @@ parted, biggest first, each with its counts and a bar. Each list ends with
 select the branch, once until the list is read again. The default branch is
 where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
-`⏎` switches to the selected branch with `git switch`. When the agent in this
+`enter` switches to the selected branch with `git switch`. When the agent in this
 worktree is working, codeMap asks first, because switching moves the files
 under it. If git refuses, because local changes would be overwritten or
 another worktree has the branch, codeMap shows what git said and nothing
@@ -356,9 +404,9 @@ worktree says so with the reason git recorded, and one whose folder is gone
 says that `git worktree prune` forgets it. Outside herdr the tab shows no
 agents.
 
-`⏎` points the whole popup at the selected worktree: Status, Review, History
+`enter` points the whole popup at the selected worktree: Status, Review, History
 and Branches then show that worktree, the header names it, and the tab stays
-on Worktrees, so the worktree you came from is one `⏎` away. When herdr
+on Worktrees, so the worktree you came from is one `enter` away. When herdr
 reports an agent whose working directory is inside that worktree, the popup
 follows that agent, the first one that is working when there are several:
 Review shows its turns, `P` and `S` send comments to it, and `e` opens the

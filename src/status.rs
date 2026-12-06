@@ -1,6 +1,7 @@
 use crate::app::{App, Focus, Location};
 use crate::ask::Ask;
 use crate::commit::EMPTY_SUBJECT;
+use crate::git::tip::Tip;
 use crate::git::write::{self, restores_from_index, takes_hunks};
 use crate::git::{self, FileDiff, FileStatus, GitError, Hunk, LineKind};
 use crate::util::{self, parent_dir};
@@ -129,9 +130,11 @@ pub struct StatusState {
     pub unstaged: Vec<FileDiff>,
     pub loaded: bool,
     pub error: Option<String>,
+    pub tip: Tip,
     pub sel: usize,
     pub list_scroll: usize,
     pub scroll: usize,
+    pub top: usize,
     pub focus: Focus,
 }
 
@@ -142,11 +145,13 @@ impl StatusState {
             Ok(status) => {
                 self.staged = status.staged;
                 self.unstaged = status.unstaged;
+                self.tip = status.tip;
                 self.error = None;
             }
             Err(e) => {
                 self.staged.clear();
                 self.unstaged.clear();
+                self.tip = Tip::default();
                 self.error = Some(e);
             }
         }
@@ -433,6 +438,7 @@ mod tests {
         state.load(Ok(git::Status {
             staged: staged.iter().map(|p| named(p)).collect(),
             unstaged: unstaged.iter().map(|p| named(p)).collect(),
+            ..Default::default()
         }));
         state
     }
@@ -576,6 +582,7 @@ mod tests {
             s.load(Ok(git::Status {
                 staged: Vec::new(),
                 unstaged: vec![file.clone()],
+                ..Default::default()
             }));
             assert_eq!(s.target(), Some(Target::File), "{}", file.path);
         }
@@ -605,6 +612,7 @@ mod tests {
         s.load(Ok(git::Status {
             staged: staged.iter().map(|p| named(p)).collect(),
             unstaged: unstaged.iter().map(|p| named(p)).collect(),
+            ..Default::default()
         }));
         s.restore(&place);
         s
@@ -678,6 +686,7 @@ mod tests {
         s.load(Ok(git::Status {
             staged: vec![one_hunk()],
             unstaged: vec![one_hunk()],
+            ..Default::default()
         }));
         s.restore(&first);
         assert_eq!(
@@ -691,6 +700,7 @@ mod tests {
         s.load(Ok(git::Status {
             staged: vec![one_hunk()],
             unstaged: vec![one_hunk()],
+            ..Default::default()
         }));
         s.restore(&last);
         assert_eq!(s.target(), Some(Target::Hunk(0)), "the one above it");

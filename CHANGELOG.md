@@ -30,15 +30,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command or memory file under its facts, with line numbers, colours and long
   lines wrapped. `tab` steps into the file to read all of it: `j` `k` `g` `G`
   scroll, `w` wraps or unwraps long lines, `l` `h` `0` `$` scroll sideways,
-  `⏎` opens it in the editor at the highlighted line, and `⎋` or `⌫` go back.
+  `enter` opens it in the editor at the highlighted line, and `esc` or `backspace` go back.
   The top line says where you are, such as `lines 9–33 of 62`. `/` finds an
   entry by name, as in Files (#60).
+- Status opens on the branch, how far it is from its upstream, and its last
+  commit with its age. One bar splits what changed into staged, not staged
+  and new files, each group title carries its totals, and each file its
+  counts and a bar (#59).
+- Every diff in the Git popup (Status, Review, an opened commit, a file's
+  history and blame) has a column of old and of new line numbers, colours the
+  code as the Files preview does, and lights the words that changed between a
+  removed line and the added line that replaces it. `l` and `h` scroll long
+  lines sideways, `0` and `$` jump to the first column and to the end of the
+  longest line, and `w` wraps them. Only the rows on screen are built (#59).
+- Review's file list shows each agent with what it changed, how many hunks
+  you reviewed with a bar that fills with green, and `✓ 3/3` on a file once
+  all its hunks are reviewed. A comment shows in yellow under its line (#59).
+- The commit box shows how many lines the staged files add and remove, and a
+  folder in Files totals what changed inside it and gives each changed file a
+  bar (#59).
 
 ### Changed
 
 - Pasted text now arrives as one paste in every tab, not only in Status and
   Branches, so a paste never acts as keys; it goes into a search or a comment
   being typed, and answers no to a question.
+- The commit box names its keys in words (`enter`, `tab`, `ctrl u`, `esc`), as
+  the `?` list and the questions do, and an opened commit, a file's history
+  and blame no longer end their top line with `⌫ back` (#53).
+- The foot of Review's file list no longer repeats the scope the header
+  names. It stays when it says something the header does not, such as how
+  long ago the turn ended or that there are no commits yet (#53).
+- The hunk under the cursor is marked by its bold heading on the cursor's
+  band, and the cursor row by its band, instead of a bar and a `›`. `h` at the
+  left edge of a diff goes back, and `l` in the lists of Status and Review
+  steps into the diff (#59).
 
 - `codemap --help` opens with what codeMap is today: your agents' files, what
   they changed, and what they run with.
@@ -54,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lanes that narrow and then fold into `…` when there is no room. Each row
   shows the sha, the subject with its kind in colour, chips for branches and
   tags, the author and the age. The side shows the whole message and each
-  file with a bar. `⏎` opens a commit as a page of its own: its files on the
+  file with a bar. `enter` opens a commit as a page of its own: its files on the
   left, the chosen file's diff on the right, `tab` between them and `]` `[`
   between hunks. `/` finds a commit by words, author or sha, and `a` shows
   only the current branch. A file's history uses the same rows.
@@ -78,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file of one line longer than 512 KB, such as minified JavaScript, shows
   the part that was read and says only that part is shown, instead of an
   empty preview (#55).
+- Review no longer says `session · turns 3–3` for a session of one turn (#53).
+- The empty Review page names the commit `HEAD` points at, instead of the
+  newest commit of any branch (#62).
 
 ## [0.2.0] - 2026-12-04
 

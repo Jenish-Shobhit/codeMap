@@ -17,6 +17,7 @@ pub struct Run {
     pub width: usize,
     pub text: String,
     pub kind: Kind,
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +59,16 @@ pub fn columns(line: &str) -> usize {
 }
 
 pub fn cut(line: &str, spans: &[Span], from: usize, width: usize) -> Row {
+    cut_marked(line, spans, &[], from, width)
+}
+
+pub fn cut_marked(
+    line: &str,
+    spans: &[Span],
+    marks: &[Range<usize>],
+    from: usize,
+    width: usize,
+) -> Row {
     let limit = from.saturating_add(width);
     let mut row = Row::default();
     let mut inside: Vec<(usize, Cluster)> = Vec::new();
@@ -85,16 +96,16 @@ pub fn cut(line: &str, spans: &[Span], from: usize, width: usize) -> Row {
     };
     let edge = from + room;
     let mut kinds = Kinds::new(spans);
+    let mut marked = Marks::new(marks);
     let mut runs = Runs::default();
     for (column, cluster) in inside {
         let fits = column + cluster.width <= edge && (cluster.width > 0 || column < edge);
         if fits {
-            runs.push(
-                column - from,
-                cluster.text(line),
-                kinds.at(cluster.start),
-                cluster.width,
-            );
+            let look = Look {
+                kind: kinds.at(cluster.start),
+                marked: marked.at(cluster.start),
+            };
+            runs.push(column - from, cluster.text(line), look, cluster.width);
         }
     }
     row.runs = runs.done();
@@ -102,11 +113,22 @@ pub fn cut(line: &str, spans: &[Span], from: usize, width: usize) -> Row {
 }
 
 pub fn piece(line: &str, spans: &[Span], range: Range<usize>, width: usize) -> Row {
+    piece_marked(line, spans, &[], range, width)
+}
+
+pub fn piece_marked(
+    line: &str,
+    spans: &[Span],
+    marks: &[Range<usize>],
+    range: Range<usize>,
+    width: usize,
+) -> Row {
     let mut row = Row::default();
     let Some(part) = line.get(range.clone()) else {
         return row;
     };
     let mut kinds = Kinds::new(spans);
+    let mut marked = Marks::new(marks);
     let mut runs = Runs::default();
     let mut column = 0;
     for cluster in Clusters::of(part) {
@@ -115,12 +137,12 @@ pub fn piece(line: &str, spans: &[Span], range: Range<usize>, width: usize) -> R
             row.more_after |= !cluster.blank;
             continue;
         }
-        runs.push(
-            column,
-            cluster.text(part),
-            kinds.at(range.start + cluster.start),
-            cluster.width,
-        );
+        let byte = range.start + cluster.start;
+        let look = Look {
+            kind: kinds.at(byte),
+            marked: marked.at(byte),
+        };
+        runs.push(column, cluster.text(part), look, cluster.width);
         column = end;
     }
     row.runs = runs.done();
@@ -351,15 +373,49 @@ impl<'a> Kinds<'a> {
     }
 }
 
+struct Marks<'a> {
+    ranges: &'a [Range<usize>],
+    next: usize,
+}
+
+impl<'a> Marks<'a> {
+    fn new(ranges: &'a [Range<usize>]) -> Self {
+        Marks { ranges, next: 0 }
+    }
+
+    fn at(&mut self, byte: usize) -> bool {
+        if self.next == 0 {
+            self.next = self.ranges.partition_point(|range| range.end <= byte);
+        }
+        while self
+            .ranges
+            .get(self.next)
+            .is_some_and(|range| range.end <= byte)
+        {
+            self.next += 1;
+        }
+        self.ranges
+            .get(self.next)
+            .is_some_and(|range| range.start <= byte)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Look {
+    kind: Kind,
+    marked: bool,
+}
+
 #[derive(Default)]
 struct Runs {
     runs: Vec<Run>,
 }
 
 impl Runs {
-    fn push(&mut self, column: usize, text: &str, kind: Kind, width: usize) {
+    fn push(&mut self, column: usize, text: &str, look: Look, width: usize) {
+        let Look { kind, marked } = look;
         if let Some(last) = self.runs.last_mut() {
-            if last.kind == kind && last.column + last.width == column {
+            if last.kind == kind && last.marked == marked && last.column + last.width == column {
                 last.text.push_str(text);
                 last.width += width;
                 return;
@@ -370,6 +426,7 @@ impl Runs {
             width,
             text: text.to_string(),
             kind,
+            marked,
         });
     }
 

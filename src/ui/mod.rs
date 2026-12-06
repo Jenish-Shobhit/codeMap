@@ -5,6 +5,7 @@ mod code;
 mod commit_page;
 mod custom;
 mod dialog;
+mod diff;
 mod files;
 mod history;
 pub mod parts;
@@ -39,7 +40,7 @@ pub fn areas(area: Rect, view: View) -> Areas {
     } else if matches!(view, View::Files | View::Custom) {
         ((w as u32 * 32 / 100) as u16).clamp(30, 48)
     } else {
-        ((w as u32 * 30 / 100) as u16).clamp(28, 40)
+        ((w as u32 * 35 / 100) as u16).clamp(28, 58)
     };
     areas_with_rail(area, rail_w)
 }
@@ -557,9 +558,19 @@ const STATUS: Sections = &[
             ("]   [", "in the diff, next or previous hunk"),
             ("c", "commit what is staged"),
             ("x", "discard what is not staged, after a question"),
+            ("l →", "in the list, step into the diff"),
         ],
     ),
     ("on the selected file", ON_A_FILE),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "in the diff, scroll sideways"),
+            ("", "h at the left edge goes back to the files"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
+        ],
+    ),
     ("moving", MOVING),
 ];
 
@@ -577,10 +588,19 @@ const REVIEW: Sections = &[
             ("S", "send the comments to the agent"),
             ("s", "what counts: last turn, session, since HEAD"),
             ("a", "the next agent"),
-            ("enter", "in the file list, go to the file's diff"),
+            ("enter   l →", "in the file list, go to the file's diff"),
         ],
     ),
     ("on the selected file", ON_A_FILE),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "in the diff, scroll sideways"),
+            ("", "h at the left edge goes back to the file list"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
+        ],
+    ),
     ("moving", MOVING),
 ];
 
@@ -603,7 +623,10 @@ const HISTORY_COMMIT: Sections = &[
         "in a commit",
         &[
             ("j   k", "choose a file; in the diff, scroll"),
-            ("tab   enter", "into the diff; tab again, back to the files"),
+            (
+                "tab   enter   l",
+                "into the diff; tab again, back to the files",
+            ),
             ("]   [", "next, previous hunk"),
             ("space", "in the diff: down 30 rows"),
             ("backspace ← esc", "back to the history"),
@@ -611,6 +634,15 @@ const HISTORY_COMMIT: Sections = &[
             ("y", "copy the full sha"),
             ("e   E   b   o", "open the chosen file"),
             ("L   A", "history of the chosen file, blame"),
+        ],
+    ),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "in the diff, scroll sideways"),
+            ("", "h at the left edge goes back to the history"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
         ],
     ),
     ("moving", MOVING),
@@ -630,6 +662,15 @@ const FILE_HISTORY: Sections = &[
             ("A", "blame the file"),
         ],
     ),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "in the diff, scroll sideways"),
+            ("", "h at the left edge goes back to the commits"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
+        ],
+    ),
     ("moving", MOVING),
 ];
 
@@ -646,6 +687,15 @@ const BLAME: Sections = &[
             ("e   E   b", "open the file at the selected line"),
             ("o", "open the file in its own application"),
             ("L", "history of the file"),
+        ],
+    ),
+    (
+        "long lines",
+        &[
+            ("l →   h ←", "in that diff, scroll sideways"),
+            ("", "h at the left edge goes back to the same line"),
+            ("0   $", "first column, end of the longest line"),
+            ("w", "wrap long lines, or unwrap"),
         ],
     ),
     ("moving", MOVING),

@@ -1,9 +1,16 @@
 #![no_main]
 
 use codemap::syntax::{highlight, Lang};
-use codemap::ui::text::{columns, cut, piece, rows, wrap_ranges, Fit, Row};
+use codemap::ui::text::{
+    columns, cut, cut_marked, piece, piece_marked, rows, wrap_ranges, Fit, Row,
+};
 use codemap::util::sanitize_line;
+use codemap::words::changed;
 use libfuzzer_sys::fuzz_target;
+
+fn text_of(row: &Row) -> String {
+    row.runs.iter().map(|run| run.text.as_str()).collect()
+}
 
 fn runs_fit(row: &Row, width: usize, line: &str) {
     let mut column = 0;
@@ -30,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
     assert!(shown.end() <= room, "{line:?} from {from} in {width}: {shown:?}");
     assert!(from > 0 || !shown.more_before, "{line:?} {shown:?}");
     runs_fit(&shown, width, &line);
-    assert_eq!(rows(&line, &spans, width, Fit::From(from)), vec![shown]);
+    assert_eq!(rows(&line, &spans, width, Fit::From(from)), vec![shown.clone()]);
 
     let ranges = wrap_ranges(&line, width);
     assert!(!ranges.is_empty(), "{line:?}");
@@ -48,5 +55,23 @@ fuzz_target!(|data: &[u8]| {
     }
     for row in rows(&line, &spans, width, Fit::Wrap) {
         runs_fit(&row, width, &line);
+    }
+
+    let other = sanitize_line(text.lines().nth(1).unwrap_or_default());
+    let Some(found) = changed(&line, &other) else {
+        return;
+    };
+    let marked = cut_marked(&line, &spans, &found.old, from, width);
+    runs_fit(&marked, width, &line);
+    assert_eq!(text_of(&marked), text_of(&shown), "{line:?} {found:?}");
+    assert_eq!(
+        (marked.more_before, marked.more_after),
+        (shown.more_before, shown.more_after)
+    );
+    for range in &ranges {
+        let plain = piece(&line, &spans, range.clone(), width);
+        let lit = piece_marked(&line, &spans, &found.old, range.clone(), width);
+        runs_fit(&lit, width, &line);
+        assert_eq!(text_of(&lit), text_of(&plain), "{line:?} {found:?}");
     }
 });

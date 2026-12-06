@@ -4,9 +4,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use codemap::contents::Unread;
+use codemap::git::tip::Tip;
 use codemap::git::{self, FileDiff, FileStatus, LineKind, Status};
 use codemap::store::Store;
 use common::*;
+
+fn changed(status: &Status) -> (usize, usize) {
+    (status.staged.len(), status.unstaged.len())
+}
 
 fn status_of(repo: &Path) -> Status {
     let state = TempDir::new("status-state");
@@ -95,7 +100,7 @@ fn an_ignored_file_is_not_listed() {
     let repo = repo_with(&[(".gitignore", "*.log\n")]);
     write(repo.path(), "debug.log", "noise\n");
     let status = status_of(repo.path());
-    assert_eq!(status, Status::default());
+    assert_eq!(changed(&status), (0, 0));
 }
 
 #[test]
@@ -130,7 +135,7 @@ fn a_staged_deletion_and_a_staged_rename() {
 #[test]
 fn a_clean_tree_has_nothing_in_either_list() {
     let repo = repo_with(&[("a.py", "x = 1\n")]);
-    assert_eq!(status_of(repo.path()), Status::default());
+    assert_eq!(changed(&status_of(repo.path())), (0, 0));
 }
 
 #[test]
@@ -336,7 +341,7 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
     ] {
         write(&scratch, name, "not an index\n");
     }
-    assert_eq!(git::status(&info, &scratch).unwrap(), Status::default());
+    assert_eq!(changed(&git::status(&info, &scratch).unwrap()), (0, 0));
     let mut kept: Vec<String> = std::fs::read_dir(&scratch)
         .unwrap()
         .flatten()
@@ -486,4 +491,72 @@ fn an_untracked_binary_file_past_the_cap_is_still_binary() {
         big.binary && big.hunks.is_empty() && big.unread.is_none() && big.cut.is_none(),
         "{big:?}"
     );
+}
+
+#[test]
+fn the_status_knows_the_branch_its_upstream_and_its_last_commit() {
+    let repo = branches_repo();
+    let p = repo.root.as_path();
+    git(p, &["switch", "-q", "feat/both"]);
+    let tip = status_of(p).tip;
+    let up = tip.upstream.expect("feat/both tracks origin/feat/both");
+    assert_eq!(
+        (up.name.as_str(), up.ahead, up.behind, up.gone),
+        ("origin/feat/both", 2, 1, false)
+    );
+    let last = tip.last.expect("a branch with commits");
+    assert_eq!(last.subject, "fix: the second local step");
+    assert_eq!(last.sha, git(p, &["rev-parse", "HEAD"]).trim());
+    assert!(last.time > 0);
+
+    git(p, &["switch", "-q", "feat/ahead"]);
+    let up = status_of(p).tip.upstream.unwrap();
+    assert_eq!((up.ahead, up.behind), (2, 0));
+
+    git(p, &["switch", "-q", "local-only"]);
+    let tip = status_of(p).tip;
+    assert_eq!(tip.upstream, None, "never pushed");
+    assert_eq!(tip.last.unwrap().subject, "docs: note 3");
+}
+
+#[test]
+fn an_upstream_deleted_on_the_remote_is_told_as_gone() {
+    let repo = branches_repo();
+    let p = repo.root.as_path();
+    git(p, &["push", "-q", "origin", "--delete", "feat/ahead"]);
+    git(p, &["switch", "-q", "feat/ahead"]);
+    let up = status_of(p)
+        .tip
+        .upstream
+        .expect("the branch still names it");
+    assert!(up.gone, "{up:?}");
+}
+
+#[test]
+fn a_detached_head_and_a_repository_without_commits_still_read() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    git(repo.path(), &["checkout", "-q", "--detach"]);
+    let tip = status_of(repo.path()).tip;
+    assert_eq!(tip.last.unwrap().subject, "initial");
+    assert_eq!(tip.upstream, None);
+
+    let empty = TempDir::new("unborn");
+    git(empty.path(), &["init", "-q"]);
+    write(empty.path(), "a.py", "x = 1\n");
+    let status = status_of(empty.path());
+    assert_eq!(status.tip, Tip::default());
+    assert_eq!(changed(&status), (0, 1));
+}
+
+#[test]
+fn a_branch_name_that_starts_another_is_read_as_itself() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["switch", "-q", "-c", "feat"]);
+    git(p, &["branch", "-q", "-m", "feat", "feat-x"]);
+    git(p, &["switch", "-q", "-c", "feat"]);
+    commit_file(p, "b.py", "y = 1\n", "feat: only on feat");
+    let tip = status_of(p).tip;
+    assert_eq!(tip.last.unwrap().subject, "feat: only on feat");
 }

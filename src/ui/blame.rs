@@ -2,12 +2,17 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use std::cell::RefCell;
+
+use super::diff::{self, Painter};
 use super::{bold, put, style, Areas, Line};
 use crate::app::App;
 use crate::blame::BlamePage;
 use crate::branches::told;
 use crate::files::human_size;
 use crate::git::blame::{BlameLine, BlameRead, Blamed, BLAME_BYTES};
+use crate::paint::Paint;
+use crate::sideways::Sideways;
 use crate::theme::Theme;
 use crate::util;
 
@@ -45,7 +50,13 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
             let said = format!("could not blame {name} · {}", told(e));
             say(buf, body, &[(said, style(t.del, t.body))]);
         }
-        Some(Ok(BlameRead::Lines(_))) if page.diff.is_some() => diff(buf, body, page, &t),
+        Some(Ok(BlameRead::Lines(_))) if page.diff.is_some() => {
+            let mut look = Look {
+                paint: &app.paint,
+                sideways: &mut app.sideways,
+            };
+            diff(buf, body, page, &t, &mut look)
+        }
         Some(Ok(BlameRead::Lines(_))) => lines(buf, body, page, &t),
         Some(Ok(refused)) => say(buf, body, &refusal(&name, refused, &t)),
     }
@@ -265,40 +276,58 @@ fn row(
         )
 }
 
-fn diff(buf: &mut Buffer, body: Rect, page: &mut BlamePage, t: &Theme) {
+fn diff(buf: &mut Buffer, body: Rect, page: &mut BlamePage, t: &Theme, look: &mut Look) {
     let Some(blamed) = page.blamed() else {
         return;
     };
     let Some(sha) = page.diff.as_ref().map(|d| d.sha.clone()) else {
         return;
     };
-    let commit = blamed.commits.iter().find(|c| c.sha == sha);
-    let (short, subject) = commit
-        .map(|c| (c.short().to_string(), util::sanitize_line(&c.summary)))
+    look.sideways.follow(&format!("blame {} {sha}", page.path));
+    let found = blamed.commits.iter().find(|c| c.sha == sha);
+    let (short, subject, facts) = found
+        .map(|c| {
+            let author = util::sanitize_line(&c.author);
+            let ago = util::ago_in_words(c.time, util::now_unix());
+            let facts = vec![
+                format!("{author} · {} · {ago}", util::date(c.time)),
+                format!("{author} · {ago}"),
+                ago,
+            ];
+            (c.short().to_string(), c.summary.clone(), facts)
+        })
         .unwrap_or_default();
-    Line::new()
-        .push(short, style(t.muted, t.body))
-        .push(format!(" {subject}"), bold(style(t.text, t.body)))
-        .push("   ⌫ back", style(t.muted, t.body))
+    diff::commit_line(&short, &subject, &facts, body.width, t)
         .draw(buf, body.x, body.y, body.width);
-    let Some(diff) = page.diff.as_mut() else {
+    let Some(shown) = page.diff.as_mut() else {
         return;
     };
-    let area = Rect::new(
-        body.x,
-        body.y.saturating_add(2),
-        body.width,
-        body.height.saturating_sub(2),
-    );
-    match &diff.files {
-        Some(files) => {
-            let total = super::changes::render_diff_list(buf, area, files, diff.scroll, t);
-            diff.scroll = diff.scroll.min(total.saturating_sub(1));
-        }
-        None => say(
+    let area = diff::below(body, 2);
+    let Some(files) = &shown.files else {
+        say(
             buf,
             area,
             &[("reading the diff…".into(), style(t.muted, t.body))],
-        ),
-    }
+        );
+        return;
+    };
+    let digits = diff::digits_of(files);
+    let mut painter = Painter::new(
+        t,
+        look.paint.borrow_mut(),
+        digits,
+        look.sideways,
+        area.width,
+    );
+    let place = look.sideways.place();
+    let total = diff::commit_files(buf, area, files, shown.scroll, place, &mut painter);
+    let (room, longest) = (painter.room(), painter.longest);
+    drop(painter);
+    look.sideways.seen(room, longest);
+    shown.scroll = shown.scroll.min(total.saturating_sub(1));
+}
+
+struct Look<'a> {
+    paint: &'a RefCell<Paint>,
+    sideways: &'a mut Sideways,
 }

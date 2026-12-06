@@ -1,19 +1,19 @@
   status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
 
- staged · 0                               a.py   +1 −1    not staged
-                                          @@ top level · 1–1
- not staged · 5                               1− x = 1
- ./                                           1+ x = 2
- M a.py                 +1 −1
- M b.py                 +1 −1
- M f.txt                +3 −3
- D gone.py              −1
- ? notes.md             +3
+  main   no upstream                                      a.py   +1 −1    not staged                                                                hunk 1 of 1
+ last 7ebd3bf initial                                 2m
+ ███████████████████████████████████████████████████████  @@ line 1
+ 0 staged · 5 not staged · 1 of them new                     1      − x = 1
+                                                                  1 + x = 2
+ staged · 0
 
-
-
-
-
+ not staged · 5                      +8 −6
+ ./
+ M a.py                              +1 −1     ███
+ M b.py                              +1 −1     ███
+ M f.txt                             +3 −3     ████████
+ D gone.py                           −1        ██
+ ? notes.md                          +3        ████
 
 
 

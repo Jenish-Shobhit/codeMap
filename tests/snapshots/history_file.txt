@@ -7,10 +7,10 @@
  ● ac26901 initial                                                              Test         2m   this file in that commit   +1
                                                                                                   M src/main.rs
                                                                                                   @@ lines 1–4
-                                                                                                      1  fn main() {
-                                                                                                      2      count();
-                                                                                                      3+     report();
-                                                                                                      4  }
+                                                                                                     1    1   fn main() {
+                                                                                                     2    2       count();
+                                                                                                          3 +     report();
+                                                                                                     3    4   }
 
 
 

@@ -1,0 +1,777 @@
+use std::cell::RefMut;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+
+use super::parts::{self, Span};
+use super::text::{self, Row as TextRow, MORE};
+use super::{bold, put, style, Line};
+use crate::git::{FileDiff, FileStatus, Hunk, LineKind};
+use crate::paint::Paint;
+use crate::sideways::Sideways;
+use crate::theme::Theme;
+use crate::util;
+
+const FEWEST_DIGITS: usize = 4;
+const LONGEST_SECTION: usize = 50;
+
+pub fn digits_of<'a>(files: impl IntoIterator<Item = &'a FileDiff>) -> usize {
+    let highest = files
+        .into_iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| {
+            let old = h.old_start.saturating_add(h.old_lines);
+            let new = h.new_start.saturating_add(h.new_lines);
+            old.max(new)
+        })
+        .max()
+        .unwrap_or(0);
+    highest.to_string().len().max(FEWEST_DIGITS)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowMark {
+    pub cursor: bool,
+    pub selected: bool,
+}
+
+fn lines_named(hunk: &Hunk) -> (u32, u32) {
+    match hunk.new_lines {
+        0 => (
+            hunk.old_start,
+            hunk.old_start
+                .saturating_add(hunk.old_lines.saturating_sub(1)),
+        ),
+        _ => (hunk.new_start, hunk.new_end()),
+    }
+}
+
+pub fn heading(hunk: &Hunk, t: &Theme, bg: Color, strong: bool) -> Line<'static> {
+    let look = match strong {
+        true => bold(style(t.renamed, bg)),
+        false => style(t.renamed, bg),
+    };
+    let (range, lines) = match lines_named(hunk) {
+        (start, end) if start == end => (start.to_string(), "line"),
+        (start, end) => (format!("{start}–{end}"), "lines"),
+    };
+    let said = match parts::shown(&hunk.section) {
+        section if section.trim().is_empty() => format!("@@ {lines} {range}"),
+        section => format!(
+            "@@ {} · {range}",
+            util::truncate(section.trim(), LONGEST_SECTION)
+        ),
+    };
+    Line::new().bg(bg).push(said, look)
+}
+
+pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> Vec<Span> {
+    let right_w = parts::spans_width(&right);
+    let left_w = parts::spans_width(&left);
+    if right.is_empty() || right_w + 2 > width {
+        return parts::clip(left, width);
+    }
+    let room = width - right_w - 2;
+    let mut out = parts::clip(left, room);
+    let used = parts::spans_width(&out).min(left_w);
+    out.push((" ".repeat(width - right_w - used), look));
+    out.extend(right);
+    out
+}
+
+pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
+    let mut out: Vec<Span> = vec![(parts::shown(&file.path), look)];
+    if let Some(old) = &file.old_path {
+        let how = match file.status {
+            FileStatus::Copied => "copied from",
+            _ => "←",
+        };
+        out.push((
+            format!("  {how} {}", parts::shown(old)),
+            style(t.renamed, t.body),
+        ));
+    }
+    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    if !counts.is_empty() {
+        out.push(("   ".into(), style(t.text, t.body)));
+        out.extend(counts);
+    }
+    out
+}
+
+pub fn facts_at_the_right(place: Option<String>, last: Vec<Span>, t: &Theme) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    if let Some(place) = place {
+        out.push((place, style(t.muted, t.body)));
+        if !last.is_empty() {
+            out.push((" · ".into(), style(t.muted, t.body)));
+        }
+    }
+    out.extend(last);
+    out
+}
+
+pub fn hunk_of(n: usize, of: usize, t: &Theme) -> Vec<Span> {
+    match of {
+        0 => Vec::new(),
+        _ => vec![(format!("hunk {n} of {of}"), style(t.muted, t.body))],
+    }
+}
+
+pub struct Painter<'a> {
+    pub t: &'a Theme,
+    paint: RefMut<'a, Paint>,
+    digits: usize,
+    wraps: bool,
+    from: usize,
+    width: usize,
+    pub longest: usize,
+}
+
+struct Band {
+    bg: Color,
+    word: Color,
+    sign: &'static str,
+    sign_fg: Color,
+}
+
+fn band(kind: LineKind, mark: RowMark, t: &Theme) -> Band {
+    let (plain, word, sign, sign_fg) = match kind {
+        LineKind::Add => (t.add_bg, t.add_word, "+", t.add),
+        LineKind::Del => (t.del_bg, t.del_word, "−", t.del),
+        LineKind::Context => (t.body, t.body, " ", t.muted),
+    };
+    let bg = if mark.selected {
+        t.selection
+    } else if mark.cursor {
+        t.active_row
+    } else {
+        plain
+    };
+    let word = match kind {
+        LineKind::Context => bg,
+        _ => word,
+    };
+    Band {
+        bg,
+        word,
+        sign,
+        sign_fg,
+    }
+}
+
+fn number(n: Option<u32>, digits: usize) -> String {
+    match n {
+        Some(n) => format!("{n:>digits$}"),
+        None => " ".repeat(digits),
+    }
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(
+        t: &'a Theme,
+        paint: RefMut<'a, Paint>,
+        digits: usize,
+        sideways: &Sideways,
+        width: u16,
+    ) -> Painter<'a> {
+        Painter {
+            t,
+            paint,
+            digits,
+            wraps: sideways.wraps,
+            from: sideways.from(),
+            width: usize::from(width),
+            longest: 0,
+        }
+    }
+
+    pub fn gutter(&self) -> usize {
+        self.digits * 2 + 4
+    }
+
+    pub fn room(&self) -> usize {
+        self.width.saturating_sub(self.gutter())
+    }
+
+    pub fn height(&mut self, path: &str, hunk: &Hunk, at: usize) -> usize {
+        if !self.wraps {
+            return 1;
+        }
+        let room = self.room();
+        self.paint
+            .line(path, hunk, at)
+            .map_or(1, |line| text::wrap_ranges(line.text, room).len().max(1))
+    }
+
+    fn rows_of(&mut self, path: &str, hunk: &Hunk, at: usize) -> Vec<TextRow> {
+        let room = self.room();
+        let (wraps, from) = (self.wraps, self.from);
+        let Some(line) = self.paint.line(path, hunk, at) else {
+            return Vec::new();
+        };
+        self.longest = self.longest.max(line.width);
+        match wraps {
+            true => text::wrap_ranges(line.text, room)
+                .into_iter()
+                .map(|range| text::piece_marked(line.text, line.spans, line.marks, range, room))
+                .collect(),
+            false => vec![text::cut_marked(
+                line.text, line.spans, line.marks, from, room,
+            )],
+        }
+    }
+
+    pub fn code(&mut self, buf: &mut Buffer, at: Rect, file: Code, mark: RowMark) -> u16 {
+        let Code { path, hunk, line } = file;
+        let Some(dl) = hunk.lines.get(line) else {
+            return 0;
+        };
+        let t = self.t;
+        let look = band(dl.kind, mark, t);
+        let digits = self.digits;
+        let gutter = self.gutter();
+        let room = self.room();
+        let rows = self.rows_of(path, hunk, line);
+        let first = format!(
+            "{} {} ",
+            number(dl.old_no, digits),
+            number(dl.new_no, digits)
+        );
+        let blank = " ".repeat(first.len());
+        let mut used = 0;
+        for (k, row) in rows.iter().enumerate().take(usize::from(at.height)) {
+            let y = at.y + k as u16;
+            let (numbers, sign) = match k {
+                0 => (first.clone(), look.sign),
+                _ => (blank.clone(), " "),
+            };
+            Line::new()
+                .bg(look.bg)
+                .push(numbers, style(t.muted, look.bg))
+                .push(sign, style(look.sign_fg, look.bg))
+                .draw(buf, at.x, y, at.width);
+            used += 1;
+            if gutter >= usize::from(at.width) {
+                continue;
+            }
+            if row.more_before {
+                put(
+                    buf,
+                    at.x + gutter as u16 - 1,
+                    y,
+                    MORE,
+                    style(t.muted, look.bg),
+                    1,
+                );
+            }
+            let x = at.x + gutter as u16;
+            runs(buf, x, y, room, row, t, &look);
+        }
+        used
+    }
+}
+
+fn runs(buf: &mut Buffer, x: u16, y: u16, room: usize, row: &TextRow, t: &Theme, look: &Band) {
+    for run in &row.runs {
+        if run.column + run.width > room {
+            break;
+        }
+        let bg = match run.marked {
+            true => look.word,
+            false => look.bg,
+        };
+        let at = x.saturating_add(run.column as u16);
+        put(
+            buf,
+            at,
+            y,
+            &run.text,
+            t.syntax_style(run.kind).bg(bg),
+            run.width as u16,
+        );
+    }
+    if row.more_after && room > 0 {
+        let at = x.saturating_add(room as u16 - 1);
+        put(buf, at, y, MORE, style(t.muted, look.bg), 1);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Code<'a> {
+    pub path: &'a str,
+    pub hunk: &'a Hunk,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Head(usize),
+    Renamed(usize),
+    Binary(usize),
+    Hunk(usize, usize),
+    Line(usize, usize, usize),
+    Gap(usize),
+}
+
+pub struct Rows<'a> {
+    files: &'a [FileDiff],
+    heads: bool,
+}
+
+impl<'a> Rows<'a> {
+    pub fn new(files: &'a [FileDiff], heads: bool) -> Rows<'a> {
+        Rows { files, heads }
+    }
+
+    fn of_file(&self, f: &FileDiff) -> usize {
+        let around = match self.heads {
+            true => 2,
+            false => 0,
+        };
+        around
+            + usize::from(f.old_path.is_some())
+            + usize::from(f.binary)
+            + f.hunks.iter().map(|h| 1 + h.lines.len()).sum::<usize>()
+    }
+
+    pub fn count(&self) -> usize {
+        self.files.iter().map(|f| self.of_file(f)).sum()
+    }
+
+    fn first_of(&self, file: usize) -> Option<Row> {
+        let f = self.files.get(file)?;
+        Some(if self.heads {
+            Row::Head(file)
+        } else if f.old_path.is_some() {
+            Row::Renamed(file)
+        } else if f.binary {
+            Row::Binary(file)
+        } else if !f.hunks.is_empty() {
+            Row::Hunk(file, 0)
+        } else {
+            return self.first_of(file + 1);
+        })
+    }
+
+    fn after_the_hunks(&self, file: usize) -> Option<Row> {
+        match self.heads {
+            true => Some(Row::Gap(file)),
+            false => self.first_of(file + 1),
+        }
+    }
+
+    pub fn next(&self, row: Row) -> Option<Row> {
+        let file_of = |row: Row| match row {
+            Row::Head(f)
+            | Row::Renamed(f)
+            | Row::Binary(f)
+            | Row::Hunk(f, _)
+            | Row::Line(f, _, _)
+            | Row::Gap(f) => f,
+        };
+        let f = &self.files[file_of(row)];
+        let hunks_from = |file: usize, h: usize| match f.hunks.get(h) {
+            Some(_) => Some(Row::Hunk(file, h)),
+            None => self.after_the_hunks(file),
+        };
+        match row {
+            Row::Head(file) if f.old_path.is_some() => Some(Row::Renamed(file)),
+            Row::Head(file) | Row::Renamed(file) if f.binary => Some(Row::Binary(file)),
+            Row::Head(file) | Row::Renamed(file) | Row::Binary(file) => hunks_from(file, 0),
+            Row::Hunk(file, h) | Row::Line(file, h, _) => {
+                let next_line = match row {
+                    Row::Line(_, _, l) => l + 1,
+                    _ => 0,
+                };
+                match f.hunks[h].lines.get(next_line) {
+                    Some(_) => Some(Row::Line(file, h, next_line)),
+                    None => hunks_from(file, h + 1),
+                }
+            }
+            Row::Gap(file) => self.first_of(file + 1),
+        }
+    }
+
+    pub fn at(&self, index: usize) -> Option<Row> {
+        let mut left = index;
+        for (file, f) in self.files.iter().enumerate() {
+            let rows = self.of_file(f);
+            if left >= rows {
+                left -= rows;
+                continue;
+            }
+            let before =
+                usize::from(self.heads) + usize::from(f.old_path.is_some()) + usize::from(f.binary);
+            if left >= before {
+                return Some(
+                    self.in_the_hunks(file, before, left)
+                        .unwrap_or(Row::Gap(file)),
+                );
+            }
+            let mut row = self.first_of(file)?;
+            for _ in 0..left {
+                row = self.next(row)?;
+            }
+            return Some(row);
+        }
+        None
+    }
+
+    fn in_the_hunks(&self, file: usize, before: usize, left: usize) -> Option<Row> {
+        let f = &self.files[file];
+        let mut before = before;
+        for (h, hunk) in f.hunks.iter().enumerate() {
+            let size = 1 + hunk.lines.len();
+            if left < before + size {
+                return Some(match left - before {
+                    0 => Row::Hunk(file, h),
+                    k => Row::Line(file, h, k - 1),
+                });
+            }
+            before += size;
+        }
+        None
+    }
+
+    pub fn hunk_at(&self, index: usize) -> Option<(usize, usize)> {
+        let mut row = self.at(index)?;
+        loop {
+            match row {
+                Row::Hunk(f, h) | Row::Line(f, h, _) => return Some((f, h)),
+                _ => row = self.next(row)?,
+            }
+        }
+    }
+
+    pub fn file_at(&self, index: usize) -> Option<usize> {
+        match self.at(index)? {
+            Row::Head(f)
+            | Row::Renamed(f)
+            | Row::Binary(f)
+            | Row::Hunk(f, _)
+            | Row::Line(f, _, _)
+            | Row::Gap(f) => Some(f),
+        }
+    }
+}
+
+pub fn draw_rows(
+    buf: &mut Buffer,
+    area: Rect,
+    rows: &Rows,
+    top: usize,
+    painter: &mut Painter,
+) -> usize {
+    let t = painter.t;
+    let bottom = area.y.saturating_add(area.height);
+    let mut y = area.y;
+    let mut row = rows.at(top);
+    while let Some(here) = row {
+        if y >= bottom {
+            break;
+        }
+        let left = Rect::new(area.x, y, area.width, bottom - y);
+        let used = match here {
+            Row::Head(f) => {
+                let file = &rows.files[f];
+                let look = bold(style(t.text, t.body));
+                Line::new()
+                    .extend(path_and_counts(file, t, look))
+                    .draw(buf, area.x, y, area.width);
+                1
+            }
+            Row::Renamed(f) => {
+                let file = &rows.files[f];
+                let how = match file.status {
+                    FileStatus::Copied => "copied",
+                    _ => "renamed",
+                };
+                let old = file.old_path.as_deref().unwrap_or_default();
+                Line::new()
+                    .push(
+                        format!("{how} from {}", parts::shown(old)),
+                        style(t.renamed, t.body),
+                    )
+                    .draw(buf, area.x, y, area.width);
+                1
+            }
+            Row::Binary(_) => {
+                Line::new()
+                    .push("binary", style(t.modified, t.body))
+                    .draw(buf, area.x, y, area.width);
+                1
+            }
+            Row::Hunk(f, h) => {
+                heading(&rows.files[f].hunks[h], t, t.body, false).draw(buf, area.x, y, area.width);
+                1
+            }
+            Row::Line(f, h, l) => {
+                let file = &rows.files[f];
+                let code = Code {
+                    path: &file.path,
+                    hunk: &file.hunks[h],
+                    line: l,
+                };
+                painter.code(buf, left, code, RowMark::default())
+            }
+            Row::Gap(_) => 1,
+        };
+        y = y.saturating_add(used.max(1));
+        row = rows.next(here);
+    }
+    rows.count()
+}
+
+pub fn draw_lines(buf: &mut Buffer, area: Rect, lines: &[Line]) -> u16 {
+    let shown = lines.len().min(usize::from(area.height));
+    for (k, line) in lines.iter().take(shown).enumerate() {
+        line.draw(buf, area.x, area.y + k as u16, area.width);
+    }
+    shown as u16
+}
+
+pub fn below(area: Rect, rows: u16) -> Rect {
+    let rows = rows.min(area.height);
+    Rect::new(area.x, area.y + rows, area.width, area.height - rows)
+}
+
+pub fn one_file(
+    buf: &mut Buffer,
+    area: Rect,
+    file: &FileDiff,
+    top: usize,
+    painter: &mut Painter,
+) -> usize {
+    draw_rows(
+        buf,
+        area,
+        &Rows::new(std::slice::from_ref(file), false),
+        top,
+        painter,
+    )
+}
+
+pub fn commit_files(
+    buf: &mut Buffer,
+    area: Rect,
+    files: &[FileDiff],
+    scroll: usize,
+    place: Option<String>,
+    painter: &mut Painter,
+) -> usize {
+    let t = painter.t;
+    let rows = Rows::new(files, files.len() > 1);
+    let shown = rows.file_at(scroll).unwrap_or(0);
+    let Some(file) = files.get(shown) else {
+        put(
+            buf,
+            area.x,
+            area.y,
+            "no files changed",
+            style(t.muted, t.body),
+            area.width,
+        );
+        return 0;
+    };
+    let hunk = match rows.hunk_at(scroll) {
+        Some((f, h)) if f == shown => h + 1,
+        _ => 1,
+    };
+    let mut left: Vec<Span> = vec![
+        (parts::shown(&file.path), bold(style(t.text, t.body))),
+        (" in that commit".into(), style(t.muted, t.body)),
+    ];
+    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    if !counts.is_empty() {
+        left.push(("   ".into(), style(t.text, t.body)));
+        left.extend(counts);
+    }
+    let right = facts_at_the_right(place, hunk_of(hunk, file.hunks.len(), t), t);
+    Line::new()
+        .extend(spread(
+            left,
+            right,
+            usize::from(area.width),
+            style(t.text, t.body),
+        ))
+        .draw(buf, area.x, area.y, area.width);
+    draw_rows(buf, below(area, 2), &rows, scroll, painter)
+}
+
+pub fn commit_line(
+    short: &str,
+    subject: &str,
+    facts: &[String],
+    width: u16,
+    t: &Theme,
+) -> Line<'static> {
+    let mut left: Vec<Span> = vec![
+        (short.to_string(), style(t.muted, t.body)),
+        ("  ".into(), style(t.text, t.body)),
+    ];
+    left.extend(parts::subject_spans(subject, t, t.body, false));
+    let room = usize::from(width).saturating_sub(parts::spans_width(&left) + 2);
+    let right = facts
+        .iter()
+        .find(|said| util::width(said) <= room)
+        .map(|said| vec![(said.clone(), style(t.muted, t.body))])
+        .unwrap_or_default();
+    Line::new().extend(spread(
+        left,
+        right,
+        usize::from(width),
+        style(t.text, t.body),
+    ))
+}
+
+pub fn keep_in_view(
+    top: usize,
+    cursor: usize,
+    room: usize,
+    mut height: impl FnMut(usize) -> usize,
+) -> usize {
+    if room == 0 || cursor < top {
+        return cursor;
+    }
+    let mut top = top.max((cursor + 1).saturating_sub(room));
+    let mut used: usize = (top..=cursor).map(&mut height).sum();
+    while used > room && top < cursor {
+        used -= height(top);
+        top += 1;
+    }
+    top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::diff;
+    use crate::history::{diff_row_count, hunk_starts};
+
+    const RENAMED_WITH_TWO_HUNKS: &str = "diff --git a/old.rs b/new.rs
+similarity index 80%
+rename from old.rs
+rename to new.rs
+--- a/old.rs
++++ b/new.rs
+@@ -1,3 +1,3 @@ fn main
+ one
+-two
++2
+ three
+@@ -10,2 +10,3 @@
+ ten
++ten and a half
+ eleven
+";
+
+    fn walked(rows: &Rows) -> Vec<Row> {
+        let mut out = Vec::new();
+        let mut row = rows.at(0);
+        while let Some(here) = row {
+            out.push(here);
+            row = rows.next(here);
+        }
+        out
+    }
+
+    #[test]
+    fn the_rows_of_one_file_match_the_history_counts() {
+        let files = diff::parse(RENAMED_WITH_TWO_HUNKS);
+        let rows = Rows::new(&files, false);
+        let all = walked(&rows);
+        assert_eq!(all.len(), diff_row_count(&files[0]));
+        assert_eq!(all.len(), rows.count());
+        assert_eq!(all[0], Row::Renamed(0));
+        for start in hunk_starts(&files[0]) {
+            assert!(matches!(all[start], Row::Hunk(0, _)), "{start}: {all:?}");
+        }
+        for (i, row) in all.iter().enumerate() {
+            assert_eq!(rows.at(i), Some(*row), "{i}");
+        }
+        assert_eq!(rows.at(all.len()), None);
+        assert_eq!(rows.hunk_at(0), Some((0, 0)));
+        assert_eq!(rows.hunk_at(6), Some((0, 1)));
+    }
+
+    #[test]
+    fn a_list_of_files_has_a_head_and_a_gap_around_each() {
+        let mut files = diff::parse(RENAMED_WITH_TWO_HUNKS);
+        files.extend(diff::parse(
+            "diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n",
+        ));
+        files.push(FileDiff {
+            binary: true,
+            hunks: Vec::new(),
+            ..files[1].clone()
+        });
+        let rows = Rows::new(&files, true);
+        let all = walked(&rows);
+        assert_eq!(all.len(), rows.count());
+        assert_eq!(all[0], Row::Head(0));
+        assert_eq!(all[1], Row::Renamed(0));
+        assert!(all.contains(&Row::Gap(0)) && all.contains(&Row::Head(1)));
+        assert_eq!(
+            &all[all.len() - 3..],
+            [Row::Head(2), Row::Binary(2), Row::Gap(2)]
+        );
+        for (i, row) in all.iter().enumerate() {
+            assert_eq!(rows.at(i), Some(*row), "{i}");
+        }
+        assert_eq!(rows.file_at(all.len() - 1), Some(2));
+    }
+
+    #[test]
+    fn files_without_rows_are_passed_over() {
+        let mut files = diff::parse("diff --git a/a.rs b/a.rs\nold mode 100644\nnew mode 100755\n");
+        files.extend(diff::parse(RENAMED_WITH_TWO_HUNKS));
+        let rows = Rows::new(&files, false);
+        assert_eq!(rows.at(0), Some(Row::Renamed(1)));
+        assert_eq!(walked(&rows).len(), rows.count());
+    }
+
+    #[test]
+    fn the_view_follows_the_cursor_with_rows_of_any_height() {
+        let one = |_: usize| 1;
+        assert_eq!(keep_in_view(0, 3, 10, one), 0);
+        assert_eq!(keep_in_view(0, 12, 10, one), 3);
+        assert_eq!(keep_in_view(8, 5, 10, one), 5);
+        let tall = |row: usize| if row == 4 { 6 } else { 1 };
+        assert_eq!(keep_in_view(0, 3, 8, tall), 0);
+        assert_eq!(keep_in_view(0, 5, 8, tall), 3);
+        assert_eq!(keep_in_view(0, 6, 8, tall), 4);
+        assert_eq!(keep_in_view(0, 4, 3, tall), 4, "a row taller than the room");
+        assert_eq!(keep_in_view(2, 2, 0, one), 2);
+    }
+
+    #[test]
+    fn a_heading_names_the_section_or_the_lines() {
+        let files = diff::parse(RENAMED_WITH_TWO_HUNKS);
+        let t = Theme::from_config_text("");
+        let said = |h: &Hunk| heading(h, &t, t.body, false).spans[0].0.clone();
+        assert_eq!(said(&files[0].hunks[0]), "@@ fn main · 1–3");
+        assert_eq!(said(&files[0].hunks[1]), "@@ lines 10–12");
+        let one = diff::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -7 +7 @@\n-x\n+y\n");
+        assert_eq!(said(&one[0].hunks[0]), "@@ line 7");
+        let gone = diff::parse(
+            "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-x\n-y\n-z\n",
+        );
+        assert_eq!(
+            said(&gone[0].hunks[0]),
+            "@@ lines 1–3",
+            "a hunk that only removes names the lines it removed"
+        );
+    }
+
+    #[test]
+    fn the_numbers_grow_past_four_digits() {
+        let files = diff::parse(RENAMED_WITH_TWO_HUNKS);
+        assert_eq!(digits_of(&files), 4);
+        let far = diff::parse(
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -99998,2 +99998,3 @@\n x\n+y\n z\n",
+        );
+        assert_eq!(digits_of(&far), 6);
+    }
+}
