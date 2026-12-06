@@ -1081,6 +1081,8 @@ fn an_editor_that_cannot_start_is_named_on_the_message_line() {
     quits_cleanly_without_asking_where_the_cursor_is(p);
 }
 
+const BACK_ON_ITS_OWN_SCREEN: &str = "\x1b[?1049h";
+
 #[test]
 fn ctrl_c_typed_while_the_editor_runs_reaches_the_editor_and_not_the_popup() {
     let repo = repo_with(&[("a.txt", "alpha words\n"), ("b.txt", "beta words\n")]);
@@ -1105,12 +1107,24 @@ fn ctrl_c_typed_while_the_editor_runs_reaches_the_editor_and_not_the_popup() {
         30,
     );
     wait_for_all(&p, &[" files · 2", "alpha words"]);
+    let before_the_editor = p.len();
     p.send(b"\r");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !finished.exists() {
         assert!(
             std::time::Instant::now() < deadline,
             "the editor never finished"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while !p
+        .text_since(before_the_editor)
+        .contains(BACK_ON_ITS_OWN_SCREEN)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the popup never came back: {:?}",
+            p.text_since(before_the_editor)
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1125,6 +1139,38 @@ fn ctrl_c_typed_while_the_editor_runs_reaches_the_editor_and_not_the_popup() {
         .wait_exit(Duration::from_secs(5))
         .expect("once the editor is gone, an interrupt ends the popup again");
     assert!(!ended.success(), "{ended:?}");
+}
+
+#[test]
+fn ctrl_c_typed_while_the_editor_runs_still_interrupts_the_editor() {
+    let repo = repo_with(&[("a.txt", "alpha words\n")]);
+    let state = TempDir::new("pty-edit-heard-state");
+    let bin = TempDir::new("pty-edit-heard-editor");
+    let editor = bin.path().join("editor");
+    let survived = bin.path().join("survived");
+    executable(
+        &editor,
+        &format!(
+            "#!/bin/sh\nkill -INT 0\nsleep 0.2\n: > '{}'\nexit 0\n",
+            survived.display()
+        ),
+    );
+    let state_s = state.path().display().to_string();
+    let editor_s = editor.display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor_s)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &[" files · 1", "alpha words"]);
+    press(&mut p, b"\r", " the editor /");
+    assert!(!survived.exists(), "the editor did not hear the interrupt");
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup outlived the interrupt its editor heard"
+    );
 }
 
 #[test]

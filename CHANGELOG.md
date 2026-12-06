@@ -152,7 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Outside herdr, or when codeMap is pinned, `ctrl c` typed in the terminal
   while an editor that leaves the keyboard alone runs (such as
   `EDITOR="code -w"`) no longer closes codeMap as well. codeMap ignores the
-  interrupt and quit signals until the editor ends, as git does (#73).
+  interrupt and quit signals from just before the editor starts until it
+  ends, and the editor still gets them, as with git (#73).
 - A test of blame on a long file no longer fails on a slow machine: it counts
   the rows each frame builds instead of timing them (#58).
 - Review's file list moves in the order it is drawn: folder by folder, the

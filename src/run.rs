@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
@@ -305,6 +306,21 @@ impl KeyboardSignalsIgnored {
         };
         KeyboardSignalsIgnored { interrupt, quit }
     }
+
+    fn heard_as_before_by(&self, program: &mut std::process::Command) {
+        let as_before = |was| match was == libc::SIG_IGN {
+            true => libc::SIG_IGN,
+            false => libc::SIG_DFL,
+        };
+        let (interrupt, quit) = (as_before(self.interrupt), as_before(self.quit));
+        unsafe {
+            program.pre_exec(move || {
+                libc::signal(libc::SIGINT, interrupt);
+                libc::signal(libc::SIGQUIT, quit);
+                Ok(())
+            });
+        }
+    }
 }
 
 impl Drop for KeyboardSignalsIgnored {
@@ -317,9 +333,9 @@ impl Drop for KeyboardSignalsIgnored {
 }
 
 fn wait_deaf_to_the_keyboard(mut program: std::process::Command) -> io::Result<ExitStatus> {
-    let mut child = program.spawn()?;
-    let _while_it_runs = KeyboardSignalsIgnored::now();
-    child.wait()
+    let while_it_runs = KeyboardSignalsIgnored::now();
+    while_it_runs.heard_as_before_by(&mut program);
+    program.spawn()?.wait()
 }
 
 fn editor_outcome(program: &str, ran: io::Result<ExitStatus>) -> Result<(), String> {
