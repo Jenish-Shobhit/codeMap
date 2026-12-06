@@ -125,7 +125,7 @@ fn changes_view_review_and_comment() {
         "agents",
         "○ claude  w1:p2                         3 files +62 −26",
         "reviewed 0 of 8 hunks",
-        "M __init__.py                           +1 −2      0/1",
+        "M __init__.py                            +1 −2      0/1",
         "this turn · 3 files",
         "M open_selector.py",
         "M selector.py",
@@ -10344,4 +10344,186 @@ fn review_s_file_list_of_a_thousand_files_shows_any_selected_file() {
     }
     assert_eq!(selected_review_path(&app), "d9/f96.txt");
     list_shows_the_selected_file(&mut app, 164, 34, &paths);
+}
+
+fn changed_by(path: &str, status: &str, hunks: &[(usize, usize)]) -> codemap::git::FileDiff {
+    let mut text = format!("diff --git a/{path} b/{path}\n");
+    if status == "A" {
+        text.push_str("new file mode 100644\n");
+    }
+    text.push_str(&format!("--- a/{path}\n+++ b/{path}\n"));
+    for (at, &(added, removed)) in hunks.iter().enumerate() {
+        let line = 1 + at * 100;
+        text.push_str(&format!("@@ -{line},{removed} +{line},{added} @@\n"));
+        for i in 0..removed {
+            text.push_str(&format!("-old {at} {i}\n"));
+        }
+        for i in 0..added {
+            text.push_str(&format!("+new {at} {i}\n"));
+        }
+    }
+    codemap::git::diff::parse(&text).remove(0)
+}
+
+fn review_reads_this_turn(app: &mut App, files: Vec<codemap::git::FileDiff>) {
+    let scope = app.scope.clone();
+    app.apply(Msg::Changes(Box::new(ChangeSet {
+        scope,
+        pane_key: None,
+        diffs: Ok(files),
+        info: codemap::app::ScopeInfo {
+            noun: "this turn".into(),
+            ..Default::default()
+        },
+        agents: Vec::new(),
+    })));
+}
+
+fn mark_reviewed(app: &mut App, path: &str) {
+    let file = app.diffs.iter().find(|f| f.path == path).unwrap();
+    let hashes: Vec<String> = file.hunks.iter().map(|h| h.hash()).collect();
+    for hash in hashes {
+        app.reviews.toggle(path, &hash);
+    }
+}
+
+#[test]
+fn review_s_file_list_at_the_approved_size_is_the_drawing() {
+    let (_repo, _state, mut app) = an_empty_review();
+    review_reads_this_turn(
+        &mut app,
+        vec![
+            changed_by("src/ui/mod.rs", "M", &[(11, 11)]),
+            changed_by("src/ui/history.rs", "M", &[(20, 5), (20, 5), (10, 3)]),
+            changed_by("src/app.rs", "M", &[(1, 2)]),
+        ],
+    );
+    mark_reviewed(&mut app, "src/app.rs");
+    app.select_file(1);
+    let rows = rail_rows_at(&mut app, 164, 34);
+    let drawing = [
+        "this turn · 3 files                reviewed 1 of 5 hunks",
+        &"█".repeat(56),
+        "src/",
+        "M app.rs                                  +1 −2    ✓ 1/1",
+        "src/ui/",
+        "M history.rs                            +50 −13      0/3",
+        "M mod.rs                                +11 −11      0/1",
+        "",
+    ];
+    assert_eq!(rows[..drawing.len()], drawing);
+    let (_, selected) = selected_rail_row(&mut app, 164, 34).unwrap();
+    assert!(selected.starts_with("M history.rs"), "{selected}");
+    let buf = draw(&mut app, 164, 34);
+    let rail = ui::page_areas(buf.area, &app).rail;
+    let colour_of = |row: u16, symbol: &str| {
+        (rail.x..rail.x + rail.width)
+            .find(|&x| buf[(x, rail.y + row)].symbol() == symbol)
+            .map(|x| buf[(x, rail.y + row)].fg)
+    };
+    assert_eq!(colour_of(3, "✓"), Some(app.theme.add));
+    assert_eq!(colour_of(5, "/"), Some(app.theme.muted));
+    assert_eq!(colour_of(3, "M"), Some(app.theme.modified));
+}
+
+fn a_narrow_review() -> (TempDir, TempDir, App) {
+    let (repo, state, mut app) = an_empty_review();
+    review_reads(
+        &mut app,
+        vec![
+            changed_by("keep.txt", "M", &[(1, 0)]),
+            changed_by("multi.txt", "M", &[(1, 1), (1, 1), (1, 1)]),
+            changed_by("new.txt", "A", &[(1, 0)]),
+            changed_by("src/components/navigation_bar.tsx", "A", &[(1, 0)]),
+            changed_by("src/components/user_profile_card.tsx", "A", &[(1, 0)]),
+        ],
+    );
+    (repo, state, app)
+}
+
+#[test]
+fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let list = |app: &mut App, w: u16, h: u16| rail_rows_at(app, w, h)[2..8].to_vec();
+    assert_eq!(
+        list(&mut app, 70, 12),
+        [
+            "./",
+            "M keep.txt",
+            "M multi.txt",
+            "A new.txt",
+            "src/components/",
+            "A navigation_bar.tsx",
+        ],
+        "70 columns: the names in full, the counts give way"
+    );
+    assert_eq!(
+        list(&mut app, 90, 16),
+        [
+            "./",
+            "M keep.txt                  +1",
+            "M multi.txt              +3 −3",
+            "A new.txt                   +1",
+            "src/components/",
+            "A navigation_bar.tsx        +1",
+        ],
+        "90 columns: the reviewed hunks give way first"
+    );
+    assert_eq!(
+        list(&mut app, 100, 16),
+        [
+            "./",
+            "M keep.txt                 +1  0/1",
+            "M multi.txt             +3 −3  0/3",
+            "A new.txt                  +1  0/1",
+            "src/components/",
+            "A navigation_bar.tsx       +1  0/1",
+        ],
+        "100 columns: the gap before the reviewed hunks shrinks"
+    );
+    assert_eq!(
+        list(&mut app, 164, 16)[1],
+        format!("M keep.txt{}+1      0/1", " ".repeat(35))
+    );
+    let rows = rail_rows_at(&mut app, 70, 12);
+    assert!(
+        rows.contains(&"A user_profile_card.tsx".to_string()),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_name_too_long_for_the_list_keeps_its_end_and_takes_no_column_from_the_others() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let mut files = app.diffs.clone();
+    files.push(changed_by(
+        "src/a_component_with_a_name_far_too_long_for_the_list.tsx",
+        "A",
+        &[(1, 0)],
+    ));
+    review_reads(&mut app, files);
+    let rows = rail_rows_at(&mut app, 90, 16);
+    assert_eq!(rows[3], "M keep.txt                  +1", "{rows:#?}");
+    assert_eq!(rows[6], "src/", "{rows:#?}");
+    assert_eq!(rows[7], "A …long_for_the_list.tsx    +1", "{rows:#?}");
+    let rows = rail_rows_at(&mut app, 70, 12);
+    assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
+    let rows = rail_rows_at(&mut app, 164, 16);
+    assert_eq!(
+        rows[7], "A a_component_with_a_name_far_too_long_for_the_list.tsx",
+        "a name that fits on its own is written in full: {rows:#?}"
+    );
+}
+
+#[test]
+fn a_narrow_review_with_many_files_still_follows_the_selected_file() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths = many_changed_files();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    for (w, h) in [(80, 24), (90, 16), (70, 12), (164, 34)] {
+        for at in [0, 17, 33, 5] {
+            app.select_file(at);
+            list_shows_the_selected_file(&mut app, w, h, &paths);
+        }
+    }
 }

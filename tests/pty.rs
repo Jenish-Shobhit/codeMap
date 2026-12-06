@@ -1070,3 +1070,28 @@ fn review_s_file_list_follows_the_selected_file_past_the_bottom_of_the_popup() {
     assert!(!screen.contains("↓ more"), "{screen}");
     quits_with_q(p);
 }
+
+#[test]
+fn a_narrow_review_writes_the_file_names_in_full() {
+    let repo = repo_with(&[("keep.txt", "keep\n"), ("multi.txt", "one\ntwo\n")]);
+    let root = repo.path();
+    write(root, "keep.txt", "keep\nkeep more\n");
+    write(root, "multi.txt", "one\nTWO\n");
+    write(root, "new.txt", "untracked\n");
+    write(root, "src/components/navigation_bar.tsx", "nav\n");
+    write(root, "src/components/user_profile_card.tsx", "card\n");
+    let state = TempDir::new("pty-review-narrow-state");
+    let p = review_on(root, &state, 70, 12);
+    wait_for_all(
+        &p,
+        &[
+            "M keep.txt",
+            "M multi.txt",
+            "A new.txt",
+            "src/components/",
+            "A navigation_bar.tsx",
+            "A user_profile_card.tsx",
+        ],
+    );
+    quits_with_q(p);
+}

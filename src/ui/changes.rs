@@ -13,8 +13,8 @@ use crate::store::Comment;
 use crate::theme::Theme;
 use crate::util;
 
-const COUNTS: usize = 10;
-const REVIEWED: usize = 5;
+const LETTER: usize = 2;
+const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
 const MORE_ABOVE: &str = "↑ more";
@@ -318,9 +318,48 @@ struct FileRow<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RowWidths {
+struct Widest {
+    name: usize,
     counts: usize,
     reviewed: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    name: usize,
+    counts: usize,
+    gap: usize,
+    reviewed: usize,
+}
+
+impl Columns {
+    fn fit(width: usize, widest: Widest) -> Columns {
+        let after_name = usize::from(widest.counts > 0);
+        let room_for = |taken: usize| LETTER + widest.name + after_name + taken <= width;
+        let widest_gap = BEFORE_REVIEWED + FULLY_REVIEWED.saturating_sub(widest.reviewed);
+        let gap = (1..=widest_gap)
+            .rev()
+            .find(|gap| widest.reviewed > 0 && room_for(widest.counts + gap + widest.reviewed));
+        let (counts, gap, reviewed) = match gap {
+            Some(gap) => (widest.counts, gap, widest.reviewed),
+            None if room_for(widest.counts) => (widest.counts, 0, 0),
+            None => (0, 0, 0),
+        };
+        Columns {
+            name: width.saturating_sub(LETTER + counts + gap + reviewed),
+            counts,
+            gap,
+            reviewed,
+        }
+    }
+
+    fn name_room(&self) -> usize {
+        self.name.saturating_sub(usize::from(self.counts > 0))
+    }
+}
+
+fn name_of(file: &FileDiff) -> String {
+    parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
@@ -338,24 +377,27 @@ fn reviewed_mark(done: usize, total: usize) -> String {
     }
 }
 
-fn row_widths(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> RowWidths {
-    let widest_counts = files
+fn widest(files: &[FileDiff], counts: &[(usize, usize)], width: usize, t: &Theme) -> Widest {
+    let names_that_can_fit = files
         .iter()
-        .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
-        .max()
-        .unwrap_or(0);
-    let widest_reviewed = counts
-        .iter()
-        .map(|&(d, n)| util::width(&reviewed_mark(d, n)))
-        .max()
-        .unwrap_or(0);
-    RowWidths {
-        counts: COUNTS.max(widest_counts),
-        reviewed: REVIEWED.max(widest_reviewed),
+        .map(|f| util::width(&name_of(f)))
+        .filter(|&name| LETTER + name <= width);
+    Widest {
+        name: names_that_can_fit.max().unwrap_or(0),
+        counts: files
+            .iter()
+            .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
+            .max()
+            .unwrap_or(0),
+        reviewed: counts
+            .iter()
+            .map(|&(d, n)| util::width(&reviewed_mark(d, n)))
+            .max()
+            .unwrap_or(0),
     }
 }
 
-fn file_line(row: FileRow, widths: RowWidths, width: usize, t: &Theme) -> Line<'static> {
+fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
@@ -363,35 +405,34 @@ fn file_line(row: FileRow, widths: RowWidths, width: usize, t: &Theme) -> Line<'
         total,
     } = row;
     let bg = if selected { t.active_row } else { t.rail };
-    let name_w = width
-        .saturating_sub(2 + widths.counts + BEFORE_REVIEWED + widths.reviewed + 1)
-        .max(4);
-    let name = parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path));
+    let name = util::truncate_left(&name_of(file), columns.name_room());
     let name_look = match selected {
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let counts = counts_of(file, t, bg);
-    let pad = widths.counts.saturating_sub(parts::spans_width(&counts));
-    let reviewed = reviewed_mark(done, total);
-    let reviewed_look = match total > 0 && done == total {
-        true => style(t.add, bg),
-        false => style(t.muted, bg),
-    };
-    Line::new()
+    let mut line = Line::new()
         .bg(bg)
         .push(
             format!("{} ", file.status.letter()),
             style(status_color(t, file.status), bg),
         )
-        .push(util::pad(&name, name_w), name_look)
-        .push(" ".repeat(pad), style(t.text, bg))
-        .extend(counts)
-        .push(" ".repeat(BEFORE_REVIEWED), style(t.text, bg))
-        .push(
-            format!("{reviewed:>w$}", w = widths.reviewed),
+        .push(util::pad(&name, columns.name), name_look);
+    if columns.counts > 0 {
+        let counts = counts_of(file, t, bg);
+        let pad = columns.counts.saturating_sub(parts::spans_width(&counts));
+        line = line.push(" ".repeat(pad), style(t.text, bg)).extend(counts);
+    }
+    if columns.reviewed > 0 {
+        let reviewed_look = match total > 0 && done == total {
+            true => style(t.add, bg),
+            false => style(t.muted, bg),
+        };
+        line = line.push(" ".repeat(columns.gap), style(t.text, bg)).push(
+            format!("{:>w$}", reviewed_mark(done, total), w = columns.reviewed),
             reviewed_look,
-        )
+        );
+    }
+    line
 }
 
 fn foot(app: &App) -> Option<String> {
@@ -549,7 +590,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     }
     let mut rows = Vec::new();
     by_folder(&mut rows, &app.diffs, 0);
-    let widths = row_widths(&app.diffs, &counts, &t);
+    let columns = Columns::fit(width, widest(&app.diffs, &counts, width, &t));
     let foot = foot(app);
     let footer = u16::from(foot.is_some()) * 2 + if app.drafts.is_empty() { 0 } else { 2 };
     let height = usize::from(r.room().saturating_sub(footer));
@@ -565,7 +606,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
                     done,
                     total,
                 };
-                file_line(row, widths, width, &t)
+                file_line(row, columns, &t)
             }
             Slot::MoreBelow => more_below(width, &t),
         };
@@ -629,6 +670,70 @@ mod tests {
                 Slot::MoreBelow => "↓".into(),
             })
             .collect()
+    }
+
+    fn widest(name: usize, counts: usize, reviewed: usize) -> Widest {
+        Widest {
+            name,
+            counts,
+            reviewed,
+        }
+    }
+
+    fn columns(name: usize, counts: usize, gap: usize, reviewed: usize) -> Columns {
+        Columns {
+            name,
+            counts,
+            gap,
+            reviewed,
+        }
+    }
+
+    #[test]
+    fn the_columns_of_the_drawing_and_how_they_give_way() {
+        assert_eq!(Columns::fit(56, widest(10, 7, 5)), columns(38, 7, 4, 5));
+        assert_eq!(
+            Columns::fit(56, widest(10, 7, 3)),
+            columns(38, 7, 6, 3),
+            "the counts end where they would with ✓ 1/1"
+        );
+        assert_eq!(Columns::fit(27, widest(14, 5, 3)), columns(15, 5, 2, 3));
+        assert_eq!(Columns::fit(27, widest(15, 5, 3)), columns(16, 5, 1, 3));
+        assert_eq!(
+            Columns::fit(27, widest(16, 5, 3)),
+            columns(20, 5, 0, 0),
+            "the reviewed hunks go"
+        );
+        assert_eq!(Columns::fit(27, widest(19, 5, 3)), columns(20, 5, 0, 0));
+        assert_eq!(
+            Columns::fit(27, widest(20, 5, 3)),
+            columns(25, 0, 0, 0),
+            "then the counts"
+        );
+        assert_eq!(Columns::fit(27, widest(60, 5, 3)), columns(25, 0, 0, 0));
+        assert_eq!(Columns::fit(27, widest(8, 0, 0)), columns(25, 0, 0, 0));
+        assert_eq!(Columns::fit(0, widest(8, 5, 3)), columns(0, 0, 0, 0));
+    }
+
+    #[test]
+    fn the_columns_never_take_more_than_the_row_and_keep_the_name_whole_while_they_show() {
+        for width in 0..90 {
+            for name in [0, 1, 4, 12, 30, 80] {
+                for counts in [0, 2, 3, 7, 13] {
+                    for reviewed in [0, 3, 5, 9] {
+                        let c = Columns::fit(width, widest(name, counts, reviewed));
+                        let used = LETTER + c.name + c.counts + c.gap + c.reviewed;
+                        assert!(used <= width.max(LETTER), "{width} {c:?}");
+                        if c.counts > 0 || c.reviewed > 0 {
+                            assert!(c.name_room() >= name, "{width} {name} {c:?}");
+                            assert!(c.name > c.name_room() || c.counts == 0, "{c:?}");
+                        }
+                        assert!(c.reviewed == 0 || c.counts == counts, "{c:?}");
+                        assert!(c.reviewed == 0 || (1..=6).contains(&c.gap), "{c:?}");
+                    }
+                }
+            }
+        }
     }
 
     const SIX: [&str; 6] = ["a.txt", "b.txt", "c.txt", "d.txt", "src/e.txt", "src/f.txt"];
