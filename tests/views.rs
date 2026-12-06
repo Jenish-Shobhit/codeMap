@@ -24,6 +24,36 @@ fn text(app: &mut App) -> String {
     ui::buffer_text(&draw(app, W, H))
 }
 
+fn row_from(buf: &ratatui::buffer::Buffer, x: u16, y: u16) -> String {
+    let mut row = String::new();
+    let mut skip = 0;
+    for x in x..buf.area.width {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let symbol = buf[(x, y)].symbol();
+        row.push_str(symbol);
+        skip = codemap::util::width(symbol).saturating_sub(1);
+    }
+    row.trim_end().to_string()
+}
+
+fn last_row_of_body_at(app: &mut App, w: u16, h: u16) -> String {
+    let buf = draw(app, w, h);
+    let body = ui::areas(buf.area, app.page()).body;
+    row_from(&buf, body.x, h - 1)
+}
+
+fn last_row_of_body(app: &mut App) -> String {
+    last_row_of_body_at(app, W, H)
+}
+
+fn key_row(keys: &str, says: &str) -> String {
+    let gap = 17usize.saturating_sub(codemap::util::width(keys));
+    format!("{keys}{}{says}", " ".repeat(gap))
+}
+
 fn normalize(s: &str, base: &std::path::Path) -> String {
     let base = base.display().to_string();
     let mut out = String::new();
@@ -344,24 +374,48 @@ fn keys_switch_views_and_close() {
     let t = text(&mut app);
     assert!(t.contains("╭─ keys ─"), "{t}");
     for needle in [
-        "1 2 3 4 5     status, review, history, branches, worktrees",
-        "paste the draft",
-        "branches",
-        "⏎  n          switch to the branch, name a new one from HEAD",
-        "m  D          merge into the current branch, delete: both ask",
-        "B  y          open the pull request or branch page, copy name",
+        key_row("1 2 3 4 5", "status, review, history, branches, worktrees"),
+        key_row("tab", "into the file list, back to the diff"),
+        key_row("P", "type the comments into the agent's prompt"),
+        key_row("S", "send the comments to the agent"),
     ] {
-        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+        assert!(t.contains(&needle), "missing {needle:?}\n{t}");
     }
-    let tall = ui::buffer_text(&draw(&mut app, W, 51));
-    for needle in [
-        "│ worktrees",
-        "⏎  y  r       show in every tab, copy its path, read again",
-    ] {
-        assert!(tall.contains(needle), "missing {needle:?}\n{tall}");
-    }
+    assert!(!t.contains("│ branches"), "only this tab's keys\n{t}");
     key(&mut app, KeyCode::Esc);
     assert!(!app.show_help);
+    key(&mut app, KeyCode::Char('4'));
+    key(&mut app, KeyCode::Char('?'));
+    let t = text(&mut app);
+    for needle in [
+        key_row(
+            "enter",
+            "switch to the branch; asks if the agent is working",
+        ),
+        key_row("n", "name a new branch from HEAD"),
+        key_row("m", "merge it into the current branch, after a question"),
+        key_row("D", "delete it, after a question"),
+        key_row("B", "open its pull request, or its page on GitHub"),
+        key_row("y", "copy the branch name"),
+    ] {
+        assert!(t.contains(&needle), "missing {needle:?}\n{t}");
+    }
+    assert!(!t.contains("│ review"), "only this tab's keys\n{t}");
+    key(&mut app, KeyCode::Char('q'));
+    key(&mut app, KeyCode::Char('5'));
+    key(&mut app, KeyCode::Char('?'));
+    let t = text(&mut app);
+    for needle in [
+        key_row("enter", "show it in every tab and follow its agent"),
+        key_row("r", "read the worktrees again"),
+        key_row("e   E", "open the folder in the editor, in VS Code"),
+        key_row("y", "copy its path"),
+    ] {
+        assert!(t.contains(&needle), "missing {needle:?}\n{t}");
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.show_help);
+    key(&mut app, KeyCode::Char('2'));
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.changes.focus, Focus::Rail);
     key(&mut app, KeyCode::Tab);
@@ -418,11 +472,13 @@ fn files_view_opens_on_the_first_changed_file() {
         "open_selector.py",
         "panemorph/__init__.py   79 B · 3 lines   M +1 −2",
         "3+ __version__ = \"0.1.2\"",
-        "marks  last turn · done 9:44 PM",
-        "⏎ open  e editor  E VS Code  b browser  B GitHub  L history  A blame  / find",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
+    for gone in ["marks", "? keys", "tab preview", "⏎ open"] {
+        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
+    }
+    assert!(header.ends_with("main   turn 3 · 2m"), "{header}");
     snapshot("files_tree", &normalize(&t, pm.tmp.path()));
     assert_eq!(
         key(&mut app, KeyCode::Enter),
@@ -915,9 +971,11 @@ fn customisations_view_lists_what_the_agent_runs_with() {
         "Sections  Rules · Releases",
         "Size      11 lines",
         "instructions · project",
-        "1-4 scope",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    for gone in ["1-4 scope", "j k move", "? keys"] {
+        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
     }
     snapshot("custom_project", &normalize(&t, tmp.path()));
 
@@ -1154,10 +1212,11 @@ fn status_view_lists_staged_and_unstaged_files() {
         "panemorph/__init__.py   +1 −2    staged",
         "@@ top level · 1–3",
         "   3+ __version__ = \"0.1.2\"",
-        "tab diff",
-        "j k file  space unstage  c commit  e editor  L history  A blame  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    for gone in ["tab diff", "j k file", "? keys"] {
+        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
     }
     snapshot("status", &normalize(&t, pm.tmp.path()));
 
@@ -1251,13 +1310,8 @@ fn status_body_scrolls_and_escape_returns_to_the_list() {
     assert_eq!(key(&mut app, KeyCode::Tab), Action::Redraw);
     assert_eq!(app.status.focus, Focus::Body);
     let t = text(&mut app);
-    assert!(t.contains("tab files"), "{t}");
-    assert!(
-        t.contains(
-            "j k scroll  ] [ hunk  space stage hunk  x discard  c commit  e editor  L history  A blame  ? keys"
-        ),
-        "{t}"
-    );
+    assert!(t.contains("not staged    hunk 1 of"), "{t}");
+    assert!(!t.contains("tab files") && !t.contains("j k scroll"), "{t}");
     for _ in 0..4 {
         key(&mut app, KeyCode::Char('j'));
     }
@@ -1659,10 +1713,10 @@ fn space_stages_the_selected_file_and_moves_to_the_next() {
         " staged · 0",
         " not staged · 5",
         "a.py   +1 −1    not staged",
-        "j k file  space stage  x discard  c commit  e editor  L history  A blame  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
+    assert!(!t.contains("space stage") && !t.contains("? keys"), "{t}");
     assert_eq!(key(&mut app, KeyCode::Char(' ')), Action::Redraw);
     assert_eq!(app.message.as_deref(), Some("staged a.py"));
     let t = text(&mut app);
@@ -1752,7 +1806,11 @@ fn a_staged_rename_unstages_both_of_its_names() {
     let mut app = work_app(p, &state);
     assert_eq!(heading(&mut app), "new_name.py  ← old_name.py      staged");
     key(&mut app, KeyCode::Tab);
-    assert!(text(&mut app).contains("space unstage file"));
+    assert_eq!(
+        heading(&mut app),
+        "new_name.py  ← old_name.py      staged",
+        "no hunk under the cursor: space takes the whole file"
+    );
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(porcelain(p), [" D old_name.py", "?? new_name.py"]);
 }
@@ -1856,7 +1914,7 @@ fn space_in_the_diff_stages_and_unstages_the_hunk_under_the_cursor() {
     key(&mut app, KeyCode::Esc);
     select(&mut app, "f.txt", true);
     key(&mut app, KeyCode::Tab);
-    assert!(text(&mut app).contains("space unstage hunk  c commit"));
+    assert_eq!(heading(&mut app), "f.txt   +3 −3    staged    hunk 1 of 3");
     key(&mut app, KeyCode::Char(']'));
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(
@@ -1875,8 +1933,8 @@ fn space_in_the_diff_takes_the_whole_file_where_a_hunk_means_nothing() {
     let mut app = work_app(p, &state);
     select(&mut app, "notes.md", false);
     key(&mut app, KeyCode::Tab);
+    assert_eq!(heading(&mut app), "notes.md   +3    untracked");
     let t = text(&mut app);
-    assert!(t.contains("space stage file  x discard  c commit"), "{t}");
     assert!(!t.contains("hunk 1 of 1"), "{t}");
     assert_eq!(bar_rows(&mut app), [""; 0]);
     key(&mut app, KeyCode::Char(' '));
@@ -2695,12 +2753,12 @@ fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
         "upstream      origin/main · in step",
         "pull request  none",
         "main is the default branch",
-        "j k branch",
-        "n new  B GitHub  y copy name  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    assert!(!t.contains("⏎ switch"), "the current branch is not offered");
+    for gone in ["j k branch", "copy name", "? keys"] {
+        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
+    }
     snapshot("branches", &t);
 
     let theme = dracula();
@@ -2725,7 +2783,6 @@ fn branches_view_lists_local_branches_their_upstreams_and_pull_requests() {
         " fix: the second local step",
         " fix: the first local step",
         " fix: the shared start",
-        "⏎ switch  n new  m merge  D delete  B pull request  y copy name  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -2923,9 +2980,10 @@ fn branches_of_a_repository_with_no_commits() {
     write(unborn.path(), "first.py", "x = 1\n");
     let mut app = loaded(git_options(unborn.path(), &state, View::Branches, no_gh()));
     let t = text(&mut app);
-    for needle in [" local · 0", "no commits yet", "n new branch  ? keys"] {
+    for needle in [" local · 0", "no commits yet"] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
+    assert!(!t.contains("n new branch"), "{t}");
     for code in [KeyCode::Enter, KeyCode::Char('m'), KeyCode::Char('D')] {
         assert_eq!(key(&mut app, code), Action::Redraw);
         assert!(app.confirm.is_none() && app.message.is_none());
@@ -2965,7 +3023,6 @@ fn branches_of_a_repository_with_one_branch_and_no_remote() {
         "upstream      none",
         "no pull request information · this repository has no remote",
         "main is the default branch",
-        "n new  B GitHub  y copy name  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -2978,8 +3035,10 @@ fn branches_of_a_repository_with_one_branch_and_no_remote() {
         "gh is not run without a remote"
     );
     snapshot("branches_one_branch", &t);
+    assert_eq!(last_row_of_body(&mut app), "");
     assert_eq!(key(&mut app, KeyCode::Enter), Action::Redraw);
     assert_eq!(app.message.as_deref(), Some("already on main"));
+    assert_eq!(last_row_of_body(&mut app), "already on main");
     key(&mut app, KeyCode::Char('m'));
     assert_eq!(
         app.message.as_deref(),
@@ -3197,10 +3256,9 @@ fn n_names_a_new_branch_from_head_and_switches_to_it() {
     write(&p, "app.py", "x = 2\n");
     assert_eq!(key(app, KeyCode::Char('n')), Action::Redraw);
     assert_eq!(app.input.as_ref().unwrap().kind, InputKind::BranchName);
-    let t = text(app);
-    assert!(
-        t.contains("new branch from main › █   ⏎ create and switch  ⎋ cancel"),
-        "{t}"
+    assert_eq!(
+        last_row_of_body(app),
+        "new branch from main › █   enter create and switch · esc cancel"
     );
     chars(app, "fix/query-y1?");
     key(app, KeyCode::Backspace);
@@ -3210,8 +3268,11 @@ fn n_names_a_new_branch_from_head_and_switches_to_it() {
         View::Branches,
         "typed digits are part of the name"
     );
+    assert_eq!(
+        last_row_of_body(app),
+        "new branch from main › fix/query-y1█   enter create and switch · esc cancel"
+    );
     let t = text(app);
-    assert!(t.contains("new branch from main › fix/query-y1█"), "{t}");
     snapshot("branches_new_branch", &t);
     assert_eq!(local_branches(&p).len(), 5, "typing creates nothing");
     assert_eq!(key(app, KeyCode::Enter), Action::Redraw);
@@ -3760,11 +3821,15 @@ fn the_tab_works_without_pull_request_information() {
         "   feat/both   ↑2 ↓1",
         "no pull request information · gh is not installed",
         "3 commits not on main",
-        "B GitHub",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains('#') && !t.contains("pull request  "), "{t}");
+    assert_eq!(key(&mut app, KeyCode::Char('B')), Action::Redraw);
+    assert_eq!(
+        last_row_of_body(&mut app),
+        "origin is not on GitHub · nothing to open"
+    );
     key(&mut app, KeyCode::Enter);
     assert_eq!(checked_out(p), "feat/both");
 
@@ -4125,12 +4190,12 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
         "M app.py   +1 −1",
         "not staged · 2",
         "? notes.md +3",
-        "j k worktree",
-        "e editor  E VS Code  y copy path  r reread  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    assert!(!t.contains("⏎ show"), "the one shown is not offered");
+    for gone in ["j k worktree", "copy path", "? keys"] {
+        assert!(!t.contains(gone), "{gone:?} is still on screen\n{t}");
+    }
     assert!(!t.contains("amp"), "an agent outside every worktree\n{t}");
     snapshot("worktrees", &t);
 
@@ -4169,7 +4234,6 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
         "A examples/first.md +2",
         "not staged · 1",
         "M guide.md          +2",
-        "⏎ show this worktree  e editor  E VS Code  y copy path  r reread  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -4202,12 +4266,14 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
         "the folder is missing · git worktree prune forgets it",
         "branch        gone",
         "prunable      ",
-        "y copy path  r reread  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    for absent in ["staged ·", "⏎ show", "e editor", "working tree clean"] {
+    for absent in ["staged ·", "⏎ show", "working tree clean"] {
         assert!(!t.contains(absent), "{absent:?} for a missing folder\n{t}");
+    }
+    for nothing_to_open in ['e', 'E'] {
+        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::None);
     }
     assert_eq!(
         colour_at(app, "the folder is missing"),
@@ -4292,7 +4358,6 @@ fn worktrees_loading_state() {
     );
     assert!(t.contains("reading worktrees…"), "{t}");
     assert!(!t.contains("worktrees ·"), "{t}");
-    assert!(t.contains("? keys") && !t.contains("copy path"), "{t}");
     for code in [KeyCode::Char('j'), KeyCode::Char('G'), KeyCode::Enter] {
         assert_eq!(key(&mut app, code), Action::Redraw);
         assert!(app.message.is_none());
@@ -4336,7 +4401,6 @@ fn worktrees_of_a_repository_with_one_worktree() {
         "branch        main",
         "upstream      none",
         "nothing to commit, working tree clean",
-        "e editor  E VS Code  y copy path  r reread  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -4704,11 +4768,14 @@ fn the_list_stays_on_screen_while_the_worktree_jumped_to_is_read() {
         "   <tmp>/work",
         " ● <tmp>/docs",
         "every tab shows this worktree",
-        "e editor  E VS Code  y copy path  r reread  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains("reading worktrees…"), "{t}");
+    assert!(
+        matches!(key(&mut arriving, KeyCode::Char('e')), Action::Edit(at) if at.dir),
+        "the worktree listed opens before git has answered"
+    );
     assert_eq!(on_worktree(&arriving), tab.repo.docs);
 }
 
@@ -4893,7 +4960,7 @@ fn a_worktree_whose_folder_is_missing_cannot_be_shown() {
 
     let pinned = tab.repo.pinned.clone();
     select_worktree(app, &pinned);
-    assert!(text(app).contains("⏎ show this worktree"));
+    assert!(text(app).contains("⏎ shows this worktree in every tab"));
     std::fs::remove_dir_all(&pinned).unwrap();
     key(app, KeyCode::Enter);
     let said = app.message.clone().unwrap();
@@ -5115,10 +5182,10 @@ fn l_in_the_status_tab_shows_the_history_of_that_file_and_escape_comes_back() {
         "refactor: name the binary main.rs  renamed from src/app.rs",
         "feat: count on start",
         "initial",
-        "⎋ back  ⏎ diff  B GitHub  y copy sha  e editor  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
+    assert!(!t.contains("? keys"), "{t}");
     assert!(!t.contains("docs: say what it does"), "{t}");
     for graph_line in ['│', '├', '╯', '╮', '●'] {
         assert!(!t.contains(graph_line), "no graph: {graph_line}\n{t}");
@@ -5143,10 +5210,6 @@ fn l_in_the_status_tab_shows_the_history_of_that_file_and_escape_comes_back() {
     assert!(t.contains("src/app.rs"), "{t}");
     assert!(t.contains("count();"), "{t}");
     assert!(!t.contains("Counts."), "{t}");
-    assert!(
-        t.contains("⌫ commit  j k scroll  B GitHub  y copy sha"),
-        "{t}"
-    );
     key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Backspace);
     assert!(!app.shown_history().show_diff && app.file_history.is_some());
@@ -5231,7 +5294,6 @@ fn l_in_the_review_tab_takes_the_current_file_and_a_new_one_has_no_commits() {
         "history of notes.md · 0 commits",
         "no commit has touched notes.md yet",
         "a new or untracked file has a history once it is committed",
-        "⎋ back  e editor  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -5267,7 +5329,7 @@ fn l_in_the_customisations_popup_only_for_a_file_inside_the_repository() {
     };
     let mut app = custom_app(&roots, state.path());
     assert_eq!(app.custom.scope, CustomScope::Project);
-    assert!(text(&mut app).contains("L history  A blame  ? keys"));
+    assert!(app.file_for_history().is_ok() && app.file_for_blame().is_ok());
     key(&mut app, KeyCode::Char('L'));
     assert_eq!(app.view, View::Custom);
     assert_eq!(app.file_history.as_ref().unwrap().path, "CLAUDE.md");
@@ -5281,7 +5343,7 @@ fn l_in_the_customisations_popup_only_for_a_file_inside_the_repository() {
     key(&mut app, KeyCode::Char('2'));
     assert!(app.file_history.is_none());
     assert_eq!(app.custom.scope, CustomScope::Global);
-    assert!(!text(&mut app).contains("L history"));
+    assert!(app.file_for_history().is_err());
     key(&mut app, KeyCode::Char('L'));
     assert!(app.file_history.is_none());
     assert_eq!(
@@ -5413,19 +5475,26 @@ fn looking_at_the_history_of_a_file_writes_nothing() {
 }
 
 #[test]
-fn the_keys_list_only_this_popup_and_scroll_when_they_do_not_fit() {
+fn the_keys_box_lists_only_this_page_and_scrolls_when_it_does_not_fit() {
     let (repo, state) = file_history_repo();
     let mut files = app_at(repo.path(), &state, View::Files);
     key(&mut files, KeyCode::Char('?'));
     let t = text(&mut files);
     for needle in [
-        "every popup",
-        "L             history of a file in Files, Status, Review",
-        "/             find a file by name",
+        "│ every page".to_string(),
+        key_row("tab", "into the preview, back to the tree"),
+        key_row("/", "find a file by name"),
+        key_row("M   A   D", "modified, added, deleted"),
+        key_row("●", "a folder with changes inside"),
     ] {
-        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+        assert!(t.contains(&needle), "missing {needle:?}\n{t}");
     }
-    for elsewhere in ["paste the draft", "merge into the current branch", "more"] {
+    for elsewhere in [
+        "type the comments",
+        "merge it into the current branch",
+        "1 2 3 4 5",
+        "more",
+    ] {
         assert!(!t.contains(elsewhere), "{elsewhere:?}\n{t}");
     }
     key(&mut files, KeyCode::Esc);
@@ -5434,29 +5503,44 @@ fn the_keys_list_only_this_popup_and_scroll_when_they_do_not_fit() {
     key(&mut files, KeyCode::Char('?'));
     let t = text(&mut files);
     assert!(
-        t.contains("B  y          open the commit on GitHub, copy its full sha"),
+        t.contains("│ history of a file") && t.contains(&key_row("B", "open the commit on GitHub")),
         "the page shown has its keys listed\n{t}"
+    );
+    assert!(
+        !t.contains("1 2 3 4 5") && !t.contains("\u{2502} tab "),
+        "no tabs to switch and nothing for tab to do\n{t}"
     );
 
     let mut git_popup = app_at(repo.path(), &state, View::Status);
     key(&mut git_popup, KeyCode::Char('?'));
     let tall = text(&mut git_popup);
-    for needle in ["paste the draft", "show in every tab, copy its path"] {
-        assert!(tall.contains(needle), "missing {needle:?}\n{tall}");
+    for needle in [
+        key_row("1 2 3 4 5", "status, review, history, branches, worktrees"),
+        key_row("tab", "into the diff, back to the files"),
+        key_row("g Home  G End", "first row, last row"),
+    ] {
+        assert!(tall.contains(&needle), "missing {needle:?}\n{tall}");
     }
-    assert!(!tall.contains("find a file by name") && !tall.contains("more"));
-    let short = || 26;
+    for elsewhere in [
+        "find a file by name",
+        "type the comments",
+        "show it in every tab",
+        "more",
+    ] {
+        assert!(!tall.contains(elsewhere), "{elsewhere:?}\n{tall}");
+    }
+    let short = || 16;
     let t = ui::buffer_text(&draw(&mut git_popup, W, short()));
     assert!(t.contains("↓ more · j k scroll"), "{t}");
-    assert!(
-        !t.contains("↑ more") && !t.contains("show in every tab"),
-        "{t}"
-    );
+    assert!(!t.contains("↑ more") && !t.contains("g Home"), "{t}");
     for _ in 0..80 {
         assert_eq!(key(&mut git_popup, KeyCode::Char('j')), Action::Redraw);
     }
     let t = ui::buffer_text(&draw(&mut git_popup, W, short()));
-    assert!(t.contains("show in every tab, copy its path"), "{t}");
+    assert!(
+        t.contains(&key_row("g Home  G End", "first row, last row")),
+        "{t}"
+    );
     assert!(t.contains("↑ more") && !t.contains("↓ more"), "{t}");
     let bottom = git_popup.help_scroll;
     key(&mut git_popup, KeyCode::Up);
@@ -5587,23 +5671,27 @@ fn the_header_does_not_claim_an_exact_count_at_the_cap() {
 }
 
 #[test]
-fn the_history_hint_shows_only_where_l_works() {
+fn l_works_on_a_file_and_says_why_on_a_folder_or_with_no_file() {
     let (repo, state) = file_history_repo();
     let mut files = app_at(repo.path(), &state, View::Files);
     files.select_path("src/main.rs");
-    assert!(text(&mut files).contains("B GitHub  L history  A blame  / find"));
+    key(&mut files, KeyCode::Char('L'));
+    assert!(files.file_history.is_some());
+    key(&mut files, KeyCode::Esc);
     key(&mut files, KeyCode::Char('g'));
     assert!(files.selected_file_row().unwrap().dir);
-    let t = text(&mut files);
-    assert!(
-        t.contains("B GitHub  / find") && !t.contains("L history"),
-        "{t}"
+    key(&mut files, KeyCode::Char('L'));
+    assert!(files.file_history.is_none());
+    assert_eq!(
+        last_row_of_body(&mut files),
+        "L shows the history of a file · this is a folder"
     );
 
     let clean = repo_with(&[("a.txt", "a\n")]);
     let mut review = app_at(clean.path(), &state, View::Changes);
     assert!(review.diffs.is_empty());
-    assert!(!text(&mut review).contains("L history"));
+    key(&mut review, KeyCode::Char('L'));
+    assert_eq!(review.message.as_deref(), Some("no file is selected"));
 }
 
 fn blame_repo() -> (TempDir, TempDir) {
@@ -5655,7 +5743,7 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
     let (repo, state) = blame_repo();
     let mut app = app_at(repo.path(), &state, View::Status);
     select(&mut app, "src/main.rs", false);
-    assert!(text(&mut app).contains("L history  A blame  ? keys"));
+    assert!(app.file_for_blame().is_ok());
     assert_eq!(key(&mut app, KeyCode::Char('A')), Action::Redraw);
     assert_eq!(app.view, View::Status, "the page is drawn over the tab");
     assert_eq!(app.page(), View::Blame);
@@ -5670,21 +5758,16 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         "not committed                      4 ›     let wide = \"日本語\";",
         "                                   5       exit()",
         "Test         21 Sep 2026   6   }",
-        "⎋ back  j k line  e editor  L history  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    assert!(!t.contains("0000000"), "{t}");
+    assert!(!t.contains("0000000") && !t.contains("? keys"), "{t}");
     assert_eq!(blame_page(&app).selected_number(), 4, "the first change");
 
     key(&mut app, KeyCode::Char('k'));
     let t = text(&mut app);
     assert!(
         t.contains("feat: report the count   Ada Lovelace · 21 Sep 2026"),
-        "{t}"
-    );
-    assert!(
-        t.contains("⎋ back  j k line  ⏎ diff  B GitHub  y copy sha  e editor  L history  ? keys"),
         "{t}"
     );
     let sha = sha_of(repo.path(), "HEAD~1");
@@ -5752,7 +5835,6 @@ fn enter_shows_what_the_line_s_commit_did_and_back_keeps_the_line() {
         "feat: exit with a code   ⌫ back",
         "src/main.rs  +1 −1",
         "fn main() -> ExitCode {",
-        "⌫ blame  j k scroll  B GitHub  y copy sha  e editor  ? keys",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
@@ -5783,7 +5865,7 @@ fn over_the_files_popup_blame_opens_on_the_selected_file_and_escape_closes_it() 
     codemap::util::freeze_time(NOW);
     app.select_path("src/main.rs");
     let selected = app.files.sel;
-    assert!(text(&mut app).contains("L history  A blame  / find"));
+    assert!(app.file_for_blame().is_ok());
     key(&mut app, KeyCode::Char('A'));
     assert_eq!(app.view, View::Files);
     let t = ui::buffer_text(&draw(&mut app, 110, 16));
@@ -5813,16 +5895,16 @@ fn over_the_files_popup_blame_opens_on_the_selected_file_and_escape_closes_it() 
 
     key(&mut app, KeyCode::Char('g'));
     assert!(app.selected_file_row().unwrap().dir);
-    let t = text(&mut app);
-    assert!(
-        t.contains("B GitHub  / find") && !t.contains("A blame"),
-        "{t}"
-    );
+    assert!(app.file_for_blame().is_err());
     assert_eq!(key(&mut app, KeyCode::Char('A')), Action::Redraw);
     assert!(app.blame.is_none());
     assert_eq!(
         app.message.as_deref(),
         Some("A blames a file · this is a folder")
+    );
+    assert_eq!(
+        last_row_of_body(&mut app),
+        "A blames a file · this is a folder"
     );
 }
 
@@ -5831,7 +5913,7 @@ fn a_in_the_review_tab_starts_on_the_line_under_the_cursor() {
     let (repo, state) = blame_repo();
     let mut app = app_at(repo.path(), &state, View::Changes);
     assert_eq!(app.diffs[app.changes.file].path, "notes.md");
-    assert!(text(&mut app).contains("L history  A blame  ? keys"));
+    assert!(app.file_for_blame().is_ok());
     key(&mut app, KeyCode::Char('A'));
     let t = text(&mut app);
     assert!(
@@ -5842,7 +5924,6 @@ fn a_in_the_review_tab_starts_on_the_line_under_the_cursor() {
         t.contains("a new or untracked file has a blame once it is committed"),
         "{t}"
     );
-    assert!(t.contains("⎋ back  e editor  L history  ? keys"), "{t}");
     for code in [KeyCode::Char('j'), KeyCode::Char('G')] {
         key(&mut app, code);
     }
@@ -5887,7 +5968,7 @@ fn a_in_the_customisations_popup_only_for_a_file_inside_the_repository() {
         config: home.path().join(".config"),
     };
     let mut app = custom_app(&roots, state.path());
-    assert!(text(&mut app).contains("L history  A blame  ? keys"));
+    assert!(app.file_for_blame().is_ok());
     key(&mut app, KeyCode::Char('A'));
     assert_eq!(app.view, View::Custom);
     let t = text(&mut app);
@@ -5896,7 +5977,7 @@ fn a_in_the_customisations_popup_only_for_a_file_inside_the_repository() {
     key(&mut app, KeyCode::Char('2'));
     assert!(app.blame.is_none());
     assert_eq!(app.custom.scope, CustomScope::Global);
-    assert!(!text(&mut app).contains("A blame"));
+    assert!(app.file_for_blame().is_err());
     key(&mut app, KeyCode::Char('A'));
     assert!(app.blame.is_none());
     assert_eq!(
@@ -5916,10 +5997,6 @@ fn blame_and_the_history_of_a_file_lead_to_each_other() {
     assert_eq!(app.page(), View::History);
     let t = text(&mut app);
     assert!(t.contains("history of src/main.rs · 3 commits"), "{t}");
-    assert!(
-        t.contains("⎋ back  ⏎ diff  B GitHub  y copy sha  e editor  ? keys"),
-        "{t}"
-    );
     key(&mut app, KeyCode::Char('j'));
     let in_history = app.shown_history().sel;
     key(&mut app, KeyCode::Char('A'));
@@ -5965,7 +6042,6 @@ fn files_with_nothing_to_blame_have_a_page_that_says_why() {
         "{t}"
     );
     assert!(t.contains("L lists the commits that touched it"), "{t}");
-    assert!(t.contains("⎋ back  L history  ? keys"), "{t}");
     key(&mut status, KeyCode::Char('L'));
     assert!(text(&mut status).contains("history of gone.rs · 1 commit"));
 
@@ -5982,7 +6058,6 @@ fn files_with_nothing_to_blame_have_a_page_that_says_why() {
         key(&mut files, KeyCode::Char('A'));
         let t = text(&mut files);
         assert!(t.contains(said), "missing {said:?}\n{t}");
-        assert!(t.contains("⎋ back  e editor  L history  ? keys"), "{t}");
         assert!(!t.contains("git"), "no raw git error\n{t}");
         key(&mut files, KeyCode::Esc);
     }
@@ -6124,48 +6199,52 @@ fn looking_at_a_blame_writes_nothing() {
 }
 
 #[test]
-fn the_keys_of_the_blame_page_come_first_in_its_help() {
+fn the_keys_box_over_a_blame_lists_the_keys_of_the_blame() {
     let (repo, state) = blame_repo();
     let mut app = app_at(repo.path(), &state, View::Status);
     select(&mut app, "src/main.rs", false);
     key(&mut app, KeyCode::Char('?'));
-    assert!(!text(&mut app).contains("history of the file, back to where A was"));
+    assert!(!text(&mut app).contains("back to where A was pressed"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('A'));
     key(&mut app, KeyCode::Char('?'));
     let t = text(&mut app);
-    let blame_at = t.find("│ blame ").expect("a blame section");
-    let status_at = t.find("│ status ").expect("a status section");
-    assert!(blame_at < status_at, "{t}");
+    assert!(t.contains("│ blame "), "a blame section\n{t}");
+    assert!(
+        !t.contains("│ status "),
+        "the tab underneath is not listed\n{t}"
+    );
     for needle in [
-        "A             blame of a file in Files, Status, Review",
-        "j k  g G      move by line, to the first or the last",
-        "⏎  ⌫          what the line's commit did to the file, back",
-        "B  y          the line's commit on GitHub, copy its full sha",
-        "e  E  b       open the file at the selected line",
-        "L  ⎋          history of the file, back to where A was",
+        key_row("1 2 3 4 5", "status, review, history, branches, worktrees"),
+        key_row("enter →", "what the line's commit did to the file"),
+        key_row("backspace ←", "in that diff, back to the same line"),
+        key_row("esc", "back to where A was pressed"),
+        key_row("B", "the line's commit on GitHub"),
+        key_row("y", "copy the commit's full sha"),
+        key_row("e   E   b", "open the file at the selected line"),
+        key_row("L", "history of the file"),
+        key_row("g Home  G End", "first row, last row"),
     ] {
-        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+        assert!(t.contains(&needle), "missing {needle:?}\n{t}");
     }
+    assert!(!t.contains("\u{2502} tab "), "tab does nothing here\n{t}");
 }
 
 #[test]
-fn the_blame_hint_shows_only_where_a_works() {
+fn a_blames_only_where_there_is_a_file_and_says_why_elsewhere() {
     let (repo, state) = blame_repo();
     let clean = repo_with(&[("a.txt", "a\n")]);
     let mut review = app_at(clean.path(), &state, View::Changes);
     assert!(review.diffs.is_empty());
-    assert!(!text(&mut review).contains("A blame"));
     key(&mut review, KeyCode::Char('A'));
     assert_eq!(review.message.as_deref(), Some("no file is selected"));
+    assert_eq!(last_row_of_body(&mut review), "no file is selected");
     let mut status = app_at(clean.path(), &state, View::Status);
-    assert!(!text(&mut status).contains("A blame"));
     key(&mut status, KeyCode::Char('A'));
     assert!(status.blame.is_none());
     for view in [View::History, View::Branches, View::Worktrees] {
         let mut app = app_at(repo.path(), &state, view);
-        let t = text(&mut app);
-        assert!(!t.contains("A blame"), "{view:?}\n{t}");
+        text(&mut app);
         key(&mut app, KeyCode::Char('A'));
         assert!(app.blame.is_none(), "{view:?}");
     }
@@ -6173,7 +6252,6 @@ fn the_blame_hint_shows_only_where_a_works() {
     write(outside.path(), "a.txt", "a\n");
     let mut files = app_at(outside.path(), &state, View::Files);
     files.select_path("a.txt");
-    assert!(!text(&mut files).contains("A blame"));
     key(&mut files, KeyCode::Char('A'));
     assert_eq!(
         files.message.as_deref(),
@@ -6276,22 +6354,28 @@ fn a_on_the_blame_page_does_nothing_and_p_and_t_pin_the_view_underneath() {
 }
 
 #[test]
-fn the_blame_diff_hints_the_editor_and_keeps_back_and_keys_at_the_ends() {
+fn the_blame_diff_opens_the_editor_and_its_keys_box_says_so() {
     let (repo, state) = blame_repo();
     let mut app = app_at(repo.path(), &state, View::Status);
     select(&mut app, "src/main.rs", false);
     key(&mut app, KeyCode::Char('A'));
     key(&mut app, KeyCode::Char('g'));
     key(&mut app, KeyCode::Enter);
+    assert!(blame_page(&app).diff.is_some());
     let wide = ui::buffer_text(&draw(&mut app, 160, 24));
-    let hint = wide
-        .lines()
-        .rev()
-        .find(|l| l.contains("keys"))
-        .unwrap_or_else(|| panic!("{wide}"));
-    assert!(hint.trim_start().starts_with("⌫ blame"), "{hint}");
-    assert!(hint.contains("e editor"), "{hint}");
-    assert!(hint.trim_end().ends_with("? keys"), "{hint}");
+    assert!(
+        !wide.contains("? keys") && !wide.contains("⌫ blame"),
+        "{wide}"
+    );
+    key(&mut app, KeyCode::Char('?'));
+    let keys = ui::buffer_text(&draw(&mut app, 160, 50));
+    for needle in [
+        "backspace ←      in that diff, back to the same line",
+        "e   E   b        open the file at the selected line",
+    ] {
+        assert!(keys.contains(needle), "missing {needle:?}\n{keys}");
+    }
+    key(&mut app, KeyCode::Char('?'));
     assert!(matches!(key(&mut app, KeyCode::Char('e')), Action::Edit(_)));
 }
 
@@ -6309,165 +6393,440 @@ fn a_very_long_line_is_cropped_before_it_is_drawn() {
     assert!(!t.contains("END"), "{t}");
 }
 
-const HINT_ROWS: u16 = 30;
-
-fn hint_area(app: &App, w: u16) -> ratatui::layout::Rect {
-    ui::areas(ratatui::layout::Rect::new(0, 0, w, HINT_ROWS), app.page()).hints
+fn starts_with_a_line_number(row: &str) -> bool {
+    row.trim_start().starts_with(|c: char| c.is_ascii_digit())
 }
 
-fn hint_line_at(app: &mut App, w: u16) -> String {
-    let buf = draw(app, w, HINT_ROWS);
-    let area = hint_area(app, w);
-    let mut line = String::new();
-    let mut skip = 0;
-    for x in area.x..area.x + area.width {
-        if skip > 0 {
-            skip -= 1;
-            continue;
-        }
-        let symbol = buf[(x, area.y)].symbol();
-        line.push_str(symbol);
-        skip = codemap::util::width(symbol).saturating_sub(1);
+const OLD_HINTS: [&str; 7] = [
+    "? keys",
+    "tab preview",
+    "tab diff",
+    "tab files",
+    "j k ",
+    "marks  ",
+    "⏎ open",
+];
+
+#[test]
+fn every_page_gives_its_last_row_to_the_content() {
+    let area = ratatui::layout::Rect::new(0, 0, W, H);
+    for view in View::ALL.into_iter().chain([View::Blame]) {
+        let a = ui::areas(area, view);
+        assert_eq!(a.body.y + a.body.height, H, "{view:?} body");
+        assert_eq!(a.rail.y + a.rail.height, H, "{view:?} rail");
     }
-    line.trim_end().to_string()
-}
 
-fn hints_of(line: &str) -> Vec<&str> {
-    line.split("  ").filter(|h| !h.is_empty()).collect()
-}
+    let names: Vec<String> = (0..60).map(|n| format!("f{n:02}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "x\n")).collect();
+    let many = repo_with(&files);
+    let state = TempDir::new("many-files-state");
+    let mut tree = app_at(many.path(), &state, View::Files);
+    let buf = draw(&mut tree, W, H);
+    let rail = ui::areas(buf.area, View::Files).rail;
+    let last = row_from(&buf, rail.x, H - 1);
+    assert!(
+        last.contains("f46.txt"),
+        "the tree reaches the last row: {last:?}"
+    );
 
-fn hints_joined(hints: &[&str]) -> usize {
-    hints.iter().map(|h| codemap::util::width(h)).sum::<usize>() + 2 * hints.len().saturating_sub(1)
-}
+    let pm = panemorph_repo();
+    let mut files = app_for(&pm, View::Files, true);
+    files.select_path("panemorph/actions/selector.py");
+    let last = last_row_of_body(&mut files);
+    assert!(
+        starts_with_a_line_number(&last),
+        "the preview reaches the last row: {last:?}"
+    );
 
-fn hint_line_keeps_whole_hints_and_the_keys_hint(name: &str, app: &mut App) {
-    let all = hint_line_at(app, 170);
-    let full = hints_of(&all);
-    assert!(full.len() >= 2, "{name}: {all}");
-    let keys = *full.last().unwrap();
-    assert_eq!(keys, "? keys", "{name}: {all}");
-    for w in 0..=170u16 {
-        let shown_line = hint_line_at(app, w);
-        let room = hint_area(app, w).width as usize;
-        let drawn = w >= 20;
-        assert!(!shown_line.contains('…'), "{name} at {w}: {shown_line}");
-        if !drawn {
-            continue;
-        }
-        if room >= codemap::util::width(keys) {
-            assert!(shown_line.ends_with(keys), "{name} at {w}: {shown_line:?}");
-            let shown = hints_of(&shown_line);
-            let leading = &full[..full.len() - 1];
-            let kept = &shown[..shown.len() - 1];
-            assert_eq!(kept, &leading[..kept.len()], "{name} at {w}: {shown_line}");
-            if kept.len() < leading.len() {
-                let mut one_more: Vec<&str> = kept.to_vec();
-                one_more.push(leading[kept.len()]);
-                one_more.push(keys);
-                assert!(
-                    hints_joined(&one_more) > room,
-                    "{name} at {w} dropped a hint that fits: {shown_line}"
-                );
-            }
+    let mut review = app_for(&pm, View::Changes, true);
+    key(&mut review, KeyCode::Char('}'));
+    let last = last_row_of_body(&mut review);
+    assert!(
+        starts_with_a_line_number(&last),
+        "the diff reaches the last row: {last:?}"
+    );
+
+    let status = status_repo();
+    let mut git = app_for(&status, View::Status, true);
+    select(&mut git, "panemorph/topology.py", true);
+    key(&mut git, KeyCode::Tab);
+    let last = last_row_of_body(&mut git);
+    assert!(
+        starts_with_a_line_number(&last),
+        "the diff reaches the last row: {last:?}"
+    );
+
+    let (_tmp, roots) = custom_roots();
+    let custom_state = TempDir::new("custom-last-row-state");
+    let mut apps: Vec<App> = View::ALL
+        .into_iter()
+        .filter(|v| *v != View::Custom)
+        .map(|v| app_for(&pm, v, true))
+        .collect();
+    apps.push(custom_app(&roots, custom_state.path()));
+    for app in &mut apps {
+        let t = text(app);
+        let bottom = t.lines().last().unwrap_or_default().to_string();
+        for hint in OLD_HINTS {
+            assert!(!bottom.contains(hint), "{:?}: {bottom:?}", app.view);
         }
     }
+}
+
+fn row_above_the_last(app: &mut App) -> String {
+    let buf = draw(app, W, H);
+    let body = ui::areas(buf.area, app.page()).body;
+    row_from(&buf, body.x, H - 2)
 }
 
 #[test]
-fn the_hint_line_keeps_whole_hints_and_ends_with_keys_at_every_width() {
+fn a_typed_line_and_a_message_take_the_last_row_only_while_they_are_there() {
     let pm = panemorph_repo();
     let mut app = app_for(&pm, View::Files, true);
-    hint_line_keeps_whole_hints_and_the_keys_hint("files, file row", &mut app);
-    assert!(hint_line_at(&mut app, 170).contains("L history"));
-    app.select_path("panemorph");
-    assert!(!hint_line_at(&mut app, 170).contains("L history"));
-    hint_line_keeps_whole_hints_and_the_keys_hint("files, folder row", &mut app);
+    app.select_path("panemorph/actions/selector.py");
+    let content = last_row_of_body(&mut app);
+    let above = row_above_the_last(&mut app);
+    assert!(starts_with_a_line_number(&content), "{content:?}");
 
+    key(&mut app, KeyCode::Char('/'));
+    assert_eq!(
+        last_row_of_body(&mut app),
+        "/ █   ↑ ↓ pick · enter go · esc cancel"
+    );
+    chars(&mut app, "selector");
+    assert_eq!(
+        last_row_of_body(&mut app),
+        "/ selector█   ↑ ↓ pick · enter go · esc cancel"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert!(app.input.is_none());
+    assert_eq!(last_row_of_body(&mut app), content);
+    assert_eq!(row_above_the_last(&mut app), above);
+
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(last_row_of_body(&mut app), "scope: this agent's session");
+    assert_eq!(key(&mut app, KeyCode::F(5)), Action::Redraw);
+    assert!(app.message.is_none());
+    let back = last_row_of_body(&mut app);
+    assert!(starts_with_a_line_number(&back), "{back:?}");
+}
+
+#[test]
+fn a_comment_line_never_covers_the_line_it_is_about() {
+    let pm = panemorph_repo();
     let mut app = app_for(&pm, View::Changes, true);
     key(&mut app, KeyCode::Char('}'));
-    hint_line_keeps_whole_hints_and_the_keys_hint("review", &mut app);
+    assert_eq!(app.changes.focus, Focus::Body);
+    let rows_under_the_heading = H - 3;
+    for _ in 1..rows_under_the_heading {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let under_the_cursor = last_row_of_body(&mut app);
+    assert!(
+        under_the_cursor.starts_with("›  53+"),
+        "{under_the_cursor:?}"
+    );
+    key(&mut app, KeyCode::Char('c'));
+    assert!(app.input.is_some());
+    let typed = last_row_of_body(&mut app);
+    assert!(
+        typed.starts_with("comment on panemorph/actions/open_selector.py:"),
+        "{typed:?}"
+    );
+    assert!(
+        typed.ends_with(" › █   enter save · esc cancel"),
+        "{typed:?}"
+    );
+    assert_eq!(
+        row_above_the_last(&mut app),
+        under_the_cursor,
+        "the cursor row moves up above the typed line"
+    );
+    key(&mut app, KeyCode::Esc);
+    assert!(app.input.is_none());
+    assert_eq!(row_above_the_last(&mut app), under_the_cursor);
+    let freed = last_row_of_body(&mut app);
+    assert!(
+        freed.starts_with("   54+"),
+        "the diff takes the row back: {freed:?}"
+    );
+}
 
-    let mut app = app_for(&pm, View::History, true);
-    hint_line_keeps_whole_hints_and_the_keys_hint("history list", &mut app);
-    key(&mut app, KeyCode::Char('j'));
-    key(&mut app, KeyCode::Char('j'));
-    key(&mut app, KeyCode::Enter);
-    assert!(app.history.show_diff);
-    hint_line_keeps_whole_hints_and_the_keys_hint("history diff", &mut app);
+#[test]
+fn small_windows_keep_the_typed_line_the_message_and_the_keys_box_readable() {
+    let pm = panemorph_repo();
+    let mut tab = branches_tab();
+    let long_name = "feat/a-name-long-enough-to-be-cut-in-a-small-window";
+    for (w, h) in [(60u16, 12u16), (40, 8)] {
+        let room = w as usize - 2;
+        let mut files = app_for(&pm, View::Files, true);
+        key(&mut files, KeyCode::Char('/'));
+        chars(&mut files, "topology");
+        let typed = last_row_of_body_at(&mut files, w, h);
+        assert!(typed.starts_with("/ topology█"), "{w}x{h}: {typed:?}");
+        assert!(codemap::util::width(&typed) <= room, "{typed:?}");
+        key(&mut files, KeyCode::Esc);
 
-    let (tmp, roots) = custom_roots();
-    let state = TempDir::new("custom-state");
-    let mut app = custom_app(&roots, state.path());
-    hint_line_keeps_whole_hints_and_the_keys_hint("customisations", &mut app);
-    drop(tmp);
+        key(&mut tab.app, KeyCode::Char('n'));
+        chars(&mut tab.app, long_name);
+        let typed = last_row_of_body_at(&mut tab.app, w, h);
+        assert!(
+            typed.starts_with("new branch from main › …") && typed.ends_with("-small-window█"),
+            "{w}x{h}: the end of what is typed stays in view: {typed:?}"
+        );
+        assert!(codemap::util::width(&typed) <= room, "{typed:?}");
+        key(&mut tab.app, KeyCode::Esc);
+        assert!(tab.app.input.is_none());
 
-    let (repo, state) = file_history_repo();
-    let mut app = app_at(repo.path(), &state, View::Status);
-    select(&mut app, "src/main.rs", false);
-    hint_line_keeps_whole_hints_and_the_keys_hint("status", &mut app);
-    key(&mut app, KeyCode::Char('L'));
-    assert!(app.file_history.is_some());
-    assert!(hint_line_at(&mut app, 170).starts_with("⎋ back"));
-    hint_line_keeps_whole_hints_and_the_keys_hint("file history", &mut app);
+        files.select_path("panemorph");
+        key(&mut files, KeyCode::Char('L'));
+        let said = last_row_of_body_at(&mut files, w, h);
+        assert!(said.starts_with("L shows the history of a"), "{said:?}");
+        assert!(codemap::util::width(&said) <= room, "{said:?}");
+
+        key(&mut files, KeyCode::Char('?'));
+        let first = ui::buffer_text(&draw(&mut files, w, h));
+        assert!(first.contains("╭─ keys ─"), "{w}x{h}\n{first}");
+        assert!(first.contains("↓ more"), "{w}x{h}\n{first}");
+        for _ in 0..80 {
+            key(&mut files, KeyCode::Char('j'));
+        }
+        let end = ui::buffer_text(&draw(&mut files, w, h));
+        assert!(end.contains("↑ more") && !end.contains("↓ more"), "{end}");
+        assert!(end.contains("g Home  G End"), "{w}x{h}\n{end}");
+        key(&mut files, KeyCode::Char('k'));
+        let up_one = ui::buffer_text(&draw(&mut files, w, h));
+        assert!(up_one.contains("↓ more"), "{w}x{h}\n{up_one}");
+        key(&mut files, KeyCode::Char('?'));
+        assert!(!files.show_help);
+        assert!(!ui::buffer_text(&draw(&mut files, w, h)).contains("╭─ keys ─"));
+    }
+}
+
+fn keys_named_in_the_box(app: &mut App) -> Vec<String> {
+    let h = 90;
+    let buf = draw(app, W, h);
+    let (x, top) = (0..h)
+        .find_map(|y| {
+            (0..W)
+                .find(|&x| buf[(x, y)].symbol() == "╭")
+                .map(|x| (x, y))
+        })
+        .expect("the keys box is open");
+    let mut keys = Vec::new();
+    for y in top + 1..h {
+        if buf[(x, y)].symbol() == "╰" {
+            break;
+        }
+        if buf[(x + 2, y)].symbol() != " " {
+            continue;
+        }
+        let cell: String = (x + 3..x + 20).map(|cx| buf[(cx, y)].symbol()).collect();
+        keys.extend(cell.split_whitespace().map(String::from));
+    }
+    keys
+}
+
+fn the_box_names(name: &str, app: &mut App, wanted: &[&str]) -> Vec<String> {
+    key(app, KeyCode::Char('?'));
+    let named = keys_named_in_the_box(app);
+    for k in wanted {
+        assert!(
+            named.iter().any(|n| n == k),
+            "{name}: {k:?} is not in {named:?}"
+        );
+    }
+    key(app, KeyCode::Esc);
+    assert!(!app.show_help);
+    named
+}
+
+const EVERY_PAGE: [&str; 7] = ["?", "q", "esc", "ctrl", "c", "p", "T"];
+const ON_A_FILE: [&str; 7] = ["e", "E", "b", "B", "y", "L", "A"];
+const MOVING: [&str; 8] = ["j", "k", "d", "u", "g", "G", "PgDn", "PgUp"];
+
+fn with_the_common(page: &[&'static str], groups: &[&[&'static str]]) -> Vec<&'static str> {
+    let mut wanted = page.to_vec();
+    wanted.extend(EVERY_PAGE);
+    for group in groups {
+        wanted.extend(group.iter().copied());
+    }
+    wanted
+}
+
+#[test]
+fn the_keys_box_names_every_key_the_hint_lines_named() {
+    let pm = panemorph_repo();
+
+    let mut files = app_for(&pm, View::Files, true);
+    let page = [
+        "tab",
+        "enter",
+        "/",
+        "l",
+        "h",
+        "s",
+        "a",
+        "space",
+        "backspace",
+        "M",
+        "A",
+        "D",
+        "R",
+        "C",
+        "●",
+        "+",
+    ];
+    the_box_names(
+        "files",
+        &mut files,
+        &with_the_common(&page, &[&ON_A_FILE, &MOVING]),
+    );
+
+    let (_tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-keys-state");
+    let mut custom = custom_app(&roots, state.path());
+    let page = [
+        "1", "2", "3", "4", "h", "l", "enter", "j", "k", "d", "u", "g", "G",
+    ];
+    let named = the_box_names(
+        "customisations",
+        &mut custom,
+        &with_the_common(&page, &[&ON_A_FILE]),
+    );
+    assert!(
+        !named.iter().any(|k| k == "tab" || k == "PgDn"),
+        "customisations has no tab and no page keys: {named:?}"
+    );
+
+    let status = status_repo();
+    let mut git = app_for(&status, View::Status, true);
+    let page = ["1", "5", "tab", "space", "]", "[", "c", "x"];
+    the_box_names(
+        "status",
+        &mut git,
+        &with_the_common(&page, &[&ON_A_FILE, &MOVING]),
+    );
+
+    let mut review = app_for(&pm, View::Changes, true);
+    let page = [
+        "tab", "]", "[", "}", "{", "space", "v", "c", "x", "P", "S", "s", "a", "enter",
+    ];
+    the_box_names(
+        "review",
+        &mut review,
+        &with_the_common(&page, &[&ON_A_FILE, &MOVING]),
+    );
+
+    let mut history = app_for(&pm, View::History, true);
+    let page = ["1", "5", "enter", "backspace", "space", "B", "y"];
+    let named = the_box_names("history", &mut history, &with_the_common(&page, &[&MOVING]));
+    assert!(!named.iter().any(|k| k == "tab"), "{named:?}");
 
     let (repo, state) = blame_repo();
-    let mut app = app_at(repo.path(), &state, View::Status);
-    select(&mut app, "src/main.rs", false);
-    key(&mut app, KeyCode::Char('A'));
-    assert_eq!(app.page(), View::Blame);
-    key(&mut app, KeyCode::Char('k'));
-    assert!(hint_line_at(&mut app, 170).starts_with("⎋ back"));
-    hint_line_keeps_whole_hints_and_the_keys_hint("blame", &mut app);
-    key(&mut app, KeyCode::Enter);
-    assert!(blame_page(&app).diff.is_some());
-    assert!(hint_line_at(&mut app, 170).starts_with("⌫ blame"));
-    hint_line_keeps_whole_hints_and_the_keys_hint("blame diff", &mut app);
+    let mut of_a_file = app_at(repo.path(), &state, View::Status);
+    select(&mut of_a_file, "src/main.rs", false);
+    key(&mut of_a_file, KeyCode::Char('L'));
+    assert!(of_a_file.file_history.is_some());
+    let page = [
+        "enter",
+        "backspace",
+        "space",
+        "esc",
+        "B",
+        "y",
+        "e",
+        "E",
+        "b",
+        "A",
+    ];
+    the_box_names(
+        "history of a file",
+        &mut of_a_file,
+        &with_the_common(&page, &[&MOVING]),
+    );
 
-    let mut tab = branches_tab();
-    hint_line_keeps_whole_hints_and_the_keys_hint("branches", &mut tab.app);
+    let mut blame = app_at(repo.path(), &state, View::Status);
+    select(&mut blame, "src/main.rs", false);
+    key(&mut blame, KeyCode::Char('A'));
+    assert_eq!(blame.page(), View::Blame);
+    let page = [
+        "enter",
+        "backspace",
+        "space",
+        "esc",
+        "B",
+        "y",
+        "e",
+        "E",
+        "b",
+        "L",
+    ];
+    the_box_names("blame", &mut blame, &with_the_common(&page, &[&MOVING]));
 
-    let mut tab = worktrees_tab();
-    hint_line_keeps_whole_hints_and_the_keys_hint("worktrees", &mut tab.app);
-}
+    let mut branches = branches_tab();
+    let page = ["enter", "n", "m", "D", "B", "y"];
+    the_box_names(
+        "branches",
+        &mut branches.app,
+        &with_the_common(&page, &[&MOVING]),
+    );
 
-#[test]
-fn the_review_hint_line_drops_whole_hints_before_the_keys_hint() {
-    let pm = panemorph_repo();
-    let mut app = app_for(&pm, View::Changes, true);
-    key(&mut app, KeyCode::Char('}'));
-    let drawn: Vec<(u16, String)> = [130u16, 120, 100, 80, 24]
-        .into_iter()
-        .map(|w| (hint_area(&app, w).width, hint_line_at(&mut app, w)))
-        .collect();
-    let at = |width: u16, line: &str| (width, line.to_string());
-    assert_eq!(
-        drawn,
-        vec![
-            at(
-                89,
-                "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  ? keys"
-            ),
-            at(
-                82,
-                "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  ? keys"
-            ),
-            at(
-                68,
-                "] [ hunk  space reviewed  v select  c comment  P send  ? keys"
-            ),
-            at(50, "] [ hunk  space reviewed  v select  ? keys"),
-            at(22, "] [ hunk  ? keys"),
-        ]
+    let mut worktrees = worktrees_tab();
+    let page = ["enter", "r", "e", "E", "y"];
+    the_box_names(
+        "worktrees",
+        &mut worktrees.app,
+        &with_the_common(&page, &[&MOVING]),
     );
 }
 
+fn header_of(app: &mut App) -> String {
+    text(app).lines().next().unwrap_or_default().to_string()
+}
+
 #[test]
-fn the_review_hint_line_is_unchanged_when_everything_fits() {
+fn the_header_names_what_counts_as_changed_in_every_scope() {
     let pm = panemorph_repo();
-    let mut app = app_for(&pm, View::Changes, true);
-    key(&mut app, KeyCode::Char('}'));
-    assert_eq!(
-        hint_line_at(&mut app, 170),
-        "] [ hunk  space reviewed  v select  c comment  P send  s scope  L history  A blame  ? keys"
+    let head = git(&pm.root, &["rev-parse", "--short=7", "HEAD"]);
+    for view in [View::Files, View::Changes] {
+        let mut app = app_for(&pm, view, true);
+        let header = header_of(&mut app);
+        assert!(header.ends_with("main   turn 3 · 2m"), "{view:?}: {header}");
+        key(&mut app, KeyCode::Char('s'));
+        let header = header_of(&mut app);
+        assert!(
+            header.ends_with("main   session · turn 3 · 2m"),
+            "{view:?}: {header}"
+        );
+        key(&mut app, KeyCode::Char('s'));
+        let header = header_of(&mut app);
+        let since = format!("main   since HEAD · {}", head.trim());
+        assert!(header.ends_with(&since), "{view:?}: {header}");
+    }
+
+    let plain = repo_with(&[("a.py", "x = 1\n")]);
+    write(plain.path(), "a.py", "x = 2\n");
+    let state = TempDir::new("no-checkpoint-state");
+    let mut app = App::new(Options {
+        path: Some(plain.path().to_path_buf()),
+        view: View::Files,
+        context: Some(agent_context()),
+        client: None,
+        store: codemap::store::Store::new(state.path()),
+        theme: dracula(),
+        gh: no_gh(),
+    });
+    app.load_blocking();
+    assert_eq!(app.scope, Scope::Turn);
+    let header = header_of(&mut app);
+    assert!(
+        header.ends_with("main   since HEAD · no turn checkpoint yet"),
+        "{header}"
     );
+    assert_eq!(
+        app.scope_info.fallback_note.as_deref(),
+        Some("no turn checkpoint yet · showing since HEAD")
+    );
+    assert!(text(&mut app).contains("a.py"));
 }

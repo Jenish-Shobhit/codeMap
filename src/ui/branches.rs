@@ -37,30 +37,6 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-pub(super) fn hints(app: &App) -> Vec<(&'static str, String)> {
-    let keys = ("?", "keys".to_string());
-    if app.repo.is_none() || !app.branches.loaded {
-        return vec![keys];
-    }
-    let Some(selected) = app.branches.selected() else {
-        return vec![("n", "new branch".into()), keys];
-    };
-    let page = match app.branches.pull(&selected.name) {
-        Some(_) => "pull request",
-        None => "GitHub",
-    };
-    let mut hints = Vec::new();
-    if !selected.current {
-        hints.push(("⏎", "switch".to_string()));
-    }
-    hints.push(("n", "new".into()));
-    if !selected.current {
-        hints.extend([("m", "merge".to_string()), ("D", "delete".into())]);
-    }
-    hints.extend([("B", page.to_string()), ("y", "copy name".into()), keys]);
-    hints
-}
-
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {

@@ -21,7 +21,9 @@ This uses the [default bindings](keys.md#the-default-bindings).
 5. Press ⌃⌥G for Status. `j` `k` pick a file, `space` stages it, `c` opens the
    commit box: type the subject and press `⏎` to commit.
 
-`?` lists every key of the popup you are in.
+`?` lists the keys of the page you are on; `j` `k` scroll the list. No line
+of keys sits at the foot of a popup, so the list and the diff reach the last
+row.
 
 ## Opening a popup
 
@@ -29,6 +31,10 @@ Press ⌃⌥M over an agent's pane. codeMap opens a popup at 94% × 92% on that
 pane's working directory: its foreground cwd, so it follows an agent that
 changed directory, and otherwise its herdr worktree. The header names the
 workspace, tab, branch and turn, as in `○ paneMorph · selector-fix  main  turn 3 · 2m`.
+In Files and Review it ends with what counts as changed, which `s` switches:
+`turn 3 · 2m` for the last turn, `session · turns 2–4 · 2m` for the agent's
+session, `since HEAD · 1a2b3c4` for everything since the last commit, and
+`since HEAD · no turn checkpoint yet` until codeMap has recorded a turn.
 
 The screenshots show [paneMorph](https://github.com/Jenish-Shobhit/paneMorph)'s
 code with one recorded agent turn. They are rendered from the real UI by

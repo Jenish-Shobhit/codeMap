@@ -25,41 +25,6 @@ pub fn summary(app: &App) -> Option<String> {
     Some(line)
 }
 
-pub(super) fn hints(app: &App) -> Vec<(&'static str, String)> {
-    let mut hints = Vec::new();
-    let Some(page) = app.blame.as_ref() else {
-        hints.push(("?", "keys".to_string()));
-        return hints;
-    };
-    let committed = page.on_a_committed_line();
-    let in_the_diff = page.diff.is_some();
-    if in_the_diff {
-        hints.push(("⌫", "blame".to_string()));
-        hints.push(("j k", "scroll".into()));
-    } else {
-        hints.push(("⎋", "back".to_string()));
-        if page.line_count() > 0 {
-            hints.push(("j k", "line".into()));
-        }
-        if committed {
-            hints.push(("⏎", "diff".into()));
-        }
-    }
-    if committed {
-        hints.push(("B", "GitHub".into()));
-        hints.push(("y", "copy sha".into()));
-    }
-    let deleted = matches!(page.read, Some(Ok(BlameRead::Deleted)));
-    if !deleted {
-        hints.push(("e", "editor".into()));
-    }
-    if !in_the_diff {
-        hints.push(("L", "history".into()));
-    }
-    hints.push(("?", "keys".into()));
-    hints
-}
-
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;

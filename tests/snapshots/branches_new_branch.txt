@@ -47,4 +47,4 @@
 
 
 
- j k branch                                               new branch from main › fix/query-y1█   ⏎ create and switch  ⎋ cancel
+                                                          new branch from main › fix/query-y1█   enter create and switch · esc cancel

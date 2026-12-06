@@ -67,7 +67,7 @@ the changes since `HEAD`, and a clean worktree says `no changes since HEAD`,
 which is not an error. If nothing opens, your terminal cannot send ⌃⌥M (it
 needs the [Kitty keyboard protocol](docs/keys.md#m-and-the-kitty-keyboard-protocol)):
 press ⌃⌥G and then `2` for the same view, or bind another key. `?` lists the
-keys of the popup and `q` closes it.
+keys of the page you are on and `q` closes it.
 
 ## Three popups
 
@@ -94,7 +94,7 @@ switch, create, merge and delete branches; look at every worktree.
 
 | Key | Where | What it does |
 | --- | --- | --- |
-| `?` | everywhere | list the keys of this popup |
+| `?` | everywhere | list the keys of this page; `j` `k` scroll them |
 | `q` or Escape | everywhere | close; Escape first steps back out of a diff, a blame or a file's history |
 | `j` `k` | everywhere | move |
 | `tab` | Files, Status, Review | switch between the list and the body |

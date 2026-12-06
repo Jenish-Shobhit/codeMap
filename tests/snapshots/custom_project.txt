@@ -47,4 +47,4 @@
 
 
 
- j k move  h l scope                              1-4 scope  ⏎ open  E VS Code  b browser  y copy path  ? keys
+

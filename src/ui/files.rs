@@ -224,7 +224,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
     } else {
         format!("files · {}", app.files.tree.len())
     };
-    let list_h = (area.height as usize).saturating_sub(3);
+    let list_h = (area.height as usize).saturating_sub(1);
     if app.files.sel < app.files.scroll {
         app.files.scroll = app.files.sel;
     } else if list_h > 0 && app.files.sel >= app.files.scroll + list_h {
@@ -272,14 +272,4 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
                 .push(format!(" {mark}"), style(mark_color, bg)),
         );
     }
-    let scope = app
-        .scope_info
-        .fallback_note
-        .clone()
-        .unwrap_or_else(|| app.scope_info.rail.clone());
-    r.footer(
-        Line::new()
-            .push("marks  ", bold(style(t.text2, t.rail)))
-            .push(scope, style(t.muted, t.rail)),
-    );
 }

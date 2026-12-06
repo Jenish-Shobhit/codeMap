@@ -34,31 +34,6 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-pub(super) fn hints(app: &App) -> Vec<(&'static str, String)> {
-    let keys = ("?", "keys".to_string());
-    let listed = notice(app).is_none();
-    let Some(entry) = app.worktrees.selected().filter(|_| listed) else {
-        return vec![keys];
-    };
-    let copy = ("y", "copy path".to_string());
-    let reread = ("r", "reread".to_string());
-    if entry.checkout.is_missing() {
-        return vec![copy, reread, keys];
-    }
-    let mut hints = Vec::new();
-    if !app.shows(&entry.checkout) {
-        hints.push(("⏎", "show this worktree".to_string()));
-    }
-    hints.extend([
-        ("e", "editor".to_string()),
-        ("E", "VS Code".into()),
-        copy,
-        reread,
-        keys,
-    ]);
-    hints
-}
-
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {

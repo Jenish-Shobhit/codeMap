@@ -47,4 +47,4 @@
 
 
 
- j k branch                                               ⏎ switch  n new  m merge  D delete  B pull request  y copy name  ? keys
+

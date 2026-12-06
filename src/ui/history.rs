@@ -24,31 +24,6 @@ pub fn file_summary(app: &App) -> Option<String> {
     Some(line)
 }
 
-pub(super) fn hints(app: &App) -> Vec<(&'static str, String)> {
-    let in_a_file = app.file_history.is_some();
-    let diff_shown = app.shown_history().show_diff;
-    let on_a_commit = app.selected_commit().is_some();
-    let mut hints = Vec::new();
-    if diff_shown {
-        hints.push(("⌫", "commit".to_string()));
-        hints.push(("j k", "scroll".into()));
-    } else if in_a_file {
-        hints.push(("⎋", "back".to_string()));
-    }
-    if on_a_commit && !diff_shown {
-        hints.push(("⏎", "diff".into()));
-    }
-    if on_a_commit {
-        hints.push(("B", "GitHub".into()));
-        hints.push(("y", "copy sha".into()));
-    }
-    if in_a_file && !diff_shown {
-        hints.push(("e", "editor".into()));
-    }
-    hints.push(("?", "keys".into()));
-    hints
-}
-
 fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme) {
     if let Some(e) = &file.log.error {
         let said = format!("git: {e}");
