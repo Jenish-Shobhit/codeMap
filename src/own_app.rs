@@ -15,7 +15,6 @@ pub const SHOWN_AT_ONCE: &[(&str, &str)] = &[
     ("audio", "mp3 m4a aac wav aif aiff flac ogg oga opus"),
     ("video", "mp4 m4v mov webm mkv avi mpg mpeg"),
     ("text", "md markdown txt text log rst adoc org"),
-    ("data", "csv tsv json jsonl ndjson toml yaml yml"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,10 +204,10 @@ mod tests {
             ("clip.mov", 0o644, Answer::Opens),
             ("README.md", 0o644, Answer::Opens),
             ("notes.txt", 0o644, Answer::Opens),
-            ("data.csv", 0o644, Answer::Opens),
-            ("Cargo.toml", 0o644, Answer::Opens),
-            ("ci.YML", 0o644, Answer::Opens),
-            ("package.json", 0o644, Answer::Opens),
+            ("data.csv", 0o644, Answer::Asks),
+            ("Cargo.toml", 0o644, Answer::Asks),
+            ("ci.YML", 0o644, Answer::Asks),
+            ("package.json", 0o644, Answer::Asks),
             ("install.sh", 0o644, Answer::Asks),
             ("tool.py", 0o644, Answer::Asks),
             ("main.rs", 0o644, Answer::Asks),
@@ -347,7 +346,7 @@ mod tests {
             }
         }
         for never in [
-            "html", "htm", "svg", "xml", "sh", "command", "app", "desktop",
+            "html", "htm", "svg", "xml", "sh", "command", "app", "desktop", "csv", "json",
         ] {
             assert!(!seen.contains(never), "{never}");
         }
