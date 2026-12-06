@@ -1,6 +1,7 @@
 mod blame;
 mod branches;
 mod changes;
+mod code;
 mod custom;
 mod dialog;
 mod files;

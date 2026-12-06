@@ -33,8 +33,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     };
     if row.dir {
         folder(buf, body, app, row);
-    } else if let Some(preview) = app.files.preview.clone() {
+    } else if let Some(preview) = app.files.preview.take() {
         file(buf, body, app, &preview);
+        app.files.preview = Some(preview);
     }
 }
 
@@ -185,17 +186,26 @@ fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
         let number = i as u32 + 1;
         let is_added = added.contains(&number);
         let is_top = focused && i == top;
-        let bg = if is_top { t.active_row } else { t.body };
-        Line::new()
+        let bg = match (is_top, is_added) {
+            (true, _) => t.active_row,
+            (false, true) => t.add_bg,
+            (false, false) => t.body,
+        };
+        let gutter = Line::new()
             .bg(bg)
             .push(format!("{number:>digits$}"), style(t.muted, bg))
             .push(if is_added { "+" } else { " " }, style(t.add, bg))
-            .push(" ", style(t.text, bg))
-            .push(
-                util::sanitize_line(text),
-                style(if is_added { t.text } else { t.text2 }, bg),
-            )
-            .draw(buf, body.x, y, body.width);
+            .push(" ", style(t.text, bg));
+        let gutter_width = gutter.width() as u16;
+        gutter.draw(buf, body.x, y, body.width);
+        let at = Rect::new(
+            body.x.saturating_add(gutter_width),
+            y,
+            body.width.saturating_sub(gutter_width),
+            1,
+        );
+        let shown = util::sanitize_line(text);
+        super::code::draw(buf, at, &shown, preview.colours_of_line(i), &t, bg);
     }
     let shown_all = top + view_h >= lines.len();
     if preview.truncated && shown_all && lines.len() - top < view_h {

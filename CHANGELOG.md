@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Files preview shows code, configuration and Markdown in colours from
+  your herdr theme, for 23 languages, and a line the last turn added gets a
+  tinted band as well as its `+`.
+
 ### Changed
 
 - `codemap --help` opens with what codeMap is today: your agents' files, what

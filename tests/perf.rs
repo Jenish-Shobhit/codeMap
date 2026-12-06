@@ -2,10 +2,12 @@ mod common;
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use codemap::app::{App, Options, View};
 use codemap::git;
+use codemap::syntax::{self, Lang};
 use common::*;
 
 fn big_history(dir: &std::path::Path) {
@@ -60,9 +62,16 @@ fn big_history(dir: &std::path::Path) {
     git(dir, &["reset", "-q", "--hard", "main"]);
 }
 
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[test]
 #[ignore]
 fn history_of_2000_commits_renders_within_150ms() {
+    let _alone = alone();
     let t = TempDir::new("perf-history");
     big_history(t.path());
     let state = TempDir::new("perf-history-state");
@@ -94,4 +103,71 @@ fn history_of_2000_commits_renders_within_150ms() {
         (t_layout + t_render).as_secs_f64() * 1000.0
     );
     assert!(t_layout + t_render < std::time::Duration::from_millis(150));
+}
+
+#[test]
+#[ignore]
+fn a_preview_of_512_kib_is_read_and_coloured_within_100ms() {
+    let _alone = alone();
+    let samples = [
+        ("big.txt", "fn main() { let s = \"x\"; } // comment\n"),
+        ("big.rs", "fn main() { let s = \"x\"; } // comment\n"),
+        (
+            "big.md",
+            "# Title\nSome **bold** and `code` with a [link](https://x.y).\n",
+        ),
+        (
+            "big.min.js",
+            "a=<div className=\"x\">{b/2} text</div>;let re=/x+/g;",
+        ),
+        (
+            "big.json",
+            "{\"key\": \"value\", \"n\": 1.5, \"list\": [null, 2]}",
+        ),
+        (
+            "big.toml",
+            "[table]\nkey = \"value\" # c\nlist = [1, { a = true }]\n",
+        ),
+    ];
+    let bytes = codemap::files::PREVIEW_BYTES as usize;
+    let files: Vec<(&str, String)> = samples
+        .iter()
+        .map(|(name, sample)| (*name, sample.repeat((bytes - 1024) / sample.len())))
+        .collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let repo = repo_with(&refs);
+    for (name, _) in samples {
+        let t0 = Instant::now();
+        let preview = codemap::files::preview(repo.path(), name);
+        let took = t0.elapsed();
+        println!(
+            "perf: preview of {name} {:.1} ms",
+            took.as_secs_f64() * 1000.0
+        );
+        assert_eq!(preview.colours.is_empty(), name.ends_with(".txt"), "{name}");
+        assert!(took < Duration::from_millis(100), "{name} took {took:?}");
+    }
+    let fills = [
+        "a", "\"", "'", "`", "[", "](", "*", "**", "_", "/*", "<!--", "<", "<a ", "#", "{", "-",
+        "|", "\\", "$", "(", "r#\"", "'a", "<<A ", "漢", "e\u{301}", "`` ", "[a](", "<x>{",
+    ];
+    let mut slowest = Duration::ZERO;
+    for fill in fills {
+        let line = fill.repeat(bytes / fill.len());
+        for lang in Lang::ALL {
+            let t0 = Instant::now();
+            let spans = syntax::highlight(lang, [line.as_str()]);
+            let took = t0.elapsed();
+            slowest = slowest.max(took);
+            assert!(syntax::spans_fit(&line, &spans[0]));
+            assert!(
+                took < Duration::from_millis(100),
+                "{fill:?} in {lang:?} took {took:?}"
+            );
+        }
+    }
+    println!(
+        "perf: slowest single line of 512 KiB {:.1} ms",
+        slowest.as_secs_f64() * 1000.0
+    );
 }

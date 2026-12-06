@@ -44,16 +44,33 @@ image at the top of the [README](../README.md) is a capture of a real herdr clie
 
 ## Files
 
-<img src="assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents on the right with a plus beside every line the turn added.">
+<img src="assets/files.svg" width="100%" alt="The Files popup: the worktree as a tree with open_selector.py selected and marked M, two folders marked with a dot, and the file's contents in colour on the right, with a plus and a tinted band on every line the turn added.">
 
 The worktree as a tree, with the selected file's contents beside it. Files the
 last turn touched carry `M`, `A` or `R`, their folders a `●`, and the preview
-puts a `+` beside each line the turn added. The popup opens on the first
-changed file, unless you have already moved by the time the changes are read.
-`/` finds a file by name, and a folder shows what changed inside it. Ignored
-files stay out of the tree. Names are coloured by kind from your
+puts a `+` and a tinted band on each line the turn added. The popup opens on
+the first changed file, unless you have already moved by the time the changes
+are read. `/` finds a file by name, and a folder shows what changed inside it.
+Ignored files stay out of the tree. Names are coloured by kind from your
 herdr theme: folders, documents, configuration and media each have a colour,
 hidden files are muted, and source code keeps the text colour.
+
+The preview shows code, configuration and Markdown in colours from the same
+theme. In code, keywords are red, strings green, numbers pink, comments muted,
+calls and macros aqua, and names that start with a capital yellow. In
+Markdown, headings are orange and bold, `**bold**` is bold, `code` is aqua,
+links are blue-green and list marks muted. In TOML, YAML and JSON, keys are
+blue-green, `[tables]` orange, and numbers, `true` and `false` pink. A colour
+that would be hard to read on the theme's background, as the yellow of some
+light themes is, is moved toward the text colour until it reads.
+The languages are Rust, Python, JavaScript and TypeScript (with JSX and TSX),
+Go, C, C++, Java, Kotlin, Swift, Ruby, shell, Lua, SQL, HTML, XML, CSS, TOML,
+YAML, JSON, Markdown, Dockerfiles and Makefiles, chosen by the file's
+extension or name (`Dockerfile`, `Makefile`, `.zshrc`, `Cargo.lock`), or by
+its `#!` line when it has no extension. Any other file stays plain. The
+colouring reads the code line by line rather than parsing it, so an unusual
+construct can come out in the wrong colour; the text itself is always shown
+as it is.
 
 ## Customisations
 

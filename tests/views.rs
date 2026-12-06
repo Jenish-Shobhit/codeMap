@@ -925,6 +925,188 @@ fn files_tree_marks_keep_their_own_colours_beside_coloured_names() {
     assert_eq!(rail_mark_colour(&mut app, "▾ docs/", "●"), theme.modified);
 }
 
+struct PreviewRow {
+    buf: ratatui::buffer::Buffer,
+    body: ratatui::layout::Rect,
+    row: u16,
+    shown: String,
+}
+
+impl PreviewRow {
+    fn of(app: &mut App, holding: &str) -> PreviewRow {
+        let buf = draw(app, W, H);
+        let body = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).body;
+        let frame = ui::buffer_text(&buf);
+        let (row, shown) = frame
+            .lines()
+            .enumerate()
+            .skip(body.y as usize + 1)
+            .take(body.height as usize)
+            .map(|(row, line)| {
+                let shown: String = line
+                    .chars()
+                    .skip(body.x as usize)
+                    .take(body.width as usize)
+                    .collect();
+                (row as u16, shown)
+            })
+            .find(|(_, shown)| shown.contains(holding))
+            .unwrap_or_else(|| panic!("{holding:?} is not in the preview\n{frame}"));
+        PreviewRow {
+            buf,
+            body,
+            row,
+            shown,
+        }
+    }
+
+    fn cell(&self, token: &str) -> &ratatui::buffer::Cell {
+        let at = self
+            .shown
+            .find(token)
+            .unwrap_or_else(|| panic!("{token:?} is not in {:?}", self.shown));
+        let column = self.shown[..at].chars().count() as u16;
+        &self.buf[(self.body.x + column, self.row)]
+    }
+
+    fn fg(&self, token: &str) -> Color {
+        self.cell(token).fg
+    }
+
+    fn bold(&self, token: &str) -> bool {
+        self.cell(token)
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    }
+
+    fn backgrounds(&self) -> Vec<Color> {
+        (self.body.x..self.body.x + self.body.width)
+            .map(|x| self.buf[(x, self.row)].bg)
+            .collect()
+    }
+}
+
+fn previewing(path: &str, before: &str, after: &str) -> (TempDir, TempDir, App) {
+    let repo = repo_with(&[(path, before)]);
+    write(repo.path(), path, after);
+    let state = TempDir::new("state");
+    let app = app_at(repo.path(), &state, View::Files);
+    (repo, state, app)
+}
+
+#[test]
+fn files_preview_colours_rust_like_the_drawing() {
+    let (_repo, _state, mut app) = previewing(
+        "src/lib.rs",
+        "fn main() {\n}\n",
+        "fn main() {\n    let s = \"hi\"; // note\n    println!(\"{}\", Thing::new(42));\n}\n",
+    );
+    let t = dracula();
+    let s = t.syntax;
+    assert_eq!(
+        (s.keyword, s.string),
+        (t.del, t.add),
+        "red keywords, green strings"
+    );
+    let head = PreviewRow::of(&mut app, "fn main");
+    assert_eq!(head.fg("fn"), s.keyword);
+    assert_eq!(head.fg("main"), s.call);
+    assert_eq!(head.fg("{"), t.text);
+    let line = PreviewRow::of(&mut app, "let s");
+    assert_eq!(line.fg("let"), s.keyword);
+    assert_eq!(line.fg("s ="), t.text);
+    assert_eq!(line.fg("\"hi\""), s.string);
+    assert_eq!(line.fg("// note"), s.comment);
+    assert_eq!(line.fg("note"), t.muted);
+    let call = PreviewRow::of(&mut app, "println!");
+    assert_eq!(call.fg("println!"), s.call);
+    assert_eq!(call.fg("!"), s.call);
+    assert_eq!(call.fg("Thing"), s.type_name);
+    assert_eq!(call.fg("new"), s.call);
+    assert_eq!(call.fg("42"), s.number);
+}
+
+#[test]
+fn files_preview_marks_an_added_line_across_the_row() {
+    let (_repo, _state, mut app) = previewing(
+        "src/lib.rs",
+        "fn main() {\n}\n",
+        "fn main() {\n    let s = \"hi\";\n}\n",
+    );
+    let t = dracula();
+    let added = PreviewRow::of(&mut app, "let s");
+    assert_eq!(added.fg("+"), t.add);
+    assert!(
+        added.backgrounds().iter().all(|bg| *bg == t.add_bg),
+        "{added:?}",
+        added = added.shown
+    );
+    assert_eq!(added.fg("let"), t.syntax.keyword);
+    assert_eq!(added.fg("\"hi\""), t.syntax.string);
+    let kept = PreviewRow::of(&mut app, "fn main");
+    assert!(kept.backgrounds().iter().all(|bg| *bg == t.body));
+    key(&mut app, KeyCode::Tab);
+    let cursor = PreviewRow::of(&mut app, "fn main");
+    assert!(cursor.backgrounds().iter().all(|bg| *bg == t.active_row));
+    key(&mut app, KeyCode::Char('j'));
+    let cursor_on_added = PreviewRow::of(&mut app, "let s");
+    assert!(cursor_on_added
+        .backgrounds()
+        .iter()
+        .all(|bg| *bg == t.active_row));
+    assert_eq!(cursor_on_added.fg("+"), t.add);
+    assert_eq!(cursor_on_added.fg("let"), t.syntax.keyword);
+}
+
+#[test]
+fn files_preview_colours_markdown_like_the_drawing() {
+    let (_repo, _state, mut app) = previewing(
+        "docs/guide.md",
+        "# Guide\n",
+        "# Guide\n\nSome **bold** and `code` and [a link](https://x.y).\n- item\n",
+    );
+    let t = dracula();
+    let s = t.syntax;
+    let heading = PreviewRow::of(&mut app, "# Guide");
+    assert_eq!(heading.fg("Guide"), s.heading);
+    assert!(heading.bold("Guide"));
+    assert_eq!(s.heading, t.config, "orange headings");
+    let text = PreviewRow::of(&mut app, "Some");
+    assert_eq!(text.fg("Some"), t.text);
+    assert!(!text.bold("Some"));
+    assert_eq!(text.fg("bold"), t.text);
+    assert!(text.bold("bold"));
+    assert_eq!(text.fg("code"), s.code);
+    assert_eq!(text.fg("a link"), s.link);
+    assert_eq!(text.fg("https"), s.link);
+    let item = PreviewRow::of(&mut app, "- item");
+    assert_eq!(item.fg("-"), s.marker);
+    assert_eq!(item.fg("item"), t.text);
+}
+
+#[test]
+fn files_preview_colours_toml_like_the_drawing() {
+    let (_repo, _state, mut app) = previewing(
+        "Cargo.toml",
+        "[package]\n",
+        "[package]\nname = \"x\"\nversion = 1\nok = true # yes\n",
+    );
+    let t = dracula();
+    let s = t.syntax;
+    assert_eq!(
+        PreviewRow::of(&mut app, "[package]").fg("package"),
+        s.heading
+    );
+    let name = PreviewRow::of(&mut app, "name =");
+    assert_eq!(name.fg("name"), s.key);
+    assert_eq!(name.fg("="), t.text);
+    assert_eq!(name.fg("\"x\""), s.string);
+    assert_eq!(PreviewRow::of(&mut app, "version").fg("1"), s.number);
+    let ok = PreviewRow::of(&mut app, "ok =");
+    assert_eq!(ok.fg("true"), s.number);
+    assert_eq!(ok.fg("# yes"), s.comment);
+}
+
 #[test]
 fn number_keys_stay_inside_a_popup() {
     let pm = panemorph_repo();

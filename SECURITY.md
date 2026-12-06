@@ -153,7 +153,9 @@ Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
 Nothing codeMap draws carries a control character (`ESC` and the other C0
 and C1 controls, `DEL`): ratatui drops them, and most views first show them
 as `·`. Outside Customisations, bidi and other format characters are drawn as
-they are, so a file name can show reordered. codeMap writes one sequence
+they are, so a file name can show reordered. The Files preview colours a file
+after this cleaning and changes only the colour of what it draws, never the
+characters. codeMap writes one sequence
 itself: the clipboard escape (OSC 52) with base64 of the cleaned text, when
 no clipboard program runs. A panic message is printed after the screen is
 restored and can quote text as is.
@@ -207,7 +209,7 @@ only with `--force`. It does not check the attestation.
   `PR title` and are up to date; force-pushes and deletion are blocked.
   Release tags (`v*`) cannot be moved or deleted. Neither ruleset has a bypass.
 - CI runs tests on macOS, Linux and Rust 1.90, clippy, `cargo deny`,
-  `actionlint`, `zizmor`, `shellcheck`, and 16 fuzz targets over the parsers
+  `actionlint`, `zizmor`, `shellcheck`, and 17 fuzz targets over the parsers
   of outside text and the text codeMap sends.
 - CodeQL scans the workflows; actions are pinned to commit SHAs; jobs hold
   only the token permissions they use; secret scanning blocks pushed secrets;
