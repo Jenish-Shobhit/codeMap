@@ -259,19 +259,25 @@ parents and nowhere else. When there are more lanes than room, the lanes
 narrow first, and then the ones past the edge fold into a last column marked
 `…`. Each row has the short sha, the subject with its Conventional Commit kind
 in colour (`feat`, `fix`, `docs`, `test`), chips for local branches, remote
-branches and tags, the author and how long ago. The list's title says how many
+branches and tags, the author and how long ago. When the names do not all fit,
+the subject keeps at least half the room it needs and the chips come in this
+order: `HEAD`'s branch, other local branches, tags, remote branches, and last
+a remote branch that repeats a local one beside it, such as `origin/main`
+beside `main`. A chip that does not fit is cut with `…`, and the ones left
+over are counted in a muted chip such as `+2`. The list's title says how many
 commits it holds, all branches or only the current one, and when the 2,000
 most recent are only part of the history.
 
 On the right, the selected commit: its whole subject and message, the short
-sha, author, date and age, its chips, the files it changed with their lines
-added and removed and a bar for each, and the first file's diff. `enter` opens
-the commit: its files on the left and the chosen file's diff on the right,
-drawn [as in Status](#reading-a-diff). `j` `k` choose a file, `tab` or `l`
-steps into the diff and `tab` back, `]` `[` jump between hunks, `l` `h` scroll
-long lines sideways, and `backspace`, `esc`, or `h` at the left edge go back to
-the history on the same commit. `e`, `E`, `b` and `o` open the chosen file,
-`L` shows its history and `A` its blame.
+sha, author, date and age, all its chips over as many rows as they need, the
+files it changed with their lines added and removed and a bar for each, and
+the first file's diff. `enter` opens the commit: its files on the left and the
+chosen file's diff on the right, drawn [as in Status](#reading-a-diff). `j`
+`k` choose a file, `tab` or `l` steps into the diff and `tab` back, `]` `[`
+jump between hunks, `l` `h` scroll long lines sideways, and `backspace`,
+`esc`, or `h` at the left edge go back to the history on the same commit.
+`e`, `E`, `b` and `o` open the chosen file, `L` shows its history and `A` its
+blame.
 
 <img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
 
