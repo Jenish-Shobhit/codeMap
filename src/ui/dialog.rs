@@ -1,14 +1,15 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::{bold, fill, frame, put, style, Line};
+use super::{bold, fill, frame, parts, put, style, Line};
 use crate::app::App;
 use crate::ask::Ask;
 use crate::commit::Field;
+use crate::git::FileDiff;
 use crate::theme::Theme;
 use crate::util;
 
-const WIDTH: u16 = 74;
+const WIDTH: u16 = 78;
 const BODY_ROWS: usize = 6;
 const LABEL: u16 = 9;
 
@@ -114,7 +115,13 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
     }
     d.gap();
     let staged = util::plural(app.status.staged.len(), "file staged", "files staged");
+    let added = app.status.staged.iter().map(FileDiff::adds).sum();
+    let removed = app.status.staged.iter().map(FileDiff::dels).sum();
+    let counts = parts::counts(added, removed, &t, t.rail);
     let mut state = Line::new().push(staged, style(t.text2, t.rail));
+    if !counts.is_empty() {
+        state = state.push("   ", style(t.text, t.rail)).extend(counts);
+    }
     if commit.busy {
         state = state.push(" · committing…", style(t.muted, t.rail));
     }
@@ -130,10 +137,10 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
     };
     let mut keys = Line::new();
     for (key, does) in [
-        ("⏎", enter),
+        ("enter", enter),
         ("tab", tab),
-        ("⌃u", "clear"),
-        ("⎋", "close, keeps the draft"),
+        ("ctrl u", "clear"),
+        ("esc", "close, keeps the draft"),
     ] {
         keys = keys
             .push(key, style(t.text2, t.rail))

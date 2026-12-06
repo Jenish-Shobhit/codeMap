@@ -2,14 +2,18 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
+use super::diff::{self, Painter};
 use super::parts::{self, Span};
-use super::{bold, changes, commit_page, put, style, Areas, Line, Rail};
+use super::{bold, commit_page, put, style, Areas, Line, Rail};
 use crate::app::{App, HISTORY_LIMIT};
 use crate::git::graph::{Fit, Glyph, Mark, Reach, RefKind, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
+use crate::paint::Paint;
+use crate::sideways::Sideways;
 use crate::theme::Theme;
 use crate::util;
+use std::cell::RefCell;
 
 pub const AUTHOR_WIDTH: usize = 10;
 pub const AGE_WIDTH: usize = 5;
@@ -237,42 +241,66 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         .as_ref()
         .filter(|(s, _)| *s == c.sha)
         .map(|(_, d)| d.as_slice());
-    side(buf, body, c, files, app.file_history.is_some(), &t);
+    side(
+        buf,
+        body,
+        c,
+        files,
+        app.file_history.is_some(),
+        &t,
+        &app.paint,
+    );
 }
 
 fn opened_in_a_file(buf: &mut Buffer, body: Rect, app: &mut App) {
     let t = app.theme;
-    let shown = app.shown_history_mut();
+    let shown = app.shown_history();
     let sel = shown.sel.min(shown.commits.len().saturating_sub(1));
     let Some(c) = shown.commits.get(sel).cloned() else {
         return;
     };
-    let head = Line::new()
-        .push(c.short().to_string(), style(t.muted, t.body))
-        .push(
-            format!(" {}", parts::shown(&c.subject)),
-            bold(style(t.text, t.body)),
-        )
-        .push("   ⌫ back", style(t.muted, t.body));
-    head.draw(buf, body.x, body.y, body.width);
+    let path = app
+        .file_history
+        .as_ref()
+        .map(|f| f.path.clone())
+        .unwrap_or_default();
+    app.sideways.follow(&format!("file {path} {}", c.sha));
+    let now = util::now_unix();
+    let facts = format!(
+        "{} · {} · {}",
+        parts::shown(&c.author),
+        util::date(c.time),
+        util::ago_in_words(c.time, now)
+    );
+    diff::commit_line(c.short(), &c.subject, facts, body.width, &t)
+        .draw(buf, body.x, body.y, body.width);
+    let area = diff::below(body, 2);
+    let shown = app.shown_history();
     let Some((_, files)) = shown.detail.as_ref().filter(|(s, _)| *s == c.sha) else {
         put(
             buf,
-            body.x,
-            body.y + 2,
+            area.x,
+            area.y,
             "reading the diff…",
             style(t.muted, t.body),
-            body.width,
+            area.width,
         );
         return;
     };
-    let area = Rect::new(
-        body.x,
-        body.y + 2,
-        body.width,
-        body.height.saturating_sub(2),
+    let digits = diff::digits_of(files);
+    let mut painter = Painter::new(
+        &t,
+        app.paint.borrow_mut(),
+        digits,
+        &app.sideways,
+        area.width,
     );
-    let total = changes::render_diff_list(buf, area, files, shown.diff_scroll, &t);
+    let scroll = shown.diff_scroll;
+    let total = diff::commit_files(buf, area, files, scroll, app.sideways.place(), &mut painter);
+    let (room, longest) = (painter.room(), painter.longest);
+    drop(painter);
+    app.sideways.seen(room, longest);
+    let shown = app.shown_history_mut();
     shown.diff_scroll = shown.diff_scroll.min(total.saturating_sub(1));
 }
 
@@ -389,6 +417,13 @@ fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {
         .push(name, style(t.text, t.body))
 }
 
+fn side_diff(buf: &mut Buffer, area: Rect, file: &FileDiff, t: &Theme, paint: &RefCell<Paint>) {
+    let digits = diff::digits_of([file]);
+    let still = Sideways::default();
+    let mut painter = Painter::new(t, paint.borrow_mut(), digits, &still, area.width);
+    diff::one_file(buf, area, file, 0, &mut painter);
+}
+
 fn side(
     buf: &mut Buffer,
     body: Rect,
@@ -396,6 +431,7 @@ fn side(
     files: Option<&[FileDiff]>,
     in_a_file: bool,
     t: &Theme,
+    paint: &RefCell<Paint>,
 ) {
     let w = body.width as usize;
     let h = body.height as usize;
@@ -424,7 +460,7 @@ fn side(
     top.push(Line::new());
     let Some(files) = files else {
         top.push(Line::new().push("reading files…", style(t.muted, t.body)));
-        changes::draw_rows(buf, body, &top, 0);
+        diff::draw_lines(buf, body, &top);
         return;
     };
     let shown_file = files.first();
@@ -439,16 +475,15 @@ fn side(
         for f in files {
             top.push(named_then(f, t));
         }
-        let room = h.saturating_sub(top.len());
+        let used = diff::draw_lines(buf, body, &top);
         if let Some(f) = shown_file {
-            top.extend(changes::file_diff_window(f, t, 0, room));
+            side_diff(buf, diff::below(body, used), f, t, paint);
         }
-        changes::draw_rows(buf, body, &top, 0);
         return;
     }
     if files.is_empty() {
         top.push(Line::new().push("no files changed", style(t.muted, t.body)));
-        changes::draw_rows(buf, body, &top, 0);
+        diff::draw_lines(buf, body, &top);
         return;
     }
     let longest = files
@@ -485,10 +520,11 @@ fn side(
     top.push(Line::new().push("─".repeat(w.saturating_sub(1)), style(t.rule, t.body)));
     if let Some(f) = shown_file {
         top.push(diff_head(f, t, bold(style(t.text, t.body))));
-        let room = h.saturating_sub(top.len());
-        top.extend(changes::file_diff_window(f, t, 0, room));
     }
-    changes::draw_rows(buf, body, &top, 0);
+    let used = diff::draw_lines(buf, body, &top);
+    if let Some(f) = shown_file {
+        side_diff(buf, diff::below(body, used), f, t, paint);
+    }
 }
 
 fn keep_in_view(sel: usize, scroll: usize, room: usize) -> usize {

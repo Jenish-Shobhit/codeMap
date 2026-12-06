@@ -38,7 +38,10 @@ fn edge_of(path: &str, hunk: &Hunk) -> u64 {
     bytes.extend_from_slice(path.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(hunk.section.as_bytes());
-    for line in [hunk.lines.first(), hunk.lines.last()].into_iter().flatten() {
+    for line in [hunk.lines.first(), hunk.lines.last()]
+        .into_iter()
+        .flatten()
+    {
         bytes.push(0);
         bytes.extend_from_slice(line.text.as_bytes());
     }
@@ -248,11 +251,17 @@ mod tests {
         let hunk = &files[0].hunks[0];
         let mut paint = Paint::default();
         let removed = paint.line("a.rs", hunk, 1).map(|l| kinds_of(&l)).unwrap();
-        assert!(removed.contains(&("let".to_string(), Kind::Keyword)), "{removed:?}");
+        assert!(
+            removed.contains(&("let".to_string(), Kind::Keyword)),
+            "{removed:?}"
+        );
         let inside = paint.line("a.rs", hunk, 3).map(|l| kinds_of(&l)).unwrap();
         assert_eq!(inside[0].1, Kind::String, "{inside:?}");
         let first = paint.line("a.rs", hunk, 0).map(|l| kinds_of(&l)).unwrap();
-        assert!(first.contains(&("fn".to_string(), Kind::Keyword)), "{first:?}");
+        assert!(
+            first.contains(&("fn".to_string(), Kind::Keyword)),
+            "{first:?}"
+        );
     }
 
     #[test]

@@ -327,7 +327,10 @@ mod tests {
         let found = changed("cafe\u{301} x", "cafe\u{301} y").unwrap();
         assert_eq!(marked("cafe\u{301} y", &found.new), ["y"]);
         let found = changed("let name = cafe\u{301};", "let name = cafe;").unwrap();
-        assert_eq!(marked("let name = cafe\u{301};", &found.old), ["cafe\u{301}"]);
+        assert_eq!(
+            marked("let name = cafe\u{301};", &found.old),
+            ["cafe\u{301}"]
+        );
     }
 
     #[test]

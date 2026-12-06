@@ -388,11 +388,13 @@ impl<'a> Rows<'a> {
                 left -= rows;
                 continue;
             }
-            let before = usize::from(self.heads)
-                + usize::from(f.old_path.is_some())
-                + usize::from(f.binary);
+            let before =
+                usize::from(self.heads) + usize::from(f.old_path.is_some()) + usize::from(f.binary);
             if left >= before {
-                return Some(self.in_the_hunks(file, before, left).unwrap_or(Row::Gap(file)));
+                return Some(
+                    self.in_the_hunks(file, before, left)
+                        .unwrap_or(Row::Gap(file)),
+                );
             }
             let mut row = self.first_of(file)?;
             for _ in 0..left {
@@ -488,12 +490,7 @@ pub fn draw_rows(
                 1
             }
             Row::Hunk(f, h) => {
-                heading(&rows.files[f].hunks[h], t, t.body, false).draw(
-                    buf,
-                    area.x,
-                    y,
-                    area.width,
-                );
+                heading(&rows.files[f].hunks[h], t, t.body, false).draw(buf, area.x, y, area.width);
                 1
             }
             Row::Line(f, h, l) => {
@@ -511,6 +508,103 @@ pub fn draw_rows(
         row = rows.next(here);
     }
     rows.count()
+}
+
+pub fn draw_lines(buf: &mut Buffer, area: Rect, lines: &[Line]) -> u16 {
+    let shown = lines.len().min(usize::from(area.height));
+    for (k, line) in lines.iter().take(shown).enumerate() {
+        line.draw(buf, area.x, area.y + k as u16, area.width);
+    }
+    shown as u16
+}
+
+pub fn below(area: Rect, rows: u16) -> Rect {
+    let rows = rows.min(area.height);
+    Rect::new(area.x, area.y + rows, area.width, area.height - rows)
+}
+
+pub fn one_file(
+    buf: &mut Buffer,
+    area: Rect,
+    file: &FileDiff,
+    top: usize,
+    painter: &mut Painter,
+) -> usize {
+    draw_rows(
+        buf,
+        area,
+        &Rows::new(std::slice::from_ref(file), false),
+        top,
+        painter,
+    )
+}
+
+pub fn commit_files(
+    buf: &mut Buffer,
+    area: Rect,
+    files: &[FileDiff],
+    scroll: usize,
+    place: Option<String>,
+    painter: &mut Painter,
+) -> usize {
+    let t = painter.t;
+    let rows = Rows::new(files, files.len() > 1);
+    let shown = rows.file_at(scroll).unwrap_or(0);
+    let Some(file) = files.get(shown) else {
+        put(
+            buf,
+            area.x,
+            area.y,
+            "no files changed",
+            style(t.muted, t.body),
+            area.width,
+        );
+        return 0;
+    };
+    let hunk = match rows.hunk_at(scroll) {
+        Some((f, h)) if f == shown => h + 1,
+        _ => 1,
+    };
+    let mut left: Vec<Span> = vec![
+        (parts::shown(&file.path), bold(style(t.text, t.body))),
+        (" in that commit".into(), style(t.muted, t.body)),
+    ];
+    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    if !counts.is_empty() {
+        left.push(("   ".into(), style(t.text, t.body)));
+        left.extend(counts);
+    }
+    let right = facts_at_the_right(place, hunk_of(hunk, file.hunks.len(), t), t);
+    Line::new()
+        .extend(spread(
+            left,
+            right,
+            usize::from(area.width),
+            style(t.text, t.body),
+        ))
+        .draw(buf, area.x, area.y, area.width);
+    draw_rows(buf, below(area, 2), &rows, scroll, painter)
+}
+
+pub fn commit_line(
+    short: &str,
+    subject: &str,
+    facts: String,
+    width: u16,
+    t: &Theme,
+) -> Line<'static> {
+    let mut left: Vec<Span> = vec![
+        (short.to_string(), style(t.muted, t.body)),
+        ("  ".into(), style(t.text, t.body)),
+    ];
+    left.extend(parts::subject_spans(subject, t, t.body, false));
+    let right = vec![(facts, style(t.muted, t.body))];
+    Line::new().extend(spread(
+        left,
+        right,
+        usize::from(width),
+        style(t.text, t.body),
+    ))
 }
 
 pub fn keep_in_view(
@@ -600,7 +694,10 @@ rename to new.rs
         assert_eq!(all[0], Row::Head(0));
         assert_eq!(all[1], Row::Renamed(0));
         assert!(all.contains(&Row::Gap(0)) && all.contains(&Row::Head(1)));
-        assert_eq!(&all[all.len() - 3..], [Row::Head(2), Row::Binary(2), Row::Gap(2)]);
+        assert_eq!(
+            &all[all.len() - 3..],
+            [Row::Head(2), Row::Binary(2), Row::Gap(2)]
+        );
         for (i, row) in all.iter().enumerate() {
             assert_eq!(rows.at(i), Some(*row), "{i}");
         }
@@ -643,7 +740,9 @@ rename to new.rs
     fn the_numbers_grow_past_four_digits() {
         let files = diff::parse(RENAMED_WITH_TWO_HUNKS);
         assert_eq!(digits_of(&files), 4);
-        let far = diff::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -99998,2 +99998,3 @@\n x\n+y\n z\n");
+        let far = diff::parse(
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -99998,2 +99998,3 @@\n x\n+y\n z\n",
+        );
         assert_eq!(digits_of(&far), 6);
     }
 }

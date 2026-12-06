@@ -7,6 +7,7 @@ use crate::commit::Field;
 use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
+use crate::sideways::Moved;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -348,6 +349,18 @@ fn copy_blamed_sha(app: &mut App) -> Action {
 
 fn blame_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if app.blame.as_ref().is_some_and(|page| page.diff.is_some()) {
+        match diff_sideways_key(app, key) {
+            Sideways::Done => return Action::Redraw,
+            Sideways::AtTheLeftEdge => {
+                if let Some(page) = app.blame.as_mut() {
+                    page.diff = None;
+                }
+                return Action::Redraw;
+            }
+            Sideways::NotSideways => {}
+        }
+    }
     let Some(page) = app.blame.as_mut() else {
         return Action::None;
     };
@@ -653,6 +666,14 @@ fn status_key(app: &mut App, key: KeyEvent) -> Action {
 fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.status.focus == Focus::Body {
+        match diff_sideways_key(app, key) {
+            Sideways::Done => return Action::Redraw,
+            Sideways::AtTheLeftEdge => {
+                app.status.focus = Focus::Rail;
+                return Action::Redraw;
+            }
+            Sideways::NotSideways => {}
+        }
         match key.code {
             KeyCode::Char(']') => app.status.next_hunk(1),
             KeyCode::Char('[') => app.status.next_hunk(-1),
@@ -677,9 +698,38 @@ fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::PageUp => app.status.move_by(-30),
         KeyCode::Char('g') | KeyCode::Home => app.status.move_by(-(i32::MAX / 2)),
         KeyCode::Char('G') | KeyCode::End => app.status.move_by(i32::MAX / 2),
+        KeyCode::Right | KeyCode::Char('l') if app.status.selected().is_some() => {
+            app.status.focus = Focus::Body
+        }
         _ => return Action::None,
     }
     Action::Redraw
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sideways {
+    Done,
+    AtTheLeftEdge,
+    NotSideways,
+}
+
+fn diff_sideways_key(app: &mut App, key: KeyEvent) -> Sideways {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let wraps = app.sideways.wraps;
+    match key.code {
+        _ if ctrl => return Sideways::NotSideways,
+        KeyCode::Right | KeyCode::Char('l') if !wraps => app.sideways.right(),
+        KeyCode::Left | KeyCode::Char('h') => {
+            if app.sideways.left() == Moved::AtTheLeftEdge {
+                return Sideways::AtTheLeftEdge;
+            }
+        }
+        KeyCode::Char('0') if !wraps => app.sideways.first_column(),
+        KeyCode::Char('$') if !wraps => app.sideways.last_column(),
+        KeyCode::Char('w') => app.toggle_diff_wrap(),
+        _ => return Sideways::NotSideways,
+    }
+    Sideways::Done
 }
 
 fn changes_key(app: &mut App, key: KeyEvent) -> Action {
@@ -688,10 +738,18 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => app.next_file(-1),
             KeyCode::Down | KeyCode::Char('j') => app.next_file(1),
-            KeyCode::Enter => app.changes.focus = Focus::Body,
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => app.changes.focus = Focus::Body,
             _ => return Action::None,
         }
         return Action::Redraw;
+    }
+    match diff_sideways_key(app, key) {
+        Sideways::Done => return Action::Redraw,
+        Sideways::AtTheLeftEdge => {
+            app.changes.focus = Focus::Rail;
+            return Action::Redraw;
+        }
+        Sideways::NotSideways => {}
     }
     match key.code {
         KeyCode::Char('d') if ctrl => app.changes_move(15),
@@ -737,12 +795,26 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
+    if app.history.focus == Focus::Body {
+        match diff_sideways_key(app, key) {
+            Sideways::Done => return Action::Redraw,
+            Sideways::AtTheLeftEdge => {
+                app.history.show_diff = false;
+                return Action::Redraw;
+            }
+            Sideways::NotSideways => {}
+        }
+    }
     match key.code {
-        KeyCode::Backspace | KeyCode::Delete | KeyCode::Left => app.history.show_diff = false,
+        KeyCode::Backspace | KeyCode::Delete | KeyCode::Left | KeyCode::Char('h') => {
+            app.history.show_diff = false
+        }
         KeyCode::Char(']') => app.commit_hunk(true),
         KeyCode::Char('[') => app.commit_hunk(false),
         KeyCode::Char(' ') => app.commit_diff_scroll(30),
-        KeyCode::Enter | KeyCode::Right if app.history.focus == Focus::Rail => {
+        KeyCode::Enter | KeyCode::Right | KeyCode::Char('l')
+            if app.history.focus == Focus::Rail =>
+        {
             app.history.focus = Focus::Body
         }
         _ => {
@@ -778,6 +850,16 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
         return commit_page_key(app, key);
     }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if app.shown_history().show_diff {
+        match diff_sideways_key(app, key) {
+            Sideways::Done => return Action::Redraw,
+            Sideways::AtTheLeftEdge => {
+                app.shown_history_mut().show_diff = false;
+                return Action::Redraw;
+            }
+            Sideways::NotSideways => {}
+        }
+    }
     let shown = app.shown_history_mut();
     if shown.show_diff {
         match key.code {

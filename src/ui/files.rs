@@ -5,6 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
+use super::parts;
 use super::text::{self, Row as TextRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
@@ -19,6 +20,9 @@ use crate::util;
 const HEAD_GAP: usize = 3;
 const FEWEST_PATH_COLUMNS: usize = 12;
 const FACT_LABEL: usize = 10;
+const FOLDER_NAME: usize = 24;
+const FOLDER_COUNTS: usize = 10;
+const FOLDER_BAR: usize = 8;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     app.ensure_preview();
@@ -121,24 +125,47 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         );
         return;
     }
-    put(
-        buf,
-        body.x,
-        body.y + 2,
-        &format!("changed {within}"),
-        style(t.text2, t.body),
-        body.width,
-    );
+    let added = changed.iter().map(|d| d.adds()).sum();
+    let removed = changed.iter().map(|d| d.dels()).sum();
+    let mut title = Line::new().push(format!("changed {within}"), style(t.text, t.body));
+    let totals = parts::counts(added, removed, &t, t.body);
+    if !totals.is_empty() {
+        title = title.push("   ", style(t.text, t.body)).extend(totals);
+    }
+    title.draw(buf, body.x, body.y + 2, body.width);
+    let inside = |d: &FileDiff| parts::shown(d.path[row.path.len()..].trim_start_matches('/'));
+    let longest = changed
+        .iter()
+        .map(|d| util::width(&inside(d)))
+        .max()
+        .unwrap_or(0);
+    let width = usize::from(body.width);
+    let room_for_name = width.saturating_sub(2 + FOLDER_COUNTS + FOLDER_BAR);
+    let name_w = (longest + 2).max(FOLDER_NAME).min(room_for_name).max(4);
+    let largest = changed
+        .iter()
+        .map(|d| d.adds() + d.dels())
+        .max()
+        .unwrap_or(0);
     let room = body.height.saturating_sub(3) as usize;
     for (i, d) in changed.iter().take(room).enumerate() {
-        let inside = d.path[row.path.len()..].trim_start_matches('/');
-        let line = Line::new()
+        let counts = parts::counts(d.adds(), d.dels(), &t, t.body);
+        Line::new()
             .push(
                 format!("{} ", d.status.letter()),
                 style(status_color(&t, d.status), t.body),
             )
-            .push(inside.to_string(), style(t.text, t.body));
-        counts(line, d, &t, t.body).draw(buf, body.x, body.y + 3 + i as u16, body.width);
+            .push(util::pad(&inside(d), name_w), style(t.text, t.body))
+            .extend(parts::fill_to(counts, FOLDER_COUNTS, style(t.text, t.body)))
+            .extend(parts::bar(
+                d.adds(),
+                d.dels(),
+                largest,
+                FOLDER_BAR,
+                &t,
+                t.body,
+            ))
+            .draw(buf, body.x, body.y + 3 + i as u16, body.width);
     }
 }
 

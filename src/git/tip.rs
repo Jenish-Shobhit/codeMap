@@ -109,7 +109,15 @@ fn read(root: &Path, branch: Option<&str>) -> Option<Tip> {
             Some(parse_branch(&out, branch))
         }
         None => {
-            let args = ["log", "-1", "-z", "--no-show-signature", LOG_FORMAT, "HEAD", "--"];
+            let args = [
+                "log",
+                "-1",
+                "-z",
+                "--no-show-signature",
+                LOG_FORMAT,
+                "HEAD",
+                "--",
+            ];
             Some(parse_log(&run(root, &args).ok()?))
         }
     }
@@ -155,7 +163,8 @@ mod tests {
 
     #[test]
     fn only_the_branch_asked_for_is_read() {
-        let out = "refs/heads/feat/a\0aaa111\x001\0\0\0a\0\nrefs/heads/feat\0bbb222\x002\0\0\0b\0\n";
+        let out =
+            "refs/heads/feat/a\0aaa111\x001\0\0\0a\0\nrefs/heads/feat\0bbb222\x002\0\0\0b\0\n";
         assert_eq!(parse_branch(out, "feat").last.unwrap().sha, "bbb222");
         assert_eq!(parse_branch(out, "other"), Tip::default());
     }
