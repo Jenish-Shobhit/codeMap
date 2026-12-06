@@ -721,7 +721,7 @@ fn help(buf: &mut Buffer, area: Rect, app: &mut App) {
     for (yy, row) in (y + 1..).zip(rows.iter().skip(top).take(room)) {
         match row {
             HelpRow::Section(name) => {
-                put(buf, x + 2, yy, name, bold(style(t.text2, t.rail)), w - 4);
+                put(buf, x + 2, yy, name, bold(style(t.accent, t.rail)), w - 4);
             }
             HelpRow::Key(k, says) => {
                 put(buf, x + HELP_KEY_X, yy, k, style(t.text, t.rail), key_w);
