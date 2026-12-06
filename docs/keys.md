@@ -360,9 +360,15 @@ the terminal until you quit it. `code`, `cursor`, `zed`, `subl`, `hx` and
 `helix` get the line as `path:line`; other editors get `+line path`.
 
 **The browser** for `b` is, on macOS, the application `CODEMAP_BROWSER` names,
-else Google Chrome, else Safari. On Linux it is the program `CODEMAP_BROWSER`
-names, else `$BROWSER`, else `xdg-open`. `B` and the other GitHub pages open
-with `open` on macOS and `xdg-open` on Linux, so they use your default browser.
+else Google Chrome, else Safari, started with `open -a`. On Linux it is the
+program `CODEMAP_BROWSER` names, else `$BROWSER`. `b` follows links and gives
+the browser the file they lead to, inside the repository or not, without a
+question: a browser shows a file rather than running it. On Linux, when
+neither names a browser, or the one named is `xdg-open` or another program
+that leaves the choice of application to the system, `b` works as `o` does:
+it opens at once only what `o` would, and asks first about the rest. `B` and
+the other GitHub pages open with `open` on macOS and `xdg-open` on Linux, so
+they use your default browser.
 
 **Its own application** for `o` is the one `open` picks on macOS, or
 `xdg-open` on Linux; `CODEMAP_OPENER` names another program. codeMap follows
@@ -379,7 +385,7 @@ the system may run this file instead of showing it
 y opens · any other key keeps
 ```
 
-Only a plain `y` opens it. [SECURITY.md](../SECURITY.md#o-opens-only-viewers-without-asking)
+Only a plain `y` opens it. [SECURITY.md](../SECURITY.md#o-and-b-hand-a-file-on-by-one-rule)
 has the full list.
 
 **Copying** uses `pbcopy`, `wl-copy` or `xclip`, the first that works, and

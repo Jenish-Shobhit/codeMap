@@ -85,7 +85,7 @@ pulls, fetches, stashes, rebases or resets.
   when `git check-ref-format --branch` rejects it; otherwise it goes after
   `--` or inside a longer argument.
 
-### `o` opens only viewers without asking
+### `o` and `b` hand a file on by one rule
 
 `o` hands the selected file or folder to the system's opener: `open` on
 macOS, `xdg-open` on Linux, or the program `CODEMAP_OPENER` names. It passes
@@ -122,6 +122,21 @@ Tests: `names_and_kinds_decide_whether_o_asks`,
 test `files_preview_scrolls_sideways_wraps_and_asks_before_it_opens_a_script`.
 No test starts a real application: they set `CODEMAP_OPENER` to a script
 that records its arguments, or to a program that does not exist.
+
+`b` gives the file a link leads to, as one absolute path, to a named browser:
+on macOS the application `CODEMAP_BROWSER` names, else Google Chrome, else
+Safari, with `open -a`; on Linux the program `CODEMAP_BROWSER` or `$BROWSER`
+names. A browser shows a file rather than running it (an HTML file runs its
+scripts inside the browser, which is what `b` is for), so `b` asks nothing
+there, whether the file is inside the repository or outside it, as the files
+Customisations lists are. On Linux, when neither variable names a browser, or the one named is
+`xdg-open`, `gio`, `kde-open`, `exo-open`, `wslview` or another program that
+leaves the choice of application to the system, `b` follows the rule above,
+question included, and opens through `xdg-open`, or `CODEMAP_OPENER`, as `o`
+does. Tests: `b_picks_the_browser_named_and_leaves_the_rest_to_the_system`,
+`b_hands_a_browser_the_full_path_as_one_argument`,
+`b_runs_the_named_program_on_the_file_a_link_leads_to`,
+`b_with_no_browser_named_follows_the_rule_of_o`.
 
 ### No network connection of its own
 

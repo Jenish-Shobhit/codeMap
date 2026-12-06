@@ -286,7 +286,7 @@ fn open_outside(app: &App, opener: Opener, at: &Location) -> Result<String, Stri
     let path = app.root.join(&at.path);
     match opener {
         Opener::VsCode => open::vscode(&path, at.line),
-        Opener::Browser => open::browser(&path),
+        Opener::Browser => open::browser(&path, &app.browser),
         Opener::GitHub => {
             let repo = app.repo.as_ref().ok_or("not a git repository")?;
             let inside = path

@@ -3,7 +3,7 @@ mod common;
 use codemap::app::{App, ChangeSet, Focus, InputKind, Location, Msg, Options, Scope, View};
 use codemap::custom::Scope as CustomScope;
 use codemap::keys::{self, Action};
-use codemap::open::Opener;
+use codemap::open::{Browser, Opener};
 use codemap::ui;
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -814,6 +814,7 @@ fn files_view_opens_on_the_first_changed_file() {
             }
         )
     );
+    app.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -1866,6 +1867,7 @@ fn status_opens_the_selected_file_at_the_first_change_of_the_shown_diff() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, staged.clone())
     );
+    app.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, staged.clone())
@@ -5923,6 +5925,7 @@ fn shift_b_opens_the_commit_on_github_only_when_origin_has_it() {
         key(&mut files, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("app.py", None))
     );
+    files.browser = a_browser();
     assert_eq!(
         key(&mut files, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("app.py", None))
@@ -6279,6 +6282,7 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("src/main.rs", Some(3)))
     );
+    app.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("src/main.rs", Some(3)))
@@ -7706,6 +7710,7 @@ fn files_preview_says_what_a_picture_is() {
         "files_picture",
         &without_the_time(&below_the_header(&mut app, repo.path())),
     );
+    app.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -7938,4 +7943,66 @@ fn the_new_preview_pages_fit_small_windows() {
         !header.contains("KB"),
         "the facts give way before the place in the file: {header:?}"
     );
+}
+
+fn a_browser() -> Browser {
+    Browser::Program("/codemap-test/no-such-browser".into())
+}
+
+#[test]
+fn b_with_no_browser_named_follows_the_rule_of_o() {
+    let (repo, _state, mut app) = script_repo();
+    app.browser = Browser::System;
+    let script = repo.path().join("install.sh");
+    assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("open install.sh in its own application?"), "{t}");
+    assert!(t.contains("the system may run this file instead of showing it"));
+    assert_eq!(key(&mut app, KeyCode::Char('n')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("nothing opened"));
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "a paste counts as no");
+    key(&mut app, KeyCode::Char('b'));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::OwnApp(script.clone())
+    );
+
+    app.select_path("report.pdf");
+    key(&mut app, KeyCode::Char('b'));
+    assert!(text(&mut app).contains("open report.pdf → install.sh in its own application?"));
+    assert_eq!(key(&mut app, KeyCode::Char('y')), Action::OwnApp(script));
+
+    app.select_path("notes.txt");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('b')),
+        Action::OwnApp(repo.path().join("notes.txt"))
+    );
+    app.select_path("docs");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('b')),
+        Action::OwnApp(repo.path().join("docs"))
+    );
+    std::fs::remove_file(repo.path().join("notes.txt")).unwrap();
+    app.select_path("notes.txt");
+    assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("notes.txt no longer exists"));
+}
+
+#[test]
+fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
+    for browser in [
+        a_browser(),
+        Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]),
+    ] {
+        let (_repo, _state, mut app) = script_repo();
+        app.browser = browser.clone();
+        assert_eq!(
+            key(&mut app, KeyCode::Char('b')),
+            Action::Open(Opener::Browser, at("install.sh", None)),
+            "{browser:?}"
+        );
+        assert!(app.confirm.is_none());
+    }
 }

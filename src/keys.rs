@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::app::{App, Focus, Input, InputKind, Location, Outcome, View};
 use crate::commit::Field;
 use crate::custom::Scope;
-use crate::open::Opener;
+use crate::open::{Browser, Opener};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -151,9 +151,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Char('e') if !ctrl => return edit(app),
         KeyCode::Char('o') if !ctrl => return own_app(app),
         KeyCode::Char('E') => return open(app, Opener::VsCode),
-        KeyCode::Char('b') if !ctrl && app.view != View::Worktrees => {
-            return open(app, Opener::Browser)
-        }
+        KeyCode::Char('b') if !ctrl && app.view != View::Worktrees => return browse(app),
         KeyCode::Char('B') if app.view != View::Worktrees => return open(app, Opener::GitHub),
         KeyCode::Char('y') if !ctrl => {
             return match app.location() {
@@ -282,6 +280,13 @@ fn open(app: &App, opener: Opener) -> Action {
     match app.location() {
         Some(location) => Action::Open(opener, location),
         None => Action::None,
+    }
+}
+
+fn browse(app: &mut App) -> Action {
+    match app.browser {
+        Browser::System => own_app(app),
+        Browser::Apps(_) | Browser::Program(_) => open(app, Opener::Browser),
     }
 }
 
