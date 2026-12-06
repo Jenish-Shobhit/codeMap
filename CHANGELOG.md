@@ -71,6 +71,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commit box and the questions (discard, switch, merge, delete, open)
   leave two columns between their frame and their text, and a question is as
   wide as the commit box.
+- The `?` list of every page lists each key that works there and only those,
+  in sections titled in the accent colour, and pages with code or a diff have
+  a `long lines` section. It scrolls with `j` `k` and says `↓ more · j k
+  scroll` when it is taller than the popup, down to a 40 by 8 terminal (#66).
+- `r` in Worktrees says how many worktrees it read, and `e`, `E` and `o` on a
+  worktree whose folder is missing say so on the last row instead of doing
+  nothing (#66).
+- `j` `k`, `ctrl d` `ctrl u`, `PgDn` `PgUp`, `g` `G`, `Home` and `End` move
+  through Review's file list while it has the focus; `PgDn` `PgUp` move 20
+  rows in the Customisations list; `g` `G` `Home` `End` jump to the top and
+  the end of a diff in a file's history; and `Delete` steps back wherever
+  `backspace` does (#66).
+- The number keys do nothing in the Files popup, which has one page, and
+  `tab` does nothing where there is only one pane, such as Branches and
+  Worktrees (#66).
 - The foot of Review's file list no longer repeats the scope the header
   names. It stays when it says something the header does not, such as how
   long ago the turn ended or that there are no commits yet (#53).

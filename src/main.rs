@@ -19,7 +19,7 @@ usage:
   codemap hook                                               (herdr event hook)
   codemap doctor
 
-keys: ? all keys · q or esc closes
+keys: ? lists the keys of this page · q closes · esc steps back, or closes
 ";
 
 struct Args {
