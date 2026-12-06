@@ -144,8 +144,20 @@ fn shown(item: &Item) -> Vec<&str> {
         out.push(key);
         out.push(value);
     }
-    out.extend(item.excerpt.iter().map(|(_, line)| line.as_str()));
     out
+}
+
+fn the_text_is_clean(scope: Scope, roots: &Roots, item: &Item) {
+    let Some(Ok(text)) = custom::text_of(scope, roots, item) else {
+        return;
+    };
+    assert!(text.first <= text.lines.len(), "{item:?}");
+    for line in &text.lines {
+        assert!(
+            !line.chars().any(codemap::util::is_hidden_or_control),
+            "{line:?} in {item:?}"
+        );
+    }
 }
 
 fn no_mcp_argument_is_shown<'a>(parts: &mut impl Iterator<Item = &'a [u8]>) {
@@ -171,6 +183,9 @@ fn no_mcp_argument_is_shown<'a>(parts: &mut impl Iterator<Item = &'a [u8]>) {
                 for text in shown(item) {
                     assert!(!text.contains(SECRET), "{text:?} in {item:?}");
                 }
+                if group.title == "MCP servers" {
+                    assert!(custom::text_of(scope, &roots, item).is_none(), "{item:?}");
+                }
             }
         }
     }
@@ -187,6 +202,9 @@ fuzz_target!(|data: &[u8]| {
     for scope in Scope::ALL {
         for group in custom::scan(scope, &roots) {
             assert!(!group.title.is_empty());
+            for item in &group.items {
+                the_text_is_clean(scope, &roots, item);
+            }
         }
     }
     no_mcp_argument_is_shown(&mut parts);
