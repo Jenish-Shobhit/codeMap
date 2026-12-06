@@ -1,0 +1,2 @@
+P    r.section("history");
+    r.section(&format!("history · {}", shown));
