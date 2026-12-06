@@ -13,6 +13,7 @@ use crate::util;
 
 const COUNTS_WIDTH: usize = 10;
 const AFTER_BAR: usize = 4;
+const SHA_TO_CHIPS: &str = "  ";
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     if let Some(listed) = app.open_commit_files().map(<[FileDiff]>::len) {
@@ -137,13 +138,13 @@ fn summary(
     let now = util::now_unix();
     let mut lines: Vec<Line> = Vec::new();
     let mut top = Line::new().push(commit.short().to_string(), style(t.muted, bg));
-    let labels = commit.chips();
-    if !labels.is_empty() {
-        top = top
-            .push("  ", style(t.muted, bg))
-            .extend(parts::chips_line(&labels, t, bg));
+    let beside_the_sha = w.saturating_sub(top.width() + util::width(SHA_TO_CHIPS));
+    let mut chip_rows = parts::chip_rows(&commit.chips(), beside_the_sha, w, t, bg).into_iter();
+    if let Some(first) = chip_rows.next().filter(|row| !row.is_empty()) {
+        top = top.push(SHA_TO_CHIPS, style(t.muted, bg)).extend(first);
     }
     lines.push(top);
+    lines.extend(chip_rows.map(|row| Line::new().extend(row)));
     for chunk in parts::wrap(&parts::shown(&commit.subject), w) {
         lines.push(Line::new().push(chunk, bold(style(t.text, bg))));
     }
