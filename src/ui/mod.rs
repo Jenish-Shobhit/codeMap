@@ -536,7 +536,7 @@ const CUSTOMISATIONS: Sections = &[
         &[
             ("j ↓   k ↑", "scroll the file"),
             ("ctrl d  ctrl u", "down, up 15 rows"),
-            ("space PgDn  PgUp", "down, up 30 rows"),
+            ("space PgDn PgUp", "down, up 30 rows"),
             ("g Home  G End", "first line, last line"),
             ("w", "wrap long lines, or unwrap"),
             ("l →", "scroll right when lines are not wrapped"),
