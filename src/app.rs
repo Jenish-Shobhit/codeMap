@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
@@ -17,6 +18,8 @@ use crate::git::graph::Reach;
 use crate::git::{self, graph, Commit, FileCommit, FileDiff, GraphRow, LineKind, RepoInfo};
 use crate::herdr::{Client, PluginContext};
 use crate::history::{FileHistory, Find};
+use crate::paint::Paint;
+use crate::sideways::Sideways;
 use crate::status::StatusState;
 use crate::store::{Comment, PaneState, Reviews, Store};
 use crate::theme::Theme;
@@ -241,6 +244,20 @@ pub enum Msg {
     Notice(String),
 }
 
+impl Msg {
+    fn carries_diffs(&self) -> bool {
+        matches!(
+            self,
+            Msg::Repo(_)
+                | Msg::Changes(_)
+                | Msg::Status(_)
+                | Msg::CommitDiff(..)
+                | Msg::FileCommitDiff { .. }
+                | Msg::BlameDiff { .. }
+        )
+    }
+}
+
 pub struct ChangeSet {
     pub scope: Scope,
     pub pane_key: Option<String>,
@@ -396,6 +413,8 @@ pub struct App {
     pub first_paint_ms: Option<f64>,
     pub pinned: bool,
     pub repaint: bool,
+    pub paint: RefCell<Paint>,
+    pub sideways: Sideways,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     sync: bool,
@@ -476,6 +495,8 @@ impl App {
             first_paint_ms: None,
             pinned: false,
             repaint: false,
+            paint: RefCell::default(),
+            sideways: Sideways::default(),
             tx,
             rx,
             sync: false,
@@ -602,6 +623,9 @@ impl App {
     }
 
     pub fn apply(&mut self, msg: Msg) {
+        if msg.carries_diffs() {
+            self.paint.get_mut().forget();
+        }
         match msg {
             Msg::Repo(load) => {
                 let RepoLoad { root, repo, agent } = *load;
@@ -777,6 +801,7 @@ impl App {
             return;
         };
         let scratch = self.store.shadow(&repo).dir;
+        self.paint.get_mut().forget();
         self.status
             .load(git::status(&repo, &scratch).map_err(|e| e.0));
     }

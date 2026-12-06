@@ -5,6 +5,7 @@ mod code;
 mod commit_page;
 mod custom;
 mod dialog;
+mod diff;
 mod files;
 mod history;
 pub mod parts;
