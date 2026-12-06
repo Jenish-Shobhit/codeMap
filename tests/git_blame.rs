@@ -103,6 +103,32 @@ fn each_line_names_the_commit_and_author_that_last_changed_it() {
 }
 
 #[test]
+fn each_line_keeps_its_number_in_the_commit_that_last_changed_it() {
+    let repo = repo_with(&[("a.rs", "one\ntwo\nthree\n")]);
+    let p = repo.path();
+    write(p, "a.rs", "zero\none\ntwo\nthree\n");
+    commit_as(p, "Ada Lovelace <ada@example.com>", "feat: start at zero");
+    write(p, "a.rs", "minus\nzero\none\ntwo\nTHREE\n");
+
+    let blamed = blamed(p, "a.rs");
+    let numbers: Vec<(u32, u32, &str)> = blamed
+        .lines
+        .iter()
+        .map(|line| (line.number, line.original, line.text.as_str()))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            (1, 1, "minus"),
+            (2, 1, "zero"),
+            (3, 1, "one"),
+            (4, 2, "two"),
+            (5, 5, "THREE"),
+        ]
+    );
+}
+
+#[test]
 fn a_renamed_file_keeps_the_names_it_had_and_each_diff_is_that_file() {
     let repo = repo_with(&[("old.rs", "a\nb\nc\nd\ne\nf\n"), ("other.rs", "x\n")]);
     let p = repo.path();
