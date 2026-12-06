@@ -69,14 +69,6 @@ impl Reading {
         self.text.lines()
     }
 
-    pub fn line(&self, at: usize) -> Option<String> {
-        self.text.shown_line(at).map(|line| line.into_owned())
-    }
-
-    pub fn colours_of_line(&self, at: usize) -> &[Span] {
-        self.text.colours_of_line(at)
-    }
-
     pub fn fit(&mut self, room: usize, wraps: bool) {
         self.top = self.top.min(self.lines().saturating_sub(1));
         self.row = match wraps {
