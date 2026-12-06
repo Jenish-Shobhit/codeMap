@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -7,17 +5,21 @@ use ratatui::style::Color;
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
+use super::status::{by_folder, top_showing, ListRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::{FileDiff, FileStatus};
 use crate::store::Comment;
 use crate::theme::Theme;
-use crate::util::{self, parent_dir};
+use crate::util;
 
-const COUNTS: usize = 10;
-const REVIEWED: usize = 5;
+const LETTER: usize = 2;
+const MOST_A_NAME_ASKS_THE_COLUMNS_FOR: usize = 24;
+const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
+const MORE_ABOVE: &str = "↑ more";
+const MORE_BELOW: &str = "↓ more";
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app);
@@ -317,9 +319,49 @@ struct FileRow<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RowWidths {
+struct Widest {
+    name: usize,
     counts: usize,
     reviewed: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    name: usize,
+    counts: usize,
+    gap: usize,
+    reviewed: usize,
+}
+
+impl Columns {
+    fn fit(width: usize, widest: Widest) -> Columns {
+        let after_name = usize::from(widest.counts > 0);
+        let name = widest.name.min(MOST_A_NAME_ASKS_THE_COLUMNS_FOR);
+        let room_for = |taken: usize| LETTER + name + after_name + taken <= width;
+        let widest_gap = BEFORE_REVIEWED + FULLY_REVIEWED.saturating_sub(widest.reviewed);
+        let gap = (1..=widest_gap)
+            .rev()
+            .find(|gap| widest.reviewed > 0 && room_for(widest.counts + gap + widest.reviewed));
+        let (counts, gap, reviewed) = match gap {
+            Some(gap) => (widest.counts, gap, widest.reviewed),
+            None if room_for(widest.counts) => (widest.counts, 0, 0),
+            None => (0, 0, 0),
+        };
+        Columns {
+            name: width.saturating_sub(LETTER + counts + gap + reviewed),
+            counts,
+            gap,
+            reviewed,
+        }
+    }
+
+    fn name_room(&self) -> usize {
+        self.name.saturating_sub(usize::from(self.counts > 0))
+    }
+}
+
+fn name_of(file: &FileDiff) -> String {
+    parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
@@ -337,24 +379,27 @@ fn reviewed_mark(done: usize, total: usize) -> String {
     }
 }
 
-fn row_widths(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> RowWidths {
-    let widest_counts = files
-        .iter()
-        .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
-        .max()
-        .unwrap_or(0);
-    let widest_reviewed = counts
-        .iter()
-        .map(|&(d, n)| util::width(&reviewed_mark(d, n)))
-        .max()
-        .unwrap_or(0);
-    RowWidths {
-        counts: COUNTS.max(widest_counts),
-        reviewed: REVIEWED.max(widest_reviewed),
+fn widest(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> Widest {
+    Widest {
+        name: files
+            .iter()
+            .map(|f| util::width(&name_of(f)))
+            .max()
+            .unwrap_or(0),
+        counts: files
+            .iter()
+            .map(|f| parts::spans_width(&counts_of(f, t, t.rail)))
+            .max()
+            .unwrap_or(0),
+        reviewed: counts
+            .iter()
+            .map(|&(d, n)| util::width(&reviewed_mark(d, n)))
+            .max()
+            .unwrap_or(0),
     }
 }
 
-fn file_line(row: FileRow, widths: RowWidths, width: usize, t: &Theme) -> Line<'static> {
+fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
@@ -362,35 +407,34 @@ fn file_line(row: FileRow, widths: RowWidths, width: usize, t: &Theme) -> Line<'
         total,
     } = row;
     let bg = if selected { t.active_row } else { t.rail };
-    let name_w = width
-        .saturating_sub(2 + widths.counts + BEFORE_REVIEWED + widths.reviewed + 1)
-        .max(4);
-    let name = parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path));
+    let name = util::truncate_left(&name_of(file), columns.name_room());
     let name_look = match selected {
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let counts = counts_of(file, t, bg);
-    let pad = widths.counts.saturating_sub(parts::spans_width(&counts));
-    let reviewed = reviewed_mark(done, total);
-    let reviewed_look = match total > 0 && done == total {
-        true => style(t.add, bg),
-        false => style(t.muted, bg),
-    };
-    Line::new()
+    let mut line = Line::new()
         .bg(bg)
         .push(
             format!("{} ", file.status.letter()),
             style(status_color(t, file.status), bg),
         )
-        .push(util::pad(&name, name_w), name_look)
-        .push(" ".repeat(pad), style(t.text, bg))
-        .extend(counts)
-        .push(" ".repeat(BEFORE_REVIEWED), style(t.text, bg))
-        .push(
-            format!("{reviewed:>w$}", w = widths.reviewed),
+        .push(util::pad(&name, columns.name), name_look);
+    if columns.counts > 0 {
+        let counts = counts_of(file, t, bg);
+        let pad = columns.counts.saturating_sub(parts::spans_width(&counts));
+        line = line.push(" ".repeat(pad), style(t.text, bg)).extend(counts);
+    }
+    if columns.reviewed > 0 {
+        let reviewed_look = match total > 0 && done == total {
+            true => style(t.add, bg),
+            false => style(t.muted, bg),
+        };
+        line = line.push(" ".repeat(columns.gap), style(t.text, bg)).push(
+            format!("{:>w$}", reviewed_mark(done, total), w = columns.reviewed),
             reviewed_look,
-        )
+        );
+    }
+    line
 }
 
 fn foot(app: &App) -> Option<String> {
@@ -400,7 +444,111 @@ fn foot(app: &App) -> Option<String> {
     (!app.scope_info.rail.is_empty()).then(|| app.scope_info.rail.clone())
 }
 
-fn rail(buf: &mut Buffer, area: Rect, app: &App) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Window {
+    top: usize,
+    end: usize,
+    above: bool,
+    below: bool,
+}
+
+fn window(rows: &[ListRow], selected: usize, top: usize, height: usize) -> Window {
+    let n = rows.len();
+    let plain = |top: usize| Window {
+        top,
+        end: (top + height).min(n),
+        above: false,
+        below: false,
+    };
+    if n <= height {
+        return plain(0);
+    }
+    if height < 3 {
+        return plain(top_showing(rows, selected, top, height).min(n));
+    }
+    let top = top_showing(rows, selected, top, height - 2);
+    let last_top = match rows[n - height] {
+        ListRow::File(_) => n - height + 1,
+        _ => n - height,
+    };
+    if top >= last_top {
+        return Window {
+            top: last_top,
+            end: n,
+            above: true,
+            below: false,
+        };
+    }
+    let named_above = usize::from(top > 0 && matches!(rows[top], ListRow::File(_)));
+    Window {
+        top,
+        end: top + height - 1 - named_above,
+        above: top > 0,
+        below: true,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot<'a> {
+    Folder { name: &'a str, more_above: bool },
+    File(usize),
+    MoreBelow,
+}
+
+fn folder_of(row: &ListRow) -> Option<&str> {
+    match row {
+        ListRow::Folder(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn visible(rows: &[ListRow], selected: usize, top: usize, height: usize) -> (usize, Vec<Slot<'_>>) {
+    let w = window(rows, selected, top, height);
+    let shown = &rows[w.top..w.end];
+    let mut slots = Vec::with_capacity(height);
+    if w.above && matches!(shown.first(), Some(ListRow::File(_))) {
+        let name = rows[..w.top].iter().rev().find_map(folder_of).unwrap_or("");
+        slots.push(Slot::Folder {
+            name,
+            more_above: true,
+        });
+    }
+    for (k, row) in shown.iter().enumerate() {
+        match row {
+            ListRow::Folder(name) => slots.push(Slot::Folder {
+                name,
+                more_above: w.above && k == 0,
+            }),
+            ListRow::File(i) => slots.push(Slot::File(*i)),
+            ListRow::Title(_) | ListRow::Gap => {}
+        }
+    }
+    if w.below {
+        slots.push(Slot::MoreBelow);
+    }
+    (w.top, slots)
+}
+
+fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
+    let left = vec![(parts::shown(name), style(t.muted, t.rail))];
+    let right = match more_above {
+        true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
+        false => Vec::new(),
+    };
+    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
+}
+
+fn more_below(width: usize, t: &Theme) -> Line<'static> {
+    let right = vec![(MORE_BELOW.to_string(), style(t.text2, t.rail))];
+    Line::new().extend(diff::spread(
+        Vec::new(),
+        right,
+        width,
+        style(t.text, t.rail),
+    ))
+}
+
+fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     if area.width == 0 {
         return;
     }
@@ -442,40 +590,31 @@ fn rail(buf: &mut Buffer, area: Rect, app: &App) {
     if total > 0 {
         r.line(progress(done, total, width, &t));
     }
-    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, f) in app.diffs.iter().enumerate() {
-        groups
-            .entry(parent_dir(&f.path).to_string())
-            .or_default()
-            .push(i);
-    }
-    let widths = row_widths(&app.diffs, &counts, &t);
+    let mut rows = Vec::new();
+    by_folder(&mut rows, &app.diffs, 0);
+    let columns = Columns::fit(width, widest(&app.diffs, &counts, &t));
     let foot = foot(app);
     let footer = u16::from(foot.is_some()) * 2 + if app.drafts.is_empty() { 0 } else { 2 };
-    'outer: for (dir, idxs) in &groups {
-        if r.room() <= footer {
-            break;
-        }
-        let folder = match dir.is_empty() {
-            true => "./".to_string(),
-            false => format!("{}/", parts::shown(dir)),
-        };
-        r.line(Line::new().push(folder, style(t.muted, t.rail)));
-        for &i in idxs {
-            if r.room() <= footer {
-                r.line(Line::new().push("…", style(t.muted, t.rail)));
-                break 'outer;
+    let height = usize::from(r.room().saturating_sub(footer));
+    let (top, shown) = visible(&rows, app.changes.file, app.changes.list_scroll, height);
+    for slot in shown {
+        let line = match slot {
+            Slot::Folder { name, more_above } => folder_line(name, more_above, width, &t),
+            Slot::File(i) => {
+                let (done, total) = counts[i];
+                let row = FileRow {
+                    file: &app.diffs[i],
+                    selected: i == app.changes.file,
+                    done,
+                    total,
+                };
+                file_line(row, columns, &t)
             }
-            let (done, total) = counts[i];
-            let row = FileRow {
-                file: &app.diffs[i],
-                selected: i == app.changes.file,
-                done,
-                total,
-            };
-            r.line(file_line(row, widths, width, &t));
-        }
+            Slot::MoreBelow => more_below(width, &t),
+        };
+        r.line(line);
     }
+    app.changes.list_scroll = top;
     if !app.drafts.is_empty() {
         r.blank();
         r.line(
@@ -494,5 +633,198 @@ fn rail(buf: &mut Buffer, area: Rect, app: &App) {
                 .push("scope  ", bold(style(t.text2, t.rail)))
                 .push(said, style(t.muted, t.rail)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> FileDiff {
+        FileDiff {
+            path: path.into(),
+            old_path: None,
+            status: FileStatus::Added,
+            binary: false,
+            hunks: Vec::new(),
+            unread: None,
+            cut: None,
+        }
+    }
+
+    fn rows_of(paths: &[&str]) -> Vec<ListRow> {
+        let files: Vec<FileDiff> = paths.iter().map(|p| file(p)).collect();
+        let mut rows = Vec::new();
+        by_folder(&mut rows, &files, 0);
+        rows
+    }
+
+    fn told(slots: &[Slot]) -> Vec<String> {
+        slots
+            .iter()
+            .map(|slot| match slot {
+                Slot::Folder {
+                    name,
+                    more_above: true,
+                } => format!("{name} ↑"),
+                Slot::Folder { name, .. } => name.to_string(),
+                Slot::File(i) => i.to_string(),
+                Slot::MoreBelow => "↓".into(),
+            })
+            .collect()
+    }
+
+    fn widest(name: usize, counts: usize, reviewed: usize) -> Widest {
+        Widest {
+            name,
+            counts,
+            reviewed,
+        }
+    }
+
+    fn columns(name: usize, counts: usize, gap: usize, reviewed: usize) -> Columns {
+        Columns {
+            name,
+            counts,
+            gap,
+            reviewed,
+        }
+    }
+
+    #[test]
+    fn the_columns_of_the_drawing_and_how_they_give_way() {
+        assert_eq!(Columns::fit(56, widest(10, 7, 5)), columns(38, 7, 4, 5));
+        assert_eq!(
+            Columns::fit(56, widest(10, 7, 3)),
+            columns(38, 7, 6, 3),
+            "the counts end where they would with ✓ 1/1"
+        );
+        assert_eq!(Columns::fit(27, widest(14, 5, 3)), columns(15, 5, 2, 3));
+        assert_eq!(Columns::fit(27, widest(15, 5, 3)), columns(16, 5, 1, 3));
+        assert_eq!(
+            Columns::fit(27, widest(16, 5, 3)),
+            columns(20, 5, 0, 0),
+            "the reviewed hunks go"
+        );
+        assert_eq!(Columns::fit(27, widest(19, 5, 3)), columns(20, 5, 0, 0));
+        assert_eq!(
+            Columns::fit(27, widest(20, 5, 3)),
+            columns(25, 0, 0, 0),
+            "then the counts"
+        );
+        assert_eq!(Columns::fit(27, widest(60, 5, 3)), columns(25, 0, 0, 0));
+        assert_eq!(Columns::fit(27, widest(8, 0, 0)), columns(25, 0, 0, 0));
+        assert_eq!(Columns::fit(0, widest(8, 5, 3)), columns(0, 0, 0, 0));
+        assert_eq!(
+            Columns::fit(56, widest(60, 7, 5)),
+            columns(38, 7, 4, 5),
+            "a long name asks for no more than 24 cells"
+        );
+        assert_eq!(Columns::fit(32, widest(24, 5, 3)), columns(25, 5, 0, 0));
+        assert_eq!(Columns::fit(32, widest(60, 5, 3)), columns(25, 5, 0, 0));
+        assert_eq!(Columns::fit(31, widest(60, 5, 3)), columns(29, 0, 0, 0));
+    }
+
+    #[test]
+    fn the_columns_fit_the_row_keep_names_of_24_cells_whole_and_show_at_the_approved_size() {
+        const APPROVED: usize = 56;
+        for width in 0..90 {
+            for name in [0, 1, 4, 12, 23, 24, 25, 30, 80] {
+                for counts in [0, 2, 3, 7, 13] {
+                    for reviewed in [0, 3, 5, 9] {
+                        let c = Columns::fit(width, widest(name, counts, reviewed));
+                        let used = LETTER + c.name + c.counts + c.gap + c.reviewed;
+                        assert!(used <= width.max(LETTER), "{width} {c:?}");
+                        if c.counts > 0 || c.reviewed > 0 {
+                            assert!(c.name_room() >= name.min(24), "{width} {name} {c:?}");
+                            assert!(c.name > c.name_room() || c.counts == 0, "{c:?}");
+                        }
+                        assert!(c.reviewed == 0 || c.counts == counts, "{c:?}");
+                        assert!(c.reviewed == 0 || (1..=6).contains(&c.gap), "{c:?}");
+                        if width == APPROVED {
+                            assert_eq!((c.counts, c.reviewed), (counts, reviewed), "{name}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const SIX: [&str; 6] = ["a.txt", "b.txt", "c.txt", "d.txt", "src/e.txt", "src/f.txt"];
+
+    #[test]
+    fn a_list_that_fits_is_shown_whole_without_marks() {
+        let rows = rows_of(&SIX);
+        let (top, slots) = visible(&rows, 5, 3, 8);
+        assert_eq!(top, 0);
+        assert_eq!(told(&slots), ["./", "0", "1", "2", "3", "src/", "4", "5"]);
+    }
+
+    #[test]
+    fn the_list_follows_the_selection_names_the_folder_on_top_and_marks_hidden_rows() {
+        let rows = rows_of(&SIX);
+        let mut top = 0;
+        let mut step = |selected: usize| {
+            let (moved, slots) = visible(&rows, selected, top, 5);
+            top = moved;
+            told(&slots)
+        };
+        assert_eq!(step(0), ["./", "0", "1", "2", "↓"]);
+        assert_eq!(step(3), ["./ ↑", "1", "2", "3", "↓"], "the folder above");
+        assert_eq!(step(5), ["./ ↑", "3", "src/", "4", "5"], "the end");
+        assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "stays");
+        assert_eq!(step(0), ["./", "0", "1", "2", "↓"], "back to the top");
+        assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "a jump");
+        assert_eq!(step(2), ["./ ↑", "2", "3", "src/", "↓"]);
+        assert_eq!(step(1), ["./ ↑", "1", "2", "3", "↓"]);
+    }
+
+    #[test]
+    fn any_selected_file_is_shown_under_its_folder_at_any_height() {
+        let sets: [&[&str]; 4] = [
+            &SIX,
+            &["a/b/c/d.txt", "a/b/e.txt", "a-b/f.txt", "z.txt"],
+            &[
+                "x/1.txt", "x/2.txt", "x/3.txt", "x/4.txt", "x/5.txt", "y/6.txt",
+            ],
+            &["only.txt"],
+        ];
+        for paths in sets {
+            let mut sorted: Vec<FileDiff> = paths.iter().map(|p| file(p)).collect();
+            crate::status::by_folder_then_path(&mut sorted);
+            let mut rows = Vec::new();
+            by_folder(&mut rows, &sorted, 0);
+            for height in 0..rows.len() + 2 {
+                for selected in 0..paths.len() {
+                    for before in 0..rows.len() + 2 {
+                        let (top, slots) = visible(&rows, selected, before, height);
+                        let says = told(&slots);
+                        assert!(slots.len() <= height, "{says:?} {height}");
+                        if height == 0 {
+                            continue;
+                        }
+                        assert!(slots.contains(&Slot::File(selected)), "{says:?} {height}");
+                        let files: Vec<usize> = slots
+                            .iter()
+                            .filter_map(|s| match s {
+                                Slot::File(i) => Some(*i),
+                                _ => None,
+                            })
+                            .collect();
+                        assert!(files.windows(2).all(|w| w[1] == w[0] + 1), "{says:?}");
+                        let below = slots.iter().position(|s| *s == Slot::MoreBelow);
+                        assert!(below.is_none_or(|at| at + 1 == slots.len()), "{says:?}");
+                        if height >= 3 {
+                            assert!(matches!(slots[0], Slot::Folder { .. }), "{says:?}");
+                            let hidden = files.len() < paths.len();
+                            let marked = says[0].ends_with('↑') || below.is_some();
+                            assert_eq!(hidden, marked, "{says:?} {height}");
+                        }
+                        let again = visible(&rows, selected, top, height);
+                        assert_eq!(again, (top, slots), "steady");
+                    }
+                }
+            }
+        }
     }
 }

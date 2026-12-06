@@ -282,6 +282,8 @@ pub struct ChangesState {
     pub scroll: usize,
     pub anchor: Option<usize>,
     pub focus: Focus,
+    pub list_scroll: usize,
+    pub keep: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -673,11 +675,17 @@ impl App {
                 if set.scope != self.scope {
                     return;
                 }
+                let shown = self
+                    .changes
+                    .keep
+                    .take()
+                    .or_else(|| self.selected_diff_path());
                 self.pane_key = set.pane_key;
                 self.scope_info = set.info;
                 self.agents = set.agents;
                 match set.diffs {
-                    Ok(d) => {
+                    Ok(mut d) => {
+                        crate::status::by_folder_then_path(&mut d);
                         self.diffs = d;
                         self.diff_error = None;
                     }
@@ -687,12 +695,7 @@ impl App {
                     }
                 }
                 self.diffs_loaded = true;
-                if self.changes.file >= self.diffs.len() {
-                    self.changes = ChangesState {
-                        focus: self.changes.focus,
-                        ..Default::default()
-                    };
-                }
+                self.select_again(shown);
                 self.place_files();
             }
             Msg::Status(result) => self.status.load(result),
@@ -922,8 +925,14 @@ impl App {
             return;
         }
         self.scope = scope;
+        let keep = self
+            .changes
+            .keep
+            .take()
+            .or_else(|| self.selected_diff_path());
         self.changes = ChangesState {
             focus: self.changes.focus,
+            keep,
             ..Default::default()
         };
         self.request_changes();
@@ -1007,6 +1016,24 @@ impl App {
             self.changes.row = 0;
             self.changes.scroll = 0;
             self.changes.anchor = None;
+        }
+    }
+
+    fn selected_diff_path(&self) -> Option<String> {
+        self.diffs.get(self.changes.file).map(|f| f.path.clone())
+    }
+
+    fn select_again(&mut self, path: Option<String>) {
+        let found = path.and_then(|p| self.diffs.iter().position(|f| f.path == p));
+        match (found, self.diffs.len()) {
+            (Some(at), _) => self.changes.file = at,
+            (None, 0) => {
+                self.changes = ChangesState {
+                    focus: self.changes.focus,
+                    ..Default::default()
+                }
+            }
+            (None, n) => self.select_file(self.changes.file.min(n - 1)),
         }
     }
 

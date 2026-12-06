@@ -125,7 +125,7 @@ fn changes_view_review_and_comment() {
         "agents",
         "○ claude  w1:p2                         3 files +62 −26",
         "reviewed 0 of 8 hunks",
-        "M __init__.py                           +1 −2      0/1",
+        "M __init__.py                            +1 −2      0/1",
         "this turn · 3 files",
         "M open_selector.py",
         "M selector.py",
@@ -10032,5 +10032,528 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
             "{browser:?}"
         );
         assert!(app.confirm.is_none());
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+fn changed_file(path: &str) -> codemap::git::FileDiff {
+    codemap::git::FileDiff {
+        path: path.into(),
+        old_path: None,
+        status: codemap::git::FileStatus::Added,
+        binary: false,
+        hunks: Vec::new(),
+        unread: None,
+        cut: None,
+    }
+}
+
+fn review_reads(app: &mut App, files: Vec<codemap::git::FileDiff>) {
+    let scope = app.scope.clone();
+    app.apply(Msg::Changes(Box::new(ChangeSet {
+        scope,
+        pane_key: None,
+        diffs: Ok(files),
+        info: Default::default(),
+        agents: Vec::new(),
+    })));
+}
+
+fn an_empty_review() -> (TempDir, TempDir, App) {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    commits_as_test(repo.path());
+    let state = TempDir::new("review-list-state");
+    let app = app_at(repo.path(), &state, View::Changes);
+    (repo, state, app)
+}
+
+fn selected_review_path(app: &App) -> String {
+    app.diffs[app.changes.file].path.clone()
+}
+
+fn rail_text_row(buf: &ratatui::buffer::Buffer, rail: ratatui::layout::Rect, y: u16) -> String {
+    let mut row = String::new();
+    let mut skip = 0;
+    for x in rail.x + 1..rail.x + rail.width {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let symbol = buf[(x, y)].symbol();
+        row.push_str(symbol);
+        skip = codemap::util::width(symbol).saturating_sub(1);
+    }
+    row.trim_end().to_string()
+}
+
+fn rail_rows_at(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    (rail.y..rail.y + rail.height)
+        .map(|y| rail_text_row(&buf, rail, y))
+        .collect()
+}
+
+fn selected_rail_row(app: &mut App, w: u16, h: u16) -> Option<(u16, String)> {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    let active = app.theme.active_row;
+    (rail.y..rail.y + rail.height)
+        .find(|&y| buf[(rail.x + 2, y)].bg == active)
+        .map(|y| (y, rail_text_row(&buf, rail, y)))
+}
+
+fn drawn_files(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut folder = String::new();
+    let mut files = Vec::new();
+    for row in rail_rows_at(app, w, h) {
+        let row = row.replace("↑ more", "").replace("↓ more", "");
+        let row = row.trim_end();
+        let file = row.split_once(' ').filter(|(letter, _)| letter.len() == 1);
+        if let Some((_, rest)) = file {
+            files.push(format!("{folder}{}", rest.split("  ").next().unwrap()));
+        } else if row == "./" {
+            folder.clear();
+        } else if row.ends_with('/') {
+            folder = row.to_string();
+        }
+    }
+    files
+}
+
+fn awkward_paths(rng: &mut Rng, wanted: usize) -> Vec<String> {
+    const PIECES: [&str; 13] = [
+        "a", "a-b", "a.b", "a_b", "ab", "b", "A", "B", "Z", "é", "日本", "0", "zz",
+    ];
+    let mut paths: Vec<String> = Vec::new();
+    while paths.len() < wanted {
+        let depth = rng.below(4);
+        let mut pieces: Vec<String> = (0..depth)
+            .map(|_| PIECES[rng.below(PIECES.len())].to_string())
+            .collect();
+        pieces.push(format!("{}.txt", PIECES[rng.below(PIECES.len())]));
+        let path = pieces.join("/");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+#[test]
+fn review_opens_on_the_first_row_it_draws_and_the_file_keys_follow_the_list() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a/b/c/deep.txt", "deep\nmore\n");
+    write(p, "top.txt", "top\ntop2\n");
+    let state = TempDir::new("review-order-state");
+    let mut app = app_at(p, &state, View::Changes);
+    assert_eq!(drawn_files(&mut app, W, H), ["top.txt", "a/b/c/deep.txt"]);
+    assert_eq!(
+        selected_review_path(&app),
+        "top.txt",
+        "opens on the first row"
+    );
+    assert!(body_header(&mut app).starts_with("top.txt"));
+    key(&mut app, KeyCode::Char('}'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "next file");
+    key(&mut app, KeyCode::Char('{'));
+    assert_eq!(selected_review_path(&app), "top.txt", "previous file");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        selected_review_path(&app),
+        "a/b/c/deep.txt",
+        "after the last hunk of a file, the next one down"
+    );
+    key(&mut app, KeyCode::Char('['));
+    assert_eq!(selected_review_path(&app), "top.txt");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt");
+    let (_, row) = selected_rail_row(&mut app, W, H).unwrap();
+    assert!(row.starts_with("M deep.txt"), "{row}");
+    key(&mut app, KeyCode::Char('k'));
+    assert_eq!(selected_review_path(&app), "top.txt");
+}
+
+#[test]
+fn j_in_review_s_file_list_visits_every_file_in_the_order_it_is_drawn() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..80 {
+        let wanted = 1 + rng.below(12);
+        let paths = awkward_paths(&mut rng, wanted);
+        review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+        app.changes.focus = Focus::Rail;
+        app.select_file(0);
+        let drawn = drawn_files(&mut app, W, 60);
+        assert_eq!(drawn.len(), paths.len(), "each file drawn once: {paths:?}");
+        let mut visited = vec![selected_review_path(&app)];
+        let mut rows = vec![selected_rail_row(&mut app, W, 60).unwrap().0];
+        for _ in 0..paths.len() {
+            key(&mut app, KeyCode::Char('j'));
+            let at = selected_review_path(&app);
+            if visited.last() != Some(&at) {
+                visited.push(at);
+                rows.push(selected_rail_row(&mut app, W, 60).unwrap().0);
+            }
+        }
+        assert_eq!(visited, drawn, "{paths:?}");
+        assert!(
+            rows.windows(2).all(|pair| pair[0] < pair[1]),
+            "the selection moves down the list: {rows:?} {paths:?}"
+        );
+    }
+}
+
+#[test]
+fn review_keeps_the_selected_file_when_the_scope_changes_or_the_list_is_read_again() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a/b/c/deep.txt", "deep\nmore\n");
+    write(p, "top.txt", "top\ntop2\n");
+    let state = TempDir::new("review-keep-state");
+    let mut app = app_at(p, &state, View::Changes);
+    key(&mut app, KeyCode::Char('}'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt");
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.scope, Scope::Turn);
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "after s");
+    review_reads(
+        &mut app,
+        ["b.txt", "top.txt", "a/b/c/deep.txt", "a/a.txt"]
+            .map(changed_file)
+            .to_vec(),
+    );
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "read again");
+    assert_eq!(
+        drawn_files(&mut app, W, H),
+        ["b.txt", "top.txt", "a/a.txt", "a/b/c/deep.txt"]
+    );
+    review_reads(&mut app, ["top.txt", "b.txt"].map(changed_file).to_vec());
+    assert_eq!(
+        selected_review_path(&app),
+        "top.txt",
+        "gone: the last row in its place"
+    );
+}
+
+fn many_changed_files() -> Vec<String> {
+    let top = (0..20).map(|i| format!("f{i:02}.txt"));
+    let src = (0..10).map(|i| format!("src/g{i:02}.txt"));
+    let ui = (0..4).map(|i| format!("src/ui/h{i}.txt"));
+    top.chain(src).chain(ui).collect()
+}
+
+fn list_shows_the_selected_file(app: &mut App, w: u16, h: u16, paths: &[String]) -> Vec<String> {
+    let selected = selected_review_path(app);
+    let rows = rail_rows_at(app, w, h);
+    let list = &rows[1..];
+    let first = list[0].replace("↑ more", "");
+    assert!(first.trim_end().ends_with('/'), "{rows:#?}");
+    let drawn = drawn_files(app, w, h);
+    let at = paths.iter().position(|p| *p == drawn[0]).unwrap();
+    assert_eq!(drawn, paths[at..at + drawn.len()], "{rows:#?}");
+    assert!(drawn.contains(&selected), "{selected} {rows:#?}");
+    let name = selected.rsplit('/').next().unwrap();
+    let (_, row) = selected_rail_row(app, w, h).unwrap();
+    assert!(row.starts_with(&format!("A {name}")), "{row}");
+    rows
+}
+
+#[test]
+fn review_s_file_list_follows_the_selected_file_and_says_when_rows_are_hidden() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths = many_changed_files();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    let (w, h) = (164, 16);
+    let more = |rows: &[String]| {
+        (
+            rows[1].ends_with("↑ more"),
+            rows.iter().any(|r| r.ends_with("↓ more")),
+        )
+    };
+
+    let first = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&first), (false, true), "{first:#?}");
+    assert_eq!(first.len(), 14);
+    assert!(first[13].ends_with("↓ more"), "the last row: {first:#?}");
+
+    for _ in 0..20 {
+        key(&mut app, KeyCode::Char('}'));
+    }
+    assert_eq!(selected_review_path(&app), "src/g00.txt");
+    let moved = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&moved), (true, true), "{moved:#?}");
+
+    app.select_file(25);
+    let middle = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&middle), (true, true), "{middle:#?}");
+
+    app.select_file(paths.len() - 1);
+    let last = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(more(&last), (true, false), "{last:#?}");
+    assert_eq!(last[1], format!("src/{}↑ more", " ".repeat(46)));
+    assert!(last[13].starts_with("A h3.txt"), "{last:#?}");
+
+    app.select_file(3);
+    let back = list_shows_the_selected_file(&mut app, w, h, &paths);
+    assert_eq!(back[1], format!("./{}↑ more", " ".repeat(48)));
+    app.select_file(0);
+    assert_eq!(list_shows_the_selected_file(&mut app, w, h, &paths), first);
+
+    for at in [0, 17, 33] {
+        app.select_file(at);
+        fits_small_windows(&mut app, "review with many files");
+    }
+}
+
+#[test]
+fn review_s_file_list_of_a_thousand_files_shows_any_selected_file() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths: Vec<String> = (0..1000)
+        .map(|i| format!("d{}/f{:02}.txt", i / 100, i % 100))
+        .collect();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    for at in [0, 1, 99, 100, 500, 998, 999] {
+        app.select_file(at);
+        let rows = list_shows_the_selected_file(&mut app, 164, 34, &paths);
+        let hidden_above = at > 1;
+        assert_eq!(rows[1].ends_with("↑ more"), hidden_above, "{rows:#?}");
+        assert_eq!(rows[31].ends_with("↓ more"), at < 998, "{rows:#?}");
+    }
+    app.changes.focus = Focus::Rail;
+    for _ in 0..3 {
+        key(&mut app, KeyCode::Char('k'));
+    }
+    assert_eq!(selected_review_path(&app), "d9/f96.txt");
+    list_shows_the_selected_file(&mut app, 164, 34, &paths);
+}
+
+fn changed_by(path: &str, status: &str, hunks: &[(usize, usize)]) -> codemap::git::FileDiff {
+    let mut text = format!("diff --git a/{path} b/{path}\n");
+    if status == "A" {
+        text.push_str("new file mode 100644\n");
+    }
+    text.push_str(&format!("--- a/{path}\n+++ b/{path}\n"));
+    for (at, &(added, removed)) in hunks.iter().enumerate() {
+        let line = 1 + at * 100;
+        text.push_str(&format!("@@ -{line},{removed} +{line},{added} @@\n"));
+        for i in 0..removed {
+            text.push_str(&format!("-old {at} {i}\n"));
+        }
+        for i in 0..added {
+            text.push_str(&format!("+new {at} {i}\n"));
+        }
+    }
+    codemap::git::diff::parse(&text).remove(0)
+}
+
+fn review_reads_this_turn(app: &mut App, files: Vec<codemap::git::FileDiff>) {
+    let scope = app.scope.clone();
+    app.apply(Msg::Changes(Box::new(ChangeSet {
+        scope,
+        pane_key: None,
+        diffs: Ok(files),
+        info: codemap::app::ScopeInfo {
+            noun: "this turn".into(),
+            ..Default::default()
+        },
+        agents: Vec::new(),
+    })));
+}
+
+fn mark_reviewed(app: &mut App, path: &str) {
+    let file = app.diffs.iter().find(|f| f.path == path).unwrap();
+    let hashes: Vec<String> = file.hunks.iter().map(|h| h.hash()).collect();
+    for hash in hashes {
+        app.reviews.toggle(path, &hash);
+    }
+}
+
+#[test]
+fn review_s_file_list_at_the_approved_size_is_the_drawing() {
+    let (_repo, _state, mut app) = an_empty_review();
+    review_reads_this_turn(
+        &mut app,
+        vec![
+            changed_by("src/ui/mod.rs", "M", &[(11, 11)]),
+            changed_by("src/ui/history.rs", "M", &[(20, 5), (20, 5), (10, 3)]),
+            changed_by("src/app.rs", "M", &[(1, 2)]),
+        ],
+    );
+    mark_reviewed(&mut app, "src/app.rs");
+    app.select_file(1);
+    let rows = rail_rows_at(&mut app, 164, 34);
+    let drawing = [
+        "this turn · 3 files                reviewed 1 of 5 hunks",
+        &"█".repeat(56),
+        "src/",
+        "M app.rs                                  +1 −2    ✓ 1/1",
+        "src/ui/",
+        "M history.rs                            +50 −13      0/3",
+        "M mod.rs                                +11 −11      0/1",
+        "",
+    ];
+    assert_eq!(rows[..drawing.len()], drawing);
+    let (_, selected) = selected_rail_row(&mut app, 164, 34).unwrap();
+    assert!(selected.starts_with("M history.rs"), "{selected}");
+    let buf = draw(&mut app, 164, 34);
+    let rail = ui::page_areas(buf.area, &app).rail;
+    let colour_of = |row: u16, symbol: &str| {
+        (rail.x..rail.x + rail.width)
+            .find(|&x| buf[(x, rail.y + row)].symbol() == symbol)
+            .map(|x| buf[(x, rail.y + row)].fg)
+    };
+    assert_eq!(colour_of(3, "✓"), Some(app.theme.add));
+    assert_eq!(colour_of(5, "/"), Some(app.theme.muted));
+    assert_eq!(colour_of(3, "M"), Some(app.theme.modified));
+}
+
+fn a_narrow_review() -> (TempDir, TempDir, App) {
+    let (repo, state, mut app) = an_empty_review();
+    review_reads(
+        &mut app,
+        vec![
+            changed_by("keep.txt", "M", &[(1, 0)]),
+            changed_by("multi.txt", "M", &[(1, 1), (1, 1), (1, 1)]),
+            changed_by("new.txt", "A", &[(1, 0)]),
+            changed_by("src/components/navigation_bar.tsx", "A", &[(1, 0)]),
+            changed_by("src/components/user_profile_card.tsx", "A", &[(1, 0)]),
+        ],
+    );
+    (repo, state, app)
+}
+
+#[test]
+fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let list = |app: &mut App, w: u16, h: u16| rail_rows_at(app, w, h)[2..8].to_vec();
+    assert_eq!(
+        list(&mut app, 70, 12),
+        [
+            "./",
+            "M keep.txt",
+            "M multi.txt",
+            "A new.txt",
+            "src/components/",
+            "A navigation_bar.tsx",
+        ],
+        "70 columns: the names in full, the counts give way"
+    );
+    assert_eq!(
+        list(&mut app, 90, 16),
+        [
+            "./",
+            "M keep.txt                  +1",
+            "M multi.txt              +3 −3",
+            "A new.txt                   +1",
+            "src/components/",
+            "A navigation_bar.tsx        +1",
+        ],
+        "90 columns: the reviewed hunks give way first"
+    );
+    assert_eq!(
+        list(&mut app, 100, 16),
+        [
+            "./",
+            "M keep.txt                 +1  0/1",
+            "M multi.txt             +3 −3  0/3",
+            "A new.txt                  +1  0/1",
+            "src/components/",
+            "A navigation_bar.tsx       +1  0/1",
+        ],
+        "100 columns: the gap before the reviewed hunks shrinks"
+    );
+    assert_eq!(
+        list(&mut app, 164, 16)[1],
+        format!("M keep.txt{}+1      0/1", " ".repeat(35))
+    );
+    let rows = rail_rows_at(&mut app, 70, 12);
+    assert!(
+        rows.contains(&"A user_profile_card.tsx".to_string()),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_than_24_cells() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let mut files = app.diffs.clone();
+    files.push(changed_by(
+        "src/a_component_with_a_name_far_too_long_for_the_list.tsx",
+        "A",
+        &[(1, 0)],
+    ));
+    review_reads(&mut app, files);
+    let rows = rail_rows_at(&mut app, 90, 16);
+    assert_eq!(rows[3], "M keep.txt", "{rows:#?}");
+    assert_eq!(rows[6], "src/", "{rows:#?}");
+    assert_eq!(rows[7], "A …r_too_long_for_the_list.tsx", "{rows:#?}");
+    let rows = rail_rows_at(&mut app, 70, 12);
+    assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
+    let rows = rail_rows_at(&mut app, 164, 16);
+    assert_eq!(
+        rows[3], "M keep.txt                                   +1      0/1",
+        "{rows:#?}"
+    );
+    assert_eq!(
+        rows[7], "A …h_a_name_far_too_long_for_the_list.tsx    +1      0/1",
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn at_the_approved_size_one_name_of_sixty_letters_leaves_every_row_its_counts_and_reviewed_hunks() {
+    let (_repo, _state, mut app) = a_narrow_review();
+    let long: String = ('a'..='z').cycle().take(56).collect::<String>() + ".tsx";
+    assert_eq!(long.len(), 60);
+    let mut files = app.diffs.clone();
+    files.push(changed_by(&format!("src/{long}"), "A", &[(1, 0)]));
+    review_reads(&mut app, files);
+    let rows = rail_rows_at(&mut app, 164, 34);
+    let file_rows: Vec<&String> = rows
+        .iter()
+        .filter(|r| r.starts_with("M ") || r.starts_with("A "))
+        .collect();
+    assert_eq!(file_rows.len(), 6, "{rows:#?}");
+    for row in &file_rows {
+        assert!(row.contains('+'), "{row}");
+        assert!(row.ends_with("0/1") || row.ends_with("0/3"), "{row}");
+        assert_eq!(codemap::util::width(row), 56, "{row}");
+    }
+    let long_row = file_rows
+        .iter()
+        .find(|r| r.starts_with("A …"))
+        .expect("the long name is cut at its start");
+    assert!(long_row.contains(&long[long.len() - 30..]), "{long_row}");
+}
+
+#[test]
+fn a_narrow_review_with_many_files_still_follows_the_selected_file() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let paths = many_changed_files();
+    review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+    for (w, h) in [(80, 24), (90, 16), (70, 12), (164, 34)] {
+        for at in [0, 17, 33, 5] {
+            app.select_file(at);
+            list_shows_the_selected_file(&mut app, w, h, &paths);
+        }
     }
 }

@@ -224,7 +224,15 @@ The agent's last turn, file by file and hunk by hunk, on the `review` tab.
 The list starts with the agents in this worktree and what each changed. Under
 them, `this turn · 3 files` says what counts, `reviewed 2 of 8 hunks` how far
 you are, and a bar fills with green as you go. Each file ends with how many of
-its hunks you reviewed, `✓ 3/3` in green once all are. The diff is drawn as
+its hunks you reviewed, `✓ 3/3` in green once all are. The files are listed
+folder by folder, as in Status, and every key that moves between files goes
+down and up the list in that order. When there are more files than rows, the
+list follows the selected file: its top row names the folder, `↑ more` says
+there are files above and `↓ more` that there are files below. In a narrow
+popup names of up to 24 letters keep their room: the reviewed hunks give way
+first, then the counts. A longer name takes no more than that, so at full size
+every file keeps its counts and reviewed hunks; a name too long for the room
+it gets is cut at its start, so its end and extension stay. The diff is drawn as
 [in Status](#reading-a-diff), with `✓ 2 of 3 reviewed` for the file at the
 right of its top line; `l` in the list steps into it, and `h` at its left edge
 comes back.

@@ -1004,3 +1004,94 @@ fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
         "reading a blame changes nothing"
     );
 }
+
+fn review_on(root: &std::path::Path, state: &TempDir, cols: u16, rows: u16) -> Pty {
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    spawn(
+        &[&root_s, "--view", "review"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        cols,
+        rows,
+    )
+}
+
+fn quits_with_q(mut p: Pty) {
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
+}
+
+#[test]
+fn review_opens_on_the_first_file_of_its_list_and_its_keys_move_down_the_list() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let root = repo.path();
+    write(root, "a/b/c/deep.txt", "deep\ndeep line two\n");
+    write(root, "top.txt", "top\ntop line two\n");
+    let state = TempDir::new("pty-review-order-state");
+    let mut p = review_on(root, &state, 120, 12);
+    wait_for_all(&p, &["since HEAD", "top line two"]);
+    press(&mut p, b"}", "deep line two");
+    press(&mut p, b"{", "top line two");
+    p.send(b"\t");
+    press(&mut p, b"j", "deep line two");
+    press(&mut p, b"k", "top line two");
+    quits_with_q(p);
+}
+
+#[test]
+fn review_s_file_list_follows_the_selected_file_past_the_bottom_of_the_popup() {
+    let repo = repo_with(&[("README.md", "readme\n")]);
+    let root = repo.path();
+    let names = (0..20)
+        .map(|i| format!("f{i:02}.txt"))
+        .chain((0..10).map(|i| format!("src/g{i:02}.txt")))
+        .chain((0..4).map(|i| format!("src/ui/h{i}.txt")));
+    for name in names {
+        write(root, &name, &format!("the text of {name}\n"));
+    }
+    let state = TempDir::new("pty-review-many-state");
+    let mut p = review_on(root, &state, 164, 16);
+    wait_for_all(&p, &["since HEAD · 34 files", "A f00.txt", "↓ more"]);
+    for _ in 0..19 {
+        p.send(b"}");
+    }
+    press(&mut p, b"}", "the text of src/g00.txt");
+    let screen = wait_for_all(&p, &["A g00.txt", "src/", "↑ more", "↓ more"]);
+    assert!(!screen.contains("A f00.txt"), "{screen}");
+    p.send(b"\t");
+    for _ in 0..13 {
+        p.send(b"j");
+    }
+    press(&mut p, b"j", "the text of src/ui/h3.txt");
+    let screen = wait_for_all(&p, &["A h3.txt", "src/", "↑ more"]);
+    assert!(!screen.contains("↓ more"), "{screen}");
+    quits_with_q(p);
+}
+
+#[test]
+fn a_narrow_review_writes_the_file_names_in_full() {
+    let repo = repo_with(&[("keep.txt", "keep\n"), ("multi.txt", "one\ntwo\n")]);
+    let root = repo.path();
+    write(root, "keep.txt", "keep\nkeep more\n");
+    write(root, "multi.txt", "one\nTWO\n");
+    write(root, "new.txt", "untracked\n");
+    write(root, "src/components/navigation_bar.tsx", "nav\n");
+    write(root, "src/components/user_profile_card.tsx", "card\n");
+    let state = TempDir::new("pty-review-narrow-state");
+    let p = review_on(root, &state, 70, 12);
+    wait_for_all(
+        &p,
+        &[
+            "M keep.txt",
+            "M multi.txt",
+            "A new.txt",
+            "src/components/",
+            "A navigation_bar.tsx",
+            "A user_profile_card.tsx",
+        ],
+    );
+    quits_with_q(p);
+}
