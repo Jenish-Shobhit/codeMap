@@ -85,33 +85,6 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-pub(super) fn hints(status: &StatusState) -> Vec<(&'static str, String)> {
-    let staged = status.selected_is_staged();
-    let on = match status.target() {
-        Some(Target::Hunk(_)) => " hunk",
-        Some(Target::File) if status.focus == Focus::Body => " file",
-        _ => "",
-    };
-    let stage = if staged { "unstage" } else { "stage" };
-    let mut hints = match status.focus {
-        Focus::Rail => vec![("j k", "file".to_string())],
-        Focus::Body => vec![("j k", "scroll".to_string()), ("] [", "hunk".into())],
-    };
-    if !status.is_empty() {
-        hints.push(("space", format!("{stage}{on}")));
-    }
-    if !status.is_empty() && !staged {
-        hints.push(("x", "discard".into()));
-    }
-    hints.extend([("c", "commit".to_string()), ("e", "editor".into())]);
-    if status.selected().is_some() {
-        hints.push(("L", "history".into()));
-        hints.push(("A", "blame".into()));
-    }
-    hints.push(("?", "keys".into()));
-    hints
-}
-
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {

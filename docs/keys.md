@@ -139,13 +139,16 @@ after the change. The ⌃⌥M binding can stay for the terminals that send it.
 ## Inside a popup
 
 The popup takes every key while it is open: nothing reaches herdr or the agent
-until it closes. `?` lists the keys of the popup that is open.
+until it closes. No line of keys sits at the foot of a popup: `?` lists the
+keys of the page that is open, and says what `tab` does there and what the
+Files marks mean. A line you type, such as a `/` search, a review comment or a
+new branch name, appears on the last row with its own keys while you type.
 
 ### Every popup
 
 | Key | Action |
 | --- | --- |
-| `?` | show the keys of this popup; `j` `k` scroll them, `?` `q` `⎋` `⏎` hide them |
+| `?` | show the keys of this page; `j` `k` scroll them, `?` `q` `⎋` `⏎` hide them |
 | `q` | close |
 | `⎋` | step back, see below; with nothing to step back from, close |
 | ⌃C | close, even while you type |

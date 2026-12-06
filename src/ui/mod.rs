@@ -22,8 +22,6 @@ pub struct Areas {
     pub header: Rect,
     pub rail: Rect,
     pub body: Rect,
-    pub hints: Rect,
-    pub rail_hints: Rect,
 }
 
 pub fn areas(area: Rect, view: View) -> Areas {
@@ -40,8 +38,7 @@ pub fn areas(area: Rect, view: View) -> Areas {
         ((w as u32 * 30 / 100) as u16).clamp(28, 40)
     };
     let content_y = area.y + 2.min(area.height);
-    let content_h = area.height.saturating_sub(3);
-    let hint_y = area.y + area.height.saturating_sub(1);
+    let content_h = area.height.saturating_sub(2);
     Areas {
         header: Rect::new(area.x, area.y, w, 1.min(area.height)),
         rail: Rect::new(area.x, content_y, rail_w, content_h),
@@ -51,14 +48,12 @@ pub fn areas(area: Rect, view: View) -> Areas {
             w.saturating_sub(rail_w + if rail_w > 0 { 3 } else { 2 }),
             content_h,
         ),
-        hints: Rect::new(
-            area.x + rail_w + if rail_w > 0 { 2 } else { 1 },
-            hint_y,
-            w.saturating_sub(rail_w + 2),
-            1,
-        ),
-        rail_hints: Rect::new(area.x, hint_y, rail_w, 1),
     }
+}
+
+fn take_last_row(body: &mut Rect) -> Rect {
+    body.height = body.height.saturating_sub(1);
+    Rect::new(body.x, body.y + body.height, body.width, 1)
 }
 
 pub fn render(f: &mut Frame, app: &mut App) {
@@ -82,7 +77,9 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
         return;
     }
     let page = app.page();
-    let a = areas(area, page);
+    let mut a = areas(area, page);
+    let last_line = bottom_line(app, a.body.width);
+    let last_row = last_line.as_ref().map(|_| take_last_row(&mut a.body));
     if a.rail.width > 0 {
         fill(
             buf,
@@ -106,7 +103,10 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
         View::Worktrees => worktrees::render(buf, &a, app),
         View::Blame => blame::render(buf, &a, app),
     }
-    hints_line(buf, &a, app);
+    if let (Some(line), Some(row)) = (last_line, last_row) {
+        fill(buf, row, t.body);
+        line.draw(buf, row.x, row.y, row.width);
+    }
     if app.commit.open {
         dialog::commit_box(buf, area, app);
     }
@@ -351,269 +351,267 @@ fn header(buf: &mut Buffer, r: Rect, app: &App) {
     }
 }
 
-fn view_hints(app: &App) -> Vec<(&'static str, String)> {
-    match app.page() {
-        View::Custom => {
-            let mut hints = vec![
-                ("1-4", "scope".to_string()),
-                ("⏎", "open".into()),
-                ("E", "VS Code".into()),
-                ("b", "browser".into()),
-                ("y", "copy path".into()),
-            ];
-            if app.file_for_history().is_ok() {
-                hints.push(("L", "history".into()));
-            }
-            if app.file_for_blame().is_ok() {
-                hints.push(("A", "blame".into()));
-            }
-            hints.push(("?", "keys".into()));
-            hints
-        }
-        View::Files => {
-            let mut hints = vec![
-                ("⏎", "open".to_string()),
-                ("e", "editor".into()),
-                ("E", "VS Code".into()),
-                ("b", "browser".into()),
-                ("B", "GitHub".into()),
-            ];
-            if app.file_for_history().is_ok() {
-                hints.push(("L", "history".into()));
-            }
-            if app.file_for_blame().is_ok() {
-                hints.push(("A", "blame".into()));
-            }
-            hints.extend([("/", "find".to_string()), ("?", "keys".into())]);
-            hints
-        }
-        View::Status => status::hints(&app.status),
-        View::Changes => {
-            let mut hints = vec![
-                ("] [", "hunk".to_string()),
-                ("space", "reviewed".into()),
-                ("v", "select".into()),
-                ("c", "comment".into()),
-                ("P", "send".into()),
-                ("s", "scope".into()),
-            ];
-            if app.file_for_history().is_ok() {
-                hints.push(("L", "history".into()));
-            }
-            if app.file_for_blame().is_ok() {
-                hints.push(("A", "blame".into()));
-            }
-            hints.push(("?", "keys".into()));
-            hints
-        }
-        View::History => history::hints(app),
-        View::Branches => branches::hints(app),
-        View::Worktrees => worktrees::hints(app),
-        View::Blame => blame::hints(app),
-    }
-}
+const CURSOR: &str = "█";
+const KEYS_GAP: &str = "   ";
+const FEWEST_TYPED: usize = 12;
 
-fn hints_line(buf: &mut Buffer, a: &Areas, app: &App) {
+fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
     let t = app.theme;
-    if a.rail_hints.width > 0 {
-        let rail_hint = match (app.page(), app.focus()) {
-            (View::Custom, _) => "j k move  h l scope",
-            (View::Files, Focus::Rail) => "tab preview",
-            (View::Files, Focus::Body) => "tab tree",
-            (View::Status, Focus::Rail) => "tab diff",
-            (View::Branches, _) => "j k branch",
-            (View::Worktrees, _) => "j k worktree",
-            (_, Focus::Rail) => "tab body",
-            (View::Status | View::Changes, _) => "tab files",
-            (View::History, _) => "j k commit",
-            (View::Blame, _) => "j k line",
-        };
-        put(
-            buf,
-            a.rail_hints.x + 1,
-            a.rail_hints.y,
-            rail_hint,
-            style(t.muted, t.rail),
-            a.rail_hints.width.saturating_sub(1),
-        );
-    }
-    let r = a.hints;
     if let Some(input) = &app.input {
-        let (prompt, keys) = match &input.kind {
-            InputKind::Filter => ("/ ".to_string(), "   ↑↓ pick  ⏎ go  ⎋ cancel"),
-            InputKind::Comment {
-                path, start, end, ..
-            } => {
-                let anchor = if end > start {
-                    format!("{path}:{start}-{end}")
-                } else {
-                    format!("{path}:{start}")
-                };
-                (format!("comment on {anchor} › "), "   ⏎ save  ⎋ cancel")
-            }
-            InputKind::BranchName => (
-                format!("new branch from {} › ", app.head_label()),
-                "   ⏎ create and switch  ⎋ cancel",
-            ),
-        };
-        let text = input.text.clone();
+        let (prompt, keys) = typed_prompt(app, &input.kind);
+        let fitted = fit_typed(prompt, &input.text, keys, width as usize);
         let line = Line::new()
-            .push(prompt, style(t.text2, t.body))
-            .push(text, style(t.text, t.body))
-            .push("█", style(t.text, t.body))
-            .push(keys, style(t.muted, t.body));
-        line.draw(buf, r.x, r.y, r.width);
-        return;
+            .push(fitted.prompt, style(t.text2, t.body))
+            .push(fitted.text, style(t.text, t.body))
+            .push(CURSOR, style(t.text, t.body));
+        return Some(match fitted.keys {
+            "" => line,
+            keys => line.push(format!("{KEYS_GAP}{keys}"), style(t.muted, t.body)),
+        });
     }
-    if let Some(msg) = &app.message {
-        put(buf, r.x, r.y, msg, style(t.text2, t.body), r.width);
-        return;
-    }
-    if app.commit.open || app.confirm.is_some() {
-        return;
-    }
-    let mut line = Line::new();
-    for (i, (k, v)) in fitted_hints(view_hints(app), r.width as usize)
-        .into_iter()
-        .enumerate()
-    {
-        if i > 0 {
-            line = line.push("  ", style(t.muted, t.body));
+    app.message
+        .as_ref()
+        .map(|said| Line::new().push(said.clone(), style(t.text2, t.body)))
+}
+
+fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {
+    match kind {
+        InputKind::Filter => ("/ ".to_string(), "↑ ↓ pick · enter go · esc cancel"),
+        InputKind::Comment {
+            path, start, end, ..
+        } => {
+            let anchor = if end > start {
+                format!("{path}:{start}-{end}")
+            } else {
+                format!("{path}:{start}")
+            };
+            (format!("comment on {anchor} › "), "enter save · esc cancel")
         }
-        line = line
-            .push(k, style(t.text2, t.body))
-            .push(format!(" {v}"), style(t.muted, t.body));
+        InputKind::BranchName => (
+            format!("new branch from {} › ", app.head_label()),
+            "enter create and switch · esc cancel",
+        ),
     }
-    line.draw(buf, r.x, r.y, r.width);
 }
 
-const HINT_GAP: usize = 2;
-
-fn hint_width((key, label): &(&str, String)) -> usize {
-    util::width(key) + 1 + util::width(label)
+#[derive(Debug, PartialEq, Eq)]
+struct Typed {
+    prompt: String,
+    text: String,
+    keys: &'static str,
 }
 
-fn hints_width(hints: &[(&str, String)]) -> usize {
-    let gaps = hints.len().saturating_sub(1) * HINT_GAP;
-    hints.iter().map(hint_width).sum::<usize>() + gaps
+fn fit_typed(prompt: String, text: &str, keys: &'static str, width: usize) -> Typed {
+    let cursor = util::width(CURSOR);
+    let text_w = util::width(text);
+    let typed_w = util::width(&prompt) + text_w + cursor;
+    if typed_w + util::width(KEYS_GAP) + util::width(keys) <= width {
+        return Typed {
+            prompt,
+            text: text.to_string(),
+            keys,
+        };
+    }
+    let prompt = util::truncate_left(
+        &prompt,
+        width.saturating_sub(cursor + text_w.min(FEWEST_TYPED)),
+    );
+    let room = width.saturating_sub(util::width(&prompt) + cursor);
+    Typed {
+        prompt,
+        text: util::truncate_left(text, room),
+        keys: "",
+    }
 }
 
-fn fitted_hints(
-    mut hints: Vec<(&'static str, String)>,
-    width: usize,
-) -> Vec<(&'static str, String)> {
-    if hints_width(&hints) <= width {
-        return hints;
-    }
-    let keys = match hints.last() {
-        Some(last) if last.0 == "?" => hints.pop(),
-        _ => None,
-    };
-    let reserved = keys.as_ref().map_or(0, |k| hint_width(k) + HINT_GAP);
-    let room = width.saturating_sub(reserved);
-    let first = hints.first().cloned();
-    while hints_width(&hints) > room {
-        hints.pop();
-    }
-    if hints.is_empty() && keys.is_none() {
-        hints.extend(first);
-    }
-    hints.extend(keys);
-    hints
-}
+type Keys = &'static [(&'static str, &'static str)];
+type Sections = &'static [(&'static str, Keys)];
 
-pub const KEYS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "every popup",
-        &[
-            ("tab", "move between the list and the body"),
-            ("e  E", "open in the editor beside the agent, in VS Code"),
-            ("b  B", "open the file in the browser, on GitHub"),
-            ("y", "copy path:line"),
-            ("L", "history of a file in Files, Status, Review"),
-            ("A", "blame of a file in Files, Status, Review"),
-            ("s", "what counts as changed: turn, session, HEAD"),
-            (
-                "p  T",
-                "pin as a split that follows the agent, open in a tab",
-            ),
-            ("?  q ⎋", "keys, close"),
-        ],
-    ),
+const GIT_TABS: (&str, &str) = ("1 2 3 4 5", "status, review, history, branches, worktrees");
+
+const MOVING: Keys = &[
+    ("j ↓   k ↑", "down, up one row"),
+    ("ctrl d  ctrl u", "down, up 15 rows"),
+    ("PgDn  PgUp", "down, up 30 rows"),
+    ("g Home  G End", "first row, last row"),
+];
+
+const ON_A_FILE: Keys = &[
+    ("e   E", "open in the editor beside the agent, in VS Code"),
+    ("b   B", "open in the browser, on GitHub"),
+    ("y", "copy path:line"),
+    ("L   A", "history of the file, blame"),
+];
+
+const FILES: Sections = &[
     (
         "files",
         &[
-            ("j k", "move through the tree"),
-            ("l h", "open or close a folder, step into the preview"),
-            ("⏎", "open a folder, or a file in the editor"),
+            ("l →", "open a folder; on a file, step into the preview"),
+            ("h ←", "close the folder, else go to its parent"),
+            (
+                "enter",
+                "open or close a folder; a file opens in the editor",
+            ),
             ("/", "find a file by name"),
+            ("s", "what counts: last turn, session, since HEAD"),
+            ("a", "the next agent"),
         ],
     ),
+    (
+        "preview",
+        &[
+            ("space", "down 30 rows"),
+            ("h ←   backspace", "back to the tree"),
+            ("enter", "open in the editor at the highlighted line"),
+        ],
+    ),
+    ("on the selected file", ON_A_FILE),
+    (
+        "marks",
+        &[
+            ("M   A   D", "modified, added, deleted"),
+            ("R   C   ?", "renamed, copied, not tracked yet"),
+            ("●", "a folder with changes inside"),
+            ("+", "in the preview, a line that was added"),
+            ("", "they count what the header names; s switches it"),
+        ],
+    ),
+    ("moving", MOVING),
+];
+
+const CUSTOMISATIONS: Sections = &[
     (
         "customisations",
         &[
             ("1 2 3 4", "project, global, tools, other agents"),
-            ("j k  h l", "move through the list, change scope"),
-            ("⏎", "open the file in the editor"),
-            ("L", "history of a file inside the repository"),
-            ("A", "blame of a file inside the repository"),
+            ("h ←   l →", "previous, next scope"),
+            ("enter", "open the file in the editor"),
         ],
     ),
+    ("on the selected file", ON_A_FILE),
+    (
+        "moving",
+        &[
+            ("j ↓   k ↑", "down, up one row"),
+            ("ctrl d  ctrl u", "down, up 10 rows"),
+            ("g Home  G End", "first row, last row"),
+        ],
+    ),
+];
+
+const STATUS: Sections = &[
     (
         "status",
         &[
-            ("1 2 3 4 5", "status, review, history, branches, worktrees"),
-            ("j k", "move through the staged and not staged files"),
-            ("tab  ⎋", "read the diff, go back to the files"),
-            ("] [", "next or previous hunk of the diff"),
-            ("space", "stage or unstage the file, in the diff the hunk"),
-            ("c  x", "commit what is staged, discard after asking"),
+            ("space", "stage or unstage the file; in the diff, the hunk"),
+            ("]   [", "in the diff, next or previous hunk"),
+            ("c", "commit what is staged"),
+            ("x", "discard what is not staged, after a question"),
         ],
     ),
+    ("on the selected file", ON_A_FILE),
+    ("moving", MOVING),
+];
+
+const REVIEW: Sections = &[
     (
         "review",
         &[
-            ("j k", "move by line"),
-            ("] [  } {", "next or previous hunk, file"),
-            ("space", "mark the hunk reviewed"),
-            ("v  c  x", "select lines, comment, delete a comment"),
-            ("P  S", "paste the draft into the agent's prompt, submit it"),
-            ("a", "next agent"),
+            ("]   [", "next or previous hunk"),
+            ("}   {", "next or previous file"),
+            ("space", "mark the hunk reviewed, or unmark it"),
+            ("v", "select lines; v again or esc drops them"),
+            ("c", "comment on the selected lines"),
+            ("x", "delete the comment under the cursor"),
+            ("P", "type the comments into the agent's prompt"),
+            ("S", "send the comments to the agent"),
+            ("s", "what counts: last turn, session, since HEAD"),
+            ("a", "the next agent"),
+            ("enter", "in the file list, go to the file's diff"),
         ],
     ),
+    ("on the selected file", ON_A_FILE),
+    ("moving", MOVING),
+];
+
+const HISTORY: Sections = &[
     (
         "history",
         &[
-            ("j k", "move between commits"),
-            ("⏎  ⌫", "show the diff, back"),
-            ("B  y", "open the commit on GitHub, copy its full sha"),
-            ("⎋", "from the history of a file, back to where L was"),
-            ("e  E  b", "in the history of a file, open the file"),
-            ("A", "in the history of a file, blame the file"),
+            ("enter →", "show the commit's diff"),
+            ("backspace ←", "in the diff, back to the commits"),
+            ("space", "in the diff, down 30 rows"),
+            ("B", "open the commit on GitHub"),
+            ("y", "copy its full sha"),
         ],
     ),
+    ("moving", MOVING),
+];
+
+const FILE_HISTORY: Sections = &[
+    (
+        "history of a file",
+        &[
+            ("enter →", "show what the commit did to the file"),
+            ("backspace ←", "in the diff, back to the commits"),
+            ("space", "in the diff, down 30 rows"),
+            ("esc", "back to where L was pressed"),
+            ("B", "open the commit on GitHub"),
+            ("y", "copy its full sha"),
+            ("e   E   b", "open the file"),
+            ("A", "blame the file"),
+        ],
+    ),
+    ("moving", MOVING),
+];
+
+const BLAME: Sections = &[
     (
         "blame",
         &[
-            ("j k  g G", "move by line, to the first or the last"),
-            ("⏎  ⌫", "what the line's commit did to the file, back"),
-            ("B  y", "the line's commit on GitHub, copy its full sha"),
-            ("e  E  b", "open the file at the selected line"),
-            ("L  ⎋", "history of the file, back to where A was"),
+            ("enter →", "what the line's commit did to the file"),
+            ("backspace ←", "in that diff, back to the same line"),
+            ("space", "in that diff, down 30 rows"),
+            ("esc", "back to where A was pressed"),
+            ("B", "the line's commit on GitHub"),
+            ("y", "copy the commit's full sha"),
+            ("e   E   b", "open the file at the selected line"),
+            ("L", "history of the file"),
         ],
     ),
+    ("moving", MOVING),
+];
+
+const BRANCHES: Sections = &[
     (
         "branches",
         &[
-            ("⏎  n", "switch to the branch, name a new one from HEAD"),
-            ("m  D", "merge into the current branch, delete: both ask"),
-            ("B  y", "open the pull request or branch page, copy name"),
+            (
+                "enter",
+                "switch to the branch; asks if the agent is working",
+            ),
+            ("n", "name a new branch from HEAD"),
+            ("m", "merge it into the current branch, after a question"),
+            ("D", "delete it, after a question"),
+            ("B", "open its pull request, or its page on GitHub"),
+            ("y", "copy the branch name"),
         ],
     ),
+    ("moving", MOVING),
+];
+
+const WORKTREES: Sections = &[
     (
         "worktrees",
-        &[("⏎  y  r", "show in every tab, copy its path, read again")],
+        &[
+            ("enter", "show it in every tab and follow its agent"),
+            ("r", "read the worktrees again"),
+            ("e   E", "open the folder in the editor, in VS Code"),
+            ("y", "copy its path"),
+        ],
     ),
+    ("moving", MOVING),
 ];
 
 fn frame(buf: &mut Buffer, r: Rect, st: Style) {
@@ -630,53 +628,86 @@ fn frame(buf: &mut Buffer, r: Rect, st: Style) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HelpRow {
     Section(&'static str),
     Key(&'static str, &'static str),
     Gap,
 }
 
-fn help_sections(
-    app: &App,
-) -> Vec<&'static (&'static str, &'static [(&'static str, &'static str)])> {
-    let mut names: Vec<&str> = app.view.tabs().iter().map(|v| v.label()).collect();
-    if app.file_history.is_some() && !names.contains(&View::History.label()) {
-        names.push(View::History.label());
+fn tab_does(page: View) -> Option<&'static str> {
+    match page {
+        View::Files => Some("into the preview, back to the tree"),
+        View::Status => Some("into the diff, back to the files"),
+        View::Changes => Some("into the file list, back to the diff"),
+        View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => None,
     }
-    let page = (app.blame.is_some()).then_some(View::Blame.label());
-    let mut sections: Vec<_> = KEYS
-        .iter()
-        .enumerate()
-        .filter(|(i, (name, _))| *i == 0 || names.contains(name) || page == Some(*name))
-        .map(|(_, section)| section)
-        .collect();
-    if let Some(at) = sections.iter().position(|(name, _)| page == Some(*name)) {
-        let shown = sections.remove(at);
-        sections.insert(1.min(sections.len()), shown);
+}
+
+fn every_page(page: View) -> Vec<(&'static str, &'static str)> {
+    let mut keys = vec![
+        ("?   q   esc", "this list, close, step back"),
+        ("ctrl c", "close, even while typing"),
+    ];
+    keys.extend(tab_does(page).map(|does| ("tab", does)));
+    keys.push(("p   T", "pin beside the agent, open in a tab"));
+    keys
+}
+
+fn page_keys(app: &App) -> Sections {
+    match app.page() {
+        View::Files => FILES,
+        View::Custom => CUSTOMISATIONS,
+        View::Status => STATUS,
+        View::Changes => REVIEW,
+        View::History if app.file_history.is_some() => FILE_HISTORY,
+        View::History => HISTORY,
+        View::Branches => BRANCHES,
+        View::Worktrees => WORKTREES,
+        View::Blame => BLAME,
     }
-    sections
 }
 
 fn help_rows(app: &App) -> Vec<HelpRow> {
-    let mut rows = Vec::new();
-    for (name, keys) in help_sections(app) {
-        rows.push(HelpRow::Section(name));
-        rows.extend(keys.iter().map(|(k, d)| HelpRow::Key(k, d)));
-        rows.push(HelpRow::Gap);
+    let key = |&(k, says): &(&'static str, &'static str)| HelpRow::Key(k, says);
+    let mut rows = vec![HelpRow::Section("every page")];
+    rows.extend(every_page(app.page()).iter().map(key));
+    let in_the_git_popup = app.view.tabs().len() > 1;
+    for (i, (title, keys)) in page_keys(app).iter().enumerate() {
+        rows.extend([HelpRow::Gap, HelpRow::Section(title)]);
+        if i == 0 && in_the_git_popup {
+            rows.push(key(&GIT_TABS));
+        }
+        rows.extend(keys.iter().map(key));
     }
     rows
+}
+
+const HELP_WIDTH: u16 = 72;
+const HELP_KEY_X: u16 = 3;
+const HELP_SAYS_X: u16 = 20;
+
+fn corner_note(buf: &mut Buffer, r: Rect, y: u16, notes: &[&str], st: Style) {
+    let fits = notes
+        .iter()
+        .map(|note| format!(" {note} "))
+        .find(|note| util::width(note) as u16 + 12 <= r.width);
+    if let Some(note) = fits {
+        let w = util::width(&note) as u16;
+        put(buf, r.x + r.width - w - 2, y, &note, st, w);
+    }
 }
 
 fn help(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
     let rows = help_rows(app);
-    let w = 66u16.min(area.width.saturating_sub(4));
+    let w = HELP_WIDTH.min(area.width.saturating_sub(4));
     let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
     if w < 4 || h < 3 {
         return;
     }
     let x = area.x + (area.width - w) / 2;
-    let y = area.y + (area.height.saturating_sub(h)) / 2;
+    let y = area.y + (area.height - h) / 2;
     let r = Rect::new(x, y, w, h);
     let room = (h - 2) as usize;
     let last_top = rows.len().saturating_sub(room);
@@ -685,35 +716,33 @@ fn help(buf: &mut Buffer, area: Rect, app: &mut App) {
     fill(buf, r, t.rail);
     frame(buf, r, style(t.rule, t.rail));
     put(buf, x + 2, y, " keys ", bold(style(t.text, t.rail)), w - 4);
+    let key_w = (HELP_SAYS_X - HELP_KEY_X - 1).min(w.saturating_sub(HELP_KEY_X + 1));
+    let says_w = w.saturating_sub(HELP_SAYS_X + 2);
     for (yy, row) in (y + 1..).zip(rows.iter().skip(top).take(room)) {
         match row {
             HelpRow::Section(name) => {
                 put(buf, x + 2, yy, name, bold(style(t.text2, t.rail)), w - 4);
             }
-            HelpRow::Key(k, d) => {
-                put(buf, x + 3, yy, k, style(t.text, t.rail), 12);
+            HelpRow::Key(k, says) => {
+                put(buf, x + HELP_KEY_X, yy, k, style(t.text, t.rail), key_w);
                 put(
                     buf,
-                    x + 17,
+                    x + HELP_SAYS_X,
                     yy,
-                    d,
+                    says,
                     style(t.muted, t.rail),
-                    w.saturating_sub(19),
+                    says_w,
                 );
             }
             HelpRow::Gap => {}
         }
     }
-    let more = |text: &str| format!(" {text} ");
+    let note = style(t.text2, t.rail);
     if top > 0 {
-        let above = more("↑ more");
-        let at = x + w.saturating_sub(util::width(&above) as u16 + 2);
-        put(buf, at, y, &above, style(t.text2, t.rail), w - 4);
+        corner_note(buf, r, y, &["↑ more"], note);
     }
     if top < last_top {
-        let below = more("↓ more · j k scroll");
-        let at = x + w.saturating_sub(util::width(&below) as u16 + 2);
-        put(buf, at, y + h - 1, &below, style(t.text2, t.rail), w - 4);
+        corner_note(buf, r, y + h - 1, &["↓ more · j k scroll", "↓ more"], note);
     }
 }
 
@@ -760,4 +789,116 @@ pub fn buffer_text(buf: &Buffer) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_SECTION_LIST: [Sections; 9] = [
+        FILES,
+        CUSTOMISATIONS,
+        STATUS,
+        REVIEW,
+        HISTORY,
+        FILE_HISTORY,
+        BLAME,
+        BRANCHES,
+        WORKTREES,
+    ];
+
+    fn every_key_row() -> Vec<(&'static str, &'static str)> {
+        let mut rows = vec![GIT_TABS];
+        for page in View::ALL.into_iter().chain([View::Blame]) {
+            rows.extend(every_page(page));
+        }
+        for sections in EVERY_SECTION_LIST {
+            for (_, keys) in sections {
+                rows.extend(keys.iter().copied());
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn every_key_and_what_it_does_fit_their_columns_in_a_full_width_box() {
+        let key_w = (HELP_SAYS_X - HELP_KEY_X - 1) as usize;
+        let says_w = (HELP_WIDTH - HELP_SAYS_X - 2) as usize;
+        for (k, says) in every_key_row() {
+            assert!(util::width(k) <= key_w, "{k:?}");
+            assert!(util::width(says) <= says_w, "{says:?}");
+        }
+    }
+
+    #[test]
+    fn tab_is_listed_only_where_it_moves_between_two_panes() {
+        for page in View::ALL.into_iter().chain([View::Blame]) {
+            let listed = every_page(page).iter().any(|(k, _)| *k == "tab");
+            let moves = matches!(page, View::Files | View::Status | View::Changes);
+            assert_eq!(listed, moves, "{page:?}");
+        }
+    }
+
+    fn typed(prompt: &str, text: &str, keys: &'static str) -> Typed {
+        Typed {
+            prompt: prompt.into(),
+            text: text.into(),
+            keys,
+        }
+    }
+
+    #[test]
+    fn a_typed_line_that_fits_keeps_its_keys() {
+        assert_eq!(
+            fit_typed("/ ".into(), "topo", "esc cancel", 40),
+            typed("/ ", "topo", "esc cancel")
+        );
+    }
+
+    #[test]
+    fn a_typed_line_that_does_not_fit_drops_its_keys_first() {
+        assert_eq!(
+            fit_typed("/ ".into(), "topo", "esc cancel", 10),
+            typed("/ ", "topo", "")
+        );
+    }
+
+    #[test]
+    fn a_long_prompt_gives_way_to_the_end_of_what_is_typed() {
+        let fitted = fit_typed(
+            "comment on src/a/very/long/path.rs:12 › ".into(),
+            "the loop never ends",
+            "enter save",
+            30,
+        );
+        assert_eq!(fitted.keys, "");
+        assert!(
+            fitted.prompt.starts_with('…') && fitted.prompt.ends_with(":12 › "),
+            "{fitted:?}"
+        );
+        assert_eq!(fitted.text, "… never ends");
+        let used = util::width(&fitted.prompt) + util::width(&fitted.text) + util::width(CURSOR);
+        assert_eq!(used, 30);
+    }
+
+    #[test]
+    fn a_typed_line_never_grows_past_its_row() {
+        for width in 0..60 {
+            let fitted = fit_typed(
+                "new branch from main › ".into(),
+                "feat/a-long-name-that-goes-on",
+                "enter create and switch · esc cancel",
+                width,
+            );
+            let keys = match fitted.keys {
+                "" => 0,
+                keys => util::width(KEYS_GAP) + util::width(keys),
+            };
+            let used = util::width(&fitted.prompt)
+                + util::width(&fitted.text)
+                + util::width(CURSOR)
+                + keys;
+            assert!(used <= width.max(1), "{width}: {fitted:?}");
+        }
+    }
 }

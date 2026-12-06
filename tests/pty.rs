@@ -16,6 +16,36 @@ fn press(p: &mut Pty, key: &[u8], expect: &str) {
     );
 }
 
+fn wait_for_all(p: &Pty, needles: &[&str]) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let screen = p.screen();
+        let missing: Vec<&&str> = needles.iter().filter(|n| !screen.contains(**n)).collect();
+        if missing.is_empty() {
+            return screen;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing {missing:?}\n{screen}"
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn press_until_gone(p: &mut Pty, key: &[u8], gone: &str) {
+    p.send(key);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while p.screen().contains(gone) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "after {:?} {gone:?} is still shown; screen:\n{}",
+            String::from_utf8_lossy(key),
+            p.screen()
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
 #[test]
 fn keys_first_paint_and_escape() {
     let pm = panemorph_repo();
@@ -46,7 +76,7 @@ fn keys_first_paint_and_escape() {
     press(&mut p, b"3", "tag: v0.1.0");
     press(&mut p, b"1", "not staged · 3");
     press(&mut p, b"2", "since HEAD");
-    press(&mut p, b"?", "paste the draft");
+    press(&mut p, b"?", "type the comments into the agent's prompt");
     p.send(b"\x1b");
     std::thread::sleep(Duration::from_millis(150));
     assert!(
@@ -149,7 +179,11 @@ fn status_tab_shows_what_is_staged_and_what_is_not() {
         assert!(screen.contains(needle), "missing {needle:?}\n{screen}");
     }
     press(&mut p, b"G", "util.py   +1 −1    not staged");
-    press(&mut p, b"\t", "j k scroll");
+    press(
+        &mut p,
+        b"\t",
+        "util.py   +1 −1    not staged    hunk 1 of 1",
+    );
     press(&mut p, b"]", "hunk 1 of 1");
     press(
         &mut p,
@@ -159,7 +193,12 @@ fn status_tab_shows_what_is_staged_and_what_is_not() {
     press(&mut p, b"\r", "nothing discarded");
     press(&mut p, b"c", "commit to main");
     press(&mut p, b"not yet", "subject  not yet");
-    press(&mut p, b"\x1b", "j k scroll");
+    press_until_gone(&mut p, b"\x1b", "subject  not yet");
+    assert!(
+        p.screen().contains("hunk 1 of 1"),
+        "still in the diff\n{}",
+        p.screen()
+    );
     p.send(b"\x1b");
     std::thread::sleep(Duration::from_millis(150));
     assert!(
@@ -216,7 +255,7 @@ fn status_tab_stages_a_file_and_commits_it() {
 
     p.send(b"\x1b[200~xy\x1b[201~");
     press(&mut p, b"?", "stage or unstage the file");
-    press(&mut p, b"\x1b", "j k file");
+    press_until_gone(&mut p, b"\x1b", "stage or unstage the file");
     assert_eq!(
         std::fs::read_to_string(root.join("util.py")).unwrap(),
         "def helper():\n    return 3\n",
@@ -369,20 +408,18 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
         140,
         30,
     );
-    p.wait_for("y copy path  r reread  ? keys", 0, Duration::from_secs(5))
-        .expect("the list of worktrees");
-    let screen = p.screen();
-    for needle in [
-        " status   review   history   branches   worktrees ",
-        " worktrees · 4",
-        "     main  2 files +5 −2",
-        "     docs  2 files +4",
-        "     gone  folder missing",
-        "every tab shows this worktree",
-        "? notes.md +3",
-    ] {
-        assert!(screen.contains(needle), "missing {needle:?}\n{screen}");
-    }
+    let screen = wait_for_all(
+        &p,
+        &[
+            " status   review   history   branches   worktrees ",
+            " worktrees · 4",
+            "     main  2 files +5 −2",
+            "     docs  2 files +4",
+            "     gone  folder missing",
+            "every tab shows this worktree",
+            "? notes.md +3",
+        ],
+    );
     assert_eq!(marked_worktree(&screen), "work");
     assert!(
         !p.text().contains("\x1b[?2004h"),
@@ -398,17 +435,17 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
     assert!(screen.contains("branch        docs"), "{screen}");
     assert_eq!(marked_worktree(&screen), "docs");
 
-    press(&mut p, b"1", "space unstage");
-    let screen = p.screen();
-    for needle in [
-        " staged · 1",
-        "A first.md",
-        " not staged · 1",
-        "M guide.md",
-        "examples/first.md   +2    staged",
-    ] {
-        assert!(screen.contains(needle), "missing {needle:?}\n{screen}");
-    }
+    press(&mut p, b"1", "examples/first.md   +2    staged");
+    let screen = wait_for_all(
+        &p,
+        &[
+            " staged · 1",
+            "A first.md",
+            " not staged · 1",
+            "M guide.md",
+            "examples/first.md   +2    staged",
+        ],
+    );
     assert!(
         !screen.contains("notes.md") && !screen.contains("app.py"),
         "the files of the worktree it came from\n{screen}"
@@ -421,12 +458,8 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
     p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
         .expect("back on the first worktree");
     assert_eq!(marked_worktree(&p.screen()), "work");
-    press(&mut p, b"1", "space unstage");
-    let screen = p.screen();
-    assert!(
-        screen.contains("app.py   +1 −1    staged") && screen.contains("? notes.md"),
-        "{screen}"
-    );
+    press(&mut p, b"1", "app.py   +1 −1    staged");
+    let screen = wait_for_all(&p, &["app.py   +1 −1    staged", "? notes.md"]);
     assert!(!screen.contains("guide.md"), "{screen}");
     p.send(b"q");
     assert!(p

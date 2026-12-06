@@ -1348,10 +1348,16 @@ pub fn compute_changes(
                         )
                     };
                     let when = to_label.unwrap_or(start.at);
+                    let ago = util::ago(when, util::now_unix());
                     info.turn_n = Some(last.n);
                     info.open = last.open;
-                    info.header =
-                        format!("turn {} · {}", last.n, util::ago(when, util::now_unix()));
+                    info.header = match (scope, first.n == last.n) {
+                        (Scope::Session, false) => {
+                            format!("session · turns {}–{} · {ago}", first.n, last.n)
+                        }
+                        (Scope::Session, true) => format!("session · turn {} · {ago}", last.n),
+                        _ => format!("turn {} · {ago}", last.n),
+                    };
                     info.noun = if *scope == Scope::Session {
                         "this session".into()
                     } else {
@@ -1371,7 +1377,9 @@ pub fn compute_changes(
                 }
                 None => {
                     info.fallback_note = Some("no turn checkpoint yet · showing since HEAD".into());
-                    head_changes(store, repo, &mut info)
+                    let changes = head_changes(store, repo, &mut info);
+                    info.header = "since HEAD · no turn checkpoint yet".into();
+                    changes
                 }
             }
         }
@@ -1396,9 +1404,7 @@ fn head_changes(
         Some(h) => format!("since HEAD · {}", &h[..h.len().min(7)]),
         None => "no commits yet".into(),
     };
-    if info.header.is_empty() {
-        info.header = String::new();
-    }
+    info.header = info.rail.clone();
     let scratch = store.shadow(repo).dir;
     git::diff_head(repo, &scratch).map_err(|e| e.0)
 }

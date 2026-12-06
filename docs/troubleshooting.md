@@ -139,7 +139,8 @@ it stops before linking.
 
 ## Review shows "since HEAD", not the last turn
 
-The foot of the file list says `no turn checkpoint yet · showing since HEAD`.
+The header says `since HEAD · no turn checkpoint yet`, and the foot of the
+Review file list says `no turn checkpoint yet · showing since HEAD`.
 codeMap has no turn recorded for this agent in this repository. herdr runs
 `codemap hook` each time an agent's status changes: a change to `working`
 starts a turn and a change back to `idle`, `done` or `blocked` ends it. So the
@@ -165,8 +166,9 @@ last turn, session and since `HEAD`.
 
 The marks follow the same scope as Review. The last turn may not have changed
 a file, or the scope is "since `HEAD`" and the worktree is clean. Ignored
-files are not in the tree at all. The foot of the tree names the scope after
-`marks`; `s` changes it.
+files are not in the tree at all. The header names the scope, such as
+`turn 3 · 2m` or `since HEAD · 1a2b3c4`; `s` changes it, and `?` says what
+each mark means.
 
 ## Branches shows no pull requests
 

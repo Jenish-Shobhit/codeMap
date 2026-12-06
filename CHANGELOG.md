@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `codemap --help` opens with what codeMap is today: your agents' files, what
   they changed, and what they run with.
+- No popup has a line of keys at its foot any more, and the Files tree has no
+  `marks` line: the tree, the lists and the diffs get those rows. `?` lists the
+  keys of the page you are on, scrolls with `j` `k`, says what `tab` does and
+  what the Files marks mean. A search, a comment or a new branch name is typed
+  on the last row with its own keys, and a message shows there until the next
+  key. The header names the scope in every case, including
+  `since HEAD · no turn checkpoint yet`.
 
 ## [0.2.0] - 2026-12-04
 
