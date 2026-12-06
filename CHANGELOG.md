@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commit box names its keys in words (`enter`, `tab`, `ctrl u`, `esc`), as
   the `?` list and the questions do, and an opened commit, a file's history
   and blame no longer end their top line with `⌫ back` (#53).
+- The commit box and the questions (discard, switch, merge, delete, open)
+  leave two columns between their frame and their text, and a question is as
+  wide as the commit box.
 - The foot of Review's file list no longer repeats the scope the header
   names. It stays when it says something the header does not, such as how
   long ago the turn ended or that there are no commits yet (#53).

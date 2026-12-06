@@ -19,13 +19,13 @@
 
 
 
-                                           ╭─ discard ──────────────────────────────────────────────────────────────╮
-                                           │                                                                        │
-                                           │ discard 2 changed lines in a.py?                                       │
-                                           │ this cannot be undone                                                  │
-                                           │                                                                        │
-                                           │ y discards · any other key keeps                                       │
-                                           ╰────────────────────────────────────────────────────────────────────────╯
+                                         ╭─ discard ──────────────────────────────────────────────────────────────────╮
+                                         │                                                                            │
+                                         │  discard 2 changed lines in a.py?                                          │
+                                         │  this cannot be undone                                                     │
+                                         │                                                                            │
+                                         │  y discards · any other key keeps                                          │
+                                         ╰────────────────────────────────────────────────────────────────────────────╯
 
 
 
