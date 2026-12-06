@@ -278,11 +278,38 @@ pub struct HistoryState {
     pub show_diff: bool,
     pub diff_scroll: usize,
     pub loading_detail: bool,
+    pub unreadable_detail: Option<String>,
     pub reach: Reach,
     pub keep: Option<String>,
     pub find: Option<Find>,
     pub file: usize,
     pub focus: Focus,
+}
+
+impl HistoryState {
+    pub(crate) fn detail_read(
+        &mut self,
+        sha: String,
+        read: Result<Vec<FileDiff>, String>,
+    ) -> Option<String> {
+        self.loading_detail = false;
+        match read {
+            Ok(diff) => {
+                self.detail = Some((sha, diff));
+                None
+            }
+            Err(e) => {
+                self.unreadable_detail = Some(sha);
+                Some(e)
+            }
+        }
+    }
+
+    fn should_read_detail_of(&self, sha: &str) -> bool {
+        !self.loading_detail
+            && self.detail.as_ref().map(|(s, _)| s.as_str()) != Some(sha)
+            && self.unreadable_detail.as_deref() != Some(sha)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -644,11 +671,9 @@ impl App {
                 total,
                 worktrees,
             } => self.history_read(reach, commits, total, worktrees),
-            Msg::CommitDiff(sha, result) => {
-                self.history.loading_detail = false;
-                match result {
-                    Ok(d) => self.history.detail = Some((sha, d)),
-                    Err(e) => self.message = Some(e),
+            Msg::CommitDiff(sha, read) => {
+                if let Some(e) = self.history.detail_read(sha, read) {
+                    self.message = Some(e);
                 }
             }
             Msg::FileHistory { ask, read } => self.file_history_read(ask, read),
@@ -1200,13 +1225,10 @@ impl App {
 
     pub fn ensure_commit_detail(&mut self) {
         let shown = self.shown_history();
-        if shown.loading_detail {
-            return;
-        }
         let Some(c) = shown.commits.get(shown.sel) else {
             return;
         };
-        if shown.detail.as_ref().map(|(s, _)| s) != Some(&c.sha) {
+        if shown.should_read_detail_of(&c.sha) {
             let sha = c.sha.clone();
             self.request_commit_diff(sha);
             self.drain_if_sync();

@@ -475,6 +475,41 @@ fn an_opened_commit_chooses_a_file_steps_into_its_diff_and_comes_back() {
     key(&mut app, KeyCode::Esc);
 }
 
+fn diff_cannot_be_read(app: &mut App) {
+    let shown = app.shown_history_mut();
+    shown.commits[shown.sel].sha = "0".repeat(40);
+    text(app);
+    assert!(app.message.take().is_some(), "the error shows");
+}
+
+#[test]
+fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
+    let pm = panemorph_repo();
+    let mut app = app_for(&pm, View::History, true);
+    diff_cannot_be_read(&mut app);
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None, "no new ask on the next frames");
+    key(&mut app, KeyCode::Right);
+    assert!(app.history.show_diff);
+    let said = app.message.clone().expect("opening it asks again");
+    assert_eq!(last_row_of_body(&mut app), said);
+    app.message = None;
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None);
+
+    let (repo, state) = file_history_repo();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    select(&mut app, "src/main.rs", false);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    diff_cannot_be_read(&mut app);
+    text(&mut app);
+    text(&mut app);
+    assert_eq!(app.message, None, "nor in the history of one file");
+}
+
 #[test]
 fn the_history_pages_fit_any_window() {
     let (pm, _) = panemorph_with_a_spike();

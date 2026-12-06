@@ -326,10 +326,8 @@ impl App {
         let Some(file) = self.file_history.as_mut().filter(|f| f.ask == ask) else {
             return;
         };
-        file.log.loading_detail = false;
-        match read {
-            Ok(diff) => file.log.detail = Some((sha, diff)),
-            Err(e) => self.message = Some(e),
+        if let Some(e) = file.log.detail_read(sha, read) {
+            self.message = Some(e);
         }
     }
 
