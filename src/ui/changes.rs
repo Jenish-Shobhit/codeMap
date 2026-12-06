@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -7,12 +5,13 @@ use ratatui::style::Color;
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
+use super::status::{by_folder, ListRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::{FileDiff, FileStatus};
 use crate::store::Comment;
 use crate::theme::Theme;
-use crate::util::{self, parent_dir};
+use crate::util;
 
 const COUNTS: usize = 10;
 const REVIEWED: usize = 5;
@@ -442,38 +441,31 @@ fn rail(buf: &mut Buffer, area: Rect, app: &App) {
     if total > 0 {
         r.line(progress(done, total, width, &t));
     }
-    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, f) in app.diffs.iter().enumerate() {
-        groups
-            .entry(parent_dir(&f.path).to_string())
-            .or_default()
-            .push(i);
-    }
+    let mut rows = Vec::new();
+    by_folder(&mut rows, &app.diffs, 0);
     let widths = row_widths(&app.diffs, &counts, &t);
     let foot = foot(app);
     let footer = u16::from(foot.is_some()) * 2 + if app.drafts.is_empty() { 0 } else { 2 };
-    'outer: for (dir, idxs) in &groups {
+    for row in &rows {
         if r.room() <= footer {
+            r.line(Line::new().push("…", style(t.muted, t.rail)));
             break;
         }
-        let folder = match dir.is_empty() {
-            true => "./".to_string(),
-            false => format!("{}/", parts::shown(dir)),
-        };
-        r.line(Line::new().push(folder, style(t.muted, t.rail)));
-        for &i in idxs {
-            if r.room() <= footer {
-                r.line(Line::new().push("…", style(t.muted, t.rail)));
-                break 'outer;
+        match *row {
+            ListRow::Folder(ref folder) => {
+                r.line(Line::new().push(parts::shown(folder), style(t.muted, t.rail)))
             }
-            let (done, total) = counts[i];
-            let row = FileRow {
-                file: &app.diffs[i],
-                selected: i == app.changes.file,
-                done,
-                total,
-            };
-            r.line(file_line(row, widths, width, &t));
+            ListRow::File(i) => {
+                let (done, total) = counts[i];
+                let row = FileRow {
+                    file: &app.diffs[i],
+                    selected: i == app.changes.file,
+                    done,
+                    total,
+                };
+                r.line(file_line(row, widths, width, &t));
+            }
+            ListRow::Title(_) | ListRow::Gap => {}
         }
     }
     if !app.drafts.is_empty() {

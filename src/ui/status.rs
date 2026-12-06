@@ -190,7 +190,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ListRow {
+pub(super) enum ListRow {
     Title(String),
     Folder(String),
     File(usize),
@@ -199,6 +199,10 @@ enum ListRow {
 
 fn group(rows: &mut Vec<ListRow>, title: &str, files: &[FileDiff], first: usize) {
     rows.push(ListRow::Title(format!("{title} · {}", files.len())));
+    by_folder(rows, files, first);
+}
+
+pub(super) fn by_folder(rows: &mut Vec<ListRow>, files: &[FileDiff], first: usize) {
     let mut folder = None;
     for (i, file) in files.iter().enumerate() {
         let parent = parent_dir(&file.path);
@@ -227,7 +231,7 @@ fn list_rows(status: &StatusState) -> Vec<ListRow> {
     rows
 }
 
-fn top_showing(rows: &[ListRow], selected: usize, top: usize, height: usize) -> usize {
+pub(super) fn top_showing(rows: &[ListRow], selected: usize, top: usize, height: usize) -> usize {
     let Some(at) = rows.iter().position(|r| *r == ListRow::File(selected)) else {
         return 0;
     };

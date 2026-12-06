@@ -1004,3 +1004,39 @@ fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
         "reading a blame changes nothing"
     );
 }
+
+fn review_on(root: &std::path::Path, state: &TempDir, cols: u16, rows: u16) -> Pty {
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    spawn(
+        &[&root_s, "--view", "review"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        cols,
+        rows,
+    )
+}
+
+fn quits_with_q(mut p: Pty) {
+    p.send(b"q");
+    assert!(p
+        .wait_exit(Duration::from_secs(5))
+        .expect("q quits")
+        .success());
+}
+
+#[test]
+fn review_opens_on_the_first_file_of_its_list_and_its_keys_move_down_the_list() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let root = repo.path();
+    write(root, "a/b/c/deep.txt", "deep\ndeep line two\n");
+    write(root, "top.txt", "top\ntop line two\n");
+    let state = TempDir::new("pty-review-order-state");
+    let mut p = review_on(root, &state, 120, 12);
+    wait_for_all(&p, &["since HEAD", "top line two"]);
+    press(&mut p, b"}", "deep line two");
+    press(&mut p, b"{", "top line two");
+    p.send(b"\t");
+    press(&mut p, b"j", "deep line two");
+    press(&mut p, b"k", "top line two");
+    quits_with_q(p);
+}

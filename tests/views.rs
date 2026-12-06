@@ -10034,3 +10034,222 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
         assert!(app.confirm.is_none());
     }
 }
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+fn changed_file(path: &str) -> codemap::git::FileDiff {
+    codemap::git::FileDiff {
+        path: path.into(),
+        old_path: None,
+        status: codemap::git::FileStatus::Added,
+        binary: false,
+        hunks: Vec::new(),
+        unread: None,
+        cut: None,
+    }
+}
+
+fn review_reads(app: &mut App, files: Vec<codemap::git::FileDiff>) {
+    let scope = app.scope.clone();
+    app.apply(Msg::Changes(Box::new(ChangeSet {
+        scope,
+        pane_key: None,
+        diffs: Ok(files),
+        info: Default::default(),
+        agents: Vec::new(),
+    })));
+}
+
+fn an_empty_review() -> (TempDir, TempDir, App) {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    commits_as_test(repo.path());
+    let state = TempDir::new("review-list-state");
+    let app = app_at(repo.path(), &state, View::Changes);
+    (repo, state, app)
+}
+
+fn selected_review_path(app: &App) -> String {
+    app.diffs[app.changes.file].path.clone()
+}
+
+fn rail_text_row(buf: &ratatui::buffer::Buffer, rail: ratatui::layout::Rect, y: u16) -> String {
+    let mut row = String::new();
+    let mut skip = 0;
+    for x in rail.x + 1..rail.x + rail.width {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let symbol = buf[(x, y)].symbol();
+        row.push_str(symbol);
+        skip = codemap::util::width(symbol).saturating_sub(1);
+    }
+    row.trim_end().to_string()
+}
+
+fn rail_rows_at(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    (rail.y..rail.y + rail.height)
+        .map(|y| rail_text_row(&buf, rail, y))
+        .collect()
+}
+
+fn selected_rail_row(app: &mut App, w: u16, h: u16) -> Option<(u16, String)> {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    let active = app.theme.active_row;
+    (rail.y..rail.y + rail.height)
+        .find(|&y| buf[(rail.x + 2, y)].bg == active)
+        .map(|y| (y, rail_text_row(&buf, rail, y)))
+}
+
+fn drawn_files(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut folder = String::new();
+    let mut files = Vec::new();
+    for row in rail_rows_at(app, w, h) {
+        let row = row.replace("↑ more", "").replace("↓ more", "");
+        let row = row.trim_end();
+        let file = row.split_once(' ').filter(|(letter, _)| letter.len() == 1);
+        if let Some((_, rest)) = file {
+            files.push(format!("{folder}{}", rest.split("  ").next().unwrap()));
+        } else if row == "./" {
+            folder.clear();
+        } else if row.ends_with('/') {
+            folder = row.to_string();
+        }
+    }
+    files
+}
+
+fn awkward_paths(rng: &mut Rng, wanted: usize) -> Vec<String> {
+    const PIECES: [&str; 13] = [
+        "a", "a-b", "a.b", "a_b", "ab", "b", "A", "B", "Z", "é", "日本", "0", "zz",
+    ];
+    let mut paths: Vec<String> = Vec::new();
+    while paths.len() < wanted {
+        let depth = rng.below(4);
+        let mut pieces: Vec<String> = (0..depth)
+            .map(|_| PIECES[rng.below(PIECES.len())].to_string())
+            .collect();
+        pieces.push(format!("{}.txt", PIECES[rng.below(PIECES.len())]));
+        let path = pieces.join("/");
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+#[test]
+fn review_opens_on_the_first_row_it_draws_and_the_file_keys_follow_the_list() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a/b/c/deep.txt", "deep\nmore\n");
+    write(p, "top.txt", "top\ntop2\n");
+    let state = TempDir::new("review-order-state");
+    let mut app = app_at(p, &state, View::Changes);
+    assert_eq!(drawn_files(&mut app, W, H), ["top.txt", "a/b/c/deep.txt"]);
+    assert_eq!(
+        selected_review_path(&app),
+        "top.txt",
+        "opens on the first row"
+    );
+    assert!(body_header(&mut app).starts_with("top.txt"));
+    key(&mut app, KeyCode::Char('}'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "next file");
+    key(&mut app, KeyCode::Char('{'));
+    assert_eq!(selected_review_path(&app), "top.txt", "previous file");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        selected_review_path(&app),
+        "a/b/c/deep.txt",
+        "after the last hunk of a file, the next one down"
+    );
+    key(&mut app, KeyCode::Char('['));
+    assert_eq!(selected_review_path(&app), "top.txt");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt");
+    let (_, row) = selected_rail_row(&mut app, W, H).unwrap();
+    assert!(row.starts_with("M deep.txt"), "{row}");
+    key(&mut app, KeyCode::Char('k'));
+    assert_eq!(selected_review_path(&app), "top.txt");
+}
+
+#[test]
+fn j_in_review_s_file_list_visits_every_file_in_the_order_it_is_drawn() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..80 {
+        let wanted = 1 + rng.below(12);
+        let paths = awkward_paths(&mut rng, wanted);
+        review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
+        app.changes.focus = Focus::Rail;
+        app.select_file(0);
+        let drawn = drawn_files(&mut app, W, 60);
+        assert_eq!(drawn.len(), paths.len(), "each file drawn once: {paths:?}");
+        let mut visited = vec![selected_review_path(&app)];
+        let mut rows = vec![selected_rail_row(&mut app, W, 60).unwrap().0];
+        for _ in 0..paths.len() {
+            key(&mut app, KeyCode::Char('j'));
+            let at = selected_review_path(&app);
+            if visited.last() != Some(&at) {
+                visited.push(at);
+                rows.push(selected_rail_row(&mut app, W, 60).unwrap().0);
+            }
+        }
+        assert_eq!(visited, drawn, "{paths:?}");
+        assert!(
+            rows.windows(2).all(|pair| pair[0] < pair[1]),
+            "the selection moves down the list: {rows:?} {paths:?}"
+        );
+    }
+}
+
+#[test]
+fn review_keeps_the_selected_file_when_the_scope_changes_or_the_list_is_read_again() {
+    let repo = repo_with(&[("top.txt", "top\n"), ("a/b/c/deep.txt", "deep\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a/b/c/deep.txt", "deep\nmore\n");
+    write(p, "top.txt", "top\ntop2\n");
+    let state = TempDir::new("review-keep-state");
+    let mut app = app_at(p, &state, View::Changes);
+    key(&mut app, KeyCode::Char('}'));
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt");
+    key(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.scope, Scope::Turn);
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "after s");
+    review_reads(
+        &mut app,
+        ["b.txt", "top.txt", "a/b/c/deep.txt", "a/a.txt"]
+            .map(changed_file)
+            .to_vec(),
+    );
+    assert_eq!(selected_review_path(&app), "a/b/c/deep.txt", "read again");
+    assert_eq!(
+        drawn_files(&mut app, W, H),
+        ["b.txt", "top.txt", "a/a.txt", "a/b/c/deep.txt"]
+    );
+    review_reads(&mut app, ["top.txt", "b.txt"].map(changed_file).to_vec());
+    assert_eq!(
+        selected_review_path(&app),
+        "top.txt",
+        "gone: the last row in its place"
+    );
+}

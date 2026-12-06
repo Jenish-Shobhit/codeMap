@@ -133,6 +133,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at the foot of the popup (#70).
 - A test of blame on a long file no longer fails on a slow machine: it counts
   the rows each frame builds instead of timing them (#58).
+- Review's file list moves in the order it is drawn: folder by folder, the
+  files at the top of the repository first, as in Status. Review opens on the
+  first file of the list, and `j` `k`, `}` `{`, `]` `[` and `space` go down
+  and up it, where they used to follow the plain order of the paths and could
+  jump up the list. Changing the scope with `s`, or a new read of the
+  changes, keeps the selected file selected while it is still there (#75).
 
 ## [0.2.0] - 2026-12-04
 

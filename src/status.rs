@@ -44,7 +44,7 @@ pub fn first_changed_line(file: &FileDiff, from_row: usize) -> Option<u32> {
         .or_else(|| rows[..from_row].iter().rev().find_map(changed))
 }
 
-fn by_folder_then_path(files: &mut [FileDiff]) {
+pub fn by_folder_then_path(files: &mut [FileDiff]) {
     files.sort_by(|a, b| (parent_dir(&a.path), &a.path).cmp(&(parent_dir(&b.path), &b.path)));
 }
 
