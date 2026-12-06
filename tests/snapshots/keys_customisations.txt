@@ -1,0 +1,38 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ customisations                                                       │
+│  1 2 3 4          project, global, tools, other agents               │
+│  h ←   l →        previous, next scope                               │
+│  j ↓   k ↑        move through the list                              │
+│  ctrl d  ctrl u   down, up 10 rows                                   │
+│  PgDn  PgUp       down, up 20 rows                                   │
+│  g Home  G End    first row, last row                                │
+│  enter            open the file in the editor                        │
+│  tab              into the file to read all of it, and back          │
+│  /                find an entry by name                              │
+│                                                                      │
+│ reading a file                                                       │
+│  j ↓   k ↑        scroll the file                                    │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  space PgDn PgUp  down, up 30 rows                                   │
+│  g Home  G End    first line, last line                              │
+│  enter            open in the editor at the highlighted line         │
+│  esc  backspace   back to the list                                   │
+│                                                                      │
+│ on the selected file                                                 │
+│  e   E            open in the editor beside the agent, in VS Code    │
+│  b   B            open in the browser, on GitHub                     │
+│  o                open in its own application                        │
+│  y                copy path:line                                     │
+│  L   A            history of the file, blame                         │
+│                                                                      │
+│ long lines                                                           │
+│  l →              in the file, scroll right                          │
+│  h ←              scroll left; at the left edge, back to the list    │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+╰──────────────────────────────────────────────────────────────────────╯

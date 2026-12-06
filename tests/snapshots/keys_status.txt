@@ -1,0 +1,34 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  tab              into the diff, back to the files                   │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ status                                                               │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  space            stage or unstage the file; in the diff, the hunk   │
+│  ]   [            in the diff, next or previous hunk                 │
+│  c                commit what is staged                              │
+│  x                discard what is not staged, after a question       │
+│  l →              in the list, step into the diff                    │
+│                                                                      │
+│ on the selected file                                                 │
+│  e   E            open in the editor beside the agent, in VS Code    │
+│  b   B            open in the browser, on GitHub                     │
+│  o                open in its own application                        │
+│  y                copy path:line                                     │
+│  L   A            history of the file, blame                         │
+│                                                                      │
+│ long lines                                                           │
+│  l →   h ←        in the diff, scroll sideways                       │
+│                   h at the left edge goes back to the files          │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

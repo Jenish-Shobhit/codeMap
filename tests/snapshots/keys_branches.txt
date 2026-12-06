@@ -1,0 +1,21 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ branches                                                             │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  enter            switch to the branch; asks if the agent is working │
+│  n                name a new branch from HEAD                        │
+│  m                merge it into the current branch, after a question │
+│  D                delete it, after a question                        │
+│  B                open its pull request, or its page on GitHub       │
+│  y                copy the branch name                               │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

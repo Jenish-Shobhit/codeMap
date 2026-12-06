@@ -1,0 +1,40 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  tab              into the file list, back to the diff               │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ review                                                               │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  ]   [            next or previous hunk                              │
+│  }   {            next or previous file                              │
+│  space            mark the hunk reviewed, or unmark it               │
+│  v                select lines; v again or esc drops them            │
+│  c                comment on the selected lines                      │
+│  x                delete the comment under the cursor                │
+│  P                type the comments into the agent's prompt          │
+│  S                send the comments to the agent                     │
+│  s                what counts: last turn, session, since HEAD        │
+│  a                the next agent                                     │
+│  enter   l →      in the file list, go to the file's diff            │
+│                                                                      │
+│ on the selected file                                                 │
+│  e   E            open in the editor beside the agent, in VS Code    │
+│  b   B            open in the browser, on GitHub                     │
+│  o                open in its own application                        │
+│  y                copy path:line                                     │
+│  L   A            history of the file, blame                         │
+│                                                                      │
+│ long lines                                                           │
+│  l →   h ←        in the diff, scroll sideways                       │
+│                   h at the left edge goes back to the file list      │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

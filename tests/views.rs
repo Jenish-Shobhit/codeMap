@@ -9172,6 +9172,52 @@ fn the_keys_box_of_branches_and_worktrees_is_exact() {
     the_box_is_exact("worktrees", &|| keys_app(&repo, View::Worktrees));
 }
 
+const TALL_ENOUGH_FOR_EVERY_BOX: u16 = 90;
+
+fn the_keys_box_alone(mut app: App) -> String {
+    key(&mut app, KeyCode::Char('?'));
+    let buf = draw(&mut app, W, TALL_ENOUGH_FOR_EVERY_BOX);
+    let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+    let corner = (0..buf.area.height)
+        .flat_map(|y| (0..buf.area.width.saturating_sub(8)).map(move |x| (x, y)))
+        .find(|&(x, y)| at(x, y) == "╭" && row_from(&buf, x + 1, y).starts_with("─ keys "))
+        .expect("the keys box is drawn");
+    let (left, top) = corner;
+    let right = (left..buf.area.width).find(|&x| at(x, top) == "╮").unwrap();
+    let bottom = (top..buf.area.height)
+        .find(|&y| at(left, y) == "╰")
+        .unwrap();
+    let mut out = String::new();
+    for y in top..=bottom {
+        let row: String = (left..=right).map(|x| at(x, y)).collect();
+        out.push_str(row.trim_end());
+        out.push('\n');
+    }
+    assert!(!out.contains("more"), "the whole box fits\n{out}");
+    out
+}
+
+#[test]
+fn the_keys_box_of_each_main_page_draws_as_its_golden_frame() {
+    let repo = keys_repo();
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-frames");
+    for (name, app) in [
+        ("keys_files", keys_app(&repo, View::Files)),
+        ("keys_customisations", custom_app(&roots, state.path())),
+        ("keys_status", keys_app(&repo, View::Status)),
+        ("keys_review", keys_app(&repo, View::Changes)),
+        ("keys_history", keys_app(&repo, View::History)),
+        ("keys_a_commit", keys_commit_open(&repo)),
+        ("keys_history_of_a_file", keys_file_history(&repo)),
+        ("keys_blame", keys_blame(&repo)),
+        ("keys_branches", keys_app(&repo, View::Branches)),
+        ("keys_worktrees", keys_app(&repo, View::Worktrees)),
+    ] {
+        snapshot(name, &the_keys_box_alone(app));
+    }
+}
+
 fn header_of(app: &mut App) -> String {
     text(app).lines().next().unwrap_or_default().to_string()
 }
