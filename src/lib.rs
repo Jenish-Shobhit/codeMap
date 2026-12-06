@@ -23,4 +23,5 @@ pub mod syntax;
 pub mod theme;
 pub mod ui;
 pub mod util;
+pub mod words;
 pub mod worktrees;

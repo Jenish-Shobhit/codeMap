@@ -1,0 +1,2 @@
+    [t.accent, t.renamed][i % 4]
+    [t.accent, t.renamed, t.branch][i % 6]
