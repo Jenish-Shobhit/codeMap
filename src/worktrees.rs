@@ -204,7 +204,7 @@ impl WorktreesState {
 const NAMED_IN_A_MESSAGE: usize = 40;
 
 pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
-    util::plain_line(&util::tilde(path, home))
+    util::shown_name(&util::tilde(path, home))
 }
 
 fn named(path: &Path, home: Option<&Path>) -> String {

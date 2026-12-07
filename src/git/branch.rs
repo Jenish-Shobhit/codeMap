@@ -407,7 +407,8 @@ pub fn on_origin(root: &Path, sha: &str) -> Result<bool, GitError> {
 fn acted_on(name: &str) -> Result<(), GitError> {
     if name.starts_with('-') {
         return Err(GitError(format!(
-            "{name} starts with a dash: codeMap does not act on it"
+            "{} starts with a dash: codeMap does not act on it",
+            util::shown_name(name)
         )));
     }
     Ok(())
@@ -459,7 +460,8 @@ pub fn create(root: &Path, name: &str) -> Result<(), GitError> {
     }
     if exists(root, &format!("{LOCAL}{name}")) {
         return Err(GitError(format!(
-            "a branch named {name} already exists: nothing created"
+            "a branch named {} already exists: nothing created",
+            util::shown_name(name)
         )));
     }
     typed(root, &["switch", "-c", name])
@@ -489,7 +491,7 @@ fn names_only_the_branch(root: &Path, branch: &Branch) -> Result<(), GitError> {
     }
     Err(GitError(format!(
         "{} also names another ref: codeMap will not guess which one to merge",
-        branch.name
+        util::shown_name(&branch.name)
     )))
 }
 
@@ -499,7 +501,8 @@ pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
     let branch = find(root, name)?;
     if branch.current {
         return Err(GitError(format!(
-            "{name} is the current branch: a branch does not merge into itself"
+            "{} is the current branch: a branch does not merge into itself",
+            util::shown_name(name)
         )));
     }
     names_only_the_branch(root, &branch)?;
@@ -534,13 +537,15 @@ pub fn deletion(root: &Path, name: &str, home: Option<&Path>) -> Result<Deletion
     let branch = find(root, name)?;
     if branch.current {
         return Err(GitError(format!(
-            "{name} is the current branch: switch to another one before deleting it"
+            "{} is the current branch: switch to another one before deleting it",
+            util::shown_name(name)
         )));
     }
     if let Some(path) = &branch.elsewhere {
         return Err(GitError(format!(
-            "{name} is checked out in {}: nothing deleted",
-            util::tilde(path, home)
+            "{} is checked out in {}: nothing deleted",
+            util::shown_name(name),
+            util::shown_name(&util::tilde(path, home))
         )));
     }
     Ok(Deletion {
@@ -554,7 +559,7 @@ pub fn delete(root: &Path, asked: &Deletion, home: Option<&Path>) -> Result<(), 
     if deletion(root, &asked.branch, home)? != *asked {
         return Err(GitError(format!(
             "{} changed since the question was asked: nothing deleted",
-            asked.branch
+            util::shown_name(&asked.branch)
         )));
     }
     typed(root, &["branch", "-D", "--", &asked.branch])

@@ -289,7 +289,7 @@ fn widest(state: &BranchesState, rows: &[Row]) -> Columns {
         name: state
             .local
             .iter()
-            .map(|branch| util::width(&parts::shown(&branch.name)))
+            .map(|branch| util::width(&parts::shown_name(&branch.name)))
             .max()
             .unwrap_or(0),
         track: most(&|row| parts::spans_width(&row.track)),
@@ -336,7 +336,10 @@ fn said_in_full(app: &App, branch: &Branch) -> Option<String> {
 }
 
 fn name_in(name: &str, cells: usize) -> String {
-    util::pad(&util::truncate_middle(&parts::shown(name), cells), cells)
+    util::pad(
+        &util::truncate_middle(&parts::shown_name(name), cells),
+        cells,
+    )
 }
 
 fn branch_line(
@@ -357,7 +360,7 @@ fn branch_line(
     let gap = || (" ".repeat(GAP), plain);
     let name = chosen.name_look(style(t.text, bg));
     let widths: Vec<usize> = under_way.iter().map(|words| util::width(words)).collect();
-    let own_name = util::width(&parts::shown(&branch.name));
+    let own_name = util::width(&parts::shown_name(&branch.name));
     let way = fitted(*at, own_name, &widths, width);
     let shown = way.columns;
     let mark = if branch.current { "● " } else { "  " };

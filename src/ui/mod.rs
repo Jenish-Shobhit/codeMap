@@ -576,7 +576,7 @@ fn title(app: &App) -> Title {
         let folder = app
             .root
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+            .map(|n| parts::shown_name(&n.to_string_lossy()))
             .unwrap_or_else(|| app.tilde(&app.root));
         return alone(folder, style(t.text, t.body));
     }
@@ -601,7 +601,8 @@ fn title(app: &App) -> Title {
     if let Some(repo) = &app.repo {
         let b = repo
             .branch
-            .clone()
+            .as_deref()
+            .map(parts::shown_name)
             .or_else(|| repo.head.as_ref().map(|h| h[..7.min(h.len())].to_string()))
             .unwrap_or_else(|| "no commits".into());
         rest.push((b, style(t.branch, t.body)));

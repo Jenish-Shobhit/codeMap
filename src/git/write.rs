@@ -74,7 +74,7 @@ fn refused(why: Option<String>) -> Result<(), GitError> {
 
 fn now_a_folder(path: &str, then: &str) -> String {
     let now = if path.ends_with('/') { "" } else { " now" };
-    format!("{path} is a folder{now} · {then}")
+    format!("{} is a folder{now} · {then}", util::shown_name(path))
 }
 
 fn kind_now(root: &Path, path: &str) -> Option<Kind> {
@@ -97,11 +97,13 @@ fn entries_in_the_way(root: &Path, path: &str, verb: &str) -> Result<Option<Stri
     let mine = path.trim_end_matches('/');
     if index_lists(root, &[literal(&format!("{mine}/"))])? {
         return Ok(Some(format!(
-            "{mine} is a folder in the index · {verb} the files in it first"
+            "{} is a folder in the index · {verb} the files in it first",
+            util::shown_name(mine)
         )));
     }
     for above in folders_above(mine) {
         if index_lists(root, &[literal(&above), nothing_inside(&above)])? {
+            let above = util::shown_name(&above);
             return Ok(Some(format!(
                 "{above} is a file in the index · {verb} {above} first"
             )));
@@ -111,6 +113,7 @@ fn entries_in_the_way(root: &Path, path: &str, verb: &str) -> Result<Option<Stri
 }
 
 fn one_file(path: &str, other: &str, then: &str) -> String {
+    let (path, other) = (util::shown_name(path), util::shown_name(other));
     format!("{path} and {other} are one file on this disk · {then}")
 }
 
@@ -187,7 +190,8 @@ fn stage_name_stops_at(root: &Path, file: &FileDiff, name: &str) -> Option<Strin
     let kind = kind_now(root, name);
     if name.ends_with('/') && kind.is_some() && !is_a_repository_of_its_own(root, name) {
         return Some(format!(
-            "{name} is no longer a repository of its own · codeMap will not stage a folder"
+            "{} is no longer a repository of its own · codeMap will not stage a folder",
+            util::shown_name(name)
         ));
     }
     let a_deletion = file.status == FileStatus::Deleted;
@@ -386,15 +390,16 @@ struct HunkWrite<'a> {
 
 fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Result<(), GitError> {
     refused(exact_names_stop_at(root, file))?;
+    let name = util::shown_name(&file.path);
     let shown = file
         .hunks
         .get(hunk)
         .filter(|_| takes_hunks(file))
-        .ok_or_else(|| GitError(format!("{} has no hunk to take on its own", file.path)))?;
+        .ok_or_else(|| GitError(format!("{name} has no hunk to take on its own")))?;
     let read = [&["diff"], &DIFF_FORMAT[..], how.read].concat();
     let raw = run_cmd(on_paths(root, &read, &[&file.path]))?;
     let patch = lone_hunk_patch(&raw, shown, how.onto)
-        .ok_or_else(|| GitError(format!("{} changed since this diff was read", file.path)))?;
+        .ok_or_else(|| GitError(format!("{name} changed since this diff was read")))?;
     let mut apply = git_cmd(root);
     apply
         .arg("apply")
@@ -445,7 +450,12 @@ pub fn restores_from_index(file: &FileDiff) -> bool {
 }
 
 fn not_a_folder_above(at: &str, kind: Kind, then: &str) -> String {
+    let at = util::shown_name(at);
     format!("{at} is {} now · codeMap will not {then}", kind.words())
+}
+
+fn failed_on(path: &str, e: impl std::fmt::Display) -> GitError {
+    GitError(format!("{}: {e}", util::shown_name(path)))
 }
 
 pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
@@ -531,7 +541,7 @@ fn tracked_as_named(root: &Path, rel: &str) -> Result<bool, GitError> {
 }
 
 fn no_longer_there(rel: &str) -> GitError {
-    GitError(format!("{rel} is no longer there"))
+    GitError(format!("{} is no longer there", util::shown_name(rel)))
 }
 
 fn stopped_deleting(rel: &str, blocked: Blocked) -> GitError {
@@ -540,16 +550,19 @@ fn stopped_deleting(rel: &str, blocked: Blocked) -> GitError {
             GitError(not_a_folder_above(&blocked.at, kind, "delete through it"))
         }
         Stop::Gone => no_longer_there(rel),
-        Stop::Failed(e) => GitError(format!("{}: {e}", blocked.at)),
+        Stop::Failed(e) => failed_on(&blocked.at, e),
     }
 }
 
 fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitError> {
+    let name = util::shown_name(rel);
     let parts = on_disk::parts_of(rel)
-        .ok_or_else(|| GitError(format!("{rel} is not a file in this repository")))?;
+        .ok_or_else(|| GitError(format!("{name} is not a file in this repository")))?;
     refused(exact_name_stops_at(root, rel))?;
     if tracked_as_named(root, rel)? {
-        return Err(GitError(format!("{rel} is tracked now · nothing deleted")));
+        return Err(GitError(format!(
+            "{name} is tracked now · {NOTHING_DELETED}"
+        )));
     }
     let reached = on_disk::reach(root, &parts).map_err(|blocked| stopped_deleting(rel, blocked))?;
     match reached.kind() {
@@ -562,7 +575,7 @@ fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitEr
             Ok(reached)
         }
         Ok(None) => Err(no_longer_there(rel)),
-        Err(e) => Err(GitError(format!("{rel}: {e}"))),
+        Err(e) => Err(failed_on(rel, e)),
     }
 }
 
@@ -582,7 +595,7 @@ fn delete_untracked_if(root: &Path, rel: &str, expect: Expect) -> Result<(), Git
     reached.remove().map_err(|e| match reached.kind() {
         Ok(Some(Kind::Folder)) => GitError(now_a_folder(rel, "codeMap will not delete a folder")),
         Ok(None) => no_longer_there(rel),
-        _ => GitError(format!("{rel}: {e}")),
+        _ => failed_on(rel, e),
     })
 }
 

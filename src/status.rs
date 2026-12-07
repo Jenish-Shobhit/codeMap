@@ -410,7 +410,11 @@ impl StatusState {
     }
 
     pub fn still_in_conflict(&self) -> Option<String> {
-        let names: Vec<&str> = self.conflicts.iter().map(InConflict::path).collect();
+        let names: Vec<String> = self
+            .conflicts
+            .iter()
+            .map(|c| util::shown_name(c.path()))
+            .collect();
         let (one, many) = ("file is still in conflict", "files are still in conflict");
         match names.len() {
             0 => None,
@@ -435,6 +439,7 @@ fn still_has_conflict_marks(root: &std::path::Path, rel: &str) -> bool {
 }
 
 fn inside_the_submodule(verb: &str, path: &str) -> String {
+    let path = util::shown_name(path);
     format!("nothing to {verb} here: the changes are inside the submodule {path}")
 }
 
@@ -486,14 +491,10 @@ impl App {
             (true, Target::Hunk(h)) => write::unstage_hunk(&root, &file, h),
         };
         let verb = if staged { "unstaged" } else { "staged" };
+        let name = util::shown_name(&file.path);
         let done = match target {
-            Target::File => format!("{verb} {}", file.path),
-            Target::Hunk(h) => format!(
-                "{verb} hunk {} of {} in {}",
-                h + 1,
-                file.hunks.len(),
-                file.path
-            ),
+            Target::File => format!("{verb} {name}"),
+            Target::Hunk(h) => format!("{verb} hunk {} of {} in {name}", h + 1, file.hunks.len()),
         };
         let place = self.status.place();
         self.after_write(&place, result.map(|()| done));
@@ -503,7 +504,7 @@ impl App {
         if let Target::Hunk(_) = target {
             self.message = Some(format!(
                 "{} is in conflict: a hunk cannot be staged alone, only the whole file",
-                entry.path()
+                util::shown_name(entry.path())
             ));
             return;
         }
@@ -519,9 +520,9 @@ impl App {
     }
 
     pub(crate) fn resolve(&mut self, entry: &InConflict) {
-        let path = entry.path();
+        let path = util::shown_name(entry.path());
         let done = match (
-            conflict::in_folder(&self.root, path),
+            conflict::in_folder(&self.root, entry.path()),
             entry.conflict.is_a_deletion(),
         ) {
             (false, _) => format!("{path} deleted"),
@@ -594,7 +595,7 @@ impl App {
         if let Some(entry) = self.status.selected_conflict() {
             return Some(format!(
                 "{} is in conflict: resolve it first, or stop the {} in a terminal",
-                entry.path(),
+                util::shown_name(entry.path()),
                 self.status.noun()
             ));
         }
@@ -612,7 +613,7 @@ impl App {
             Target::File if restores_from_index(file) => write::restore_stops_at(&self.root, file),
             Target::File => Some(format!(
                 "{} is new to the index · there is nothing to restore it from",
-                file.path
+                util::shown_name(&file.path)
             )),
         }
     }
@@ -669,7 +670,7 @@ impl App {
             None => "commit".to_string(),
         };
         match self.repo.as_ref().and_then(|r| r.branch.as_deref()) {
-            Some(branch) => format!("{what} to {branch}"),
+            Some(branch) => format!("{what} to {}", util::shown_name(branch)),
             None => format!("{what} on a detached HEAD"),
         }
     }

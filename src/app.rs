@@ -546,7 +546,7 @@ impl App {
     }
 
     pub fn tilde(&self, path: &std::path::Path) -> String {
-        self.settings.tilde(path)
+        crate::worktrees::shown_path(path, self.settings.home.as_deref())
     }
 
     fn successor(&self, root: PathBuf, context: Option<PluginContext>) -> App {
