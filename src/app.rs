@@ -1116,6 +1116,11 @@ impl App {
         };
         let hash = f.hunks[hi].hash();
         let path = f.path.clone();
+        if self.status.conflict_of(&path).is_some() {
+            let said = format!("{path} is in conflict: resolve it first, then review it");
+            self.message = Some(said);
+            return;
+        }
         let now = self.reviews.toggle(&path, &hash);
         let _ = self.store.save_reviews(&self.repo_key(), &self.reviews);
         if now {

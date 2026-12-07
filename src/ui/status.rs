@@ -64,14 +64,20 @@ struct Shown<'a> {
     words: bool,
 }
 
-fn group_chip(file: &FileDiff, shown: Shown, t: &Theme) -> Span {
-    match (shown.group, shown.conflict) {
-        (_, Some(entry)) if shown.words => parts::chip(
+pub(super) fn conflict_chip(entry: &InConflict, words: bool, t: &Theme) -> Span {
+    match words {
+        true => parts::chip(
             &format!("{IN_CONFLICT} · {}", entry.conflict.words()),
             t.conflict,
             t,
         ),
-        (_, Some(_)) => parts::chip(IN_CONFLICT, t.conflict, t),
+        false => parts::chip(IN_CONFLICT, t.conflict, t),
+    }
+}
+
+fn group_chip(file: &FileDiff, shown: Shown, t: &Theme) -> Span {
+    match (shown.group, shown.conflict) {
+        (_, Some(entry)) => conflict_chip(entry, shown.words, t),
         (Group::Staged, None) => parts::chip("staged", t.add, t),
         _ if file.status == FileStatus::Untracked => parts::chip("untracked", t.renamed, t),
         _ => parts::chip("not staged", t.modified, t),

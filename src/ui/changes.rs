@@ -5,9 +5,10 @@ use ratatui::style::Color;
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
-use super::status::{by_folder, top_showing, ListRow};
+use super::status::{by_folder, conflict_chip, top_showing, ListRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
+use crate::git::conflict::InConflict;
 use crate::git::{FileDiff, FileStatus};
 use crate::store::Comment;
 use crate::theme::Theme;
@@ -88,8 +89,12 @@ fn reviewed_of(done: usize, total: usize, t: &Theme) -> Vec<Span> {
     )]
 }
 
-fn heading(file: &FileDiff, t: &Theme) -> Vec<Span> {
+fn heading(file: &FileDiff, conflict: Option<(&InConflict, bool)>, t: &Theme) -> Vec<Span> {
     let mut left = diff::path_and_counts(file, t, bold(style(t.text, t.body)));
+    if let Some((entry, words)) = conflict {
+        left.push(("   ".into(), style(t.text, t.body)));
+        left.push(conflict_chip(entry, words, t));
+    }
     if let Some(cut) = file.cut {
         left.push((format!("    {}", cut.note()), style(t.muted, t.body)));
     }
@@ -155,8 +160,11 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     app.sideways.follow(&format!("review {}", f.path));
     let at_the_right =
         diff::facts_at_the_right(app.sideways.place(), reviewed_of(done, total, &t), &t);
+    let room_left = usize::from(body.width).saturating_sub(parts::spans_width(&at_the_right) + 1);
+    let conflict = app.status.conflict_of(&f.path);
+    let words = parts::spans_width(&heading(f, conflict.map(|c| (c, true)), &t)) <= room_left;
     let top_line = diff::spread(
-        heading(f, &t),
+        heading(f, conflict.map(|c| (c, words)), &t),
         at_the_right,
         usize::from(body.width),
         style(t.text, t.body),
@@ -312,6 +320,7 @@ fn progress(done: usize, total: usize, width: usize, t: &Theme) -> Line<'static>
 struct FileRow<'a> {
     file: &'a FileDiff,
     selected: bool,
+    in_conflict: bool,
     done: usize,
     total: usize,
 }
@@ -401,9 +410,14 @@ fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
+        in_conflict,
         done,
         total,
     } = row;
+    let (letter, letter_color) = match in_conflict {
+        true => ('U', t.conflict),
+        false => (file.status.letter(), status_color(t, file.status)),
+    };
     let bg = if selected { t.active_row } else { t.rail };
     let name = util::truncate_left(&name_of(file), columns.name_room());
     let name_look = match selected {
@@ -412,10 +426,7 @@ fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     };
     let mut line = Line::new()
         .bg(bg)
-        .push(
-            format!("{} ", file.status.letter()),
-            style(status_color(t, file.status), bg),
-        )
+        .push(format!("{letter} "), style(letter_color, bg))
         .push(util::pad(&name, columns.name), name_look);
     if columns.counts > 0 {
         let counts = counts_of(file, t, bg);
@@ -580,6 +591,11 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
             style(t.muted, t.rail),
         )],
     };
+    let in_conflict = app
+        .diffs
+        .iter()
+        .filter(|f| app.status.conflict_of(&f.path).is_some())
+        .count();
     let said = format!(
         "{noun} · {}",
         util::plural(app.diffs.len(), "file", "files")
@@ -587,6 +603,10 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     r.line(title(said, reviewed, width, &t));
     if total > 0 {
         r.line(progress(done, total, width, &t));
+    }
+    if in_conflict > 0 {
+        let said = util::plural(in_conflict, "file in conflict", "files in conflict");
+        r.line(Line::new().push(said, style(t.conflict, t.rail)));
     }
     let mut rows = Vec::new();
     by_folder(&mut rows, &app.diffs, 0);
@@ -603,6 +623,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
                 let row = FileRow {
                     file: &app.diffs[i],
                     selected: i == app.changes.file,
+                    in_conflict: app.status.conflict_of(&app.diffs[i].path).is_some(),
                     done,
                     total,
                 };
