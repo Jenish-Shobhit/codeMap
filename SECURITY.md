@@ -96,7 +96,7 @@ any other key it does nothing, so it writes, opens and copies nothing
 tab, so a paste is never read as keys. The only git commands that write to
 the repository are, from these keys: `add -A`, `restore --staged`,
 `restore --worktree`, `rm --cached`, `apply` (`--cached`, `--reverse` or
-both), `commit -m`, `switch --no-guess`, `switch -c`, `merge --no-edit`,
+both), `commit --file=-` (the message on standard input), `switch --no-guess`, `switch -c`, `merge --no-edit`,
 `branch -D`. Every other git command only reads, or writes only the state
 directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
 

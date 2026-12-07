@@ -2,7 +2,8 @@
 
 use codemap::syntax::{highlight, Lang};
 use codemap::ui::text::{
-    columns, cut, cut_marked, piece, piece_marked, rows, wrap_ranges, Fit, Row,
+    caret_at, cluster_after, cluster_before, columns, cut, cut_marked, piece, piece_marked, rows,
+    spot_of, wrap_ranges, Fit, Row, Spot,
 };
 use codemap::util::sanitize_line;
 use codemap::words::changed;
@@ -23,6 +24,35 @@ fn runs_fit(row: &Row, width: usize, line: &str) {
         width == 0 || row.end() <= width,
         "{line:?} in {width}: {row:?}"
     );
+}
+
+fn every_caret_finds_its_row_and_back(line: &str, ranges: &[std::ops::Range<usize>], f: u8) {
+    let mut caret = 0;
+    loop {
+        let spot = spot_of(line, ranges, caret);
+        assert!(spot.row < ranges.len(), "{line:?} {caret} {ranges:?}");
+        let back = caret_at(line, ranges, spot);
+        assert!(line.is_char_boundary(back), "{line:?} {caret} {spot:?}");
+        let again = spot_of(line, ranges, back);
+        assert_eq!(again.row, spot.row, "{line:?} {caret} {ranges:?}");
+        assert!(again.column <= spot.column, "{line:?} {caret} {ranges:?}");
+        if caret == line.len() {
+            break;
+        }
+        let next = cluster_after(line, caret);
+        assert!(
+            next > caret && line.is_char_boundary(next),
+            "{line:?} {caret}"
+        );
+        assert_eq!(cluster_before(line, next), caret, "{line:?} {caret}");
+        caret = next;
+    }
+    let anywhere = Spot {
+        row: usize::from(f) % (ranges.len() + 1),
+        column: usize::from(f),
+    };
+    assert!(line.is_char_boundary(caret_at(line, ranges, anywhere)));
+    let _ = spot_of(line, ranges, usize::from(f));
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -68,6 +98,7 @@ fuzz_target!(|data: &[u8]| {
     for row in rows(&line, &spans, width, Fit::Wrap) {
         runs_fit(&row, width, &line);
     }
+    every_caret_finds_its_row_and_back(&line, &ranges, f);
 
     let other = sanitize_line(text.lines().nth(1).unwrap_or_default());
     let Some(found) = changed(&line, &other) else {

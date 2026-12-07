@@ -692,7 +692,7 @@ impl App {
         }
         if finishing && self.commit.is_empty() {
             if let Some(subject) = progress::proposed_subject(&repo.git_dir) {
-                self.commit.subject = subject;
+                self.commit.fill_subject(subject);
             }
         }
         self.commit.makes_a_merge = matches!(doing, Some(Doing::Merging { .. }))

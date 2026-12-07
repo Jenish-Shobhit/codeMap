@@ -3335,3 +3335,56 @@ fn r_reads_the_real_history_again_while_its_keys_keep_working() {
     );
     quits_with_q(p);
 }
+
+fn message_of_head(repo: &std::path::Path) -> String {
+    let commit = git(repo, &["cat-file", "commit", "HEAD"]);
+    let (_, message) = commit.split_once("\n\n").expect("a commit has a message");
+    message.to_string()
+}
+
+#[test]
+fn the_real_commit_box_scrolls_a_long_message_and_commits_every_byte_of_it() {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    write(root, "app.py", "x = 2\n");
+    git(root, &["add", "app.py"]);
+    let state = TempDir::new("pty-long-message-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        80,
+        24,
+    );
+    p.wait_for(" staged · 1", 0, NEVER)
+        .expect("the staged file");
+    press(&mut p, b"c", "1 file staged");
+    let subject = "docs: a message longer than the box";
+    press(&mut p, subject.as_bytes(), "longer than the box");
+    press(&mut p, b"\t", "enter new line");
+    let typed: Vec<String> = (1..=12)
+        .map(|n| format!("typed line {n} with 日本語 and \u{e9}"))
+        .collect();
+    p.send(typed.join("\r").as_bytes());
+    wait_for_all(&p, &["typed line 12 with", "↑ more"]);
+    p.send(b"\x1b[A\x1b[A\x1b[A\x1b[H");
+    press(&mut p, b"INSERTED ", "INSERTED typed line 9 with");
+    p.send(b"\x1b[F");
+    let pasted: String = (1..=60).map(|n| format!("\npasted line {n}")).collect();
+    p.send(format!("\x1b[200~{pasted}\x1b[201~").as_bytes());
+    wait_for_all(&p, &["pasted line 60", "↑ more", "↓ more"]);
+    press(&mut p, b"\t", "enter commit");
+    press(&mut p, b"\r", "committed ");
+    let mut body = typed.clone();
+    body[8] = format!("INSERTED {}", typed[8]);
+    body.splice(9..9, (1..=60).map(|n| format!("pasted line {n}")));
+    assert_eq!(
+        message_of_head(root),
+        format!("{subject}\n\n{}\n", body.join("\n")),
+        "the whole message, byte for byte"
+    );
+    assert!(!p.screen().contains("commit to main"), "{}", p.screen());
+    quits_with_q(p);
+}

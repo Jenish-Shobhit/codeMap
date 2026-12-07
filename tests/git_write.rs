@@ -1591,3 +1591,26 @@ fn an_untracked_file_whose_name_is_not_text_is_not_deleted_for_another() {
     assert!(not_text.exists() && root.join("u\u{fffd}.txt").exists());
     assert_eq!(everything_git_sees(root), before);
 }
+
+#[test]
+fn a_commit_message_reaches_git_whole_however_long_and_however_it_is_spelled() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a.py", "x = 2\n");
+    git(p, &["add", "a.py"]);
+    let line = "e\u{301}te\u{301} 日本語 and a line long enough to add up\n";
+    let body = line.repeat(200_000 / line.len() + 1);
+    assert!(
+        body.len() > 128 * 1024,
+        "longer than Linux lets one argument be"
+    );
+    write::commit(p, "docs: a long message", &body).unwrap();
+    let commit = git(p, &["cat-file", "commit", "HEAD"]);
+    let (_, message) = commit.split_once("\n\n").expect("a message");
+    assert_eq!(
+        message,
+        format!("docs: a long message\n\n{}\n", body.trim_end()),
+        "every byte, the combining accents as typed"
+    );
+}

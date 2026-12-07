@@ -359,9 +359,17 @@ In the commit box:
 | --- | --- |
 | `enter` | in the subject: commit; in the body: a new line |
 | `tab` or `shift tab` | switch between subject and body |
-| `backspace` | delete a character |
+| `backspace` | delete the character before the caret |
+| `←` / `→` | move the caret a character; in the body, on to the line before or after at its ends |
+| `Home` / `End` | to the start / end of the line |
+| `↑` / `↓` | in the body: up / down a row |
+| `PgUp` / `PgDn` | in the body: up / down a page, as many rows as the body shows |
 | `ctrl u` | clear the field |
 | `esc` | close the box and keep the draft |
+
+What you type goes in at the caret. A body taller than the box scrolls so
+the row with the caret stays in view, and its first and last rows end with
+`↑ more` or `↓ more` when there is more above or below.
 
 ### Review
 

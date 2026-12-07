@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is read, the selected row, the scroll and an open commit stay where they
   were, and the last row says what was read, as in `read 6 files again`. A
   second `r` before the first read is back does nothing (#123).
+- The commit box scrolls, so a long message stays workable. Its body wraps
+  long lines between words and follows the caret, its first and last rows
+  end with `↑ more` or `↓ more` when there is more above or below, and what
+  you type and paste goes in at the caret. `←` `→` move the caret a
+  character, `Home` `End` to the ends of the line, and in the body `↑` `↓` a
+  row and `PgUp` `PgDn` a page. A long subject shows the part around the
+  caret (#124).
+
+### Fixed
+
+- The commit box hands its message to git on standard input. Before, a body
+  longer than 128 KiB could not be committed on Linux, and on macOS git
+  changed a letter typed with a separate accent into the one character that
+  looks the same.
 
 ## [0.3.0] - 2026-12-08
 

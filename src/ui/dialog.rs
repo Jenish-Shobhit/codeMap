@@ -1,13 +1,19 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::{bold, draw_box, parts, put, style, Line};
+use ratatui::style::Style;
+
+use super::parts::{MORE_ABOVE, MORE_BELOW};
+use super::{bold, draw_box, parts, put, style, text, Line};
 use crate::app::App;
 use crate::ask::{Ask, Question};
-use crate::commit::Field;
+use crate::commit::{on_a_char, BodyView, Field, Wrapped};
 use crate::git::FileDiff;
+use crate::scroll::At;
 use crate::theme::Theme;
 use crate::util;
+
+type Span = (String, Style);
 
 const BOX_WIDTH: u16 = 78;
 const BODY_ROWS: usize = 6;
@@ -500,23 +506,179 @@ pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
     }
 }
 
-fn tail(text: &str, width: usize) -> String {
-    util::truncate_left(&util::sanitize_line(text), width)
+const CARET_AT_THE_END: &str = "█";
+
+fn clipped(text: &str, room: usize) -> String {
+    text::piece(text, &[], 0..text.len(), room).plain()
 }
 
-fn field<'a>(label: &str, text: String, active: bool, t: &Theme) -> Line<'a> {
+fn typed_spans(text: &str, caret: Option<usize>, room: usize, t: &Theme) -> Vec<Span> {
+    let look = style(t.text, t.rail);
+    let with_the_cursor = room + CURSOR;
+    let Some(at) = caret.map(|at| on_a_char(text, at)) else {
+        return vec![(clipped(text, with_the_cursor), look)];
+    };
+    let (before, rest) = text.split_at(at);
+    let (under, after) = rest.split_at(text::cluster_after(rest, 0));
+    let used = util::width(before) + util::width(under);
+    if under.is_empty() || used > with_the_cursor {
+        return vec![
+            (clipped(before, room), look),
+            (CARET_AT_THE_END.to_string(), look),
+        ];
+    }
+    vec![
+        (before.to_string(), look),
+        (under.to_string(), style(t.rail, t.text)),
+        (clipped(after, with_the_cursor - used), look),
+    ]
+}
+
+fn around_the_caret(text: &str, caret: usize, room: usize) -> (String, usize) {
+    let (before, rest) = text.split_at(on_a_char(text, caret));
+    if rest.is_empty() {
+        let shown = util::truncate_left(before, room);
+        let end = shown.len();
+        return (shown, end);
+    }
+    if util::width(text) <= room {
+        return (text.to_string(), before.len());
+    }
+    let whole = room + CURSOR;
+    let (under, after) = rest.split_at(text::cluster_after(rest, 0));
+    let used = util::width(under);
+    let before = match util::width(before) + used < whole {
+        true => before.to_string(),
+        false => util::truncate_left(before, whole.saturating_sub(used + 1)),
+    };
+    let after = util::truncate(after, whole.saturating_sub(util::width(&before) + used));
+    (format!("{before}{under}{after}"), before.len())
+}
+
+fn field<'a>(label: &str, typed: Vec<Span>, active: bool, t: &Theme) -> Line<'a> {
     let label_style = if active {
         bold(style(t.text, t.rail))
     } else {
         style(t.muted, t.rail)
     };
-    let line = Line::new()
+    Line::new()
         .push(util::pad(label, LABEL as usize), label_style)
-        .push(text, style(t.text, t.rail));
-    if active {
-        line.push("█", style(t.text, t.rail))
-    } else {
-        line
+        .extend(typed)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Marks {
+    above: &'static str,
+    below: &'static str,
+    both: &'static str,
+}
+
+const MARKS_IN_WORDS: Marks = Marks {
+    above: MORE_ABOVE,
+    below: MORE_BELOW,
+    both: "↑↓ more",
+};
+
+const MARKS_AS_ARROWS: Marks = Marks {
+    above: "↑",
+    below: "↓",
+    both: "↑↓",
+};
+
+impl Marks {
+    fn for_room(typed: usize, rows: usize) -> Marks {
+        match typed >= MARKS_IN_WORDS.width_for(rows) + FEWEST_TYPED {
+            true => MARKS_IN_WORDS,
+            false => MARKS_AS_ARROWS,
+        }
+    }
+
+    fn width_for(&self, rows: usize) -> usize {
+        let widest = match rows {
+            1 => self.both,
+            _ => self.above,
+        };
+        util::width(widest) + parts::BESIDE_THE_MARK
+    }
+
+    fn of(&self, above: bool, below: bool) -> Option<&'static str> {
+        match (above, below) {
+            (true, true) => Some(self.both),
+            (true, false) => Some(self.above),
+            (false, true) => Some(self.below),
+            (false, false) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BodyRow {
+    text: String,
+    caret: Option<usize>,
+    mark: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BodyShown {
+    rows: Vec<BodyRow>,
+    view: BodyView,
+}
+
+fn next_row(wrapped: &Wrapped, at: At, rows_in_line: usize) -> Option<At> {
+    if at.row + 1 < rows_in_line {
+        return Some(At {
+            row: at.row + 1,
+            ..at
+        });
+    }
+    (at.line + 1 < wrapped.count()).then(|| At::line(at.line + 1))
+}
+
+fn show_body(body: &str, caret: usize, top: At, typed: usize, room: usize) -> BodyShown {
+    let marks = Marks::for_room(typed, room);
+    let scrolls = room > 0 && Wrapped::new(body, typed).rows_up_to(room + 1) > room;
+    let width = match scrolls {
+        true => typed.saturating_sub(marks.width_for(room)).max(1),
+        false => typed,
+    };
+    let wrapped = Wrapped::new(body, width);
+    let (caret_at, _) = wrapped.spot(caret);
+    let mut lines = wrapped.lines();
+    let top = lines.settle(top, room);
+    let top = lines.keep_in_view(top, caret_at, room);
+    let mut rows: Vec<BodyRow> = Vec::new();
+    let mut ranges = (top.line, wrapped.rows(top.line));
+    let mut at = Some(top);
+    while let Some(here) = at.filter(|_| rows.len() < room) {
+        if ranges.0 != here.line {
+            ranges = (here.line, wrapped.rows(here.line));
+        }
+        let in_line = &ranges.1;
+        let range = in_line[here.row.min(in_line.len() - 1)].clone();
+        let starts_at = wrapped.start(here.line) + range.start;
+        rows.push(BodyRow {
+            text: wrapped.line(here.line)[range].to_string(),
+            caret: (here == caret_at).then(|| caret - starts_at),
+            mark: None,
+        });
+        at = next_row(&wrapped, here, in_line.len());
+    }
+    let (above, below) = (top != At::START, at.is_some());
+    match rows.as_mut_slice() {
+        [only] => only.mark = marks.of(above, below),
+        [first, .., last] => {
+            first.mark = marks.of(above, false);
+            last.mark = marks.of(false, below);
+        }
+        [] => {}
+    }
+    BodyShown {
+        rows,
+        view: BodyView {
+            width,
+            rows: room,
+            top,
+        },
     }
 }
 
@@ -624,25 +786,36 @@ impl Refusal {
     }
 }
 
+struct Needed {
+    width: usize,
+    problem: usize,
+    body: usize,
+}
+
 fn plan_commit(area: Rect, app: &App, refusal: &Refusal) -> Option<CommitPlan> {
     let commit = &app.commit;
-    let wanted = Wanted {
-        on_subject: commit.field == Field::Subject,
-        body: commit.body.split('\n').count().min(BODY_ROWS),
-        problem: !refusal.said.is_empty(),
-    };
     let most_rows = usize::from(area.height);
-    let mut needed: Vec<(usize, usize)> = Vec::new();
+    let mut needed: Vec<Needed> = Vec::new();
     let mut tried = Vec::new();
     for Framed { frame, given_up } in every_frame(COMMIT_GAPS) {
         let width = frame.inner_width(area);
-        let problem_rows = match needed.iter().find(|(w, _)| *w == width) {
-            Some((_, rows)) => *rows,
+        let (problem_rows, body_rows) = match needed.iter().find(|n| n.width == width) {
+            Some(known) => (known.problem, known.body),
             None => {
-                let rows = refusal.rows(width, most_rows).len();
-                needed.push((width, rows));
+                let known = Needed {
+                    width,
+                    problem: refusal.rows(width, most_rows).len(),
+                    body: Wrapped::new(&commit.body, typed_room(width)).rows_up_to(BODY_ROWS),
+                };
+                let rows = (known.problem, known.body);
+                needed.push(known);
                 rows
             }
+        };
+        let wanted = Wanted {
+            on_subject: commit.field == Field::Subject,
+            body: body_rows,
+            problem: !refusal.said.is_empty(),
         };
         for (shorter, keys) in commit_keys(commit.field).into_iter().enumerate() {
             let below = keys.rows.len() + frame.ends.gaps;
@@ -663,35 +836,64 @@ fn plan_commit(area: Rect, app: &App, refusal: &Refusal) -> Option<CommitPlan> {
     least_lost(tried.into_iter())
 }
 
-pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
-    let t = app.theme;
+fn subject_spans(app: &App, room: usize, t: &Theme) -> Vec<Span> {
     let commit = &app.commit;
-    let refusal = Refusal::of(&commit.problem, commit.dropped, usize::from(area.height));
+    let caret = commit.caret_in(Field::Subject);
+    let (shown, at) = around_the_caret(&commit.subject, caret, room);
+    let on_subject = commit.field == Field::Subject;
+    typed_spans(&shown, on_subject.then_some(at), room, t)
+}
+
+fn body_line(row: &BodyRow, first: bool, active: bool, inner: usize, t: &Theme) -> Line<'static> {
+    let label = if first { "body" } else { "" };
+    let room = typed_room(inner);
+    let caret = row.caret.filter(|_| active);
+    let typed = field(label, typed_spans(&row.text, caret, room, t), active, t);
+    match row.mark {
+        Some(mark) => Line::new().extend(parts::with_mark(typed.spans, mark, inner, t, t.rail)),
+        None => typed,
+    }
+}
+
+pub fn commit_box(buf: &mut Buffer, area: Rect, app: &mut App) {
+    let t = app.theme;
+    let refusal = Refusal::of(
+        &app.commit.problem,
+        app.commit.dropped,
+        usize::from(area.height),
+    );
     let Some(plan) = plan_commit(area, app, &refusal) else {
         return;
     };
+    let inner = plan.frame.inner_width(area);
+    let room = typed_room(inner);
+    let commit = &app.commit;
+    let body = show_body(
+        &commit.body,
+        commit.caret_in(Field::Body),
+        commit.view.top,
+        room,
+        plan.shown.body,
+    );
+    app.commit.view = body.view;
+    let commit = &app.commit;
     let r = plan.frame.placed(area, plan.rows());
     let mut d = Dialog::open(buf, r, plan.frame.sides.padding, &app.commit_title(), &t);
     let width = d.inner.width;
-    let room = typed_room(usize::from(width));
     let on_subject = commit.field == Field::Subject;
     let gaps = plan.frame.ends.gaps;
     d.gap_if(gaps >= 4);
     if plan.shown.subject {
         d.row(field(
             "subject",
-            tail(&commit.subject, room),
+            subject_spans(app, room, &t),
             on_subject,
             &t,
         ));
     }
     d.gap_if(gaps >= 2);
-    let body: Vec<&str> = commit.body.split('\n').collect();
-    let hidden = body.len() - plan.shown.body.min(body.len());
-    for (i, text) in body.iter().enumerate().skip(hidden) {
-        let label = if i == hidden { "body" } else { "" };
-        let last = i + 1 == body.len();
-        d.row(field(label, tail(text, room), last && !on_subject, &t));
+    for (i, row) in body.rows.iter().enumerate() {
+        d.row(body_line(row, i == 0, !on_subject, inner, &t));
     }
     d.gap_if(gaps >= 3);
     if plan.shown.state {
@@ -842,5 +1044,135 @@ mod tests {
         assert_eq!(shown(8, true, 3).problem, 3);
         assert_eq!(shown(8, true, 3).body, 3);
         assert_eq!(shown(40, true, 3).body, 6);
+    }
+
+    #[test]
+    fn a_long_subject_shows_the_text_around_its_caret() {
+        let subject = "fix: the parser drops the last line of a file";
+        assert_eq!(
+            around_the_caret(subject, subject.len(), 20),
+            (
+                "…last line of a file".to_string(),
+                "…last line of a file".len()
+            ),
+            "at the end, as before: the end of what is typed"
+        );
+        assert_eq!(
+            around_the_caret(subject, 0, 20),
+            ("fix: the parser drop…".to_string(), 0)
+        );
+        let last = subject.find("last").unwrap_or_default();
+        let (shown, at) = around_the_caret(subject, last, 20);
+        assert_eq!(shown, "… parser drops the l…");
+        assert!(shown[at..].starts_with("l"), "{shown} {at}");
+        assert!(util::width(&shown) <= 20 + CURSOR);
+        assert_eq!(around_the_caret("short", 2, 20), ("short".to_string(), 2));
+        let wide = "日本語のテキストを書く";
+        for caret in (0..=wide.len()).step_by(3) {
+            let (shown, at) = around_the_caret(wide, caret, 7);
+            assert!(util::width(&shown) <= 7 + CURSOR, "{caret}: {shown}");
+            assert!(shown.is_char_boundary(at), "{caret}: {shown} {at}");
+            if caret < wide.len() {
+                assert_eq!(shown[at..].chars().next(), wide[caret..].chars().next());
+            }
+        }
+    }
+
+    type Seen = (String, Option<usize>, Option<&'static str>);
+
+    fn rows_of(shown: &BodyShown) -> Vec<Seen> {
+        shown
+            .rows
+            .iter()
+            .map(|row| (row.text.clone(), row.caret, row.mark))
+            .collect()
+    }
+
+    fn seen(text: &str, caret: Option<usize>, mark: Option<&'static str>) -> Seen {
+        (text.to_string(), caret, mark)
+    }
+
+    #[test]
+    fn the_body_shows_the_row_of_its_caret_and_marks_what_is_out_of_view() {
+        let body: String = (1..=10).map(|n| format!("L{n}\n")).collect::<String>() + "end";
+        let at_the_end = show_body(&body, body.len(), At::START, 40, 3);
+        assert_eq!(
+            rows_of(&at_the_end),
+            [
+                seen("L9", None, Some(MORE_ABOVE)),
+                seen("L10", None, None),
+                seen("end", Some(3), None),
+            ]
+        );
+        assert_eq!(at_the_end.view.width, 40 - MARKS_IN_WORDS.width_for(3));
+        let line_five = body.find("L5").unwrap_or_default();
+        let up = show_body(&body, line_five, at_the_end.view.top, 40, 3);
+        assert_eq!(
+            rows_of(&up),
+            [
+                seen("L5", Some(0), Some(MORE_ABOVE)),
+                seen("L6", None, None),
+                seen("L7", None, Some(MORE_BELOW)),
+            ],
+            "the caret at the top row"
+        );
+        let held = show_body(&body, line_five + 3, up.view.top, 40, 3);
+        assert_eq!(
+            held.view.top, up.view.top,
+            "the view stays while the caret is in it"
+        );
+        let top = show_body(&body, 0, held.view.top, 40, 3);
+        assert_eq!(rows_of(&top)[0], seen("L1", Some(0), None));
+        assert_eq!(top.rows[2].mark, Some(MORE_BELOW));
+        let one_row = show_body(&body, line_five, At::START, 40, 1);
+        assert_eq!(
+            rows_of(&one_row),
+            [seen("L5", Some(0), Some(MARKS_IN_WORDS.both))]
+        );
+        let narrow = show_body(&body, line_five, At::START, 8, 1);
+        assert_eq!(narrow.rows[0].mark, Some(MARKS_AS_ARROWS.both));
+        assert!(narrow.view.width >= 1);
+    }
+
+    #[test]
+    fn a_body_that_fits_keeps_its_whole_width_and_has_no_marks() {
+        let shown = show_body("one\ntwo", 3, At::line(1), 30, 6);
+        assert_eq!(
+            rows_of(&shown),
+            [seen("one", Some(3), None), seen("two", None, None)]
+        );
+        assert_eq!(
+            shown.view,
+            BodyView {
+                width: 30,
+                rows: 6,
+                top: At::START
+            }
+        );
+        assert!(show_body("one\ntwo", 3, At::START, 30, 0).rows.is_empty());
+    }
+
+    #[test]
+    fn a_wrapped_line_puts_the_caret_on_the_row_that_holds_it() {
+        let body = "words that wrap onto a second row 日本語 and a third";
+        for caret in [0, 6, 25, 34, 37, body.len()] {
+            let shown = show_body(body, caret, At::START, 30, 2);
+            let with_caret: Vec<&BodyRow> = shown
+                .rows
+                .iter()
+                .filter(|row| row.caret.is_some())
+                .collect();
+            assert_eq!(with_caret.len(), 1, "{caret}: {:?}", shown.rows);
+            let row = with_caret[0];
+            let column = row.caret.unwrap_or_default().min(row.text.len());
+            assert!(row.text.is_char_boundary(column), "{caret} {row:?}");
+            assert!(
+                body[caret..].starts_with(&row.text[column..]),
+                "{caret} {row:?}"
+            );
+            for row in &shown.rows {
+                assert!(util::width(&row.text) <= shown.view.width, "{row:?}");
+            }
+        }
     }
 }

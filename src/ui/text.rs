@@ -251,6 +251,59 @@ pub fn wrap_ranges(line: &str, width: usize) -> Vec<Range<usize>> {
     rows
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spot {
+    pub row: usize,
+    pub column: usize,
+}
+
+pub fn spot_of(line: &str, rows: &[Range<usize>], caret: usize) -> Spot {
+    let row = rows
+        .partition_point(|range| range.start <= caret)
+        .saturating_sub(1);
+    let start = rows.get(row).map_or(0, |range| range.start);
+    let column = line.get(start..caret.min(line.len())).map_or(0, columns);
+    Spot { row, column }
+}
+
+pub fn caret_at(line: &str, rows: &[Range<usize>], spot: Spot) -> usize {
+    let Some(range) = rows.get(spot.row) else {
+        return line.len();
+    };
+    let Some(part) = line.get(range.clone()) else {
+        return range.start.min(line.len());
+    };
+    let mut column = 0;
+    let mut last = range.start;
+    for cluster in Clusters::of(part) {
+        if column + cluster.width > spot.column {
+            return range.start + cluster.start;
+        }
+        column += cluster.width;
+        last = range.start + cluster.start;
+    }
+    let next_row_starts_here = rows
+        .get(spot.row + 1)
+        .is_some_and(|next| next.start <= range.end);
+    match next_row_starts_here {
+        true => last,
+        false => range.end,
+    }
+}
+
+pub fn cluster_before(line: &str, caret: usize) -> usize {
+    Clusters::of(line)
+        .find(|cluster| cluster.end >= caret)
+        .map_or(0, |cluster| cluster.start.min(caret))
+}
+
+pub fn cluster_after(line: &str, caret: usize) -> usize {
+    Clusters::of(line)
+        .map(|cluster| cluster.end)
+        .find(|&end| end > caret)
+        .unwrap_or(line.len())
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Cluster {
     start: usize,
@@ -676,6 +729,92 @@ mod tests {
                         width == 0 || row.end() <= width,
                         "{line:?} in {width}: {row:?}"
                     );
+                }
+            }
+        }
+    }
+
+    fn boundaries(line: &str) -> Vec<usize> {
+        let mut at = vec![0];
+        while let Some(&last) = at.last().filter(|&&last| last < line.len()) {
+            at.push(cluster_after(line, last));
+        }
+        at
+    }
+
+    #[test]
+    fn a_caret_sits_on_the_row_and_column_of_a_wrapped_line() {
+        let line = "hello world again";
+        let rows = wrap_ranges(line, 8);
+        assert_eq!(rows, [0..5, 6..11, 12..17]);
+        let spot = |caret| spot_of(line, &rows, caret);
+        assert_eq!(spot(0), Spot { row: 0, column: 0 });
+        assert_eq!(spot(5), Spot { row: 0, column: 5 }, "before the space");
+        assert_eq!(spot(6), Spot { row: 1, column: 0 }, "after the space");
+        assert_eq!(spot(17), Spot { row: 2, column: 5 }, "the end of the line");
+        assert_eq!(caret_at(line, &rows, Spot { row: 1, column: 3 }), 9);
+        assert_eq!(caret_at(line, &rows, Spot { row: 0, column: 40 }), 5);
+        assert_eq!(caret_at(line, &rows, Spot { row: 2, column: 40 }), 17);
+        assert_eq!(caret_at(line, &rows, Spot { row: 9, column: 0 }), 17);
+        let long = "abcdefghij";
+        let rows = wrap_ranges(long, 4);
+        assert_eq!(rows, [0..4, 4..8, 8..10]);
+        assert_eq!(spot_of(long, &rows, 4), Spot { row: 1, column: 0 });
+        assert_eq!(
+            caret_at(long, &rows, Spot { row: 1, column: 9 }),
+            7,
+            "a row broken inside a word keeps the caret on its own row"
+        );
+    }
+
+    #[test]
+    fn a_caret_counts_wide_characters_as_two_columns_and_never_splits_a_cluster() {
+        let line = "日本語 e\u{301}t\u{e9} 👩‍👩‍👧 ok";
+        let rows = wrap_ranges(line, 6);
+        for caret in boundaries(line) {
+            let spot = spot_of(line, &rows, caret);
+            assert!(spot.row < rows.len(), "{caret} {spot:?}");
+            assert_eq!(caret_at(line, &rows, spot), caret, "{caret} {spot:?}");
+        }
+        let three = "日本語";
+        let rows = wrap_ranges(three, 6);
+        assert_eq!(spot_of(three, &rows, 3), Spot { row: 0, column: 2 });
+        assert_eq!(caret_at(three, &rows, Spot { row: 0, column: 3 }), 3);
+        assert_eq!(caret_at(three, &rows, Spot { row: 0, column: 4 }), 6);
+        let mark = "e\u{301}x";
+        assert_eq!(
+            cluster_after(mark, 0),
+            3,
+            "the letter and its mark move together"
+        );
+        assert_eq!(cluster_before(mark, 3), 0);
+        assert_eq!(cluster_after(mark, 3), 4);
+        let family = "a👩‍👩‍👧b";
+        let after_a = cluster_after(family, 0);
+        assert_eq!(cluster_after(family, after_a), family.len() - 1);
+        assert_eq!(cluster_before(family, family.len() - 1), 1);
+        assert_eq!(cluster_before("", 0), 0);
+        assert_eq!(cluster_after("", 0), 0);
+    }
+
+    #[test]
+    fn every_caret_of_every_awkward_line_goes_to_a_row_and_back() {
+        for line in AWKWARD {
+            for width in 0..=12 {
+                let rows = wrap_ranges(line, width);
+                for caret in boundaries(line) {
+                    let spot = spot_of(line, &rows, caret);
+                    assert!(spot.row < rows.len(), "{line:?} {width} {caret}");
+                    let back = caret_at(line, &rows, spot);
+                    assert!(line.is_char_boundary(back), "{line:?} {width} {caret}");
+                    let again = spot_of(line, &rows, back);
+                    assert_eq!(again.row, spot.row, "{line:?} {width} {caret}");
+                    assert!(again.column <= spot.column, "{line:?} {width} {caret}");
+                    if caret < line.len() {
+                        let stepped = cluster_after(line, caret);
+                        assert!(stepped > caret, "{line:?} {caret}");
+                        assert_eq!(cluster_before(line, stepped), caret, "{line:?}");
+                    }
                 }
             }
         }
