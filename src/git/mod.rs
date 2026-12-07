@@ -12,12 +12,11 @@ pub mod tip;
 pub mod worktree;
 pub mod write;
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::contents::Unread;
 
@@ -659,100 +658,68 @@ struct Slot {
     kept: Option<Arc<Kept>>,
 }
 
-#[derive(Default)]
-struct Shelf {
-    slot: Mutex<Slot>,
-    freed: Condvar,
-}
+type Shelf = Arc<Mutex<Slot>>;
 
 type ShelfKey = (PathBuf, PathBuf);
 
-static SHELVES: Mutex<BTreeMap<ShelfKey, Arc<Shelf>>> = Mutex::new(BTreeMap::new());
-
-thread_local! {
-    static HOLDS_A_SHARE: Cell<bool> = const { Cell::new(false) };
-}
+static SHELVES: Mutex<BTreeMap<ShelfKey, Shelf>> = Mutex::new(BTreeMap::new());
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Share {
-    shelf: Arc<Shelf>,
+    shelf: Shelf,
     kept: Arc<Kept>,
 }
 
-impl Shelf {
-    fn share(
-        self: &Arc<Self>,
-        folder: &Path,
-        theirs: &Path,
-        info: &RepoInfo,
-    ) -> Result<Option<Share>, CopyFailed> {
-        let mut slot = locked(&self.slot);
-        loop {
-            let current = slot.kept.as_ref().filter(|kept| kept.is_current(theirs));
-            if let Some(kept) = current.cloned() {
-                if slot.readers == 0 {
-                    let _ = std::fs::remove_file(lock_of(&kept.copy_path()));
-                }
-                return Ok(Some(self.shared(&mut slot, kept)));
-            }
-            if slot.readers == 0 {
-                break;
-            }
-            slot = self
-                .freed
-                .wait(slot)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        if let Some(old) = slot.kept.take() {
-            old.remove();
-        }
-        if may_be_split(info) {
-            return Ok(None);
-        }
-        let Some(kept) = Kept::made(folder, theirs)? else {
-            return Ok(None);
-        };
-        let kept = Arc::new(kept);
-        slot.kept = Some(Arc::clone(&kept));
-        Ok(Some(self.shared(&mut slot, kept)))
-    }
-
-    fn shared(self: &Arc<Self>, slot: &mut Slot, kept: Arc<Kept>) -> Share {
-        slot.readers += 1;
-        HOLDS_A_SHARE.set(true);
-        Share {
-            shelf: Arc::clone(self),
-            kept,
-        }
+fn shared(shelf: &Shelf, slot: &mut Slot, kept: Arc<Kept>) -> Share {
+    slot.readers += 1;
+    Share {
+        shelf: Arc::clone(shelf),
+        kept,
     }
 }
 
 fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Share>, CopyFailed> {
-    if HOLDS_A_SHARE.get() {
-        return Ok(None);
-    }
     let key = (folder.to_path_buf(), theirs.to_path_buf());
     let shelf = Arc::clone(locked(&SHELVES).entry(key).or_default());
-    shelf.share(folder, theirs, info)
+    let mut slot = locked(&shelf);
+    let current = slot.kept.as_ref().filter(|kept| kept.is_current(theirs));
+    if let Some(kept) = current.cloned() {
+        if slot.readers == 0 {
+            let _ = std::fs::remove_file(lock_of(&kept.copy_path()));
+        }
+        return Ok(Some(shared(&shelf, &mut slot, kept)));
+    }
+    if slot.readers > 0 {
+        return Ok(None);
+    }
+    if let Some(old) = slot.kept.take() {
+        old.remove();
+    }
+    if may_be_split(info) {
+        return Ok(None);
+    }
+    let Some(kept) = Kept::made(folder, theirs)? else {
+        return Ok(None);
+    };
+    let kept = Arc::new(kept);
+    slot.kept = Some(Arc::clone(&kept));
+    Ok(Some(shared(&shelf, &mut slot, kept)))
 }
 
 impl Drop for Share {
     fn drop(&mut self) {
-        let mut slot = locked(&self.shelf.slot);
+        let mut slot = locked(&self.shelf);
         slot.readers = slot.readers.saturating_sub(1);
-        drop(slot);
-        self.shelf.freed.notify_all();
-        let _ = HOLDS_A_SHARE.try_with(|holds| holds.set(false));
     }
 }
 
 pub fn forget_kept_index_copies() {
-    let shelves: Vec<Arc<Shelf>> = locked(&SHELVES).values().cloned().collect();
+    let shelves: Vec<Shelf> = locked(&SHELVES).values().cloned().collect();
     for shelf in shelves {
-        let mut slot = locked(&shelf.slot);
+        let mut slot = locked(&shelf);
         if slot.readers > 0 {
             continue;
         }
@@ -1452,47 +1419,40 @@ mod tests {
         }
     }
 
-    fn shared_in_another_thread(
-        info: &RepoInfo,
-        folder: &Path,
-    ) -> (
-        std::sync::mpsc::Receiver<PathBuf>,
-        std::thread::JoinHandle<()>,
-    ) {
-        let (tx, rx) = std::sync::mpsc::channel();
+    fn shared_in_another_thread(info: &RepoInfo, folder: &Path) -> Option<PathBuf> {
         let (info, folder) = (info.clone(), folder.to_path_buf());
-        let reading = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let theirs = info.git_dir.join("index");
-            let share = share_of(&folder, &theirs, &info).unwrap().unwrap();
-            let _ = tx.send(share.kept.copy_path());
-        });
-        (rx, reading)
+            let share = share_of(&folder, &theirs, &info).unwrap();
+            share.map(|share| share.kept.copy_path())
+        })
+        .join()
+        .unwrap()
     }
 
     #[test]
-    fn readers_share_a_current_copy_and_a_changed_index_waits_until_they_are_done() {
+    fn readers_share_a_current_copy_and_one_that_finds_the_index_changed_under_it_gets_its_own() {
         let scratch = Scratch::new("shares");
         let info = a_git_folder(&scratch, b"DIRC one");
         let folder = private_folder(&scratch.0).unwrap();
         let theirs = info.git_dir.join("index");
         let first = share_of(&folder, &theirs, &info).unwrap().unwrap();
-        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
         let old_copy = first.kept.copy_path();
         assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
-        let (said, reading) = shared_in_another_thread(&info, &folder);
-        let at_once = said.recv_timeout(std::time::Duration::from_secs(20));
-        assert_eq!(at_once, Ok(old_copy.clone()));
-        reading.join().unwrap();
+        let second = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        assert_eq!(second.kept.copy_path(), old_copy);
+        assert_eq!(
+            shared_in_another_thread(&info, &folder),
+            Some(old_copy.clone())
+        );
         std::fs::write(&theirs, b"DIRC two").unwrap();
-        let (said, reading) = shared_in_another_thread(&info, &folder);
-        let too_soon = said.recv_timeout(std::time::Duration::from_millis(200));
-        assert!(too_soon.is_err());
+        assert_eq!(shared_in_another_thread(&info, &folder), None);
+        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
         assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
         drop(first);
-        let new_copy = said
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .unwrap();
-        reading.join().unwrap();
+        assert_eq!(shared_in_another_thread(&info, &folder), None);
+        drop(second);
+        let new_copy = shared_in_another_thread(&info, &folder).unwrap();
         assert_ne!(new_copy, old_copy);
         assert_eq!(std::fs::read(&new_copy).unwrap(), b"DIRC two");
         assert!(!old_copy.exists());

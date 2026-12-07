@@ -336,8 +336,9 @@ keeps two files in `index-copies/` for each repository and worktree it
 reads: a copy of the index and the index it was made from. It makes them
 again when the repository's index changes and removes them when it closes;
 the next codeMap to read there removes those of a popup that ended without
-closing. A split index gets a copy for each read, removed when the read
-ends. Refs are kept
+closing. A split index, and a read that finds the index changed while an
+earlier read still uses the kept copy, get a copy for that read alone,
+removed when it ends. Refs are kept
 for the last 50 turns of each pane and agent; data stays until you delete
 it. Names there use only letters, digits, `.`, `-` and `_`, so a name from
 herdr cannot point elsewhere. The folder is as private as your umask makes

@@ -79,8 +79,9 @@ stash, no index changes and no objects.
   worktree while it is open, so when the index holds out-of-date file times
   git checks every file once, not on every read. Before each read it
   compares the index byte for byte with the one the copy was made from, and
-  makes the copy again when they differ. It removes its copies when it
-  closes. A split index is copied again for every read.
+  makes the copy again when they differ; while an earlier read still uses
+  the old copy, it makes one for this read alone. It removes its copies when
+  it closes. A split index is copied again for every read.
 - The test suite fingerprints every file under `.git` before and after each
   read, after a walk through the Status tab that opens and cancels the commit
   box and the discard question, after a walk through the Branches tab that
