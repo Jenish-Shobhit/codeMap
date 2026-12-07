@@ -678,10 +678,10 @@ fn a_commit_with_many_names_keeps_its_subject_and_counts_the_names_left_over() {
         .expect("the tag has a chip in the side");
     assert_eq!(buf[(tag_x, tag_y)].bg, theme.modified);
 
-    for (w, rows_of_60_and_40) in [(100u16, 60u16), (70, 40)] {
+    for (w, rows_of_60_and_45) in [(100u16, 60u16), (76, 45)] {
         let narrow = draw(&mut app, w, 12);
         let rail = ui::page_areas(narrow.area, &app).rail;
-        assert_eq!(rail.width, rows_of_60_and_40);
+        assert_eq!(rail.width, rows_of_60_and_45);
         let (_, row) = row_of_commit(&narrow, rail.width, "ab0eaac");
         assert!(
             row.contains("ab0eaac feat"),
@@ -10953,7 +10953,7 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
     let (_repo, _state, mut app) = a_narrow_review();
     let list = |app: &mut App, w: u16, h: u16| rail_rows_at(app, w, h)[2..8].to_vec();
     assert_eq!(
-        list(&mut app, 70, 12),
+        list(&mut app, 76, 12),
         [
             "./",
             "M keep.txt",
@@ -10962,7 +10962,7 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
             "src/components/",
             "A navigation_bar.tsx",
         ],
-        "70 columns: the names in full, the counts give way"
+        "76 columns: the names in full, the counts give way"
     );
     assert_eq!(
         list(&mut app, 90, 16),
@@ -10992,7 +10992,7 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
         list(&mut app, 164, 16)[1],
         format!("M keep.txt{}+1      0/1", " ".repeat(35))
     );
-    let rows = rail_rows_at(&mut app, 70, 12);
+    let rows = rail_rows_at(&mut app, 76, 12);
     assert!(
         rows.contains(&"A user_profile_card.tsx".to_string()),
         "{rows:#?}"
@@ -11013,7 +11013,7 @@ fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_t
     assert_eq!(rows[3], "M keep.txt", "{rows:#?}");
     assert_eq!(rows[6], "src/", "{rows:#?}");
     assert_eq!(rows[7], "A …r_too_long_for_the_list.tsx", "{rows:#?}");
-    let rows = rail_rows_at(&mut app, 70, 12);
+    let rows = rail_rows_at(&mut app, 76, 12);
     assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 164, 16);
     assert_eq!(
@@ -11057,7 +11057,7 @@ fn a_narrow_review_with_many_files_still_follows_the_selected_file() {
     let (_repo, _state, mut app) = an_empty_review();
     let paths = many_changed_files();
     review_reads(&mut app, paths.iter().map(|p| changed_file(p)).collect());
-    for (w, h) in [(80, 24), (90, 16), (70, 12), (164, 34)] {
+    for (w, h) in [(80, 24), (90, 16), (76, 12), (164, 34)] {
         for at in [0, 17, 33, 5] {
             app.select_file(at);
             list_shows_the_selected_file(&mut app, w, h, &paths);
@@ -11250,7 +11250,7 @@ fn files_tree_keeps_every_name_readable_forty_folders_deep() {
     let state = TempDir::new("deep-state");
     let mut app = app_at(repo.path(), &state, View::Files);
     app.select_path(&deep);
-    for (w, h) in [(164, 60), (120, 60), (80, 60), (70, 60)] {
+    for (w, h) in [(164, 60), (120, 60), (80, 60), (76, 60)] {
         let rows = rail_rows_at(&mut app, w, h);
         for n in [0, 9, 20, 39] {
             let folder = format!("▾ d{n:02}/");
@@ -12763,17 +12763,17 @@ fn crossing_the_narrow_limit_keeps_the_selection_and_shows_the_focused_pane() {
     );
     key(&mut app, KeyCode::Char('l'));
     let selected = app.status.selected().map(|f| f.path.clone());
-    let narrow = ui::buffer_text(&draw(&mut app, 69, 24));
+    let narrow = ui::buffer_text(&draw(&mut app, 75, 24));
     assert!(!narrow.contains("not staged ·"), "only the diff\n{narrow}");
     assert!(narrow.contains("long.rs"), "{narrow}");
-    let at_the_limit = ui::buffer_text(&draw(&mut app, 70, 24));
+    let at_the_limit = ui::buffer_text(&draw(&mut app, 76, 24));
     assert!(at_the_limit.contains("not staged ·"), "{at_the_limit}");
     assert_eq!(app.status.selected().map(|f| f.path.clone()), selected);
     key(&mut app, KeyCode::Tab);
-    let list = ui::buffer_text(&draw(&mut app, 69, 24));
+    let list = ui::buffer_text(&draw(&mut app, 75, 24));
     assert!(list.contains("not staged ·"), "{list}");
-    let areas = ui::page_areas(ratatui::layout::Rect::new(0, 0, 69, 24), &app);
-    assert_eq!(areas.rail.width, 68, "the list takes the whole width");
+    let areas = ui::page_areas(ratatui::layout::Rect::new(0, 0, 75, 24), &app);
+    assert_eq!(areas.rail.width, 74, "the list takes the whole width");
     assert_eq!(app.status.selected().map(|f| f.path.clone()), selected);
 }
 
@@ -14196,7 +14196,7 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
     let steps = [
         (W, whole, merging),
         (100, short, "merging · 2 files in conflict"),
-        (70, "2 · 1 · 0", "merging · 2 in conflict"),
+        (80, "2 conflict · 1 staged · 0", "merging · 2 in conflict"),
         (NARROW_W, whole, merging),
         (40, short, merging),
     ];
@@ -14208,7 +14208,8 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
     }
     let t = dracula();
     for (number, color) in [("2", t.conflict), ("1", t.add), ("0", t.modified)] {
-        assert_eq!(fg_in_row(&mut app, 70, 30, " 2 · 1 · 0", number), color);
+        let row = " 2 conflict · 1 staged · 0";
+        assert_eq!(fg_in_row(&mut app, 80, 30, row, number), color);
     }
 }
 
@@ -14252,7 +14253,7 @@ fn a_rebase_gives_up_its_base_then_the_middle_of_the_branch_and_keeps_the_number
         progress_at(&mut app, 100),
         "rebasing · 1 of 1 · 1 in conflict"
     );
-    assert_eq!(progress_at(&mut app, 70), "rebasing 1/1 · 1 conflict");
+    assert_eq!(progress_at(&mut app, 76), "rebasing 1/1 · 1 conflict");
     for w in [40, 120] {
         assert_eq!(
             progress_at(&mut app, w),
@@ -14382,7 +14383,7 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
     ];
     for name in names {
         review_reads(&mut app, vec![changed_by(&name, "M", &[(2, 1)])]);
-        for w in (70..=160).step_by(10).chain([164]) {
+        for w in (80..=160).step_by(10).chain([76, 164]) {
             let buf = draw(&mut app, w, 20);
             let body = ui::page_areas(buf.area, &app).body;
             let top = row_from(&buf, body.x, body.y);
