@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::app::{App, Location, Msg, View};
+use crate::details::Details;
 use crate::git::worktree::{self, Checkout};
 use crate::herdr::{Client, PluginContext};
 use crate::store::Store;
@@ -136,6 +137,7 @@ pub struct WorktreesState {
     pub outdated: bool,
     pub asked_again: bool,
     pub details: bool,
+    pub pane: Details,
 }
 
 impl WorktreesState {
@@ -174,7 +176,11 @@ impl WorktreesState {
 
     pub fn move_by(&mut self, delta: i32) {
         let last = self.entries.len().saturating_sub(1) as i64;
-        self.sel = (self.sel as i64 + delta as i64).clamp(0, last) as usize;
+        let chosen = (self.sel as i64 + delta as i64).clamp(0, last) as usize;
+        if chosen != self.sel {
+            self.pane.back_to_the_top();
+        }
+        self.sel = chosen;
     }
 
     pub fn location(&self) -> Option<Location> {

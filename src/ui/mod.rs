@@ -20,6 +20,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::Frame;
 
 use crate::app::{App, Focus, InputKind, View};
+use crate::details::Details;
 use crate::theme::Theme;
 use crate::util;
 
@@ -752,8 +753,37 @@ impl App {
             View::Changes => self.changes.focus,
             View::History if self.commit_is_open() => self.history.focus,
             View::History => Focus::Body,
+            View::Branches | View::Worktrees if self.in_the_details() => Focus::Body,
             View::Branches | View::Worktrees => Focus::Rail,
             View::Blame => Focus::Body,
+        }
+    }
+
+    pub fn details_pane(&mut self) -> Option<&mut Details> {
+        match self.page() {
+            View::Branches => Some(&mut self.branches.pane),
+            View::Worktrees => Some(&mut self.worktrees.pane),
+            _ => None,
+        }
+    }
+
+    fn details_pane_now(&self) -> Option<Details> {
+        match self.page() {
+            View::Branches => Some(self.branches.pane),
+            View::Worktrees => Some(self.worktrees.pane),
+            _ => None,
+        }
+    }
+
+    pub fn details_are_long(&self) -> bool {
+        self.details_pane_now().is_some_and(|pane| pane.overflows)
+    }
+
+    pub fn in_the_details(&self) -> bool {
+        match self.details_pane_now() {
+            Some(_) if self.narrow => self.details_shown(),
+            Some(pane) => pane.inside && pane.overflows,
+            None => false,
         }
     }
 

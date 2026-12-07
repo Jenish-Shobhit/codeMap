@@ -2,7 +2,7 @@ use std::path::Path;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 use super::history::{self, Row as CommitRow};
 use super::parts::{self, Span};
@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::branches::{Ahead, BranchesState, Pulls};
 use crate::gh::{Ci, PullRequest, State};
 use crate::git::branch::{short_sha, Branch, Remote, Unique, Upstream};
-use crate::git::progress::Doing;
+use crate::git::progress::{self, Doing};
 use crate::git::worktree::Change;
 use crate::theme::Theme;
 use crate::util;
@@ -46,9 +46,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         Some(branch) => detail(app, branch, body),
         None => vec![Line::new().push(nothing(app), style(t.muted, t.body))],
     };
-    for (row, line) in lines.iter().enumerate().take(body.height as usize) {
-        line.draw(buf, body.x, body.y + row as u16, body.width);
-    }
+    parts::draw_scrolled(buf, body, &lines, &mut app.branches.pane, &t);
 }
 
 pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
@@ -151,7 +149,7 @@ enum Column {
     Chip,
 }
 
-const LEAST_NEEDED_FIRST: [Column; 3] = [Column::Track, Column::Age, Column::Chip];
+const FIRST_TO_GIVE_WAY: [Column; 3] = [Column::Age, Column::Track, Column::Chip];
 
 impl Columns {
     fn beside_the_name(&self) -> usize {
@@ -170,20 +168,104 @@ impl Columns {
             Column::Chip => Columns { chip: 0, ..self },
         }
     }
+
+    fn giving_way(self) -> Vec<Columns> {
+        let fewer = FIRST_TO_GIVE_WAY.iter().scan(self, |kept, column| {
+            *kept = kept.without(*column);
+            Some(*kept)
+        });
+        std::iter::once(self).chain(fewer).collect()
+    }
+
+    fn before_the_words(&self) -> usize {
+        match self.track {
+            0 => AFTER_NAME,
+            _ => GAP,
+        }
+    }
 }
 
 fn columns(widest: Columns, width: usize) -> Columns {
-    let fewest = widest.name.min(FEWEST_NAME_LETTERS);
-    let mut at = widest;
-    for column in LEAST_NEEDED_FIRST {
-        if at.beside_the_name() + fewest <= width {
-            break;
-        }
-        at = at.without(column);
-    }
+    let giving_way = widest.giving_way();
+    let at = giving_way
+        .iter()
+        .find(|at| at.beside_the_name() + widest.name <= width)
+        .or(giving_way.last())
+        .copied()
+        .unwrap_or(widest);
     Columns {
         name: widest.name.min(width.saturating_sub(at.beside_the_name())),
         ..at
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Way {
+    columns: Columns,
+    least_name: usize,
+    said: Option<usize>,
+}
+
+fn ways_to_fit(at: Columns, own_name: usize, forms: usize) -> Vec<Way> {
+    let whole = own_name.min(at.name);
+    let columns = at.giving_way();
+    let bare = *columns.last().unwrap_or(&at);
+    let mut ways = Vec::new();
+    for said in (0..forms).map(Some) {
+        ways.extend(columns.iter().map(|&columns| Way {
+            columns,
+            least_name: whole,
+            said,
+        }));
+        ways.push(Way {
+            columns: bare,
+            least_name: whole.min(FEWEST_NAME_LETTERS),
+            said,
+        });
+    }
+    if let Some(shortest) = forms.checked_sub(1) {
+        ways.push(Way {
+            columns: bare,
+            least_name: whole.min(1),
+            said: Some(shortest),
+        });
+    }
+    ways.push(Way {
+        columns: at,
+        least_name: 0,
+        said: None,
+    });
+    ways
+}
+
+fn words_width(way: &Way, widths: &[usize]) -> usize {
+    way.said
+        .map_or(0, |at| way.columns.before_the_words() + widths[at])
+}
+
+fn fitted(at: Columns, own_name: usize, widths: &[usize], width: usize) -> Way {
+    let fits = |way: &Way| {
+        way.columns.beside_the_name() + way.least_name + words_width(way, widths) <= width
+    };
+    let way = ways_to_fit(at, own_name, widths.len())
+        .into_iter()
+        .find(fits)
+        .unwrap_or(Way {
+            columns: at,
+            least_name: 0,
+            said: None,
+        });
+    let room = width.saturating_sub(way.columns.beside_the_name() + words_width(&way, widths));
+    let name = match way.said {
+        Some(_) => at.name.min(room).max(way.least_name),
+        None => at.name,
+    };
+    Way {
+        columns: Columns {
+            name,
+            ..way.columns
+        },
+        ..way
     }
 }
 
@@ -219,16 +301,42 @@ fn widest(state: &BranchesState, rows: &[Row]) -> Columns {
     }
 }
 
-fn under_way_on(app: &App, branch: &Branch) -> Vec<String> {
-    let doing = app.status.doing.as_ref();
-    let here = match doing.and_then(Doing::rebased_branch) {
+fn is_under_way_on(app: &App, branch: &Branch) -> bool {
+    match app.status.doing.as_ref().and_then(Doing::rebased_branch) {
         Some(rebased) => rebased == branch.name,
         None => branch.current,
-    };
-    match here {
-        true => parts::under_way_longest_first(doing, app.status.conflicts.len()),
-        false => Vec::new(),
     }
+}
+
+fn without_the_rebased_name(doing: &Doing) -> Doing {
+    match doing {
+        Doing::Rebasing { onto, step, .. } => Doing::Rebasing {
+            branch: None,
+            onto: onto.clone(),
+            step: *step,
+        },
+        other => other.clone(),
+    }
+}
+
+fn said_on_the_row(app: &App, branch: &Branch) -> Vec<String> {
+    if !is_under_way_on(app, branch) {
+        return Vec::new();
+    }
+    let doing = app.status.doing.as_ref().map(without_the_rebased_name);
+    parts::under_way_longest_first(doing.as_ref(), app.status.conflicts.len())
+}
+
+fn said_in_full(app: &App, branch: &Branch) -> Option<String> {
+    if !is_under_way_on(app, branch) {
+        return None;
+    }
+    progress::under_way(app.status.doing.as_ref(), app.status.conflicts.len())
+        .map(|words| parts::shown(&words))
+}
+
+fn name_in(name: &str, cells: usize) -> String {
+    util::pad(&util::truncate_middle(&parts::shown(name), cells), cells)
 }
 
 fn branch_line(
@@ -248,59 +356,40 @@ fn branch_line(
     } else {
         style(t.text, bg)
     };
+    let widths: Vec<usize> = under_way.iter().map(|words| util::width(words)).collect();
+    let own_name = util::width(&parts::shown(&branch.name));
+    let way = fitted(*at, own_name, &widths, width);
+    let shown = way.columns;
     let mark = if branch.current { "● " } else { "  " };
     let mut left: Vec<Span> = vec![
         (mark.to_string(), style(t.add, bg)),
-        (util::pad(&parts::shown(&branch.name), at.name), name),
+        (name_in(&branch.name, shown.name), name),
     ];
-    let mut track: Vec<Span> = Vec::new();
-    if at.track > 0 {
-        track.push((" ".repeat(AFTER_NAME), plain));
-        track.extend(parts::fill_to(row.track, at.track, plain));
+    if shown.track > 0 {
+        left.push((" ".repeat(AFTER_NAME), plain));
+        left.extend(parts::fill_to(row.track, shown.track, plain));
+    }
+    if let Some(said) = way.said.and_then(|at| under_way.get(at)) {
+        left.push((" ".repeat(shown.before_the_words()), plain));
+        left.push((said.clone(), style(t.conflict, bg)));
     }
     let mut right: Vec<Span> = Vec::new();
-    if at.chip > 0 {
+    if shown.chip > 0 {
         right.push(gap());
         let chip: Vec<Span> = row.chip.into_iter().collect();
-        right.extend(parts::fill_to(chip, at.chip, plain));
+        right.extend(parts::fill_to(chip, shown.chip, plain));
     }
-    if at.age > 0 {
+    if shown.age > 0 {
         right.push(gap());
-        right.push((format!("{:>w$}", row.age, w = at.age), plain));
+        right.push((format!("{:>w$}", row.age, w = shown.age), plain));
     }
     right.push((" ".repeat(TRAILING), plain));
-    let fixed = parts::spans_width(&left) + parts::spans_width(&right);
-    let beside_track = width.saturating_sub(fixed + parts::spans_width(&track) + GAP);
-    let in_place_of_track = width.saturating_sub(fixed + AFTER_NAME);
-    let warning = style(t.conflict, bg);
-    if let Some(said) = parts::longest_that_fits(under_way, beside_track) {
-        left.extend(track);
-        left.push(gap());
-        left.push((said.clone(), warning));
-    } else if let Some(said) =
-        parts::longest_that_fits(under_way, in_place_of_track).filter(|_| !track.is_empty())
-    {
-        left.push((" ".repeat(AFTER_NAME), plain));
-        left.push((said.clone(), warning));
-    } else {
-        left.extend(track);
-    }
     let between = width.saturating_sub(parts::spans_width(&left) + parts::spans_width(&right));
     Line::new()
         .fill(bg)
         .extend(left)
         .push(" ".repeat(between), plain)
         .extend(right)
-}
-
-fn top_showing(chosen: usize, top: usize, height: usize) -> usize {
-    if chosen <= top {
-        chosen.saturating_sub(1)
-    } else if chosen >= top + height {
-        chosen + 1 - height
-    } else {
-        top
-    }
 }
 
 fn listed(total: usize, have: usize, cap: usize, room: usize) -> (usize, usize) {
@@ -310,7 +399,7 @@ fn listed(total: usize, have: usize, cap: usize, room: usize) -> (usize, usize) 
         false => fits.saturating_sub(1).max(fits.min(1)),
     };
     let shown = shown.min(have);
-    match shown < fits {
+    match shown > 0 && shown < fits {
         true => (shown, total - shown),
         false => (shown, 0),
     }
@@ -364,8 +453,14 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         remotes.len() + 1
     };
     let height = (area.height as usize).saturating_sub(below).max(1);
-    let top = top_showing(state.sel + 1, state.scroll.min(state.local.len()), height);
     let width = (area.width as usize).saturating_sub(1);
+    let window = parts::window(
+        state.local.len(),
+        height.saturating_sub(1),
+        1,
+        state.sel,
+        state.scroll,
+    );
     let measured: Vec<Row> = state
         .local
         .iter()
@@ -373,19 +468,20 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         .collect();
     let at = columns(widest(state, &measured), width);
     let mut rail = Rail::new(buf, area, t);
-    if top == 0 {
-        rail.section(&format!("local · {}", state.local.len()));
-    }
-    let first = top.saturating_sub(1);
-    let room = height - usize::from(top == 0);
-    for (i, branch) in state.local.iter().enumerate().skip(first).take(room) {
+    let title = format!("local · {}", state.local.len());
+    rail.line(parts::title_line(&title, window.above, width, &t));
+    let shown = state.local.iter().enumerate().skip(window.top);
+    for (i, branch) in shown.take(window.shown) {
         let selected = i == state.sel;
         let bg = if selected { t.active_row } else { t.rail };
         let row = row_of(state, branch, bg, now, &t);
-        let under_way = under_way_on(app, branch);
+        let under_way = said_on_the_row(app, branch);
         rail.line(branch_line(
             branch, row, &at, width, selected, &under_way, &t,
         ));
+    }
+    if window.below {
+        rail.line(parts::more_below_line(width, &t, t.rail));
     }
     if !remotes.is_empty() {
         rail.blank();
@@ -398,7 +494,7 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
             rail.line(line);
         }
     }
-    top
+    window.top
 }
 
 fn labelled(label: &str, t: &Theme) -> Line<'static> {
@@ -410,51 +506,95 @@ fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
     Line::new().push(text, style(t.muted, t.body))
 }
 
-fn fitted_after(
-    line: Line<'static>,
-    between: &str,
-    under_way: &[String],
-    width: usize,
-    t: &Theme,
-) -> Vec<Line<'static>> {
-    let warning = style(t.conflict, t.body);
-    let room = width.saturating_sub(line.width() + util::width(between));
-    if let Some(said) = parts::longest_that_fits(under_way, room) {
-        let beside = line
-            .push(between.to_string(), style(t.muted, t.body))
-            .push(said.clone(), warning);
-        return vec![beside];
+const BESIDE_THE_NAME: &str = "   ";
+const FEWEST_PATH_LETTERS: usize = 12;
+const LISTS_KEEP: usize = TITLES_AROUND_THE_LISTS + COMMITS_IN_THE_SIDE + FILES_IN_THE_SIDE;
+
+fn said_beside_the_name(
+    branch: &Branch,
+    room: usize,
+    home: Option<&Path>,
+) -> Option<(String, bool)> {
+    if branch.current {
+        return Some(("current branch".into(), false));
     }
-    match parts::longest_that_fits(under_way, width).or(under_way.last()) {
-        Some(said) => vec![line, Line::new().push(said.clone(), warning)],
-        None => vec![line],
-    }
+    let path = parts::shown(&util::tilde(branch.elsewhere.as_ref()?, home));
+    let said = "checked out in ";
+    let path_room = room.saturating_sub(util::width(said));
+    let fits = util::width(&path) <= path_room || path_room >= FEWEST_PATH_LETTERS;
+    fits.then(|| {
+        (
+            format!("{said}{}", util::truncate_left(&path, path_room)),
+            true,
+        )
+    })
 }
 
-fn heading(
-    branch: &Branch,
-    under_way: &[String],
-    width: usize,
-    t: &Theme,
-    home: Option<&Path>,
-) -> Vec<Line<'static>> {
-    let name = Line::new().push(parts::shown(&branch.name), bold(style(t.text, t.body)));
-    if branch.current {
-        let current = name.push("   current branch", style(t.muted, t.body));
-        return fitted_after(current, BETWEEN, under_way, width, t);
-    }
-    if !under_way.is_empty() {
-        return fitted_after(name, "   ", under_way, width, t);
-    }
-    let Some(path) = &branch.elsewhere else {
-        return vec![name];
+fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Vec<Line<'static>> {
+    let look = bold(style(t.text, t.body));
+    let name = parts::shown(&branch.name);
+    let mut lines: Vec<Line> = parts::wrap(&name, width)
+        .into_iter()
+        .map(|row| Line::new().push(row, look))
+        .collect();
+    let last_width = lines.last().map_or(0, Line::width);
+    let room = width.saturating_sub(last_width + util::width(BESIDE_THE_NAME));
+    let tone = |elsewhere: bool| match elsewhere {
+        true => t.modified,
+        false => t.muted,
     };
-    let said = "   checked out in ";
-    let room = width.saturating_sub(name.width() + util::width(said));
-    vec![name.push(said, style(t.modified, t.body)).push(
-        util::truncate_left(&parts::shown(&util::tilde(path, home)), room),
-        style(t.modified, t.body),
-    )]
+    let beside =
+        said_beside_the_name(branch, room, home).filter(|(said, _)| util::width(said) <= room);
+    if let Some((said, elsewhere)) = beside {
+        if let Some(last) = lines.pop() {
+            lines.push(
+                last.push(BESIDE_THE_NAME, style(t.muted, t.body))
+                    .push(said, style(tone(elsewhere), t.body)),
+            );
+        }
+        return lines;
+    }
+    if let Some((said, elsewhere)) = said_beside_the_name(branch, width, home) {
+        lines.push(Line::new().push(said, style(tone(elsewhere), t.body)));
+    }
+    lines
+}
+
+fn under_way_lines(said: Option<String>, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    let warning = style(t.conflict, t.body);
+    said.map(|words| parts::in_parts(&words, width))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| Line::new().push(row, warning))
+        .collect()
+}
+
+pub(super) fn labelled_rows(
+    label: &str,
+    words: &str,
+    width: usize,
+    look: Style,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let label_width = LABEL.max(util::width(label) + GAP);
+    let room = width.saturating_sub(label_width).max(1);
+    parts::in_parts(words, room)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let label = if i == 0 { label } else { "" };
+            Line::new()
+                .push(util::pad(label, label_width), style(t.text2, t.body))
+                .push(row, look)
+        })
+        .collect()
+}
+
+fn muted_rows(words: &str, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    parts::in_parts(words, width.max(1))
+        .into_iter()
+        .map(|row| muted(row, t))
+        .collect()
 }
 
 pub fn upstream_words(upstream: &Upstream) -> String {
@@ -469,11 +609,16 @@ pub fn upstream_words(upstream: &Upstream) -> String {
     format!("{} · {how_far}", parts::shown(&upstream.name))
 }
 
-fn upstream_line(branch: &Branch, t: &Theme) -> Line<'static> {
-    let line = labelled("upstream", t);
+fn upstream_lines(branch: &Branch, width: usize, t: &Theme) -> Vec<Line<'static>> {
     match &branch.upstream {
-        Some(upstream) => line.push(upstream_words(upstream), style(t.text, t.body)),
-        None => line.push("none", style(t.muted, t.body)),
+        Some(upstream) => labelled_rows(
+            "upstream",
+            &upstream_words(upstream),
+            width,
+            style(t.text, t.body),
+            t,
+        ),
+        None => vec![labelled("upstream", t).push("none", style(t.muted, t.body))],
     }
 }
 
@@ -555,40 +700,63 @@ pub fn checks_words(pull: &PullRequest) -> String {
     }
 }
 
-fn pull_lines(state: &BranchesState, branch: &Branch, t: &Theme) -> Vec<Line<'static>> {
+fn pull_lines(
+    state: &BranchesState,
+    branch: &Branch,
+    width: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
     let label = || labelled("pull request", t);
     let pulls = match &state.pulls {
         Pulls::NotAsked | Pulls::Reading => {
             return vec![label().push("reading…", style(t.muted, t.body))]
         }
         Pulls::Unknown(why) => {
-            return vec![muted(
-                format!("no pull request information · {}", parts::shown(why)),
-                t,
-            )]
+            let said = format!("no pull request information · {}", parts::shown(why));
+            return muted_rows(&said, width, t);
         }
         Pulls::Known(pulls) => pulls,
     };
     let Some(pull) = pulls.get(&branch.name) else {
         return vec![label().push("none", style(t.muted, t.body))];
     };
-    let title = label()
-        .push(format!("#{} ", pull.number), style(t.text2, t.body))
-        .push(parts::shown(&pull.title), style(t.text, t.body));
-    let mut facts = labelled("", t)
-        .push(pull.state.word(), style(state_color(pull.state, t), t.body))
-        .push(
-            format!(" · into {} · ", parts::shown(&pull.base)),
-            style(t.muted, t.body),
-        )
-        .push(checks_words(pull), style(t.text2, t.body));
-    if let Some(ci) = pull.checks.ci() {
-        facts = facts.push(format!(" {}", ci.mark()), style(ci_color(ci, t), t.body));
+    let title = format!("#{} {}", pull.number, parts::shown(&pull.title));
+    let room = width.saturating_sub(LABEL).max(1);
+    let mut lines: Vec<Line> = parts::wrap(&title, room)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            labelled(if i == 0 { "pull request" } else { "" }, t).push(row, style(t.text, t.body))
+        })
+        .collect();
+    let facts = [
+        pull.state.word().to_string(),
+        format!("into {}", parts::shown(&pull.base)),
+        checks_words(pull),
+    ];
+    let mark = pull.checks.ci().map(|ci| (format!(" {}", ci.mark()), ci));
+    let mark_width = mark.as_ref().map_or(0, |(said, _)| util::width(said));
+    let rows = parts::joined_lines(&facts, BETWEEN, room.saturating_sub(mark_width).max(1));
+    let count = rows.len();
+    for (i, row) in rows.into_iter().enumerate() {
+        let mut line = labelled("", t);
+        let rest = match row.strip_prefix(pull.state.word()) {
+            Some(rest) if i == 0 => {
+                line = line.push(pull.state.word(), style(state_color(pull.state, t), t.body));
+                rest.to_string()
+            }
+            _ => row,
+        };
+        line = line.push(rest, style(t.text2, t.body));
+        if let Some((said, ci)) = mark.as_ref().filter(|_| i + 1 == count) {
+            line = line.push(said.clone(), style(ci_color(*ci, t), t.body));
+        }
+        lines.push(line);
     }
-    vec![title, facts]
+    lines
 }
 
-fn last_commit_line(branch: &Branch, now: i64, t: &Theme) -> Line<'static> {
+fn last_commit_lines(branch: &Branch, width: usize, now: i64, t: &Theme) -> Vec<Line<'static>> {
     let mut facts = vec![short_sha(&branch.tip).to_string()];
     if !branch.author.is_empty() {
         facts.push(parts::shown(&branch.author));
@@ -596,7 +764,13 @@ fn last_commit_line(branch: &Branch, now: i64, t: &Theme) -> Line<'static> {
     if branch.time > 0 {
         facts.push(util::ago_in_words(branch.time, now));
     }
-    labelled("last commit", t).push(facts.join(BETWEEN), style(t.text, t.body))
+    labelled_rows(
+        "last commit",
+        &facts.join(BETWEEN),
+        width,
+        style(t.text, t.body),
+        t,
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -731,17 +905,18 @@ fn detail(app: &App, branch: &Branch, body: Rect) -> Vec<Line<'static>> {
     let state = &app.branches;
     let width = body.width as usize;
     let now = util::now_unix();
-    let under_way = under_way_on(app, branch);
-    let mut lines = heading(branch, &under_way, width, &t, app.settings.home.as_deref());
+    let mut lines = heading(branch, width, &t, app.settings.home.as_deref());
+    lines.extend(under_way_lines(said_in_full(app, branch), width, &t));
     lines.push(Line::new());
-    lines.push(upstream_line(branch, &t));
+    lines.extend(upstream_lines(branch, width, &t));
     lines.extend(against_line(state, branch, width, &t));
-    lines.extend(pull_lines(state, branch, &t));
-    lines.push(last_commit_line(branch, now, &t));
+    lines.extend(pull_lines(state, branch, width, &t));
+    lines.extend(last_commit_lines(branch, width, now, &t));
     lines.push(Line::new());
+    let left = (body.height as usize).saturating_sub(lines.len());
     let space = Space {
         width,
-        room: (body.height as usize).saturating_sub(lines.len()),
+        room: left.max(LISTS_KEEP),
         now,
     };
     lines.extend(ahead_lines(state, branch, space, &t));
@@ -833,58 +1008,125 @@ mod tests {
     }
 
     #[test]
-    fn the_list_scrolls_to_keep_the_selection_and_its_title_in_view() {
-        assert_eq!(top_showing(1, 0, 5), 0);
-        assert_eq!(top_showing(5, 0, 5), 1, "down past the last row");
-        assert_eq!(top_showing(4, 1, 5), 1, "already in view");
-        assert_eq!(top_showing(2, 4, 5), 1, "up");
-        assert_eq!(top_showing(1, 4, 5), 0, "the first branch brings the title");
-    }
-
-    #[test]
-    fn a_narrow_row_cuts_the_name_then_drops_the_least_needed_column() {
+    fn a_narrow_list_drops_the_age_then_the_track_then_the_chip_before_it_cuts_a_name() {
         let widest = Columns {
-            name: 10,
+            name: 20,
             track: 11,
             chip: 7,
             age: AGE_WIDTH,
         };
-        assert_eq!(columns(widest, 55), widest);
+        let all = widest.beside_the_name() + widest.name;
+        assert_eq!(columns(widest, all), widest);
+        assert_eq!(columns(widest, all - 1), Columns { age: 0, ..widest });
+        let no_age = Columns { age: 0, ..widest };
+        let no_track = Columns { track: 0, ..no_age };
+        assert_eq!(columns(widest, no_age.beside_the_name() + 20 - 1), no_track);
+        let no_chip = Columns {
+            chip: 0,
+            ..no_track
+        };
         assert_eq!(
-            columns(widest, 42),
-            Columns { name: 9, ..widest },
-            "the name is cut first"
+            columns(widest, no_track.beside_the_name() + 20 - 1),
+            no_chip
         );
         assert_eq!(
-            columns(widest, 33),
+            columns(widest, no_chip.beside_the_name() + 20 - 1),
             Columns {
-                name: 10,
-                track: 0,
-                ..widest
-            }
-        );
-        assert_eq!(
-            columns(widest, 20),
-            Columns {
-                name: 8,
-                track: 0,
-                age: 0,
-                ..widest
-            }
-        );
-        assert_eq!(
-            columns(widest, 6),
-            Columns {
-                name: 3,
-                track: 0,
-                chip: 0,
-                age: 0
-            }
+                name: 19,
+                ..no_chip
+            },
+            "the name is cut only when nothing else is left to give way"
         );
         for width in 0..80 {
             let at = columns(widest, width);
             assert!(at.name + at.beside_the_name() <= width.max(MARK + TRAILING));
         }
+    }
+
+    #[test]
+    fn a_name_cut_in_the_list_keeps_its_start_and_its_end() {
+        assert_eq!(name_in("feature/login-page-a", 12), "featur…age-a");
+        assert_eq!(name_in("feature/login-page-b", 12), "featur…age-b");
+        assert_eq!(name_in("main", 12), "main        ");
+    }
+
+    #[test]
+    fn a_row_with_something_under_way_gives_up_columns_then_name_then_words() {
+        let widest = Columns {
+            name: 20,
+            track: 11,
+            chip: 7,
+            age: AGE_WIDTH,
+        };
+        let said = [
+            "rebasing onto main · 25 of 50 · 1 file in conflict",
+            "rebasing · 25 of 50 · 1 conflict",
+            "rebasing 25/50 · 1 conflict",
+            "rebasing · 1 conflict",
+            "rebasing 25/50",
+            "rebasing",
+        ];
+        let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
+        let alone = |words: usize| MARK + TRAILING + AFTER_NAME + FEWEST_NAME_LETTERS + words;
+        let everything = widest.beside_the_name() + 20 + GAP + widths[0];
+        let way = fitted(widest, 20, &widths, everything);
+        assert_eq!((way.columns, way.said), (widest, Some(0)));
+        let way = fitted(widest, 20, &widths, everything - 1);
+        assert_eq!(
+            (way.columns, way.said),
+            (Columns { age: 0, ..widest }, Some(0)),
+            "the age goes first"
+        );
+        let bare = Columns {
+            track: 0,
+            chip: 0,
+            age: 0,
+            ..widest
+        };
+        let way = fitted(widest, 20, &widths, alone(widths[0]) + 12 - 1);
+        assert_eq!(
+            (way.columns, way.said),
+            (Columns { name: 19, ..bare }, Some(0)),
+            "then every column, then letters from the middle of the name"
+        );
+        let way = fitted(widest, 20, &widths, alone(widths[0]) - 1);
+        assert_eq!(way.said, Some(1), "and only then fewer words");
+        for width in 0..140 {
+            let at = columns(widest, width);
+            let way = fitted(at, 20, &widths, width);
+            let used =
+                way.columns.beside_the_name() + way.columns.name + words_width(&way, &widths);
+            assert!(used <= width.max(MARK + TRAILING), "{width}: {way:?}");
+            if alone(widths[4]) <= width {
+                assert!(
+                    way.said.is_some_and(|at| at <= 4),
+                    "{width}: room for {:?} alone, so it is said",
+                    said[4]
+                );
+            }
+            if let Some(at) = way.said.filter(|at| *at > 0) {
+                assert!(
+                    alone(widths[at - 1]) > width,
+                    "{width}: {:?} fits with the name cut and no columns",
+                    said[at - 1]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_rebased_branch_is_not_named_again_on_its_own_row() {
+        let doing = Doing::Rebasing {
+            branch: Some("topic".into()),
+            onto: Some("main".into()),
+            step: None,
+        };
+        let said = progress::under_way_longest_first(Some(&without_the_rebased_name(&doing)), 0);
+        assert!(
+            said.iter().all(|words| !words.contains("topic")),
+            "{said:?}"
+        );
+        assert_eq!(said[0], "rebasing onto main");
     }
 
     #[test]
@@ -919,6 +1161,11 @@ mod tests {
         assert_eq!(listed(5, 5, usize::MAX, 3), (2, 3));
         assert_eq!(listed(5, 5, 8, 1), (1, 0), "the title already counts them");
         assert_eq!(listed(5, 5, 8, 0), (0, 0));
+        assert_eq!(
+            listed(5, 0, 8, 4),
+            (0, 0),
+            "with nothing listed there is nothing to count past"
+        );
     }
 
     fn commit(n: usize) -> Commit {

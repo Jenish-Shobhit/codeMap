@@ -1,8 +1,11 @@
 use std::collections::HashSet;
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use super::{bold, style};
+use super::{bold, style, Line};
+use crate::details::Details;
 use crate::git::graph::{Label, RefKind};
 use crate::git::progress::{self, Doing};
 use crate::theme::Theme;
@@ -55,6 +58,93 @@ pub const BESIDE_THE_MARK: usize = 2;
 pub fn with_mark(left: Vec<Span>, mark: &str, width: usize, t: &Theme, bg: Color) -> Vec<Span> {
     let right = vec![(mark.to_string(), style(t.text2, bg))];
     super::diff::spread(left, right, width, style(t.text, bg))
+}
+
+pub fn title_line(title: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
+    let look = bold(style(t.text2, t.rail));
+    if !more_above {
+        return Line::new().push(title.to_string(), look);
+    }
+    let room = width.saturating_sub(util::width(MORE_ABOVE) + BESIDE_THE_MARK);
+    let left = vec![(util::truncate(title, room), look)];
+    Line::new().extend(with_mark(left, MORE_ABOVE, width, t, t.rail))
+}
+
+pub fn more_below_line(width: usize, t: &Theme, bg: Color) -> Line<'static> {
+    Line::new().extend(with_mark(Vec::new(), MORE_BELOW, width, t, bg))
+}
+
+pub fn more_above_line(width: usize, t: &Theme, bg: Color) -> Line<'static> {
+    Line::new().extend(with_mark(Vec::new(), MORE_ABOVE, width, t, bg))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub top: usize,
+    pub shown: usize,
+    pub above: bool,
+    pub below: bool,
+}
+
+pub fn window(total: usize, room: usize, rows_each: usize, chosen: usize, top: usize) -> Window {
+    let rows_each = rows_each.max(1);
+    if total.saturating_mul(rows_each) <= room {
+        return Window {
+            top: 0,
+            shown: total,
+            above: false,
+            below: false,
+        };
+    }
+    let fit_above_the_mark = (room.saturating_sub(1) / rows_each).max(1);
+    let fit_to_the_end = (room / rows_each).max(1);
+    let chosen = chosen.min(total - 1);
+    let top = top
+        .min(chosen)
+        .max((chosen + 1).saturating_sub(fit_above_the_mark));
+    let last_top = total.saturating_sub(fit_to_the_end);
+    if top >= last_top {
+        return Window {
+            top: last_top,
+            shown: total - last_top,
+            above: last_top > 0,
+            below: false,
+        };
+    }
+    Window {
+        top,
+        shown: fit_above_the_mark,
+        above: top > 0,
+        below: true,
+    }
+}
+
+pub fn draw_scrolled(
+    buf: &mut Buffer,
+    body: Rect,
+    lines: &[Line<'static>],
+    details: &mut Details,
+    t: &Theme,
+) {
+    let width = body.width as usize;
+    let showing = details.fit(lines.len(), body.height as usize);
+    let above = showing.above.then(|| more_above_line(width, t, t.body));
+    let below = showing.below.then(|| more_below_line(width, t, t.body));
+    let shown = lines.iter().skip(showing.top).take(showing.rows);
+    let rows = above.iter().chain(shown).chain(below.iter());
+    for (row, line) in rows.enumerate() {
+        line.draw(buf, body.x, body.y + row as u16, body.width);
+    }
+}
+
+pub const BETWEEN_PARTS: &str = " · ";
+
+pub fn in_parts(words: &str, width: usize) -> Vec<String> {
+    let pieces: Vec<String> = words.split(BETWEEN_PARTS).map(str::to_string).collect();
+    joined_lines(&pieces, BETWEEN_PARTS, width)
+        .iter()
+        .flat_map(|line| wrap(line, width))
+        .collect()
 }
 
 pub fn chip(name: &str, fill: Color, t: &Theme) -> Span {
@@ -1244,6 +1334,72 @@ mod tests {
                 for row in &rows {
                     assert!(spans_width(row) <= width, "{width}: {row:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_window_keeps_the_choice_in_view_and_marks_what_is_hidden() {
+        let all = window(4, 10, 1, 3, 0);
+        assert_eq!(
+            all,
+            Window {
+                top: 0,
+                shown: 4,
+                above: false,
+                below: false
+            }
+        );
+        let first = window(20, 6, 1, 0, 0);
+        assert_eq!(
+            (first.top, first.shown, first.above, first.below),
+            (0, 5, false, true)
+        );
+        let down = window(20, 6, 1, 7, 0);
+        assert_eq!(
+            (down.top, down.shown, down.above, down.below),
+            (3, 5, true, true)
+        );
+        let back_up = window(20, 6, 1, 2, 3);
+        assert_eq!(back_up.top, 2);
+        let last = window(20, 6, 1, 19, 3);
+        assert_eq!(
+            (last.top, last.shown, last.above, last.below),
+            (14, 6, true, false)
+        );
+        let pairs = window(9, 9, 2, 8, 0);
+        assert_eq!((pairs.top, pairs.shown, pairs.below), (5, 4, false));
+        for total in 1..12 {
+            for room in 0..12 {
+                for chosen in 0..total {
+                    for top in 0..total {
+                        let at = window(total, room, 2, chosen, top);
+                        assert!(at.top <= chosen && chosen < at.top + at.shown, "{at:?}");
+                        assert_eq!(at.above, at.top > 0);
+                        assert_eq!(at.below, at.top + at.shown < total);
+                        let rows = 2 * at.shown + usize::from(at.below);
+                        assert!(rows <= room.max(3), "{total} {room}: {at:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn words_in_parts_wrap_between_their_parts_and_never_end_on_a_dot() {
+        let said = "rebasing topic onto main · 25 of 50 · 1 file in conflict";
+        assert_eq!(in_parts(said, 80), [said]);
+        assert_eq!(
+            in_parts(said, 30),
+            ["rebasing topic onto main", "25 of 50 · 1 file in conflict"]
+        );
+        for width in 1..60 {
+            for row in in_parts(said, width) {
+                assert!(
+                    !row.ends_with('·') && !row.starts_with('·'),
+                    "{width}: {row:?}"
+                );
+                assert!(util::width(&row) <= width, "{width}: {row:?}");
             }
         }
     }

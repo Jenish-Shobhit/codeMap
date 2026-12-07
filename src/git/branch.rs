@@ -102,10 +102,8 @@ fn count_after(track: &str, word: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn parse_branch(record: &[&str]) -> Option<Branch> {
-    let [refname, tip, upstream, track, head, worktree, time, author] = record else {
-        return None;
-    };
+fn parse_branch(record: &[&str; FIELDS_OF_A_BRANCH]) -> Option<Branch> {
+    let [refname, tip, upstream, track, head, worktree, time, author] = record;
     let name = refname
         .trim_start_matches('\n')
         .strip_prefix(LOCAL)?
@@ -131,10 +129,8 @@ fn parse_branch(record: &[&str]) -> Option<Branch> {
 
 pub fn parse_branches(out: &str) -> Vec<Branch> {
     let fields: Vec<&str> = out.split('\0').collect();
-    fields
-        .chunks_exact(FIELDS_OF_A_BRANCH)
-        .filter_map(parse_branch)
-        .collect()
+    let (records, _) = fields.as_chunks::<FIELDS_OF_A_BRANCH>();
+    records.iter().filter_map(parse_branch).collect()
 }
 
 pub fn parse_remotes(names: &str, refs: &str) -> Vec<Remote> {

@@ -385,6 +385,8 @@ const BRANCHES: Sections = &[
             both("D", "delete it, after a question"),
             both("B", "open its pull request, or its page on GitHub"),
             both("y", "copy the branch name"),
+            body("h ←", "back to the list"),
+            note("in long details, the moving keys scroll them"),
         ],
     ),
     ("moving", MOVING),
@@ -399,6 +401,8 @@ const WORKTREES: Sections = &[
             both("e   E", "open the folder in the editor, in VS Code"),
             both("o", "open the folder in the file manager"),
             both("y", "copy its path"),
+            body("h ←", "back to the list"),
+            note("in long details, the moving keys scroll them"),
         ],
     ),
     ("moving", MOVING),
@@ -460,6 +464,7 @@ struct Shown {
     message: bool,
     file_history: bool,
     narrow: bool,
+    long_details: bool,
 }
 
 impl Shown {
@@ -470,6 +475,7 @@ impl Shown {
             message: app.message_chosen(),
             file_history: app.file_history.is_some(),
             narrow: app.narrow,
+            long_details: app.details_are_long(),
         }
     }
 }
@@ -486,6 +492,9 @@ fn tab_does(at: Shown) -> Option<&'static str> {
         View::History if at.narrow && at.file_history => Some("into the diff, back to the commits"),
         View::History | View::Branches | View::Worktrees if at.narrow => {
             Some("the details, back to the list")
+        }
+        View::Branches | View::Worktrees if at.long_details => {
+            Some("into the details, back to the list")
         }
         View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => None,
     }
@@ -540,6 +549,7 @@ pub fn pane(app: &App) -> Pane {
         View::Changes => of(app.changes.focus),
         View::History if app.file_history.is_some() && app.shown_history().show_diff => Pane::Body,
         View::History if app.commit_is_open() => of(app.history.focus),
+        View::Branches | View::Worktrees if app.in_the_details() => Pane::Body,
         View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => Pane::List,
     }
 }
@@ -818,18 +828,23 @@ mod tests {
     fn tab_is_listed_only_where_it_moves_between_two_panes() {
         for page in EVERY_PAGE {
             for (commit_is_open, file_history, narrow) in every_way_a_page_is_shown() {
-                let at = Shown {
-                    page,
-                    commit_is_open,
-                    message: false,
-                    file_history,
-                    narrow,
-                };
-                let listed = tab_does(at).is_some();
-                let moves = matches!(page, View::Files | View::Status | View::Changes)
-                    || (page == View::History && commit_is_open)
-                    || (narrow && matches!(page, View::History | View::Branches | View::Worktrees));
-                assert_eq!(listed, moves, "{at:?}");
+                for long_details in [false, true] {
+                    let at = Shown {
+                        page,
+                        commit_is_open,
+                        message: false,
+                        file_history,
+                        narrow,
+                        long_details,
+                    };
+                    let listed = tab_does(at).is_some();
+                    let details = matches!(page, View::Branches | View::Worktrees);
+                    let moves = matches!(page, View::Files | View::Status | View::Changes)
+                        || (page == View::History && commit_is_open)
+                        || (narrow && (details || page == View::History))
+                        || (long_details && details);
+                    assert_eq!(listed, moves, "{at:?}");
+                }
             }
         }
     }
@@ -851,6 +866,7 @@ mod tests {
             message: false,
             file_history: false,
             narrow,
+            long_details: false,
         };
         assert_eq!(as_said_here(tab, at(false)), tab);
         assert_eq!(as_said_here(tab, at(true)).says, CUSTOM_TAB_WHEN_NARROW);

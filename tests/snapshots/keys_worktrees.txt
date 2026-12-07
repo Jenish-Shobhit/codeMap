@@ -11,6 +11,8 @@
 │  e   E            open the folder in the editor, in VS Code          │
 │  o                open the folder in the file manager                │
 │  y                copy its path                                      │
+│  h ←              back to the list                                   │
+│                   in long details, the moving keys scroll them       │
 │                                                                      │
 │ moving                                                               │
 │  j ↓   k ↑        down, up one row                                   │

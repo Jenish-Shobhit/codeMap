@@ -168,15 +168,15 @@ send `alt e` as `esc` and `e` in one go: codeMap reads that as `alt e`, and an
 | `q` | close |
 | `esc` | step back, see below; with nothing to step back from, close |
 | `ctrl c` | close, even while you type |
-| `tab` | in Files, Status, Review and an opened commit: switch between the list and the body; `shift tab` does the same. In a popup narrower than 70 columns, where one pane shows at a time, it also shows the details in History, Branches and Worktrees, the diff in a file's history, and the file or its details in Customisations, and back |
+| `tab` | in Files, Status, Review and an opened commit: switch between the list and the body; `shift tab` does the same. In Branches and Worktrees, when the details are longer than the pane: into the details and back. In a popup narrower than 70 columns, where one pane shows at a time, it also shows the details in History, Branches and Worktrees, the diff in a file's history, and the file or its details in Customisations, and back |
 | `p` | inside herdr: pin codeMap as a split that follows the focused pane |
 | `T` | inside herdr: open codeMap in its own tab |
 
 `esc` steps back, in this order: out of an opened commit or a commit diff, out
 of a blame or a file's history, out of a line selection in Review, out of the
-preview in Files, the diff in Status or a file read in Customisations. In a
-popup narrower than 70 columns it first goes from the details or the diff back
-to the list.
+preview in Files, the diff in Status, the details in Branches and Worktrees or
+a file read in Customisations. In a popup narrower than 70 columns it first
+goes from the details or the diff back to the list.
 
 `delete` does what `backspace` does wherever `backspace` is listed.
 
@@ -451,6 +451,14 @@ selected.
 | `D` | delete the selected branch, after a question that says what would be lost |
 | `B` | open the branch's pull request, or else its page on GitHub |
 | `y` | copy the branch name |
+| `h` or `←` | in the details: back to the list |
+
+When the details of a branch are longer than the pane, `tab` steps into them
+and the [moving keys](#moving) scroll them; `tab`, `esc`, `h` and `←` go back
+to the list. The other keys of the page work there too. Below 70 columns,
+where the details fill the popup, the moving keys scroll them whenever they
+are longer than the popup. `↑ more` and `↓ more` mark rows hidden above and
+below, in the details and in the list.
 
 ### Worktrees
 
@@ -461,6 +469,9 @@ selected.
 | `e` / `E` | open the worktree's folder in the editor / in VS Code |
 | `o` | open the worktree's folder in the file manager, by the rule `o` follows everywhere |
 | `y` | copy its path |
+| `h` or `←` | in the details: back to the list |
+
+Long details scroll as they do in Branches.
 
 A worktree whose folder is missing has nothing to open: `e`, `E` and `o` say so
 on the last row.

@@ -4033,11 +4033,18 @@ fn on_branch(app: &App) -> String {
 }
 
 fn select_branch(app: &mut App, name: &str) {
+    let reading = app.in_the_details();
+    if reading {
+        key(app, KeyCode::Tab);
+    }
     key(app, KeyCode::Char('g'));
     while on_branch(app) != name {
         let before = app.branches.sel;
         key(app, KeyCode::Char('j'));
         assert_ne!(app.branches.sel, before, "{name} is not listed");
+    }
+    if reading {
+        key(app, KeyCode::Tab);
     }
 }
 
@@ -4327,11 +4334,17 @@ fn a_long_list_scrolls_with_the_selection_and_keeps_the_remotes_in_view() {
     key(&mut app, KeyCode::Char('G'));
     assert_eq!(on_branch(&app), "topic/39");
     let t = frame(&mut app);
-    assert!(t.contains("topic/39") && !t.contains("local · 41"), "{t}");
+    assert!(t.contains("topic/39"), "{t}");
+    assert!(
+        row_with(&t, " local · 41").contains("↑ more"),
+        "the title stays and says branches are hidden above\n{t}"
+    );
+    assert!(!t.contains("↓ more"), "{t}");
     assert!(t.contains(" origin · 1 branch"), "{t}");
     key(&mut app, KeyCode::Char('g'));
     let t = frame(&mut app);
     assert!(t.contains(" local · 41") && t.contains(" ● main"), "{t}");
+    assert!(!t.contains("↑ more") && t.contains("↓ more"), "{t}");
 }
 
 #[test]
@@ -4434,19 +4447,53 @@ fn a_branch_with_a_pull_request_fits_60_by_12_and_40_by_8() {
         "against main  ↑3 ██████████ │ ↓0",
         "pull request  #12 fix: keep both sides of the selector",
         "3 commits not on main",
-        " fix: the second local step",
     ] {
         assert!(wide.contains(needle), "missing {needle:?}\n{wide}");
     }
-    assert!(!wide.contains(" more"), "the title counts them\n{wide}");
-    let against = narrow
+    assert!(
+        wide.lines().last().unwrap_or("").ends_with("↓ more"),
+        "the commits are below\n{wide}"
+    );
+    assert!(
+        !wide.contains("and "),
+        "nothing is counted before it is listed\n{wide}"
+    );
+    let read = read_by_scrolling(app, 60, 12);
+    for needle in [" fix: the second local step", "1 file differs from main"] {
+        assert!(read.contains(needle), "missing {needle:?}\n{read}");
+    }
+    let narrow_read = read_by_scrolling(app, 40, 8);
+    let against = narrow_read
         .lines()
         .find(|line| line.contains("against main  ↑3 █"))
-        .unwrap_or_else(|| panic!("the bars do not fit\n{narrow}"));
+        .unwrap_or_else(|| panic!("the bars do not fit\n{narrow_read}"));
     assert!(against.ends_with("█ │ ↓0"), "{against:?}");
-    assert!(narrow.contains("pull request  #12 fix: keep both side…"));
+    assert!(
+        narrow.contains("pull request  #12 fix: keep both sides")
+            || narrow_read.contains("pull request  #12 fix: keep both sides"),
+        "{narrow_read}"
+    );
+    assert!(
+        narrow_read.contains("of the selector"),
+        "the title wraps\n{narrow_read}"
+    );
+    key(app, KeyCode::Char('g'));
     key(app, KeyCode::Char('?'));
     small_frames(app);
+}
+
+fn read_by_scrolling(app: &mut App, w: u16, h: u16) -> String {
+    key(app, KeyCode::Char('g'));
+    let mut read = ui::buffer_text(&draw(app, w, h));
+    for _ in 0..200 {
+        key(app, KeyCode::Char('j'));
+        let frame = ui::buffer_text(&draw(app, w, h));
+        if read.ends_with(&frame) {
+            break;
+        }
+        read.push_str(&frame);
+    }
+    read
 }
 
 #[test]
@@ -5651,11 +5698,18 @@ fn on_worktree(app: &App) -> std::path::PathBuf {
 }
 
 fn select_worktree(app: &mut App, folder: &std::path::Path) {
+    let reading = app.in_the_details();
+    if reading {
+        key(app, KeyCode::Tab);
+    }
     key(app, KeyCode::Char('g'));
     while on_worktree(app) != folder {
         let before = app.worktrees.sel;
         key(app, KeyCode::Char('j'));
         assert_ne!(app.worktrees.sel, before, "{folder:?} is not listed");
+    }
+    if reading {
+        key(app, KeyCode::Tab);
     }
 }
 
@@ -13529,6 +13583,17 @@ fn row_with<'a>(frame: &'a str, needle: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no row with {needle:?}\n{frame}"))
 }
 
+fn row_after<'a>(frame: &'a str, needle: &str) -> &'a str {
+    let rows: Vec<&str> = frame.lines().collect();
+    let at = rows
+        .iter()
+        .position(|row| row.contains(needle))
+        .unwrap_or_else(|| panic!("no row with {needle:?}\n{frame}"));
+    let column = rows[at].find(needle).unwrap_or(0);
+    let next = rows.get(at + 1).copied().unwrap_or("");
+    next.get(column..).unwrap_or("").trim_end()
+}
+
 #[test]
 fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
     let repo = a_merge_stopped_in_a_linked_worktree();
@@ -13562,8 +13627,8 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
 
     let at_80 = text_at(&mut app, 80, 24);
     assert!(
-        row_with(&at_80, "linkedb  ").contains("linkedb   1 in conflict"),
-        "{at_80}"
+        row_with(&at_80, "linkedb  ").contains("linkedb   merging"),
+        "what is under way is the last to go\n{at_80}"
     );
     let list_alone = text_at(&mut app, 60, 12);
     assert!(
@@ -13610,32 +13675,32 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     select_branch(&mut app, "linkedb");
     let t = text(&mut app);
     assert!(
-        t.contains("linkedb   current branch · merging other · 1 file in conflict"),
-        "{t}"
+        row_after(&t, "linkedb   current branch").ends_with("merging other · 1 file in conflict"),
+        "a row of its own in the details\n{t}"
     );
     let row = row_with(&t, "● linkedb");
-    assert!(row.contains("no upstream  merging · 1 conflict"), "{t}");
+    assert!(
+        row.contains("● linkedb    merging other · 1 file in conflict"),
+        "the columns give way to what is under way\n{t}"
+    );
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
         Some(theme.conflict)
     );
-    assert_eq!(
-        colour_at(&mut app, "merging · 1 conflict"),
-        Some(theme.conflict)
-    );
     for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
         let frame = text_at(&mut app, w, h);
         let row = row_with(&frame, "● linkedb");
-        assert!(row.contains(" conflict"), "{w}x{h}\n{frame}");
+        assert!(row.contains("linkedb    merging"), "{w}x{h}\n{frame}");
         for row in frame.lines() {
             assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
         }
     }
     key(&mut app, KeyCode::Tab);
     let beside = text_at(&mut app, 60, 12);
-    assert!(
-        row_with(&beside, "linkedb   current branch").contains("merging · 1 file in conflict"),
+    assert_eq!(
+        row_after(&beside, "linkedb   current branch").trim(),
+        "merging other · 1 file in conflict",
         "{beside}"
     );
     let below = text_at(&mut app, 40, 8);
@@ -13678,7 +13743,7 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     select_branch(&mut app, "linkedb");
     let t = text(&mut app);
     assert!(
-        t.contains("linkedb   current branch · merging other"),
+        row_after(&t, "linkedb   current branch").ends_with("merging other"),
         "{t}"
     );
     assert!(!t.contains("in conflict"), "{t}");

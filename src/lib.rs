@@ -6,6 +6,7 @@ pub mod branches;
 pub mod commit;
 pub mod contents;
 pub mod custom;
+pub mod details;
 pub mod files;
 pub mod gh;
 pub mod git;

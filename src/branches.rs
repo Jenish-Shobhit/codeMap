@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::app::{App, Input, InputKind, Msg, View, NO_WORKING_FOLDER};
 use crate::ask::Ask;
+use crate::details::Details;
 use crate::gh::{PullRequest, PullRequests};
 use crate::git::branch::{self, short_name, short_sha, Branch, Branches, Deletion, Merged, Remote};
 use crate::git::progress::{self, Doing};
@@ -41,6 +42,7 @@ pub struct BranchesState {
     pub pulls: Pulls,
     pub reads: u64,
     pub details: bool,
+    pub pane: Details,
 }
 
 impl BranchesState {
@@ -84,7 +86,11 @@ impl BranchesState {
 
     pub fn move_by(&mut self, delta: i32) {
         let last = self.local.len().saturating_sub(1) as i64;
-        self.sel = (self.sel as i64 + delta as i64).clamp(0, last) as usize;
+        let chosen = (self.sel as i64 + delta as i64).clamp(0, last) as usize;
+        if chosen != self.sel {
+            self.pane.back_to_the_top();
+        }
+        self.sel = chosen;
     }
 
     pub fn pull(&self, branch: &str) -> Option<&PullRequest> {

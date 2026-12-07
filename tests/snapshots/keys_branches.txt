@@ -12,6 +12,8 @@
 │  D                delete it, after a question                        │
 │  B                open its pull request, or its page on GitHub       │
 │  y                copy the branch name                               │
+│  h ←              back to the list                                   │
+│                   in long details, the moving keys scroll them       │
 │                                                                      │
 │ moving                                                               │
 │  j ↓   k ↑        down, up one row                                   │
