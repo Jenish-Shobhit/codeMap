@@ -401,9 +401,50 @@ pub fn largest_change(files: &[FileDiff]) -> usize {
     files.iter().map(|f| f.adds() + f.dels()).max().unwrap_or(0)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileColumns {
     pub name: usize,
     pub counts: usize,
+    pub bar: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wanted {
+    pub name: usize,
+    pub counts: usize,
+    pub after_bar: usize,
+}
+
+const KIND_LETTER: usize = 2;
+const BEFORE_THE_COUNTS: usize = 1;
+
+impl FileColumns {
+    pub fn fit(files: &[FileDiff], width: usize, wanted: Wanted) -> FileColumns {
+        let needed = files
+            .iter()
+            .map(|f| util::width(&util::shortest_whole_name(&parts::shown_name(&f.path))))
+            .max()
+            .unwrap_or(0)
+            + BEFORE_THE_COUNTS;
+        let room_beside = |counts: usize, bar: usize| {
+            let after = match bar {
+                0 => 0,
+                cells => cells + wanted.after_bar,
+            };
+            width.saturating_sub(KIND_LETTER + counts + after)
+        };
+        let ways = [(wanted.counts, BAR_CELLS), (wanted.counts, 0), (0, 0)];
+        let (counts, bar) = ways
+            .into_iter()
+            .find(|&(counts, bar)| needed <= room_beside(counts, bar))
+            .unwrap_or((0, 0));
+        let room = room_beside(counts, bar);
+        FileColumns {
+            name: wanted.name.min(room).max(needed.min(room)),
+            counts,
+            bar,
+        }
+    }
 }
 
 pub fn counts_column(files: &[FileDiff], fewest: usize, t: &Theme) -> usize {
@@ -432,15 +473,21 @@ pub fn file_row(
         true => vec![("binary".to_string(), style(t.modified, bg))],
         false => parts::counts(f.adds(), f.dels(), t, bg),
     };
-    Line::new()
+    let line = Line::new()
         .fill(bg)
         .push(
             format!("{} ", f.status.letter()),
             style(super::files::status_color(t, f.status), bg),
         )
-        .push(util::pad(&name, columns.name), name_look)
-        .extend(parts::fill_to(counts, columns.counts, style(t.muted, bg)))
-        .extend(parts::bar(f.adds(), f.dels(), largest, BAR_CELLS, t, bg))
+        .push(util::pad(&name, columns.name), name_look);
+    let line = match columns.counts {
+        0 => line,
+        cells => line.extend(parts::fill_to(counts, cells, style(t.muted, bg))),
+    };
+    match columns.bar {
+        0 => line,
+        cells => line.extend(parts::bar(f.adds(), f.dels(), largest, cells, t, bg)),
+    }
 }
 
 pub fn files_head_parts(files: &[FileDiff], t: &Theme, bg: Color) -> (Span, Vec<Span>) {
@@ -452,11 +499,22 @@ pub fn files_head_parts(files: &[FileDiff], t: &Theme, bg: Color) -> (Span, Vec<
     )
 }
 
-pub fn files_head(files: &[FileDiff], name_w: usize, t: &Theme, bg: Color) -> Line<'static> {
+const BESIDE_THE_TITLE: usize = 3;
+
+pub fn files_head(
+    files: &[FileDiff],
+    columns: &FileColumns,
+    t: &Theme,
+    bg: Color,
+) -> Line<'static> {
     let ((title, look), counts) = files_head_parts(files, t, bg);
+    let title_column = match columns.counts {
+        0 => util::width(&title) + BESIDE_THE_TITLE,
+        _ => columns.name + KIND_LETTER,
+    };
     Line::new()
         .fill(bg)
-        .push(util::pad(&title, name_w + 2), look)
+        .push(util::pad(&title, title_column), look)
         .extend(counts)
 }
 
@@ -559,24 +617,24 @@ fn side(
         diff::draw_lines(buf, body, &top);
         return;
     }
-    let longest = files
-        .iter()
-        .map(|f| util::width(&parts::shown_name(&f.path)))
-        .max()
-        .unwrap_or(0);
-    let counts_w = counts_column(files, 11, t);
-    let room_for_name = w.saturating_sub(2 + counts_w + BAR_CELLS + 1);
-    let columns = FileColumns {
-        name: (longest + 2).max(26).min(room_for_name),
-        counts: counts_w,
-    };
-    top.push(files_head(files, columns.name, t, t.body));
-    let largest = largest_change(files);
     let shown_files = if files.len() > FILES_IN_THE_SIDE + 1 {
         FILES_IN_THE_SIDE
     } else {
         files.len()
     };
+    let longest = files
+        .iter()
+        .map(|f| util::width(&parts::shown_name(&f.path)))
+        .max()
+        .unwrap_or(0);
+    let wanted = Wanted {
+        name: (longest + 2).max(26),
+        counts: counts_column(files, 11, t),
+        after_bar: 1,
+    };
+    let columns = FileColumns::fit(&files[..shown_files], w, wanted);
+    top.push(files_head(files, &columns, t, t.body));
+    let largest = largest_change(files);
     for (i, f) in files.iter().enumerate().take(shown_files) {
         let bg = if i == 0 { t.active_row } else { t.body };
         top.push(file_row(f, &columns, largest, t, bg, i == 0));
@@ -783,5 +841,62 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::diff::unchanged;
+
+    fn files(paths: &[&str]) -> Vec<FileDiff> {
+        paths.iter().map(|p| unchanged(p)).collect()
+    }
+
+    const BESIDE: Wanted = Wanted {
+        name: 26,
+        counts: 11,
+        after_bar: 1,
+    };
+
+    #[test]
+    fn a_file_name_gets_room_from_the_bar_then_the_counts_before_it_is_cut() {
+        let listed = files(&["CHANGELOG.md", "docs/keys.md", "src/again.rs"]);
+        let whole = FileColumns::fit(&listed, 60, BESIDE);
+        assert_eq!((whole.name, whole.counts, whole.bar), (26, 11, BAR_CELLS));
+        let narrow = FileColumns::fit(&listed, 28, BESIDE);
+        assert_eq!((narrow.counts, narrow.bar), (11, 0), "the bar gives way first");
+        assert!(narrow.name > util::width("CHANGELOG.md"), "{narrow:?}");
+        let long = files(&["CONTRIBUTING.md", "tests/no_comments.rs"]);
+        let narrow = FileColumns::fit(&long, 28, BESIDE);
+        assert_eq!((narrow.counts, narrow.bar), (0, 0), "then the counts");
+        assert_eq!(narrow.name, 26);
+        let tiny = FileColumns::fit(&long, 10, BESIDE);
+        assert_eq!((tiny.name, tiny.counts, tiny.bar), (8, 0, 0));
+    }
+
+    #[test]
+    fn a_name_in_the_side_is_never_cut_at_its_start() {
+        let t = Theme::from_config_text("");
+        let listed = files(&[
+            "CHANGELOG.md",
+            "SECURITY.md",
+            "src/again.rs",
+            "src/ui/history.rs",
+        ]);
+        for width in 10..80 {
+            let columns = FileColumns::fit(&listed, width, BESIDE);
+            for f in &listed {
+                let row: String = file_row(f, &columns, 1, &t, t.body, false)
+                    .spans
+                    .iter()
+                    .map(|(text, _)| text.as_str())
+                    .collect();
+                let name = row[2..].split("  ").next().unwrap_or_default().trim();
+                let cut_inside = name.starts_with('…') && !name.starts_with("…/");
+                assert!(!cut_inside, "{name:?} at {width}");
+                assert!(util::width(row.trim_end()) <= width, "{row:?} at {width}");
+            }
+        }
     }
 }

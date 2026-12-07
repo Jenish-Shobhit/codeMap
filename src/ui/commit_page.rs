@@ -4,7 +4,7 @@ use ratatui::style::Color;
 
 use super::code;
 use super::diff::{self, Painter};
-use super::history::{self, FileColumns, BAR_CELLS};
+use super::history::{self, FileColumns, Wanted};
 use super::parts;
 use super::text::{self, Fit};
 use super::{bold, put, style, Areas, Line};
@@ -320,11 +320,12 @@ fn summary(
         lines.push(Line::new().push("no files changed", style(t.muted, bg)));
         return lines;
     }
-    let counts = history::counts_column(files, COUNTS_WIDTH, t);
-    let columns = FileColumns {
-        name: w.saturating_sub(2 + counts + BAR_CELLS + AFTER_BAR).max(8),
-        counts,
+    let wanted = Wanted {
+        name: usize::MAX,
+        counts: history::counts_column(files, COUNTS_WIDTH, t),
+        after_bar: AFTER_BAR,
     };
+    let columns = FileColumns::fit(files, w, wanted);
     let room = h.saturating_sub(lines.len() + 1).max(1);
     let window = parts::window(files.len(), room, 1, chosen.file, 0);
     lines.push(files_head_marked(files, &columns, window.above, w, t, bg));
@@ -356,7 +357,7 @@ fn files_head_marked(
     t: &Theme,
     bg: Color,
 ) -> Line<'static> {
-    let head = history::files_head(files, columns.name, t, bg);
+    let head = history::files_head(files, columns, t, bg);
     if !more_above {
         return head;
     }

@@ -16406,8 +16406,8 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
     assert_eq!(app.status.conflicts.len(), 17);
     let steps = [
         (120, "17 in conflict · 0 staged · 1 not staged"),
-        (80, "17 in conflict · 1 not staged"),
-        (76, "17 in conflict · 1 not staged"),
+        (80, "17 in conflict"),
+        (76, "17 in conflict"),
         (60, "17 in conflict · 0 staged · 1 not staged"),
         (40, "17 in conflict · 1 not staged"),
     ];
@@ -16420,9 +16420,10 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
         );
     }
     let t = dracula();
-    let row = " 17 in conflict · 1 not staged";
+    assert_eq!(fg_in_row(&mut app, 80, 24, " 17 in conflict", "17"), t.conflict);
+    let row = "17 in conflict · 1 not staged";
     for (number, color) in [("17", t.conflict), ("1 not", t.modified)] {
-        assert_eq!(fg_in_row(&mut app, 80, 24, row, number), color);
+        assert_eq!(fg_in_row(&mut app, 40, 24, row, number), color);
     }
 }
 

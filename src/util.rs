@@ -268,7 +268,14 @@ pub fn path_end(path: &str, max: usize) -> Option<String> {
 }
 
 pub fn path_within(path: &str, max: usize) -> String {
-    path_end(path, max).unwrap_or_else(|| truncate_left(path, max))
+    path_end(path, max).unwrap_or_else(|| truncate_middle(path, max))
+}
+
+pub fn shortest_whole_name(path: &str) -> String {
+    match path.trim_end_matches('/').contains('/') {
+        true => format!("…/{}", file_name(path)),
+        false => path.to_string(),
+    }
 }
 
 pub fn pad(s: &str, w: usize) -> String {
@@ -654,6 +661,27 @@ mod tests {
         assert_eq!(truncate_middle(branch, 1), "…");
         assert_eq!(truncate_middle(branch, 0), "");
         assert_eq!(truncate_middle("日本語のブランチ", 9), "日本…ンチ");
+    }
+
+    #[test]
+    fn a_path_is_cut_at_a_folder_and_a_name_with_no_folder_in_its_middle() {
+        assert_eq!(path_within("docs/keys.md", 12), "docs/keys.md");
+        assert_eq!(path_within("docs/keys.md", 9), "…/keys.md");
+        assert_eq!(path_within("CHANGELOG.md", 12), "CHANGELOG.md");
+        assert_eq!(path_within("CHANGELOG.md", 8), "CHAN….md");
+        assert_eq!(path_within("src/again.rs", 8), "src/….rs");
+        for path in ["CHANGELOG.md", "src/again.rs", "a/b/SECURITY.md"] {
+            for max in 0..20 {
+                let cut = path_within(path, max);
+                assert!(width(&cut) <= max, "{path:?} in {max}: {cut:?}");
+                let starts_inside_a_name = cut.starts_with('…') && !cut.starts_with("…/");
+                assert!(max < 2 || !starts_inside_a_name, "{path:?} in {max}: {cut:?}");
+            }
+        }
+        assert_eq!(shortest_whole_name("CHANGELOG.md"), "CHANGELOG.md");
+        assert_eq!(shortest_whole_name("src/ui/history.rs"), "…/history.rs");
+        assert_eq!(shortest_whole_name("nested/"), "nested/");
+        assert_eq!(shortest_whole_name("a/nested/"), "…/nested/");
     }
 
     #[test]
