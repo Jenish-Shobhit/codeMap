@@ -17020,3 +17020,306 @@ fn without_a_mark(row: &str) -> &str {
         .unwrap_or(row)
         .trim_end()
 }
+
+const SCROLLED_SIZES: [(u16, u16); 4] = [(164, 34), (80, 24), (60, 12), (40, 8)];
+
+fn press_drawn(app: &mut App, code: KeyCode, w: u16, h: u16) {
+    key(app, code);
+    draw(app, w, h);
+}
+
+fn type_drawn(app: &mut App, text: &str, w: u16, h: u16) {
+    chars(app, text);
+    draw(app, w, h);
+}
+
+struct CommitBoxSeen {
+    rows: Vec<String>,
+    caret: Option<usize>,
+    caret_symbol: String,
+}
+
+fn is_the_caret(cell: &ratatui::buffer::Cell, t: &codemap::theme::Theme) -> bool {
+    cell.symbol() == "█" || (cell.fg == t.rail && cell.bg == t.text)
+}
+
+fn commit_box_seen(app: &mut App, w: u16, h: u16) -> CommitBoxSeen {
+    let buf = draw(app, w, h);
+    let t = app.theme;
+    let rows = box_titled(&buf, "commit")
+        .unwrap_or_else(|| panic!("{w}x{h}: no commit box\n{}", ui::buffer_text(&buf)));
+    let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+    let (left, top) = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .find(|&(x, y)| at(x, y) == "╭" && row_from(&buf, x + 1, y).starts_with("─ comm"))
+        .expect("the box's corner");
+    let right = (left + 1..w)
+        .find(|&x| at(x, top) == "╮")
+        .expect("its right edge");
+    let carets: Vec<(usize, u16)> = (0..rows.len())
+        .flat_map(|row| (left + 1..right).map(move |x| (row, x)))
+        .filter(|&(row, x)| is_the_caret(&buf[(x, top + 1 + row as u16)], &t))
+        .collect();
+    assert!(carets.len() <= 1, "{w}x{h}: one caret at most {carets:?}");
+    for row in 0..rows.len() as u16 {
+        assert_eq!(
+            at(right, top + 1 + row),
+            "│",
+            "{w}x{h}: nothing runs over the edge"
+        );
+    }
+    CommitBoxSeen {
+        rows,
+        caret: carets.first().map(|&(row, _)| row),
+        caret_symbol: carets
+            .first()
+            .map(|&(row, x)| at(x, top + 1 + row as u16))
+            .unwrap_or_default(),
+    }
+}
+
+fn is_mark_above(row: &str) -> bool {
+    ["↑ more", "↑↓ more", "↑", "↑↓"]
+        .iter()
+        .any(|mark| row.trim_end().ends_with(mark))
+}
+
+fn is_mark_below(row: &str) -> bool {
+    ["↓ more", "↑↓ more", "↓", "↑↓"]
+        .iter()
+        .any(|mark| row.trim_end().ends_with(mark))
+}
+
+fn typed_text(row: &str) -> String {
+    let row = row.trim();
+    let row = row.strip_prefix("body").unwrap_or(row);
+    without_a_mark(row).trim().trim_end_matches('█').to_string()
+}
+
+struct BodyRead {
+    texts: Vec<String>,
+    above: bool,
+    below: bool,
+    caret: Option<String>,
+}
+
+fn body_of_the_box(seen: &CommitBoxSeen) -> BodyRead {
+    let start = seen
+        .rows
+        .iter()
+        .position(|row| row.trim_start().starts_with("body"))
+        .expect("the body's first row");
+    let end = (start + 1..seen.rows.len())
+        .find(|&at| {
+            let row = seen.rows[at].trim();
+            row.is_empty() || row.contains(" staged") || row.starts_with("enter ")
+        })
+        .unwrap_or(seen.rows.len());
+    let rows = &seen.rows[start..end];
+    BodyRead {
+        texts: rows.iter().map(|row| typed_text(row)).collect(),
+        above: rows.first().is_some_and(|row| is_mark_above(row)),
+        below: rows.last().is_some_and(|row| is_mark_below(row)),
+        caret: seen
+            .caret
+            .filter(|row| (start..end).contains(row))
+            .map(|row| typed_text(&seen.rows[row])),
+    }
+}
+
+fn the_body_reads_true(app: &mut App, w: u16, h: u16, caret_on: &str) -> BodyRead {
+    let seen = commit_box_seen(app, w, h);
+    let body = body_of_the_box(&seen);
+    let lines: Vec<String> = app.commit.body.split('\n').map(str::to_string).collect();
+    let what = format!("{w}x{h}, caret on {caret_on}\n{:#?}", seen.rows);
+    let first = lines
+        .iter()
+        .position(|line| *line == body.texts[0])
+        .unwrap_or_else(|| panic!("{what}: the first row is no line"));
+    assert_eq!(
+        body.texts,
+        lines[first..first + body.texts.len()],
+        "{what}: rows in order"
+    );
+    assert_eq!(body.above, first > 0, "{what}: the mark above");
+    assert_eq!(
+        body.below,
+        first + body.texts.len() < lines.len(),
+        "{what}: the mark below"
+    );
+    assert_eq!(
+        body.caret.as_deref(),
+        Some(caret_on),
+        "{what}: the caret row"
+    );
+    assert!(
+        ends_with_one_of(
+            &written(&seen.rows),
+            &commit_key_forms("new line", "subject")
+        ),
+        "{what}: the keys are whole"
+    );
+    body
+}
+
+fn line_named(n: usize) -> String {
+    format!("B{n:02} text")
+}
+
+fn a_box_with_a_long_body(w: u16, h: u16) -> (TempDir, TempDir, App) {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: a long message");
+    press_drawn(&mut app, KeyCode::Tab, w, h);
+    for n in 1..=30 {
+        if n > 1 {
+            press_drawn(&mut app, KeyCode::Enter, w, h);
+        }
+        type_drawn(&mut app, &line_named(n), w, h);
+    }
+    (repo, state, app)
+}
+
+#[test]
+fn a_body_longer_than_the_box_keeps_the_caret_row_in_view_and_marks_what_is_hidden() {
+    for (w, h) in SCROLLED_SIZES {
+        let (_repo, _state, mut app) = a_box_with_a_long_body(w, h);
+        let typed = the_body_reads_true(&mut app, w, h, &line_named(30));
+        assert!(typed.above && !typed.below, "{w}x{h}: {:?}", typed.texts);
+        for _ in 0..10 {
+            press_drawn(&mut app, KeyCode::Up, w, h);
+        }
+        let up = the_body_reads_true(&mut app, w, h, &line_named(20));
+        assert!(up.above && up.below, "{w}x{h}: {:?}", up.texts);
+        for _ in 0..3 {
+            press_drawn(&mut app, KeyCode::Down, w, h);
+        }
+        let shown = the_body_reads_true(&mut app, w, h, &line_named(23))
+            .texts
+            .len();
+        press_drawn(&mut app, KeyCode::PageUp, w, h);
+        the_body_reads_true(&mut app, w, h, &line_named(23 - shown));
+        press_drawn(&mut app, KeyCode::PageDown, w, h);
+        the_body_reads_true(&mut app, w, h, &line_named(23));
+        press_drawn(&mut app, KeyCode::End, w, h);
+        let pasted: String = (1..=50).map(|n| format!("\nP{n:02} pasted")).collect();
+        keys::paste(&mut app, &pasted);
+        the_body_reads_true(&mut app, w, h, "P50 pasted");
+        press_drawn(&mut app, KeyCode::Up, w, h);
+        the_body_reads_true(&mut app, w, h, "P49 pasted");
+        for _ in 0..3 {
+            press_drawn(&mut app, KeyCode::PageDown, w, h);
+        }
+        let end = the_body_reads_true(&mut app, w, h, &line_named(30));
+        assert!(end.above && !end.below, "{w}x{h}");
+        press_drawn(&mut app, KeyCode::Tab, w, h);
+        let seen = commit_box_seen(&mut app, w, h);
+        assert!(
+            ends_with_one_of(&written(&seen.rows), &commit_key_forms("commit", "body")),
+            "{w}x{h}: back in the subject\n{:#?}",
+            seen.rows
+        );
+    }
+}
+
+#[test]
+fn the_commit_box_in_the_smallest_popup_still_shows_its_caret_and_its_keys() {
+    let (w, h) = (20, 6);
+    let (_repo, _state, mut app) = a_box_with_a_long_body(w, h);
+    for step in [KeyCode::Up, KeyCode::PageUp, KeyCode::Left, KeyCode::End] {
+        press_drawn(&mut app, step, w, h);
+        let seen = commit_box_seen(&mut app, w, h);
+        assert!(seen.caret.is_some(), "after {step:?}\n{:#?}", seen.rows);
+        assert!(
+            ends_with_one_of(
+                &written(&seen.rows),
+                &commit_key_forms("new line", "subject")
+            ),
+            "after {step:?}\n{:#?}",
+            seen.rows
+        );
+        assert!(
+            seen.rows
+                .iter()
+                .any(|row| is_mark_above(row) || is_mark_below(row)),
+            "after {step:?}\n{:#?}",
+            seen.rows
+        );
+    }
+}
+
+#[test]
+fn a_caret_in_a_wrapped_body_with_wide_characters_stands_on_its_own_character() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "docs: 日本語のテキスト");
+    key(&mut app, KeyCode::Tab);
+    let lines = [
+        "漢字かな交じり文を書いて折り返す行です",
+        "e\u{301}te\u{301} and 👩\u{200d}👩\u{200d}👧 and ✔\u{fe0f} words that wrap",
+        "short",
+        "🇯🇵🇺🇸 flags and 日本語 again and again and again",
+    ];
+    keys::paste(&mut app, &lines.join("\n"));
+    for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
+        for step in [
+            KeyCode::Up,
+            KeyCode::Left,
+            KeyCode::Up,
+            KeyCode::Right,
+            KeyCode::Up,
+            KeyCode::Home,
+            KeyCode::Right,
+            KeyCode::Down,
+            KeyCode::PageUp,
+            KeyCode::Right,
+            KeyCode::PageDown,
+            KeyCode::End,
+        ] {
+            press_drawn(&mut app, step, w, h);
+            let seen = commit_box_seen(&mut app, w, h);
+            let rest = &app.commit.body[app.commit.caret()..];
+            let what = format!("{w}x{h} after {step:?}, before {rest:?}\n{:#?}", seen.rows);
+            assert!(seen.caret.is_some(), "{what}");
+            match seen.caret_symbol.as_str() {
+                "█" => assert!(rest.is_empty() || rest.starts_with(['\n', ' ']), "{what}"),
+                under => assert!(rest.starts_with(under), "{what}: {under:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_body_leaves_a_refusal_and_an_empty_subject_whole() {
+    for (w, h) in [(164u16, 34u16), (80, 24), (60, 12), (40, 8), (20, 6)] {
+        let (_repo, _state, mut app) = a_box_with_a_long_body(w, h);
+        app.commit.refuse(&hook_said(5));
+        let shown = written(&commit_box_seen(&mut app, w, h).rows);
+        let what = format!("{w}x{h}\n{shown:#?}");
+        assert_eq!(numbered_lines_begun(&shown).last(), Some(&5), "{what}");
+        assert!(
+            ends_with_one_of(&shown, &commit_key_forms("new line", "subject")),
+            "{what}"
+        );
+        press_drawn(&mut app, KeyCode::Tab, w, h);
+        keys::handle(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        press_drawn(&mut app, KeyCode::Enter, w, h);
+        assert!(app.commit.open && !app.commit.busy);
+        let shown = written(&commit_box_seen(&mut app, w, h).rows);
+        let what = format!("{w}x{h}\n{shown:#?}");
+        assert!(
+            ends_with_one_of(&shown, &commit_key_forms("commit", "body")),
+            "{what}"
+        );
+        if w >= 40 {
+            let words: Vec<String> = shown.iter().flat_map(|row| words_of(row)).collect();
+            let said = words_of(codemap::commit::EMPTY_SUBJECT);
+            assert!(words.windows(said.len()).any(|seen| seen == said), "{what}");
+        }
+    }
+}
