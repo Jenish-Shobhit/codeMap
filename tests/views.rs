@@ -16874,3 +16874,139 @@ fn a_branch_whose_name_is_not_text_is_refused_before_any_question() {
         "main"
     );
 }
+
+fn asks(app: &App) -> String {
+    app.confirm
+        .as_ref()
+        .map(|ask| ask.question().to_string())
+        .unwrap_or_default()
+}
+
+fn appended(root: &std::path::Path, rel: &str, lines: usize) -> String {
+    let more: String = (1..=lines).map(|n| format!("later {n}\n")).collect();
+    let whole = std::fs::read_to_string(root.join(rel)).unwrap_or_default() + &more;
+    write(root, rel, &whole);
+    whole
+}
+
+#[test]
+fn the_discard_question_counts_what_is_there_when_x_is_pressed() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    select(&mut app, "a.py", false);
+    appended(p, "a.py", 100);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(asks(&app), "discard 102 changed lines in a.py?");
+    assert_eq!(app.status.selected().unwrap().adds(), 101);
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.message.as_deref(), Some("nothing discarded"));
+}
+
+#[test]
+fn a_file_that_changed_since_the_question_is_not_discarded() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    for (target, question, kept) in [
+        (
+            "a.py",
+            "discard 2 changed lines in a.py?",
+            "nothing discarded",
+        ),
+        (
+            "gone.py",
+            "discard the deletion of gone.py?",
+            "nothing discarded",
+        ),
+        (
+            "notes.md",
+            "delete the untracked file notes.md?",
+            "nothing deleted",
+        ),
+    ] {
+        select(&mut app, target, false);
+        key(&mut app, KeyCode::Char('x'));
+        assert_eq!(asks(&app), question);
+        let now = appended(p, target, 50);
+        key(&mut app, KeyCode::Char('y'));
+        assert!(app.confirm.is_none());
+        assert_eq!(
+            app.message.as_deref(),
+            Some(format!("{target} changed since the question was asked · {kept}").as_str())
+        );
+        assert_eq!(std::fs::read_to_string(p.join(target)).unwrap(), now);
+    }
+}
+
+#[test]
+fn a_file_that_is_not_text_and_changed_since_the_question_is_not_discarded() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    std::fs::write(p.join("pic.bin"), b"\x00\x01first").unwrap();
+    git(p, &["add", "pic.bin"]);
+    git(p, &["commit", "-q", "-m", "a picture"]);
+    std::fs::write(p.join("pic.bin"), b"\x00\x01second").unwrap();
+    let mut app = work_app(p, &state);
+    select(&mut app, "pic.bin", false);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(asks(&app), "discard the changes to pic.bin?");
+    std::fs::write(p.join("pic.bin"), b"\x00\x01a third, longer one").unwrap();
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(
+        app.message.as_deref(),
+        Some("pic.bin changed since the question was asked · nothing discarded")
+    );
+    assert_eq!(
+        std::fs::read(p.join("pic.bin")).unwrap(),
+        b"\x00\x01a third, longer one"
+    );
+}
+
+#[test]
+fn x_asks_nothing_about_a_row_that_is_no_longer_in_the_list() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    select(&mut app, "a.py", false);
+    git(p, &["add", "a.py"]);
+    key(&mut app, KeyCode::Char('x'));
+    assert!(app.confirm.is_none());
+    assert_eq!(
+        app.message.as_deref(),
+        Some("a.py changed since the list was read · nothing asked")
+    );
+    select(&mut app, "b.py", false);
+    write(p, "b.py", "y = 1\n");
+    key(&mut app, KeyCode::Char('x'));
+    assert!(app.confirm.is_none());
+    assert_eq!(
+        app.message.as_deref(),
+        Some("b.py changed since the list was read · nothing asked")
+    );
+    assert_eq!(std::fs::read_to_string(p.join("b.py")).unwrap(), "y = 1\n");
+}
+
+#[test]
+fn a_file_that_did_not_change_is_discarded_as_asked() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    for (target, done) in [
+        ("a.py", "discarded the changes to a.py"),
+        ("gone.py", "restored gone.py"),
+        ("notes.md", "deleted notes.md"),
+    ] {
+        select(&mut app, target, false);
+        key(&mut app, KeyCode::Char('x'));
+        assert!(app.confirm.is_some(), "{target}");
+        key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message.as_deref(), Some(done));
+    }
+    assert_eq!(std::fs::read_to_string(p.join("a.py")).unwrap(), "x = 1\n");
+    assert_eq!(
+        std::fs::read_to_string(p.join("gone.py")).unwrap(),
+        "z = 1\n"
+    );
+    assert!(!p.join("notes.md").exists());
+}

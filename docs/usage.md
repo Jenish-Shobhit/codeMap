@@ -315,7 +315,10 @@ a pasted tab becomes one space, and other hidden characters are left out.
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
 file. It always asks first, names what will be lost, and goes ahead only on
-`y`. An untracked file is deleted as one file, never a folder, and a link
+`y`. It reads the file's row again when it asks, so the question counts what
+is there at that moment, and again on `y`: a file that changed in between is
+left as it is, `a.py changed since the question was asked · nothing
+discarded`. An untracked file is deleted as one file, never a folder, and a link
 rather than the file it leads to; every folder above it must still be a real
 folder, both when `x` asks and when `y` answers, or nothing is deleted: `d is a
 link now · codeMap will not delete through it`. Where two paths in the index

@@ -3110,8 +3110,8 @@ fn long_worktree_details_scroll_to_their_last_line_in_the_real_popup() {
     p.send(b"\t");
     press(&mut p, b"j", "↑ more");
     press(&mut p, b"G", "and 18 more");
-    let screen = wait_for_all(&p, &["and 18 more", "↑ more", "M f24.txt"]);
-    assert!(!screen.contains("↓ more"), "{screen}");
+    wait_for_all(&p, &["and 18 more", "↑ more", "M f24.txt"]);
+    wait_until_gone(&p, "↓ more");
     press(&mut p, b"g", "staged · 3");
     press(&mut p, b"h", "↓ more");
     quits_with_q(p);
@@ -3120,8 +3120,8 @@ fn long_worktree_details_scroll_to_their_last_line_in_the_real_popup() {
     wait_for_all(&p, &["worktrees · 1", "43 files"]);
     press(&mut p, b"\t", "staged · 3");
     press(&mut p, b"G", "and 18 more");
-    let screen = wait_for_all(&p, &["and 18 more", "↑ more"]);
-    assert!(!screen.contains("↓ more"), "{screen}");
+    wait_for_all(&p, &["and 18 more", "↑ more"]);
+    wait_until_gone(&p, "↓ more");
     press(&mut p, b"h", "worktrees · 1");
     quits_with_q(p);
 }
