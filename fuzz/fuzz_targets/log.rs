@@ -98,11 +98,39 @@ fn assert_names_fit(commit: &Commit, t: &Theme) {
     }
 }
 
+fn assert_merge_subject_read_right(subject: &str) {
+    let Some(said) = graph::merge_subject(subject) else {
+        return;
+    };
+    assert!(subject.starts_with("Merge "), "{subject:?}");
+    assert!(!said.merged.is_empty(), "{subject:?}");
+    for name in &said.merged {
+        assert!(
+            !name.is_empty() && !name.contains('\''),
+            "{name:?} in {subject:?}"
+        );
+        assert!(
+            subject.contains(&format!("'{name}'")),
+            "{name:?} in {subject:?}"
+        );
+    }
+    if let Some(into) = &said.into {
+        assert!(!into.is_empty(), "{subject:?}");
+        assert!(!into.contains(['\'', ' ']), "{into:?} in {subject:?}");
+        assert!(
+            subject.contains(&format!(" into {into}"))
+                || subject.contains(&format!(" into '{into}'"))
+        );
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let out = String::from_utf8_lossy(data);
+    assert_merge_subject_read_right(&out);
     let commits = graph::parse_log(&out);
     let theme = Theme::from_config_text("");
     for commit in &commits {
+        assert_merge_subject_read_right(&commit.subject);
         assert!(is_object_id(&commit.sha));
         assert_eq!(commit.short().len(), 7);
         let _ = commit.is_head();

@@ -49,23 +49,45 @@ fn lines_named(hunk: &Hunk) -> (u32, u32) {
     }
 }
 
-pub fn heading(hunk: &Hunk, t: &Theme, bg: Color, strong: bool) -> Line<'static> {
-    let look = match strong {
-        true => bold(style(t.renamed, bg)),
-        false => style(t.renamed, bg),
-    };
+const HUNK_MARK: &str = "@@ ";
+const FEWEST_SECTION_CELLS: usize = 8;
+
+fn heading_words(hunk: &Hunk, width: usize) -> String {
     let (range, lines) = match lines_named(hunk) {
         (start, end) if start == end => (start.to_string(), "line"),
         (start, end) => (format!("{start}–{end}"), "lines"),
     };
-    let said = match parts::shown(&hunk.section) {
-        section if section.trim().is_empty() => format!("@@ {lines} {range}"),
-        section => format!(
-            "@@ {} · {range}",
-            util::truncate(section.trim(), LONGEST_SECTION)
-        ),
+    let section = parts::shown(&hunk.section);
+    let section = section.trim();
+    if section.is_empty() {
+        let longest_first = [
+            format!("{HUNK_MARK}{lines} {range}"),
+            format!("{HUNK_MARK}{range}"),
+        ];
+        return parts::longest_that_fits(&longest_first, width)
+            .cloned()
+            .unwrap_or_else(|| HUNK_MARK.trim_end().to_string());
+    }
+    let range = format!(" · {range}");
+    let mark_and_range = util::width(HUNK_MARK) + util::width(&range);
+    let section = util::truncate(section, LONGEST_SECTION);
+    match width.checked_sub(mark_and_range) {
+        Some(room) if room >= FEWEST_SECTION_CELLS.min(util::width(&section)) => {
+            format!("{HUNK_MARK}{}{range}", util::truncate(&section, room))
+        }
+        _ => {
+            let room = width.saturating_sub(util::width(HUNK_MARK));
+            format!("{HUNK_MARK}{}", util::truncate(&section, room))
+        }
+    }
+}
+
+pub fn heading(hunk: &Hunk, width: usize, t: &Theme, bg: Color, strong: bool) -> Line<'static> {
+    let look = match strong {
+        true => bold(style(t.renamed, bg)),
+        false => style(t.renamed, bg),
     };
-    Line::new().bg(bg).push(said, look)
+    Line::new().bg(bg).push(heading_words(hunk, width), look)
 }
 
 pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> Vec<Span> {
@@ -82,59 +104,198 @@ pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> V
     out
 }
 
-pub fn mode_words(old: u32, new: u32) -> String {
-    let numbers = format!("{old:06o} → {new:06o}");
+fn what_the_mode_made_it(old: u32, new: u32) -> Option<&'static str> {
     let became_a_file = Kind::of(new) == Some(Kind::File) && Kind::of(old) != Some(Kind::File);
     match (old, new) {
-        (PLAIN_FILE, PROGRAM) => format!("now runs as a program ({numbers})"),
-        (PROGRAM, PLAIN_FILE) => format!("no longer runs as a program ({numbers})"),
-        (_, LINK) => format!("now a link ({numbers})"),
-        (_, SUBMODULE) => format!("now a submodule ({numbers})"),
-        _ if became_a_file => format!("now a file ({numbers})"),
-        _ => format!("mode {numbers}"),
+        (PLAIN_FILE, PROGRAM) => Some("now runs as a program"),
+        (PROGRAM, PLAIN_FILE) => Some("no longer runs as a program"),
+        (_, LINK) => Some("now a link"),
+        (_, SUBMODULE) => Some("now a submodule"),
+        _ if became_a_file => Some("now a file"),
+        _ => None,
     }
 }
 
+pub fn mode_words(old: u32, new: u32) -> String {
+    let numbers = format!("{old:06o} → {new:06o}");
+    match what_the_mode_made_it(old, new) {
+        Some(said) => format!("{said} ({numbers})"),
+        None => format!("mode {numbers}"),
+    }
+}
+
+fn mode_words_without_numbers(old: u32, new: u32) -> &'static str {
+    what_the_mode_made_it(old, new).unwrap_or("mode changed")
+}
+
 const REPOSITORY: &str = "a repository of its own";
+const ENDINGS_CHANGED: &str = "line endings changed";
 
 fn endings_words(endings: LineEndings) -> &'static str {
     match endings {
         LineEndings::ToCrlf => "line endings changed · LF → CRLF",
         LineEndings::ToLf => "line endings changed · CRLF → LF",
-        LineEndings::Mixed => "line endings changed",
+        LineEndings::Mixed => ENDINGS_CHANGED,
     }
+}
+
+struct Said {
+    whole: String,
+    short: String,
+}
+
+impl Said {
+    fn same(words: &str) -> Said {
+        Said {
+            whole: words.to_string(),
+            short: words.to_string(),
+        }
+    }
+}
+
+fn what_it_became(file: &FileDiff) -> Option<Said> {
+    if let Some((old, new)) = file.mode_change() {
+        return Some(Said {
+            whole: mode_words(old, new),
+            short: mode_words_without_numbers(old, new).to_string(),
+        });
+    }
+    if file.is_repository() {
+        return Some(Said::same(REPOSITORY));
+    }
+    if !file.is_link() {
+        return None;
+    }
+    Some(match file.link_target() {
+        Some(target) => {
+            let target = parts::shown_name(&target);
+            Said {
+                whole: format!("link → {}", util::path_within(&target, LONGEST_SECTION)),
+                short: "link".to_string(),
+            }
+        }
+        None => Said::same("link"),
+    })
+}
+
+pub fn kind_words_longest_first(file: &FileDiff) -> Vec<String> {
+    let endings = file.line_endings().map(|endings| Said {
+        whole: endings_words(endings).to_string(),
+        short: ENDINGS_CHANGED.to_string(),
+    });
+    let mut said = match (what_it_became(file), endings) {
+        (Some(what), Some(endings)) => vec![
+            format!("{} · {}", what.whole, endings.whole),
+            format!("{} · {}", what.short, endings.short),
+            what.short,
+        ],
+        (Some(only), None) | (None, Some(only)) => vec![only.whole, only.short],
+        (None, None) => Vec::new(),
+    };
+    said.dedup();
+    said
 }
 
 pub fn kind_of_change(file: &FileDiff) -> Option<String> {
-    let what = if let Some((old, new)) = file.mode_change() {
-        Some(mode_words(old, new))
-    } else if file.is_repository() {
-        Some(REPOSITORY.to_string())
-    } else if file.is_link() {
-        Some(match file.link_target() {
-            Some(target) => format!(
-                "link → {}",
-                util::truncate_left(&parts::shown_name(&target), LONGEST_SECTION)
-            ),
-            None => "link".to_string(),
-        })
-    } else {
-        None
-    };
-    let endings = file.line_endings().map(endings_words);
-    match (what, endings) {
-        (Some(what), Some(endings)) => Some(format!("{what} · {endings}")),
-        (what, endings) => what.or(endings.map(str::to_string)),
-    }
+    kind_words_longest_first(file).into_iter().next()
+}
+
+const BEFORE_THE_KIND: &str = "   ";
+
+fn kind_said(said: String, t: &Theme) -> Vec<Span> {
+    vec![
+        (BEFORE_THE_KIND.into(), style(t.text, t.body)),
+        (said, style(t.renamed, t.body)),
+    ]
 }
 
 pub fn kind_spans(file: &FileDiff, t: &Theme) -> Vec<Span> {
-    match kind_of_change(file) {
-        Some(said) => vec![
-            ("   ".into(), style(t.text, t.body)),
-            (said, style(t.renamed, t.body)),
-        ],
-        None => Vec::new(),
+    kind_of_change(file)
+        .map(|said| kind_said(said, t))
+        .unwrap_or_default()
+}
+
+fn with_a_kind_that_fits(
+    left: &[Span],
+    file: &FileDiff,
+    room: usize,
+    t: &Theme,
+) -> Option<Vec<Span>> {
+    let used = parts::spans_width(left) + util::width(BEFORE_THE_KIND);
+    let said = kind_words_longest_first(file)
+        .into_iter()
+        .find(|said| used + util::width(said) <= room)?;
+    let mut with = left.to_vec();
+    with.extend(kind_said(said, t));
+    Some(with)
+}
+
+const FEWEST_PATH_CELLS: usize = 8;
+
+pub fn path_cut_to_fit(mut path_first: Vec<Span>, room: usize) -> Vec<Span> {
+    let used = parts::spans_width(&path_first);
+    let Some(path) = path_first.first().map(|(path, _)| path.clone()) else {
+        return path_first;
+    };
+    if used <= room {
+        return path_first;
+    }
+    let for_the_path = room.saturating_sub(used - util::width(&path));
+    if for_the_path < FEWEST_PATH_CELLS {
+        return parts::clip(path_first, room);
+    }
+    path_first[0].0 = util::path_within(&path, for_the_path);
+    path_first
+}
+
+pub fn with_the_kind_that_fits(
+    path_first: Vec<Span>,
+    file: &FileDiff,
+    room: usize,
+    t: &Theme,
+) -> Vec<Span> {
+    with_a_kind_that_fits(&path_first, file, room, t)
+        .unwrap_or_else(|| path_cut_to_fit(path_first, room))
+}
+
+pub fn kind_beside(
+    path_first: &[Span],
+    file: &FileDiff,
+    right: &[Span],
+    width: usize,
+    t: &Theme,
+) -> Option<Vec<Span>> {
+    let room = match right.is_empty() {
+        true => width,
+        false => width.checked_sub(parts::spans_width(right) + 2)?,
+    };
+    let with = with_a_kind_that_fits(path_first, file, room, t)?;
+    Some(spread(with, right.to_vec(), width, style(t.text, t.body)))
+}
+
+pub fn spread_with_the_kind(
+    path_first: Vec<Span>,
+    file: &FileDiff,
+    right: Vec<Span>,
+    width: usize,
+    t: &Theme,
+) -> Vec<Span> {
+    let look = style(t.text, t.body);
+    let with_a_kind = kind_beside(&path_first, file, &right, width, t)
+        .or_else(|| kind_beside(&path_first, file, &[], width, t));
+    if let Some(spread) = with_a_kind {
+        return spread;
+    }
+    let beside_the_right = width
+        .checked_sub(parts::spans_width(&right) + 2)
+        .filter(|_| !right.is_empty());
+    let whole_beside_the_right =
+        beside_the_right.filter(|room| parts::spans_width(&path_first) <= *room);
+    let others = parts::spans_width(&path_first[1.min(path_first.len())..]);
+    let cut_beside_the_right = beside_the_right.filter(|room| *room >= others + FEWEST_PATH_CELLS);
+    match whole_beside_the_right.or(cut_beside_the_right) {
+        Some(room) => spread(path_cut_to_fit(path_first, room), right, width, look),
+        None => path_cut_to_fit(path_first, width),
     }
 }
 
@@ -155,6 +316,12 @@ pub fn without_text(file: &FileDiff) -> Option<String> {
 }
 
 pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
+    let mut out = path_and_counts_alone(file, t, look);
+    out.extend(kind_spans(file, t));
+    out
+}
+
+fn path_and_counts_alone(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
     let mut out: Vec<Span> = vec![(parts::shown_name(&file.path), look)];
     if let Some(old) = &file.old_path {
         let how = match file.status {
@@ -171,8 +338,11 @@ pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
         out.push(("   ".into(), style(t.text, t.body)));
         out.extend(counts);
     }
-    out.extend(kind_spans(file, t));
     out
+}
+
+pub fn path_counts_and_kind(file: &FileDiff, room: usize, t: &Theme, look: Style) -> Vec<Span> {
+    with_the_kind_that_fits(path_and_counts_alone(file, t, look), file, room, t)
 }
 
 pub fn facts_at_the_right(place: Option<String>, last: Vec<Span>, t: &Theme) -> Vec<Span> {
@@ -686,7 +856,7 @@ pub fn draw_rows(buf: &mut Buffer, area: Rect, rows: &Rows, top: At, painter: &m
                 let file = &rows.files[f];
                 let look = bold(style(t.text, t.body));
                 Line::new()
-                    .extend(path_and_counts(file, t, look))
+                    .extend(path_counts_and_kind(file, area.width.into(), t, look))
                     .draw(buf, area.x, y, area.width);
                 1
             }
@@ -712,7 +882,8 @@ pub fn draw_rows(buf: &mut Buffer, area: Rect, rows: &Rows, top: At, painter: &m
                 1
             }
             Row::Hunk(f, h) => {
-                heading(&rows.files[f].hunks[h], t, t.body, false).draw(buf, area.x, y, area.width);
+                let hunk = &rows.files[f].hunks[h];
+                heading(hunk, area.width.into(), t, t.body, false).draw(buf, area.x, y, area.width);
                 1
             }
             Row::Line(f, h, l) => {
@@ -789,24 +960,31 @@ pub fn commit_files(
         Some((f, h)) if f == shown => h + 1,
         _ => 1,
     };
-    let mut left: Vec<Span> = vec![
-        (parts::shown_name(&file.path), bold(style(t.text, t.body))),
-        (" in that commit".into(), style(t.muted, t.body)),
-    ];
-    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    let path = (parts::shown_name(&file.path), bold(style(t.text, t.body)));
+    let mut counts = parts::counts(file.adds(), file.dels(), t, t.body);
     if !counts.is_empty() {
-        left.push(("   ".into(), style(t.text, t.body)));
-        left.extend(counts);
+        counts.insert(0, ("   ".into(), style(t.text, t.body)));
     }
-    left.extend(kind_spans(file, t));
+    let in_that_commit = (" in that commit".into(), style(t.muted, t.body));
+    let with_words = [vec![path.clone(), in_that_commit], counts.clone()].concat();
+    let bare = [vec![path], counts].concat();
     let right = facts_at_the_right(place, hunk_of(hunk, file.hunks.len(), t), t);
+    let width = usize::from(area.width);
+    let tries = [
+        (&with_words, &right[..]),
+        (&bare, &right[..]),
+        (&with_words, &[][..]),
+        (&bare, &[][..]),
+    ];
+    let with_a_kind = tries
+        .into_iter()
+        .find_map(|(left, right)| kind_beside(left, file, right, width, t));
+    let head = match with_a_kind {
+        Some(head) => head,
+        None => spread_with_the_kind(with_words, file, right, width, t),
+    };
     Line::new()
-        .extend(spread(
-            left,
-            right,
-            usize::from(area.width),
-            style(t.text, t.body),
-        ))
+        .extend(head)
         .draw(buf, area.x, area.y, area.width);
     draw_rows(buf, below(area, 2), &rows, scroll, painter)
 }
@@ -961,7 +1139,7 @@ rename to new.rs
     fn a_heading_names_the_section_or_the_lines() {
         let files = diff::parse(RENAMED_WITH_TWO_HUNKS);
         let t = Theme::from_config_text("");
-        let said = |h: &Hunk| heading(h, &t, t.body, false).spans[0].0.clone();
+        let said = |h: &Hunk| heading(h, 80, &t, t.body, false).spans[0].0.clone();
         assert_eq!(said(&files[0].hunks[0]), "@@ fn main · 1–3");
         assert_eq!(said(&files[0].hunks[1]), "@@ lines 10–12");
         let one = diff::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -7 +7 @@\n-x\n+y\n");
@@ -1049,16 +1227,99 @@ rename to new.rs
             "diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/{}/end\n",
             "x".repeat(80)
         );
-        let told = said(&far).unwrap();
-        assert!(
-            told.starts_with("link → …") && told.ends_with("x/end"),
-            "{told}"
-        );
+        assert_eq!(said(&far).as_deref(), Some("link → …/end"));
+        let deep = "diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+../../a/somewhat/longer/path/to/the/target/that/it/names.txt\n";
         assert_eq!(
-            crate::util::width(&told),
-            crate::util::width("link → ") + 50
+            said(deep).as_deref(),
+            Some("link → …/longer/path/to/the/target/that/it/names.txt")
         );
         assert_eq!(said(RENAMED_WITH_TWO_HUNKS), None);
+    }
+
+    const LINK_TO_FILE: &str = "diff --git a/l2f b/l2f\ndeleted file mode 120000\nindex 4cbb553..0000000\n--- a/l2f\n+++ /dev/null\n@@ -1 +0,0 @@\n-target.txt\n\\ No newline at end of file\ndiff --git a/l2f b/l2f\nnew file mode 100644\nindex 0000000..3f899ea\n--- /dev/null\n+++ b/l2f\n@@ -0,0 +1 @@\n+now a file\n";
+
+    fn joined(spans: &[Span]) -> String {
+        spans.iter().map(|(text, _)| text.as_str()).collect()
+    }
+
+    #[test]
+    fn the_kind_of_change_gives_up_its_numbers_before_its_words() {
+        let file = &diff::parse(LINK_TO_FILE)[0];
+        assert_eq!(
+            kind_words_longest_first(file),
+            ["now a file (120000 → 100644)", "now a file"]
+        );
+        let t = Theme::from_config_text("");
+        let at = |room: usize| joined(&path_counts_and_kind(file, room, &t, Style::default()));
+        assert_eq!(at(80), "l2f   +1 −1   now a file (120000 → 100644)");
+        for room in [27, 30, 41] {
+            assert_eq!(at(room), "l2f   +1 −1   now a file", "{room}");
+        }
+        assert_eq!(at(20), "l2f   +1 −1");
+        let mode_and_endings = "diff --git a/r.sh b/r.sh\nold mode 100644\nnew mode 100755\n--- a/r.sh\n+++ b/r.sh\n@@ -1 +1 @@\n-x\n+x\r\n";
+        assert_eq!(
+            kind_words_longest_first(&diff::parse(mode_and_endings)[0]),
+            [
+                "now runs as a program (100644 → 100755) · line endings changed · LF → CRLF",
+                "now runs as a program · line endings changed",
+                "now runs as a program",
+            ]
+        );
+        let odd_mode = "diff --git a/f b/f\nold mode 100664\nnew mode 100755\n";
+        assert_eq!(
+            kind_words_longest_first(&diff::parse(odd_mode)[0]),
+            ["mode 100664 → 100755", "mode changed"]
+        );
+    }
+
+    #[test]
+    fn a_heading_head_keeps_the_kind_and_the_facts_whole_or_leaves_them_out() {
+        let file = &diff::parse(LINK_TO_FILE)[0];
+        let t = Theme::from_config_text("");
+        let left = || vec![("l2f".to_string(), Style::default())];
+        let right = || vec![("hunk 1 of 2".to_string(), Style::default())];
+        let at = |width: usize| joined(&spread_with_the_kind(left(), file, right(), width, &t));
+        assert_eq!(
+            at(60),
+            format!(
+                "l2f   now a file (120000 → 100644){}hunk 1 of 2",
+                " ".repeat(15)
+            )
+        );
+        assert_eq!(at(30), "l2f   now a file   hunk 1 of 2");
+        assert_eq!(at(20), "l2f   now a file");
+        assert_eq!(at(12), "l2f");
+    }
+
+    #[test]
+    fn a_heading_drops_its_range_whole_rather_than_cut_a_number() {
+        let t = Theme::from_config_text("");
+        let long = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -2918,8 +2918,8 @@ fn one_row_down(before: &str, now: &str) -> bool {\n-x\n+y\n";
+        let hunk = &diff::parse(long)[0].hunks[0];
+        let said = |width: usize| heading(hunk, width, &t, t.body, false).spans[0].0.clone();
+        assert_eq!(
+            said(80),
+            "@@ fn one_row_down(before: &str, now: &str) -> bool { · 2918–2925"
+        );
+        assert_eq!(
+            said(64),
+            "@@ fn one_row_down(before: &str, now: &str) -> bool… · 2918–2925"
+        );
+        assert_eq!(said(28), "@@ fn one_row_d… · 2918–2925");
+        assert_eq!(said(20), "@@ fn one_row_down(…");
+        for width in 0..90 {
+            let shown = said(width);
+            assert!(
+                shown.ends_with("2918–2925") || !shown.contains('2'),
+                "{width}: {shown}"
+            );
+        }
+        let plain = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -2918,8 +2918,8 @@\n-x\n+y\n";
+        let hunk = &diff::parse(plain)[0].hunks[0];
+        let said = |width: usize| heading(hunk, width, &t, t.body, false).spans[0].0.clone();
+        assert_eq!(said(40), "@@ lines 2918–2925");
+        assert_eq!(said(16), "@@ 2918–2925");
+        assert_eq!(said(8), "@@");
     }
 
     #[test]

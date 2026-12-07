@@ -513,6 +513,7 @@ fn said_beside_the_name(
     branch: &Branch,
     room: usize,
     home: Option<&Path>,
+    on_its_own_row: bool,
 ) -> Option<(String, bool)> {
     if branch.current {
         return Some(("current branch".into(), false));
@@ -520,13 +521,14 @@ fn said_beside_the_name(
     let path = parts::shown(&util::tilde(branch.elsewhere.as_ref()?, home));
     let said = "checked out in ";
     let path_room = room.saturating_sub(util::width(said));
-    let fits = util::width(&path) <= path_room || path_room >= FEWEST_PATH_LETTERS;
-    fits.then(|| {
-        (
-            format!("{said}{}", util::truncate_left(&path, path_room)),
-            true,
-        )
-    })
+    let cut = match util::path_end(&path, path_room) {
+        Some(cut) => cut,
+        None if on_its_own_row && path_room >= FEWEST_PATH_LETTERS => {
+            util::truncate_left(&path, path_room)
+        }
+        None => return None,
+    };
+    Some((format!("{said}{cut}"), true))
 }
 
 fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Vec<Line<'static>> {
@@ -542,8 +544,8 @@ fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Vec
         true => t.modified,
         false => t.muted,
     };
-    let beside =
-        said_beside_the_name(branch, room, home).filter(|(said, _)| util::width(said) <= room);
+    let beside = said_beside_the_name(branch, room, home, false)
+        .filter(|(said, _)| util::width(said) <= room);
     if let Some((said, elsewhere)) = beside {
         if let Some(last) = lines.pop() {
             lines.push(
@@ -553,7 +555,7 @@ fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Vec
         }
         return lines;
     }
-    if let Some((said, elsewhere)) = said_beside_the_name(branch, width, home) {
+    if let Some((said, elsewhere)) = said_beside_the_name(branch, width, home, true) {
         lines.push(Line::new().push(said, style(tone(elsewhere), t.body)));
     }
     lines

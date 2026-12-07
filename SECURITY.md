@@ -239,8 +239,8 @@ changed files or files not tracked, and reads no file inside it (fuzz target
 Every value is cleaned of control and invisible characters and cut to 80 to
 320 characters (`src/custom.rs`). Shown:
 
-- instruction, skill, agent, command and memory files: first line of text,
-  first four `## ` headings, size, frontmatter `name`, `description`,
+- instruction, skill, agent, command and memory files: first paragraph of
+  text, first four `## ` headings, size, frontmatter `name`, `description`,
   `model`, `tools`, `argument-hint`, `allowed-tools`, and the whole text,
   each line cleaned the same way with tabs expanded and not cut;
 - settings: `model`, `permissions.defaultMode`, counts of rules, hooks and
@@ -262,7 +262,8 @@ In the Project and Other agents scopes, a file or folder in the repository
 whose resolved path leaves it is listed as "links outside the repository"
 and not read; Global and Tools follow links. A skill, agent or command that
 is a link to nothing is listed with the path the link names, and a skill
-folder without `SKILL.md` by its name; nothing is read from either. Walks enter each folder at most
+folder without `SKILL.md` by its name; nothing is read from either. A folder
+whose name starts with a dot is not a skill and is not listed. Walks enter each folder at most
 once and stop at 8 levels and 4,000 entries. The Files popup shows any file.
 
 ### Text reaches an agent only on `P` or `S`

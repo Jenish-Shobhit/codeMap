@@ -8648,9 +8648,10 @@ fn every_page_gives_its_last_row_to_the_content() {
     let buf = draw(&mut tree, W, H);
     let rail = ui::areas(buf.area, View::Files).rail;
     let last = row_from(&buf, rail.x, H - 1);
+    let above_the_mark = row_from(&buf, rail.x, H - 2);
     assert!(
-        last.contains("f46.txt"),
-        "the tree reaches the last row: {last:?}"
+        last.contains("↓ more") && above_the_mark.contains("f45.txt"),
+        "the tree reaches the last row: {above_the_mark:?} {last:?}"
     );
 
     let pm = panemorph_repo();
@@ -8826,14 +8827,14 @@ fn small_windows_keep_the_typed_line_the_message_and_the_keys_box_readable() {
         for _ in 0..80 {
             key(&mut files, KeyCode::Char('j'));
         }
-        let end = ui::buffer_text(&draw(&mut files, w, h));
+        let end = the_keys_box(&ui::buffer_text(&draw(&mut files, w, h)));
         assert!(end.contains("↑ more") && !end.contains("↓ more"), "{end}");
         assert!(
             end.contains("g Home  G End") || (end.contains("g Home") && end.contains("G End")),
             "{w}x{h}\n{end}"
         );
         key(&mut files, KeyCode::Char('k'));
-        let up_one = ui::buffer_text(&draw(&mut files, w, h));
+        let up_one = the_keys_box(&ui::buffer_text(&draw(&mut files, w, h)));
         assert!(up_one.contains("↓ more"), "{w}x{h}\n{up_one}");
         key(&mut files, KeyCode::Char('?'));
         assert!(!files.show_help);
@@ -11548,7 +11549,10 @@ fn a_change_of_line_endings_marks_the_carriage_return_and_says_so_when_it_is_the
     diff_rows_with(&mut app, 100, 14);
     key(&mut app, KeyCode::Char('$'));
     let rows = diff_rows_with(&mut app, 100, 14);
-    assert!(rows[0].contains("–205 · hunk 1 of 1"), "{rows:#?}");
+    assert!(
+        rows[0].contains("line endings changed") && rows[0].ends_with("columns 156–205"),
+        "{rows:#?}"
+    );
     assert!(rows[3].ends_with("word  end"), "{rows:#?}");
     assert!(rows[4].ends_with("word  end␍"), "{rows:#?}");
     key(&mut app, KeyCode::Char('w'));
@@ -13488,7 +13492,7 @@ fn a_wide_character_a_box_edge_cuts_is_blanked_and_the_rest_kept() {
     );
 }
 
-fn merges_repo() -> (TempDir, [String; 2]) {
+fn merges_repo() -> TempDir {
     let repo = repo_with(&[("base.txt", "base\n")]);
     let p = repo.path();
     commits_as_test(p);
@@ -13506,16 +13510,10 @@ fn merges_repo() -> (TempDir, [String; 2]) {
     write(p, "main.txt", "main\n");
     git(p, &["add", "."]);
     git(p, &["commit", "-q", "-m", "main work"]);
-    let before_the_merge = git(p, &["rev-parse", "--short=7", "HEAD"])
-        .trim()
-        .to_string();
     git(
         p,
         &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
     );
-    let merge = git(p, &["rev-parse", "--short=7", "HEAD"])
-        .trim()
-        .to_string();
     git(
         p,
         &[
@@ -13528,7 +13526,7 @@ fn merges_repo() -> (TempDir, [String; 2]) {
             "third",
         ],
     );
-    (repo, [before_the_merge, merge])
+    repo
 }
 
 fn open_commit_with_subject(app: &mut App, subject: &str) -> String {
@@ -13547,19 +13545,17 @@ fn open_commit_with_subject(app: &mut App, subject: &str) -> String {
 
 #[test]
 fn a_merge_commit_says_what_it_merged_and_what_its_diff_is_against() {
-    let (repo, [before_the_merge, merge]) = merges_repo();
+    let repo = merges_repo();
     let state = TempDir::new("merges-state");
     let mut app = app_at(repo.path(), &state, View::History);
     let two = open_commit_with_subject(&mut app, "merge feature");
-    assert!(
-        two.contains(&format!(" merge of feature into {before_the_merge}\n")),
-        "{two}"
-    );
-    assert!(two.contains(" diff against the first parent "), "{two}");
+    assert_eq!(merge_said(&two), "merge of feature", "{two}");
+    assert!(two.contains(" diff against the first parent"), "{two}");
     assert!(two.contains("1 file "), "{two}");
     let octopus = open_commit_with_subject(&mut app, "merge two");
-    assert!(
-        octopus.contains(&format!(" merge of other and third into {merge}\n")),
+    assert_eq!(
+        merge_said(&octopus),
+        "merge of other and third",
         "{octopus}"
     );
     assert!(octopus.contains("2 files "), "{octopus}");
@@ -13579,9 +13575,8 @@ fn a_merge_commit_says_what_it_merged_and_what_its_diff_is_against() {
     app.history.sel = at;
     key(&mut app, KeyCode::Enter);
     let wide = text_at(&mut app, 240, 20);
-    let whole =
-        format!(" merge of feature into {before_the_merge} · diff against the first parent");
-    assert!(wide.contains(&whole), "{wide}");
+    let whole = " merge of feature · diff against the first parent";
+    assert!(wide.contains(whole), "{wide}");
 }
 
 fn row_with<'a>(frame: &'a str, needle: &str) -> &'a str {
@@ -16438,4 +16433,410 @@ fn two_panes_show_side_by_side_from_76_columns_on_every_page() {
             assert!(!app.narrow, "{view:?} at {w}");
         }
     }
+}
+
+fn octopus_repo() -> TempDir {
+    let repo = repo_with(&[("base.txt", "base\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    for branch in ["b1", "b2", "b3", "b4", "c1", "c2", "d1", "d2"] {
+        git(p, &["checkout", "-q", "-b", branch, "main"]);
+        write(p, &format!("{branch}.txt"), "work\n");
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", &format!("on {branch}")]);
+    }
+    git(p, &["checkout", "-q", "-b", "develop", "main"]);
+    write(p, "develop.txt", "work\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "on develop"]);
+    let into_develop = "Merge branches 'c1' and 'c2' into develop";
+    git(
+        p,
+        &["merge", "-q", "--no-ff", "-m", into_develop, "c1", "c2"],
+    );
+    git(p, &["checkout", "-q", "main"]);
+    let every_tip = "Merge branches 'b1', 'b2', 'b3' and 'b4'";
+    git(p, &["merge", "-q", "-m", every_tip, "b1", "b2", "b3", "b4"]);
+    let miscounted = "Merge branch 'b4'";
+    git(p, &["merge", "-q", "--no-ff", "-m", miscounted, "d1", "d2"]);
+    repo
+}
+
+#[test]
+fn an_octopus_merge_names_only_what_its_subject_and_parents_say() {
+    let repo = octopus_repo();
+    let state = TempDir::new("octopus-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    let every_tip = "Merge branches 'b1', 'b2', 'b3' and 'b4'";
+    let every_tip = open_commit_with_subject(&mut app, every_tip);
+    assert_eq!(
+        merge_said(&every_tip),
+        "merge of b1, b2, b3 and b4",
+        "{every_tip}"
+    );
+    let into = "Merge branches 'c1' and 'c2' into develop";
+    let into = open_commit_with_subject(&mut app, into);
+    assert_eq!(
+        merge_said(&into),
+        "merge of c1 and c2 into develop",
+        "{into}"
+    );
+    let miscounted = open_commit_with_subject(&mut app, "Merge branch 'b4'");
+    assert_eq!(
+        merge_said(&miscounted),
+        "merge of d1 and d2",
+        "{miscounted}"
+    );
+}
+
+fn merge_said(shown: &str) -> &str {
+    let line = shown
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("merge of"))
+        .unwrap_or_default();
+    let said = line.split(" · ").next().unwrap_or_default();
+    said.split("  ").next().unwrap_or_default().trim_end()
+}
+
+fn many_rows_repo() -> TempDir {
+    let names: Vec<String> = (0..9).map(|i| format!("f{i}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "one\n")).collect();
+    let repo = repo_with(&files);
+    let p = repo.path();
+    commits_as_test(p);
+    for i in 1..9 {
+        commit_file(p, "f0.txt", &format!("{i}\n"), &format!("change {i}"));
+    }
+    for i in 1..6 {
+        git(p, &["branch", &format!("branch-{i}")]);
+    }
+    for name in &names[1..] {
+        write(p, name, "two\n");
+    }
+    repo
+}
+
+fn app_not_yet_read(root: &std::path::Path, state: &TempDir, view: View) -> App {
+    new_app(Options {
+        path: Some(root.to_path_buf()),
+        view,
+        context: None,
+        client: None,
+        store: codemap::store::Store::new(state.path()),
+        theme: dracula(),
+        gh: no_gh(),
+    })
+}
+
+fn press(app: &mut App, keys: &[KeyCode]) {
+    for &code in keys {
+        key(app, code);
+    }
+}
+
+#[test]
+fn moves_pressed_while_a_page_reads_apply_in_order_once_it_has_read() {
+    let repo = many_rows_repo();
+    let moves: [&[KeyCode]; 3] = [
+        &[
+            KeyCode::Home,
+            KeyCode::Char('j'),
+            KeyCode::Char('j'),
+            KeyCode::Down,
+        ],
+        &[KeyCode::Char('j'), KeyCode::Char('G'), KeyCode::Char('k')],
+        &[KeyCode::End, KeyCode::Char('g'), KeyCode::Char('j')],
+    ];
+    for view in [View::History, View::Branches, View::Status, View::Files] {
+        let mut moved = 0;
+        for keys in moves {
+            let state = TempDir::new("held-moves");
+            let mut early = app_not_yet_read(repo.path(), &state, view);
+            press(&mut early, keys);
+            early.load_blocking();
+            let mut after = app_at(repo.path(), &state, view);
+            let untouched = text(&mut after);
+            press(&mut after, keys);
+            let wanted = text(&mut after);
+            moved += usize::from(untouched != wanted);
+            assert_eq!(text(&mut early), wanted, "{view:?} {keys:?}");
+        }
+        assert!(moved >= 2, "{view:?}: the moves move the selection");
+    }
+}
+
+#[test]
+fn a_key_that_acts_while_a_page_reads_is_never_replayed() {
+    let repo = many_rows_repo();
+    let state = TempDir::new("held-acts");
+    let mut app = app_not_yet_read(repo.path(), &state, View::History);
+    press(
+        &mut app,
+        &[KeyCode::Char('j'), KeyCode::Enter, KeyCode::Char('j')],
+    );
+    app.load_blocking();
+    assert_eq!(app.history.sel, 2);
+    assert!(!app.commit_is_open(), "enter opened nothing");
+
+    let mut app = app_not_yet_read(repo.path(), &state, View::History);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    press(&mut app, &[KeyCode::Char('4'), KeyCode::Char('3')]);
+    app.load_blocking();
+    assert_eq!(app.history.sel, 0, "a page left forgets its moves");
+
+    let mut app = app_not_yet_read(repo.path(), &state, View::History);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('?')]);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    press(&mut app, &[KeyCode::Esc]);
+    app.load_blocking();
+    assert_eq!(app.history.sel, 1, "a key in the keys box is the box's");
+}
+
+#[test]
+fn a_files_history_says_what_kind_of_file_it_became() {
+    let repo = repo_with(&[("target.txt", "the target\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    std::os::unix::fs::symlink("target.txt", p.join("l2f")).unwrap();
+    git(p, &["add", "l2f"]);
+    git(p, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(p.join("l2f")).unwrap();
+    commit_file(p, "l2f", "now a file\n", "the link is a file now");
+    let state = TempDir::new("kind-in-a-file-history");
+    let mut app = app_at(p, &state, View::Files);
+    app.select_path("l2f");
+    key(&mut app, KeyCode::Char('L'));
+    let shown = text(&mut app);
+    assert!(shown.contains("history of l2f"), "{shown}");
+    assert!(shown.contains("T l2f   now a file"), "{shown}");
+}
+
+fn rows_with<'a>(frame: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
+    frame.lines().filter(move |row| row.contains(needle))
+}
+
+#[test]
+fn review_gives_up_the_modes_before_the_words_of_a_change_of_kind() {
+    let (repo, state) = kinds_changed_repo();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    let mut gave_up_the_modes = false;
+    for width in 50..=140 {
+        let shown = text_at(&mut app, width, 12);
+        for row in rows_with(&shown, "f2l.txt").chain(rows_with(&shown, "l2f")) {
+            if row.contains("(1") {
+                assert!(
+                    row.contains("120000)") || row.contains("100644)"),
+                    "{width}: {row}"
+                );
+            }
+            if row.contains("now a") {
+                assert!(
+                    row.contains("now a link") || row.contains("now a file"),
+                    "{width}: {row}"
+                );
+                gave_up_the_modes |= !row.contains('(');
+            }
+        }
+    }
+    assert!(gave_up_the_modes, "a narrow Review says the words alone");
+}
+
+fn long_hunk_section_repo() -> TempDir {
+    let mut text = String::from("fn a_rather_long_function_name_that_goes_on_and_on() {\n");
+    for n in 2..=40 {
+        text.push_str(&format!("    let line_{n} = {n};\n"));
+    }
+    let repo = repo_with(&[("long.rs", &text)]);
+    commits_as_test(repo.path());
+    let changed = text.replace("let line_30 = 30;", "let line_30 = 3000;");
+    commit_file(repo.path(), "long.rs", &changed, "change one line");
+    repo
+}
+
+#[test]
+fn a_hunks_heading_drops_its_range_whole_rather_than_cut_a_number() {
+    let repo = long_hunk_section_repo();
+    let state = TempDir::new("hunk-range-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    let mut whole = 0;
+    for width in 60..=140 {
+        let shown = text_at(&mut app, width, 16);
+        for row in rows_with(&shown, "@@ ") {
+            let heading = &row[row.find("@@ ").unwrap()..];
+            let heading = heading.split("   ").next().unwrap_or_default().trim_end();
+            match heading.split_once(" · ") {
+                Some((_, range)) => {
+                    assert_eq!(range, "27–33", "{width}: {row}");
+                    whole += 1;
+                }
+                None => assert!(!heading.ends_with(char::is_numeric), "{width}: {row}"),
+            }
+        }
+    }
+    assert!(whole > 0, "a wide pane shows the range");
+}
+
+fn deep_commit_repo() -> TempDir {
+    let repo = repo_with(&[("README.md", "read me\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    for n in 0..12 {
+        let file = format!("tests/integration/fixtures_folder/case_{n:02}.rs");
+        write(p, &file, "fn main() {}\n");
+    }
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "add twelve cases"]);
+    repo
+}
+
+#[test]
+fn an_opened_commit_cuts_a_path_at_a_folder_and_marks_files_out_of_view() {
+    let repo = deep_commit_repo();
+    let state = TempDir::new("deep-commit-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    let two_panes = ui::TWO_PANES_FROM + 10;
+    let top = text_at(&mut app, two_panes, 14);
+    assert!(top.contains("↓ more"), "{top}");
+    assert!(!top.contains("↑ more"), "{top}");
+    let named: Vec<&str> = rows_with(&top, " A ").collect();
+    assert!(!named.is_empty(), "{top}");
+    for row in &named {
+        let path = row.split_whitespace().nth(1).unwrap_or_default();
+        let whole = path.starts_with("tests/integration/fixtures_folder/");
+        let at_a_folder = path.starts_with("…/");
+        assert!(whole || at_a_folder, "{row}\n{top}");
+    }
+    key(&mut app, KeyCode::Char('G'));
+    let end = text_at(&mut app, two_panes, 14);
+    assert!(
+        end.contains("↑ more") && end.contains("case_11.rs"),
+        "{end}"
+    );
+    assert!(!end.contains("↓ more"), "{end}");
+}
+
+fn deep_files_repo() -> TempDir {
+    let mut files: Vec<(String, String)> = (1..=9)
+        .map(|n| (format!("root_{n}.txt"), "root\n".to_string()))
+        .collect();
+    files.extend((1..=20).map(|n| (format!("deep/a/b/c/x{n:02}.txt"), "x\n".to_string())));
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let repo = repo_with(&listed);
+    commits_as_test(repo.path());
+    write(repo.path(), "deep/a/b/c/x15.txt", "changed\n");
+    repo
+}
+
+#[test]
+fn the_files_tree_pins_the_folders_above_its_top_row_and_marks_hidden_rows() {
+    let repo = deep_files_repo();
+    let state = TempDir::new("deep-files-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    for (width, height) in [(60, 12), (40, 8)] {
+        let shown = text_at(&mut app, width, height);
+        let pinned = shown
+            .lines()
+            .find(|row| row.contains("↑ more") && !row.contains("files ·"));
+        let pinned = pinned.unwrap_or_else(|| panic!("{width}x{height}\n{shown}"));
+        assert!(pinned.trim_start().starts_with("deep/a/b/c/"), "{shown}");
+        assert!(
+            shown.contains("x15.txt") && shown.contains("↓ more"),
+            "{shown}"
+        );
+    }
+    key(&mut app, KeyCode::Char('g'));
+    let top = text_at(&mut app, 60, 12);
+    assert!(!top.contains("↑ more") && top.contains("↓ more"), "{top}");
+}
+
+#[test]
+fn a_folder_with_more_changed_files_than_rows_says_how_many_more() {
+    let files: Vec<(String, String)> = (1..=20)
+        .map(|n| {
+            (
+                format!("src/deeply/nested/folder/f{n:02}.txt"),
+                "one\n".to_string(),
+            )
+        })
+        .collect();
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let repo = repo_with(&listed);
+    for (path, _) in &files {
+        write(repo.path(), path, "two\n");
+    }
+    let state = TempDir::new("folder-more-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path("src");
+    let shown = text_at(&mut app, ui::TWO_PANES_FROM + 50, 12);
+    let more = shown
+        .lines()
+        .filter_map(|row| row.split_once("   and ").map(|(_, rest)| rest.trim_end()))
+        .find_map(|rest| rest.strip_suffix(" more"));
+    let more: usize = more.and_then(|n| n.parse().ok()).unwrap_or(0);
+    let listed = shown.matches("+1 −1").count();
+    assert!(more > 0 && listed > 0, "{shown}");
+    assert_eq!(listed + more, 20, "{shown}");
+    for row in shown.lines().filter(|row| row.contains("+1 −1")) {
+        let path = row.split_whitespace().rfind(|w| w.ends_with(".txt"));
+        let path = path.unwrap_or_default();
+        assert!(
+            path.starts_with("…/") || path.starts_with("deeply/"),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn the_history_title_gives_up_whole_parts_in_a_narrow_rail() {
+    let repo = many_rows_repo();
+    let state = TempDir::new("history-title-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    let forms = [
+        "history · 9 commits · all branches",
+        "history · 9 commits",
+        "history",
+    ];
+    let mut shorter = 0;
+    for width in 30..=120 {
+        let shown = text_at(&mut app, width, 12);
+        let row = shown
+            .lines()
+            .find(|row| row.starts_with(" history"))
+            .unwrap();
+        let title = row.trim().split("  ").next().unwrap_or_default();
+        assert!(forms.contains(&title), "{width}: {row}");
+        shorter += usize::from(title != forms[0]);
+    }
+    assert!(shorter > 0, "a narrow rail shows a shorter title");
+}
+
+fn the_keys_box(screen: &str) -> String {
+    let rows: Vec<Vec<char>> = screen.lines().map(|row| row.chars().collect()).collect();
+    let Some(top) = rows.iter().position(|row| row.contains(&'╭')) else {
+        return String::new();
+    };
+    let left = rows[top].iter().position(|&c| c == '╭').unwrap_or(0);
+    let right = rows[top].iter().position(|&c| c == '╮').unwrap_or(left);
+    let bottom = (top..rows.len())
+        .find(|&y| rows[y].get(left) == Some(&'╰'))
+        .unwrap_or(top);
+    rows[top..=bottom]
+        .iter()
+        .map(|row| {
+            row.iter()
+                .skip(left)
+                .take(right + 1 - left)
+                .collect::<String>()
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
 }

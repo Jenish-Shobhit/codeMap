@@ -84,7 +84,10 @@ folder · /etc/hosts`, `link to a folder · lib`, `this link points at nothing
 (`submodule · at 1a2b3c4`), and a pipe, socket or device says what it is.
 `e`, `o` and `b` on a link to nothing, a pipe, a socket, a device or a
 folder that cannot be read say why they do nothing. In a deep tree the indent stops growing, so every name keeps
-at least 12 columns.
+at least 12 columns. When the tree is longer than the rail, `↑ more` and
+`↓ more` mark rows hidden above and below, and when the top row's folders
+are scrolled out of view, a row under the title names them, as in
+`deep/a/b/c/`, cut from its start at a folder when it is long.
 
 The preview shows code, configuration and Markdown in colours from the same
 theme. In code, keywords are red, strings green, numbers pink, comments muted,
@@ -443,17 +446,21 @@ that is not a branch or a tag is shown the same quiet way, never as a chip.
 On the right, the selected commit: its whole subject and message, the short
 sha, author, date and age, all its chips over as many rows as they need, the
 files it changed with their lines added and removed and a bar for each, and
-the first file's diff. `enter` opens the commit: its files on the left and the
-chosen file's diff on the right, drawn [as in Status](#reading-a-diff). `j`
+the first file's diff. `enter` opens the commit: its files on the left, with
+`↑ more` and `↓ more` when some are out of view and a long path cut from its
+start at a folder, and the chosen file's diff on the right, drawn [as in
+Status](#reading-a-diff). `j`
 `k` choose a file, `tab` or `l` steps into the diff and `tab` back, `]` `[`
 jump between hunks, `l` `h` scroll long lines sideways, and `backspace`,
 `esc`, or `h` at the left edge go back to the history on the same commit.
 `e`, `E`, `b` and `o` open the chosen file, `L` shows its history and `A` its
-blame. A merge commit says under its sha what it merged into what, by branch
-name when one points at the parent and by short sha otherwise, and that its
-files and diff are against the first parent: `merge of feature into 1a2b3c4 ·
-diff against the first parent`. An octopus merge names every parent it
-merged.
+blame. A merge commit says under its sha what it merged, and that its files
+and diff are against the first parent: `merge of feature · diff against the
+first parent`. The names come from the subject when it is in git's own words
+and names every parent it merged (`Merge branches 'b2' and 'b3' into
+develop` reads `merge of b2 and b3 into develop`); otherwise each merged
+parent is named by a branch that points at it, or by its short sha. It says
+`into` only when the subject does.
 
 When the commit's message is longer than its subject, the left side shows the
 first lines of the message under the subject, as many as leave room for six

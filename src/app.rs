@@ -434,6 +434,7 @@ pub struct App {
     pub repaint: bool,
     pub paint: RefCell<Paint>,
     pub sideways: Sideways,
+    pub(crate) held: crate::keys::HeldMoves,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     sync: bool,
@@ -524,6 +525,7 @@ impl App {
             repaint: false,
             paint: RefCell::default(),
             sideways: Sideways::default(),
+            held: crate::keys::HeldMoves::default(),
             tx,
             rx,
             sync: false,
@@ -644,6 +646,7 @@ impl App {
                 self.apply(m);
             }
         }
+        crate::keys::caught_up(self);
     }
 
     pub fn poll(&mut self) -> bool {
@@ -652,7 +655,7 @@ impl App {
         for m in msgs {
             self.apply(m);
         }
-        changed
+        crate::keys::caught_up(self) || changed
     }
 
     pub(crate) fn spawn<F: FnOnce(&Sender<Msg>) + Send + 'static>(&self, f: F) {

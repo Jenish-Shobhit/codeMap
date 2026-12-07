@@ -117,7 +117,6 @@ fn without_hunks(file: &FileDiff) -> String {
 
 const BESIDE_THE_FACTS: usize = 2;
 const FEWEST_PATH_CELLS: usize = 8;
-const FEWEST_KIND_CELLS: usize = 8;
 
 fn beside(left: &[Span], right: &[Span]) -> usize {
     let gap = match right.is_empty() {
@@ -131,19 +130,23 @@ fn fits_beside(left: &[Span], right: &[Span], width: usize) -> bool {
     beside(left, right) <= width
 }
 
-fn kind_cut_to_fit(left: &[Span], right: &[Span], kind: &str, width: usize) -> Option<Vec<Span>> {
+fn shorter_kind_to_fit(
+    left: &[Span],
+    right: &[Span],
+    kinds: &[String],
+    width: usize,
+) -> Option<Vec<Span>> {
     if fits_beside(left, right, width) {
         return Some(left.to_vec());
     }
-    let at = left.iter().rposition(|(text, _)| text == kind)?;
-    let over = beside(left, right) - width;
-    let room = util::width(kind).checked_sub(over)?;
-    if room < FEWEST_KIND_CELLS {
-        return None;
-    }
-    let mut cut = left.to_vec();
-    cut[at].0 = util::truncate(kind, room);
-    Some(cut)
+    let at = left
+        .iter()
+        .rposition(|(text, _)| Some(text) == kinds.first())?;
+    let mut shorter = left.to_vec();
+    kinds.iter().skip(1).find_map(|kind| {
+        shorter[at].0 = kind.clone();
+        fits_beside(&shorter, right, width).then(|| shorter.clone())
+    })
 }
 
 fn path_cut_first(mut spans: Vec<Span>, width: usize) -> Vec<Span> {
@@ -188,10 +191,7 @@ pub(super) fn fitted_top_row(
     t: &Theme,
 ) -> Vec<Span> {
     let no_chip = diff::path_and_counts(file, t, bold(style(t.text, t.body)));
-    let kind = diff::kind_spans(file, t)
-        .pop()
-        .map(|(said, _)| said)
-        .unwrap_or_default();
+    let kinds = diff::kind_words_longest_first(file);
     let place = || right.place.clone();
     let facts = |last: &[Span]| diff::facts_at_the_right(place(), last.to_vec(), t);
     let whole = [
@@ -207,7 +207,7 @@ pub(super) fn fitted_top_row(
         }
     }
     for right in [facts(&right.short), facts(&[]), Vec::new()] {
-        if let Some(left) = kind_cut_to_fit(&no_chip, &right, &kind, width) {
+        if let Some(left) = shorter_kind_to_fit(&no_chip, &right, &kinds, width) {
             return diff::spread(left, right, width, look);
         }
     }
@@ -310,7 +310,9 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
                     false => t.body,
                 };
                 let strong = focused && hunks > 0 && under_cursor == Some(h);
-                diff::heading(&file.hunks[h], &t, bg, strong).draw(buf, area.x, y, area.width);
+                let width = usize::from(area.width);
+                diff::heading(&file.hunks[h], width, &t, bg, strong)
+                    .draw(buf, area.x, y, area.width);
                 1
             }
             DiffRow::Line(h, l) => {

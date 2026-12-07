@@ -25,6 +25,7 @@ const MOST_A_NAME_ASKS_THE_COLUMNS_FOR: usize = 24;
 const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
+const REVIEWED_MARK: &str = "   ✓ reviewed";
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app);
@@ -267,11 +268,12 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         let used = match *row {
             CRow::Hunk(hi) => {
                 let h = &f.hunks[hi];
-                let mut line = diff::heading(h, &t, bg, is_cur);
-                if app.reviews.is_reviewed(&f.path, &h.hash()) {
-                    line = line.push("   ✓ reviewed", style(t.add, bg));
-                }
-                line.draw(buf, area.x, y, area.width);
+                let reviewed = app.reviews.is_reviewed(&f.path, &h.hash());
+                let mark = if reviewed { REVIEWED_MARK } else { "" };
+                let room = usize::from(area.width).saturating_sub(util::width(mark));
+                diff::heading(h, room, &t, bg, is_cur)
+                    .push(mark, style(t.add, bg))
+                    .draw(buf, area.x, y, area.width);
                 1
             }
             CRow::Line(hi, li) => {

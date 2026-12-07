@@ -8,7 +8,7 @@
  4 files                             +195
  A panemorph/actions/__init__.py     +2        █
  A panemorph/actions/extract.py      +27       ██
- A …nemorph/actions/open_selector.py +64       ████
+ A …/actions/open_selector.py        +64       ████
  A panemorph/actions/selector.py     +102      █████
 
 

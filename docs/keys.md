@@ -213,6 +213,11 @@ then moves to the next line. In blame they move the selected line, however
 many rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
 and 20 for `PgDn` and `PgUp`.
 
+While a list is still being read (`reading history…`), these keys are kept
+and act in order once it has been read. Other keys are not kept: a key that
+opens, copies, writes or switches does nothing until the list is shown, so it
+never acts on a row you have not seen.
+
 ### On the selected file
 
 These work on the selected file in Files, Customisations, Status and Review,

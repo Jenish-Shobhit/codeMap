@@ -66,7 +66,7 @@ fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme)
 }
 
 pub fn header_summary(app: &App) -> Option<String> {
-    let repo = app.repo.as_ref()?;
+    let repo = app.repo.as_ref().filter(|_| app.history_loaded)?;
     if repo.head.is_none() {
         return Some("no commits yet".into());
     }
@@ -333,6 +333,9 @@ pub fn facts(c: &Commit, now: i64, width: usize) -> Vec<String> {
         util::ago_in_words(c.time, now),
     ];
     parts::joined_lines(&facts, FACTS_BETWEEN, width)
+        .iter()
+        .flat_map(|line| parts::wrap(line, width))
+        .collect()
 }
 
 struct BodyRow {
@@ -403,6 +406,15 @@ pub struct FileColumns {
     pub counts: usize,
 }
 
+pub fn counts_column(files: &[FileDiff], fewest: usize, t: &Theme) -> usize {
+    let widest = files
+        .iter()
+        .map(|f| parts::spans_width(&parts::counts(f.adds(), f.dels(), t, t.body)))
+        .max()
+        .unwrap_or(0);
+    fewest.max(widest + 1)
+}
+
 pub fn file_row(
     f: &FileDiff,
     columns: &FileColumns,
@@ -415,7 +427,7 @@ pub fn file_row(
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let name = util::truncate_left(&parts::shown_name(&f.path), columns.name.saturating_sub(1));
+    let name = util::path_within(&parts::shown_name(&f.path), columns.name.saturating_sub(1));
     let counts = match f.binary {
         true => vec![("binary".to_string(), style(t.modified, bg))],
         false => parts::counts(f.adds(), f.dels(), t, bg),
@@ -431,25 +443,34 @@ pub fn file_row(
         .extend(parts::bar(f.adds(), f.dels(), largest, BAR_CELLS, t, bg))
 }
 
-pub fn files_head(files: &[FileDiff], name_w: usize, t: &Theme, bg: Color) -> Line<'static> {
+pub fn files_head_parts(files: &[FileDiff], t: &Theme, bg: Color) -> (Span, Vec<Span>) {
     let (added, removed) = totals(files);
     let title = util::plural(files.len(), "file", "files");
+    (
+        (title, bold(style(t.muted, bg))),
+        parts::counts(added, removed, t, bg),
+    )
+}
+
+pub fn files_head(files: &[FileDiff], name_w: usize, t: &Theme, bg: Color) -> Line<'static> {
+    let ((title, look), counts) = files_head_parts(files, t, bg);
     Line::new()
         .fill(bg)
-        .push(util::pad(&title, name_w + 2), bold(style(t.muted, bg)))
-        .extend(parts::counts(added, removed, t, bg))
+        .push(util::pad(&title, name_w + 2), look)
+        .extend(counts)
 }
 
-pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Line<'static> {
-    let mut head = Line::new().push(parts::shown_name(&f.path), look);
+pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Vec<Span> {
+    let mut head = vec![(parts::shown_name(&f.path), look)];
     let counts = parts::counts(f.adds(), f.dels(), t, t.body);
     if !counts.is_empty() {
-        head = head.push("   ", style(t.text, t.body)).extend(counts);
+        head.push(("   ".to_string(), style(t.text, t.body)));
+        head.extend(counts);
     }
-    head.extend(diff::kind_spans(f, t))
+    head
 }
 
-fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {
+fn named_then(f: &FileDiff, width: usize, t: &Theme) -> Line<'static> {
     let name = match &f.old_path {
         Some(old) => format!(
             "{} → {}",
@@ -458,12 +479,15 @@ fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {
         ),
         None => parts::shown_name(&f.path),
     };
+    let letter = (
+        format!("{} ", f.status.letter()),
+        style(super::files::status_color(t, f.status), t.body),
+    );
+    let room = width.saturating_sub(util::width(&letter.0));
+    let named = vec![(name, style(t.text, t.body))];
     Line::new()
-        .push(
-            format!("{} ", f.status.letter()),
-            style(super::files::status_color(t, f.status), t.body),
-        )
-        .push(name, style(t.text, t.body))
+        .push(letter.0, letter.1)
+        .extend(diff::with_the_kind_that_fits(named, f, room, t))
 }
 
 fn side_diff(buf: &mut Buffer, area: Rect, file: &FileDiff, t: &Theme, paint: &RefCell<Paint>) {
@@ -522,7 +546,7 @@ fn side(
                 .extend(parts::counts(added, removed, t, t.body)),
         );
         for f in files {
-            top.push(named_then(f, t));
+            top.push(named_then(f, w, t));
         }
         let used = diff::draw_lines(buf, body, &top);
         if let Some(f) = shown_file {
@@ -540,7 +564,7 @@ fn side(
         .map(|f| util::width(&parts::shown_name(&f.path)))
         .max()
         .unwrap_or(0);
-    let counts_w = 11;
+    let counts_w = counts_column(files, 11, t);
     let room_for_name = w.saturating_sub(2 + counts_w + BAR_CELLS + 1);
     let columns = FileColumns {
         name: (longest + 2).max(26).min(room_for_name),
@@ -568,7 +592,8 @@ fn side(
     }
     top.push(Line::new().push("─".repeat(w.saturating_sub(1)), style(t.rule, t.body)));
     if let Some(f) = shown_file {
-        top.push(diff_head(f, t, bold(style(t.text, t.body))));
+        let head = diff_head(f, t, bold(style(t.text, t.body)));
+        top.push(Line::new().extend(diff::with_the_kind_that_fits(head, f, w, t)));
     }
     let used = diff::draw_lines(buf, body, &top);
     if let Some(f) = shown_file {
@@ -587,7 +612,7 @@ fn keep_in_view(sel: usize, scroll: usize, room: usize) -> usize {
     }
 }
 
-pub fn history_title(app: &App) -> String {
+pub fn history_title(app: &App, width: usize) -> String {
     let history = &app.history;
     let listed = history.commits.len();
     let count = if listed >= HISTORY_LIMIT && history.total > listed {
@@ -599,7 +624,17 @@ pub fn history_title(app: &App) -> String {
         Reach::AllBranches => "all branches".to_string(),
         Reach::OnlyHead => format!("only {}", head_name(app)),
     };
-    format!("history · {count} · {reach}")
+    let longest_first = match app.history_loaded {
+        true => vec![
+            format!("history · {count} · {reach}"),
+            format!("history · {count}"),
+        ],
+        false => vec![format!("history · {reach}")],
+    };
+    longest_first
+        .into_iter()
+        .find(|title| util::width(title) <= width)
+        .unwrap_or_else(|| "history".to_string())
 }
 
 pub struct Searched {
@@ -716,7 +751,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     }
     let t = app.theme;
     let now = util::now_unix();
-    let title = history_title(app);
+    let title = history_title(app, area.width.saturating_sub(1).into());
     let errors = usize::from(app.history.error.is_some());
     let rows = (area.height as usize).saturating_sub(1 + errors).max(1);
     let history = &mut app.history;

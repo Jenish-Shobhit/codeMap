@@ -93,6 +93,75 @@ impl Commit {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeSubject {
+    pub merged: Vec<String>,
+    pub into: Option<String>,
+}
+
+const MERGED_KINDS: [&str; 7] = [
+    "branch",
+    "branches",
+    "remote-tracking",
+    "tag",
+    "tags",
+    "commit",
+    "commits",
+];
+
+fn in_gits_merge_wording(between_the_names: &str) -> bool {
+    let mut words = between_the_names.split_whitespace();
+    while let Some(word) = words.next() {
+        match word.trim_end_matches([',', ';']) {
+            "" | "and" => {}
+            "of" if words.next().is_some() => {}
+            kind if MERGED_KINDS.contains(&kind) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn merged_into(destination: &str) -> Option<String> {
+    let bare = destination
+        .strip_prefix('\'')
+        .and_then(|quoted| quoted.strip_suffix('\''))
+        .unwrap_or(destination);
+    let plain = !bare.is_empty() && !bare.contains(['\'', ' ']);
+    plain.then(|| bare.to_string())
+}
+
+pub fn merge_subject(subject: &str) -> Option<MergeSubject> {
+    let said = subject.strip_prefix("Merge ")?;
+    let (said, into) = match said.rsplit_once(" into ") {
+        Some((before, destination)) => match merged_into(destination) {
+            Some(into) => (before, Some(into)),
+            None => (said, None),
+        },
+        None => (said, None),
+    };
+    let mut pieces = said.split('\'');
+    let mut between = pieces.next()?;
+    if between.trim().is_empty() {
+        return None;
+    }
+    let mut merged = Vec::new();
+    loop {
+        if !in_gits_merge_wording(between) {
+            return None;
+        }
+        let Some(name) = pieces.next() else {
+            break;
+        };
+        between = pieces.next()?;
+        if name.is_empty() {
+            return None;
+        }
+        merged.push(name.to_string());
+    }
+    (!merged.is_empty()).then_some(MergeSubject { merged, into })
+}
+
 pub const SHALLOW_END: &str = "grafted";
 pub const REPLACED: &str = "replaced";
 
@@ -1055,5 +1124,62 @@ mod tests {
         assert_eq!(commits[0].sha, "3".repeat(40));
         assert!(parse_log(&"4".repeat(40)).is_empty());
         assert!(parse_log("").is_empty());
+    }
+
+    fn said(merged: &[&str], into: Option<&str>) -> Option<MergeSubject> {
+        Some(MergeSubject {
+            merged: merged.iter().map(|name| name.to_string()).collect(),
+            into: into.map(str::to_string),
+        })
+    }
+
+    #[test]
+    fn a_merge_subject_in_gits_own_words_names_what_was_merged_and_where() {
+        assert_eq!(
+            merge_subject("Merge branches 'b1', 'b2', 'b3' and 'b4'"),
+            said(&["b1", "b2", "b3", "b4"], None)
+        );
+        assert_eq!(
+            merge_subject("Merge branches 'b2' and 'b3' into develop"),
+            said(&["b2", "b3"], Some("develop"))
+        );
+        assert_eq!(
+            merge_subject("Merge branch 'feature/x' of https://example.invalid/r into dev"),
+            said(&["feature/x"], Some("dev"))
+        );
+        assert_eq!(
+            merge_subject("Merge remote-tracking branch 'origin/main'"),
+            said(&["origin/main"], None)
+        );
+        assert_eq!(
+            merge_subject("Merge tag 'v1.0'; commit 'abc1234' into 'release'"),
+            said(&["v1.0", "abc1234"], Some("release"))
+        );
+        assert_eq!(
+            merge_subject("Merge branches 'a', 'b' and tag 'v2'"),
+            said(&["a", "b", "v2"], None)
+        );
+    }
+
+    #[test]
+    fn a_merge_subject_in_other_words_names_nothing() {
+        for subject in [
+            "merge feature",
+            "Merge pull request #12 from someone/branch",
+            "Merge the 'a' and 'b' work",
+            "Merge branch 'unclosed",
+            "Merge branch '' into main",
+            "Merge",
+            "Merge branch",
+            "Merge 'a'",
+            "Revert \"Merge branch 'a'\"",
+        ] {
+            assert_eq!(merge_subject(subject), None, "{subject}");
+        }
+        assert_eq!(
+            merge_subject("Merge branch 'a' into two words"),
+            None,
+            "a destination with a space is not git's"
+        );
     }
 }
