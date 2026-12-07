@@ -1,0 +1,24 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  tab              into the message, back to the files                │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ in a commit                                                          │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  j   k            choose the message or a file; scroll the message   │
+│  enter   l →      into the message                                   │
+│  space            down 30 rows of the message                        │
+│  backspace   h ←  back to the history                                │
+│  B                the commit on GitHub                               │
+│  y                copy the full sha                                  │
+│  e   E   b   o    open the chosen file                               │
+│  L   A            history of the chosen file, blame                  │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

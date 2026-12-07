@@ -278,6 +278,23 @@ const HISTORY_COMMIT: Sections = &[
     ("moving", MOVING),
 ];
 
+const HISTORY_MESSAGE: Sections = &[
+    (
+        "in a commit",
+        &[
+            both("j   k", "choose the message or a file; scroll the message"),
+            list("enter   l →", "into the message"),
+            both("space", "down 30 rows of the message"),
+            both("backspace   h ←", "back to the history"),
+            both("B", "the commit on GitHub"),
+            both("y", "copy the full sha"),
+            both("e   E   b   o", "open the chosen file"),
+            both("L   A", "history of the chosen file, blame"),
+        ],
+    ),
+    ("moving", MOVING),
+];
+
 const FILE_HISTORY: Sections = &[
     (
         "history of a file",
@@ -387,13 +404,14 @@ const WORKTREES: Sections = &[
     ("moving", MOVING),
 ];
 
-const EVERY_BOX: [Sections; 11] = [
+const EVERY_BOX: [Sections; 12] = [
     FILES,
     CUSTOMISATIONS,
     STATUS,
     REVIEW,
     HISTORY,
     HISTORY_COMMIT,
+    HISTORY_MESSAGE,
     FILE_HISTORY,
     BLAME,
     BLAME_COMMIT,
@@ -439,6 +457,7 @@ pub fn held_keys() -> &'static [KeyEvent] {
 struct Shown {
     page: View,
     commit_is_open: bool,
+    message: bool,
     file_history: bool,
     narrow: bool,
 }
@@ -448,6 +467,7 @@ impl Shown {
         Shown {
             page: app.page(),
             commit_is_open: app.commit_is_open(),
+            message: app.message_chosen(),
             file_history: app.file_history.is_some(),
             narrow: app.narrow,
         }
@@ -461,6 +481,7 @@ fn tab_does(at: Shown) -> Option<&'static str> {
         View::Files => Some("into the preview, back to the tree"),
         View::Status => Some("into the diff, back to the files"),
         View::Changes => Some("into the file list, back to the diff"),
+        View::History if at.message => Some("into the message, back to the files"),
         View::History if at.commit_is_open => Some("into the diff, back to the files"),
         View::History if at.narrow && at.file_history => Some("into the diff, back to the commits"),
         View::History | View::Branches | View::Worktrees if at.narrow => {
@@ -497,6 +518,7 @@ fn page_keys(app: &App) -> Sections {
         View::Status => STATUS,
         View::Changes => REVIEW,
         View::History if app.file_history.is_some() => FILE_HISTORY,
+        View::History if app.message_chosen() => HISTORY_MESSAGE,
         View::History if app.commit_is_open() => HISTORY_COMMIT,
         View::History => HISTORY,
         View::Branches => BRANCHES,
@@ -704,7 +726,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
 mod tests {
     use super::*;
 
-    const EVERY_SECTION_LIST: [Sections; 11] = EVERY_BOX;
+    const EVERY_SECTION_LIST: [Sections; 12] = EVERY_BOX;
 
     const EVERY_PAGE: [View; 8] = [
         View::Files,
@@ -799,6 +821,7 @@ mod tests {
                 let at = Shown {
                     page,
                     commit_is_open,
+                    message: false,
                     file_history,
                     narrow,
                 };
@@ -825,6 +848,7 @@ mod tests {
         let at = |narrow| Shown {
             page: View::Custom,
             commit_is_open: false,
+            message: false,
             file_history: false,
             narrow,
         };

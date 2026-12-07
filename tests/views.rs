@@ -14420,3 +14420,63 @@ fn a_question_takes_a_key_held_with_alt_or_ctrl_as_no() {
         assert!(repo.root.join("notes.txt").exists(), "{with:?}");
     }
 }
+
+fn keys_message_open(repo: &KeysRepo) -> App {
+    let mut app = keys_commit_open(repo);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.message_chosen());
+    assert_eq!(app.history.focus, Focus::Body);
+    app
+}
+
+#[test]
+fn the_keys_box_of_a_commit_is_exact_inside_its_message() {
+    let repo = keys_repo();
+    the_box_is_exact("a commit, inside its message", &|| keys_message_open(&repo));
+}
+
+#[test]
+fn the_keys_box_of_a_message_lists_no_hunk_keys_and_no_long_lines() {
+    let repo = keys_repo();
+    for open in [keys_message_open, |repo: &KeysRepo| {
+        let mut app = keys_message_open(repo);
+        key(&mut app, KeyCode::Tab);
+        app
+    }] {
+        let shown = the_keys_box_alone(open(&repo));
+        assert!(
+            shown.contains("into the message, back to the files"),
+            "{shown}"
+        );
+        assert!(shown.contains("scroll the message"), "{shown}");
+        for gone in ["next, previous hunk", "long lines", "wrap long lines"] {
+            assert!(!shown.contains(gone), "{gone}: {shown}");
+        }
+    }
+    let mut on_the_row = keys_commit_open(&repo);
+    key(&mut on_the_row, KeyCode::Char('k'));
+    snapshot("keys_a_commit_message", &the_keys_box_alone(on_the_row));
+}
+
+#[test]
+fn on_the_message_a_file_key_says_no_file_is_selected_and_the_hunk_keys_move_nothing() {
+    let repo = keys_repo();
+    let mut app = keys_message_open(&repo);
+    let before = text(&mut app);
+    for unlisted in ["]", "[", "l", "0", "$", "w"] {
+        chars(&mut app, unlisted);
+        assert_eq!(text(&mut app), before, "{unlisted}");
+        assert_eq!(app.message, None, "{unlisted}");
+    }
+    for file_key in ["e", "E", "b", "o", "L", "A"] {
+        app.message = None;
+        chars(&mut app, file_key);
+        assert_eq!(
+            app.message.as_deref(),
+            Some("no file is selected"),
+            "{file_key}"
+        );
+        assert!(app.message_chosen(), "{file_key}");
+    }
+}

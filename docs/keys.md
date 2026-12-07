@@ -394,6 +394,11 @@ keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 | `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
 
+On the message row, `enter` goes into the message and `space` scrolls it;
+the message always wraps, so `]` `[` and the long-lines keys do nothing there,
+and the `?` box leaves them out. `e` `E` `b` `o` `L` `A` say that no file is
+selected.
+
 ### History of a file
 
 `L` on a file opens the commits that changed it.

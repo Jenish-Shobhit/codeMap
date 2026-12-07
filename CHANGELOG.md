@@ -329,6 +329,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists for it, `ctrl c`, `ctrl d` and `ctrl u`; any other does nothing, on a
   page and in a line you type. Before, `alt e` started the editor, `alt y`
   copied the path and `ctrl j` moved down, as the plain keys do (#99).
+- On the message row of an opened commit the `?` box lists only what works
+  there: `]` `[` and the long-lines keys are gone, since the message always
+  wraps, and `tab` says it goes into the message (#99).
 
 ### Security
 

@@ -2838,3 +2838,15 @@ fn a_lone_escape_then_a_key_both_act_but_escape_and_a_key_in_one_write_are_one_h
     popup.comes_to(&moved, "k moving up once the escape had acted");
     assert_eq!(world.ran(), 0);
 }
+
+fn inside_the_message_of_the_second_commit(r: &mut Reach) {
+    to_the_message_of_the_second_commit(r);
+    r.code(KeyCode::Enter);
+}
+
+#[test]
+fn inside_the_message_of_a_real_commit_every_key_its_box_lists_works() {
+    let name = "a commit, inside its message";
+    let route = inside_the_message_of_the_second_commit;
+    every_listed_key_works_in_the_real_popup(name, View::History, route, keys_world);
+}

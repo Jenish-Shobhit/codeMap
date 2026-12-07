@@ -12,13 +12,14 @@ pub const KEYS_H: u16 = 30;
 const STEPS_OF_A_WALK: usize = 800;
 const STEPS_BEFORE_STARTING_AGAIN: usize = 40;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WhereKeysGo {
     view: View,
     page: View,
     pane: ui::help::Pane,
     file_history: bool,
     commit_open: bool,
+    message: bool,
     blame_diff: bool,
     help: bool,
     asking: bool,
@@ -34,12 +35,23 @@ pub fn where_keys_go(app: &App) -> WhereKeysGo {
         pane: ui::help::pane(app),
         file_history: app.file_history.is_some(),
         commit_open: app.commit_is_open(),
+        message: app.message_chosen(),
         blame_diff: app.blame.as_ref().is_some_and(|page| page.diff.is_some()),
         help: app.show_help,
         asking: app.confirm.is_some(),
         committing: app.commit.open,
         typing: app.input.is_some(),
         closing: app.outcome.is_some(),
+    }
+}
+
+impl WhereKeysGo {
+    fn next_door_to(&self, other: &WhereKeysGo) -> bool {
+        let row_apart = WhereKeysGo {
+            message: other.message,
+            ..*self
+        };
+        self != other && row_apart == *other
     }
 }
 
@@ -137,6 +149,7 @@ struct Presses<'a> {
     app: App,
     start: WhereKeysGo,
     pending: Vec<KeyEvent>,
+    doors: Vec<KeyEvent>,
     steps: Vec<Step>,
 }
 
@@ -147,11 +160,36 @@ impl Presses<'_> {
         if pressed.acted {
             self.pending.retain(|k| *k != key);
         }
-        let moved = where_keys_go(&self.app) != self.start;
+        let now = where_keys_go(&self.app);
+        if self.start.next_door_to(&now) && !self.doors.contains(&key) {
+            self.doors.push(key);
+        }
+        let moved = now != self.start;
         if moved {
             self.come_back();
         }
         (pressed, moved)
+    }
+
+    fn press_from_next_door(&mut self, key: KeyEvent) {
+        for door in self.doors.clone() {
+            let went = press_and_see(&mut self.app, door);
+            self.steps.push(Step::Pressed(went));
+            if !self.start.next_door_to(&where_keys_go(&self.app)) {
+                self.come_back();
+                continue;
+            }
+            let pressed = press_and_see(&mut self.app, key);
+            self.steps.push(Step::Pressed(pressed.clone()));
+            let home = where_keys_go(&self.app) == self.start;
+            if !home {
+                self.come_back();
+            }
+            if pressed.acted && home {
+                self.pending.retain(|k| *k != key);
+                return;
+            }
+        }
     }
 
     fn come_back(&mut self) {
@@ -204,6 +242,7 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
         app,
         start,
         pending: pending.clone(),
+        doors: Vec::new(),
         steps: vec![Step::Opened],
     };
     let mut stirring = Vec::new();
@@ -223,6 +262,9 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
         if presses.pending.len() == before {
             break;
         }
+    }
+    for key in presses.pending.clone() {
+        presses.press_from_next_door(key);
     }
     for key in presses.pending.clone() {
         presses.open_again();
