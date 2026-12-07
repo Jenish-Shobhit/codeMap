@@ -299,6 +299,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lines, not rows. The commit box shows the last line a hook printed and
   counts the lines before it, those past the 2,000 it keeps included, the
   same at every width (#96).
+- Status's list keeps the group title (`in conflict · 17`, `staged · 1`,
+  `not staged · 3`) and the folder of the top file on its first rows while it
+  scrolls, as Review does, with `↑ more` and `↓ more` where rows are hidden.
+  The selected file stays in view with a row of room above and below, after
+  `j` `k`, `g` `G`, the page keys and a new read after `space`, `x` or a
+  commit. In a short pane the folder goes first, then the title, never the
+  file (#97).
+- A long folder above a group of files keeps its end, `…/d38/d39/`, in Status
+  and Review, where it used to keep its start (#97).
+- Review lists every file in conflict, also one that does not differ from
+  `HEAD`, with its `U` and git's state in words, and counts the same files in
+  conflict as Status. Marking such a file reviewed is refused until it is
+  resolved (#97).
+- Status's count line and its progress row shorten in steps that keep every
+  number whole: `17 in conflict · 1 staged · 1 not staged` becomes
+  `17 conflict · 1 staged · 1 not`, then `17 · 1 · 1` in the same colours. A
+  rebase gives up `onto main` first, then cuts the branch name in its middle,
+  and keeps `25 of 50` and the count of files in conflict (#97).
+- Review's list title keeps what it compares and the number of files whole,
+  `since HEAD · 1000 files`, from 70 columns up; the reviewed hunks beside it
+  shorten first, from `reviewed 3 of 30 hunks` to `3 of 30 hunks`, `3 of 30`
+  and `3/30`, then go. The top row of the diff in Status and Review keeps the file's name and
+  its counts: the place in the line goes first, then the reviewed hunks or the
+  hunk number shorten and go, then the group or conflict words (#100).
 
 ### Security
 
