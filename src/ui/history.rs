@@ -400,7 +400,7 @@ pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Line<'
     if !counts.is_empty() {
         head = head.push("   ", style(t.text, t.body)).extend(counts);
     }
-    head
+    head.extend(diff::kind_spans(f, t))
 }
 
 fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {

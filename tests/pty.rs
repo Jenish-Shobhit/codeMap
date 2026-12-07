@@ -1364,8 +1364,8 @@ fn files_lists_links_pipes_and_submodules_and_the_keys_say_why_they_do_nothing()
     edit_and_come_back(&mut p, b"e", "alpha words");
     assert_eq!(
         std::fs::read_to_string(&edited).unwrap(),
-        format!("+1\n{}\n", root.join("to-file").display()),
-        "the editor gets the link by its own path"
+        format!("{}\n", root.join("to-file").display()),
+        "the editor gets the link by its own path, and no line of a new link's diff"
     );
     assert!(!opened.exists(), "nothing was opened");
     quits_with_q(p);
@@ -2171,4 +2171,75 @@ fn the_real_branches_tab_answers_every_key_its_box_lists() {
 #[test]
 fn the_real_worktrees_tab_answers_every_key_its_box_lists() {
     every_listed_key_works_in_the_real_popup("worktrees", View::Worktrees, nowhere, keys_world);
+}
+
+#[test]
+fn status_shows_a_mode_line_endings_and_a_link_as_they_changed_and_writes_only_the_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let outside = TempDir::new("pty-link-outside");
+    write(outside.path(), "secret.txt", "secret one\nsecret two\n");
+    let secret = outside.path().join("secret.txt");
+    let repo = repo_with(&[
+        ("crlf.txt", "unchanged\nsecond\n"),
+        ("run.sh", "echo run\n"),
+    ]);
+    let root = repo.path();
+    git(root, &["config", "core.autocrlf", "false"]);
+    git(root, &["config", "core.fileMode", "true"]);
+    write(root, "crlf.txt", "unchanged\r\nsecond\r\n");
+    let runnable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(root.join("run.sh"), runnable).unwrap();
+    std::os::unix::fs::symlink(&secret, root.join("out")).unwrap();
+    let untouched = |why: &str| {
+        let read = std::fs::read_to_string(&secret).unwrap();
+        assert_eq!(read, "secret one\nsecret two\n", "{why}");
+    };
+    let state = TempDir::new("pty-kinds-of-change-state");
+    let stubs = TempDir::new("pty-kinds-of-change-stubs");
+    git_made_slow(stubs.path());
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
+        120,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            "not staged · 3",
+            "crlf.txt   +2 −2   line endings changed · LF → CRLF",
+            "+ unchanged␍",
+            "? out",
+        ],
+    );
+    press(&mut p, b"j", "out   +1   link → ");
+    assert!(!p.screen().contains("secret one"), "{}", p.screen());
+    press(&mut p, b" ", "staged out");
+    let staged = git(root, &["ls-files", "--stage", "--", "out"]);
+    assert!(staged.starts_with("120000 "), "{staged}");
+    untouched("after staging");
+    press(&mut p, b"g", "out   +1   link → ");
+    press(&mut p, b" ", "unstaged out");
+    assert_eq!(git(root, &["ls-files", "--", "out"]), "");
+    untouched("after unstaging");
+    press(&mut p, b"x", "delete the untracked file out?");
+    press(&mut p, b"y", "deleted out");
+    assert!(std::fs::symlink_metadata(root.join("out")).is_err());
+    untouched("after discarding");
+    press(&mut p, b"g", "crlf.txt   +2 −2");
+    press(
+        &mut p,
+        b"j",
+        "run.sh   now runs as a program (100644 → 100755)",
+    );
+    let screen = p.screen();
+    assert!(!screen.contains("no text changes"), "{screen}");
+    quits_with_q(p);
 }

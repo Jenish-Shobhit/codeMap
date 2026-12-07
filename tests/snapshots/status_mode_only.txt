@@ -1,0 +1,48 @@
+
+  main   no upstream                                      run.sh   now runs as a program (100644 → 100755)    not staged
+ last 2039771 lost.sh runs                            2m
+ ███████████████████████████████████████████████████████  now runs as a program (100644 → 100755)
+ 1 staged · 2 not staged
+
+ staged · 1
+ ./
+ M lost.sh
+
+ not staged · 2                      +1
+ ./
+ M both.sh                           +1        ████████
+ M run.sh
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

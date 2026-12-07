@@ -795,3 +795,61 @@ fn a_commit_with_nothing_staged_fails_with_gits_words() {
     );
     assert_eq!(git(p, &["rev-list", "--count", "HEAD"]).trim(), "1");
 }
+
+fn ls_stage(repo: &Path, path: &str) -> String {
+    git(repo, &["ls-files", "--stage", "--", path])
+}
+
+#[test]
+fn staging_unstaging_and_discarding_an_untracked_link_act_on_the_link_and_never_on_its_target() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let p = repo.path();
+    let outside = TempDir::new("write-link-target");
+    write(outside.path(), "secret.txt", "secret\n");
+    write(outside.path(), "folder/inside.txt", "inside\n");
+    let secret = outside.path().join("secret.txt");
+    let folder = outside.path().join("folder");
+    std::os::unix::fs::symlink(&secret, p.join("out")).unwrap();
+    std::os::unix::fs::symlink(&folder, p.join("out-folder")).unwrap();
+    let untouched = |why: &str| {
+        assert_eq!(text(std::fs::read(&secret).unwrap()), "secret\n", "{why}");
+        assert_eq!(
+            text(std::fs::read(folder.join("inside.txt")).unwrap()),
+            "inside\n",
+            "{why}"
+        );
+        assert!(
+            std::fs::symlink_metadata(&secret).unwrap().is_file(),
+            "{why}"
+        );
+    };
+    let link = unstaged(p, "out");
+    assert_eq!(
+        (link.status, link.is_link(), link.adds()),
+        (FileStatus::Untracked, true, 1)
+    );
+    write::stage_file(p, &link).unwrap();
+    assert!(
+        ls_stage(p, "out").starts_with("120000 "),
+        "{}",
+        ls_stage(p, "out")
+    );
+    assert_eq!(text(in_index(p, "out")), secret.display().to_string());
+    let staged = staged(p, "out");
+    assert_eq!((staged.status, staged.is_link()), (FileStatus::Added, true));
+    assert_eq!(
+        staged.link_target(),
+        Some(secret.display().to_string()),
+        "staged, git shows the link as codeMap showed it"
+    );
+    untouched("after staging");
+    write::unstage_file(p, &staged).unwrap();
+    assert_eq!(ls_stage(p, "out"), "");
+    untouched("after unstaging");
+    for name in ["out", "out-folder"] {
+        write::discard_file(p, &unstaged(p, name)).unwrap();
+        assert!(std::fs::symlink_metadata(p.join(name)).is_err(), "{name}");
+    }
+    untouched("after discarding");
+    assert_eq!(porcelain(p), none());
+}

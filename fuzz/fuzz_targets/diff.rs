@@ -3,7 +3,10 @@
 use codemap::git::diff;
 use codemap::git::write::{lone_hunk_patch, takes_hunks, Onto};
 use codemap::git::{FileDiff, LineKind};
+use codemap::paint::{Paint, CARRIAGE_RETURN};
 use codemap::status;
+use codemap::ui::text::columns;
+use codemap::words::pairs;
 use libfuzzer_sys::fuzz_target;
 
 fn check_numbers(file: &FileDiff) {
@@ -43,6 +46,59 @@ fn check_patches(file: &FileDiff, raw: &[u8]) {
     }
 }
 
+fn check_kinds(file: &FileDiff) {
+    const HIGHEST_MODE: u32 = 0o777777;
+    for mode in [file.modes.old, file.modes.new].into_iter().flatten() {
+        assert!(mode <= HIGHEST_MODE, "{mode:o}");
+    }
+    if let Some((old, new)) = file.mode_change() {
+        assert_ne!(old, new);
+    }
+    if file.link_target().is_some() {
+        assert!(file.is_link() && file.modes.new == Some(diff::LINK));
+    }
+    if file.line_endings().is_some() {
+        assert!(file.adds() > 0 && file.adds() == file.dels());
+    }
+}
+
+fn fits(text: &str, range: std::ops::Range<usize>) {
+    assert!(
+        range.start <= range.end && range.end <= text.len(),
+        "{text:?} {range:?}"
+    );
+    assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
+}
+
+fn check_painting(file: &FileDiff) {
+    const MOST_LINES: usize = 400;
+    let endings_alone = file.line_endings().is_some();
+    for hunk in &file.hunks {
+        let mut paint = Paint::default();
+        let mut shown = Vec::new();
+        for i in 0..hunk.lines.len().min(MOST_LINES) {
+            let line = paint.line(&file.path, hunk, i).expect("a line of the hunk");
+            for span in line.spans {
+                fits(line.text, span.range());
+            }
+            for mark in line.marks {
+                fits(line.text, mark.clone());
+            }
+            assert_eq!(line.width, columns(line.text));
+            shown.push(line.text.to_string());
+        }
+        if !endings_alone || hunk.lines.len() > MOST_LINES {
+            continue;
+        }
+        let kinds: Vec<LineKind> = hunk.lines.iter().map(|l| l.kind).collect();
+        for (removed, added) in pairs(&kinds) {
+            let (old, new) = (&shown[removed], &shown[added]);
+            let one_more = |a: &str, b: &str| a.strip_suffix(CARRIAGE_RETURN) == Some(b);
+            assert!(one_more(old, new) || one_more(new, old), "{old:?} {new:?}");
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     let files = diff::parse(&text);
@@ -53,5 +109,7 @@ fuzz_target!(|data: &[u8]| {
         check_numbers(file);
         check_views(file, lines);
         check_patches(file, data);
+        check_kinds(file);
+        check_painting(file);
     }
 });

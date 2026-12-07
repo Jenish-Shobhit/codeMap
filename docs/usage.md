@@ -209,6 +209,18 @@ on a green one. Where a removed line and the added line that replaces it share
 most of their text, the words that differ are lit more strongly, so a change
 of one word stands out in a long line. The cursor row has its own band.
 
+A change that is not in the text is said in words beside the counts:
+`now runs as a program (100644 → 100755)` or `no longer runs as a program`
+for a change of mode (`mode 100644 → 120000`, `now a link` or `now a
+submodule` for others), `line endings changed · LF → CRLF` when only the line
+endings changed, and `link → target` for a link. A change of mode with no
+text says the same in place of the diff. Where a removed and an added line
+differ only by a carriage return at the end, a muted `␍` marks the side that
+has it. A new link, not yet tracked, shows as git will add it: one line, the
+path it points at; codeMap never reads the file it leads to. A repository
+inside the worktree is listed as git lists it, `nested/`, and says it is a
+repository of its own.
+
 `l` and `h` scroll long lines sideways, `0` and `$` jump to the first column
 and to the end of the longest line on screen, and the top line says
 `columns 17–112`. The numbers stay where they are, and a muted `…` shows the

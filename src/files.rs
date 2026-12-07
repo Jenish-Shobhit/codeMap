@@ -852,6 +852,7 @@ impl App {
     pub fn added_lines(&self, path: &str) -> BTreeSet<u32> {
         self.file_diff(path)
             .into_iter()
+            .filter(|d| !d.is_link())
             .flat_map(|d| &d.hunks)
             .flat_map(|h| &h.lines)
             .filter(|l| l.kind == LineKind::Add)

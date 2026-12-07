@@ -410,24 +410,24 @@ fn an_untracked_link_to_a_device_or_a_pipe_is_listed_without_reading_it() {
     std::os::unix::fs::symlink(outside.path().join("pipe"), repo.path().join("pipe.txt")).unwrap();
     let root = repo.path().to_path_buf();
     let status = within(move || status_of(&root));
-    let listed: Vec<(&str, bool, bool, Option<Unread>)> = status
+    let listed: Vec<(&str, bool, Option<Unread>, Vec<&str>)> = status
         .unstaged
         .iter()
         .map(|f| {
             (
                 f.path.as_str(),
-                f.binary,
-                f.hunks.is_empty(),
+                f.is_link(),
                 f.unread.clone(),
+                added_text(f),
             )
         })
         .collect();
-    let not_regular = Some(Unread::NotRegular);
+    let pipe = outside.path().join("pipe").display().to_string();
     assert_eq!(
         listed,
         [
-            ("pipe.txt", false, true, not_regular.clone()),
-            ("zero", false, true, not_regular)
+            ("pipe.txt", true, None, vec![pipe.as_str()]),
+            ("zero", true, None, vec!["/dev/zero"])
         ]
     );
 }
@@ -559,4 +559,67 @@ fn a_branch_name_that_starts_another_is_read_as_itself() {
     commit_file(p, "b.py", "y = 1\n", "feat: only on feat");
     let tip = status_of(p).tip;
     assert_eq!(tip.last.unwrap().subject, "feat: only on feat");
+}
+
+fn since_head_of(repo: &Path) -> Vec<FileDiff> {
+    let state = TempDir::new("since-head-state");
+    let info = git::discover(repo).unwrap();
+    let scratch = Store::new(state.path()).shadow(&info).dir;
+    git::diff_head(&info, &scratch).unwrap()
+}
+
+fn links_in(repo: &Path, outside: &Path) {
+    write(outside, "secret.txt", "secret one\nsecret two\n");
+    std::fs::create_dir_all(repo.join("folder")).unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), repo.join("out")).unwrap();
+    std::os::unix::fs::symlink("folder", repo.join("to-folder")).unwrap();
+    std::os::unix::fs::symlink("nowhere", repo.join("broken")).unwrap();
+}
+
+#[test]
+fn untracked_links_are_their_paths_in_status_and_since_head_with_or_without_commits() {
+    let with_commits = repo_with(&[("a.py", "x = 1\n")]);
+    let unborn = TempDir::new("unborn-links");
+    git(unborn.path(), &["init", "-q"]);
+    for repo in [with_commits.path(), unborn.path()] {
+        let outside = TempDir::new("links-outside");
+        links_in(repo, outside.path());
+        let secret = outside.path().join("secret.txt").display().to_string();
+        let expected = [
+            ("broken", "nowhere".to_string()),
+            ("out", secret),
+            ("to-folder", "folder".to_string()),
+        ];
+        let lists = [status_of(repo).unstaged, since_head_of(repo)];
+        for files in lists {
+            let links: Vec<(&str, String)> = files
+                .iter()
+                .filter(|f| f.is_link())
+                .map(|f| (f.path.as_str(), added_text(f).join("\n")))
+                .collect();
+            let expected: Vec<(&str, String)> = expected.to_vec();
+            assert_eq!(links, expected, "{}", repo.display());
+            for file in files.iter().filter(|f| f.is_link()) {
+                assert_eq!((file.adds(), file.dels()), (1, 0));
+                assert!(file.unread.is_none(), "{file:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_repository_inside_is_listed_as_git_lists_it_and_not_read() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let inner = repo.path().join("nested");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    write(&inner, "inner.txt", "inner\n");
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    let listed: Vec<(String, bool, bool)> = status_of(repo.path())
+        .unstaged
+        .iter()
+        .map(|f| (f.path.clone(), f.is_repository(), f.hunks.is_empty()))
+        .collect();
+    assert_eq!(listed, [("nested/".to_string(), true, true)]);
 }

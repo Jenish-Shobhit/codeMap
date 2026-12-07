@@ -75,6 +75,9 @@ fn without_hunks(file: &FileDiff) -> String {
     if let Some(why) = &file.unread {
         return why.says();
     }
+    if let Some(said) = diff::without_text(file) {
+        return said;
+    }
     match file.status {
         _ if file.binary => "binary",
         FileStatus::Renamed => "renamed, content unchanged",
@@ -291,7 +294,7 @@ fn file_line(
     t: &Theme,
 ) -> Line<'static> {
     let bg = if mark.selected { t.active_row } else { t.rail };
-    let name = parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path));
+    let name = parts::shown_name(util::file_name(&file.path));
     let name_style = if mark.selected && mark.focused {
         bold(style(t.text, bg))
     } else {
@@ -522,6 +525,7 @@ mod tests {
             hunks: Vec::new(),
             unread: None,
             cut: None,
+            modes: git::Modes::default(),
         }
     }
 

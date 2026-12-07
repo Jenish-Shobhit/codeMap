@@ -1,0 +1,48 @@
+
+  main   no upstream                                      near   +1   link → a.txt    untracked
+ last 5776706 a link                                  2m
+ ███████████████████████████████████████████████████████  @@ line 1
+ 0 staged · 4 not staged · 3 of them new                          1 + a.txt
+
+ staged · 0
+
+ not staged · 4                      +4 −1
+ ./
+ ? broken                            +1        ████
+ ? near                              +1        ████
+ ? out                               +1        ████
+ M tracked                           +1 −1     ████████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

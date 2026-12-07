@@ -168,7 +168,10 @@ shows; for a link to a file outside it, to a folder or to nothing it names
 the target and reads nothing. It shows at most 512 KiB of a file and counts
 the lines of its first 64 MiB in the background. Status and Review show a new
 file's first 20,000 lines within its first 4 MiB, noting when the rest is
-left out; blame refuses files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
+left out, and a new link as git would add it: the path it points at, with
+nothing read through it
+(`an_untracked_link_is_the_path_it_points_at_and_its_target_is_never_read`);
+blame refuses files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
 TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
 (repository and other files apart), then is listed by name and size. The text
 it shows of the selected file is read again when it is selected, by the same
@@ -322,9 +325,9 @@ only with `--force`. It does not check the attestation.
   swap the file between them.
 - The popups show file contents, secrets included. Customisations shows the
   whole text of instruction, skill, agent, command and memory files, as the
-  agent reads them, so a secret written there shows. Untracked contents in
-  Status and Review follow a link in the repository to a regular file
-  outside it; the Files preview and blame do not.
+  agent reads them, so a secret written there shows. Status, Review, the
+  Files preview and blame do not follow a link in the repository to a file
+  outside it; Status and Review show the path it points at.
 - Customisations and the Files preview resolve a path, then open it: someone
   writing to the repository at that moment could race that. Hard links look
   like any file.

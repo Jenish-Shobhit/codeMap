@@ -94,6 +94,9 @@ fn heading(file: &FileDiff, t: &Theme) -> Vec<Span> {
 }
 
 fn without_hunks(file: &FileDiff) -> (String, bool) {
+    if let Some(said) = diff::without_text(file) {
+        return (said, false);
+    }
     match (&file.unread, file.status) {
         (Some(why), _) => (why.says(), true),
         (None, FileStatus::Renamed) => ("renamed, content unchanged".into(), false),
@@ -353,7 +356,7 @@ impl Columns {
 }
 
 fn name_of(file: &FileDiff) -> String {
-    parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path))
+    parts::shown_name(util::file_name(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
@@ -641,6 +644,7 @@ mod tests {
             hunks: Vec::new(),
             unread: None,
             cut: None,
+            modes: crate::git::Modes::default(),
         }
     }
 

@@ -7,7 +7,8 @@ use ratatui::style::{Color, Style};
 use super::parts::{self, Span};
 use super::text::{self, Row as TextRow, MORE};
 use super::{bold, put, style, Line};
-use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineKind};
+use crate::git::diff::{LINK, PLAIN_FILE, PROGRAM, SUBMODULE};
+use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineEndings, LineKind};
 use crate::paint::Paint;
 use crate::sideways::Sideways;
 use crate::theme::Theme;
@@ -80,6 +81,73 @@ pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> V
     out
 }
 
+pub fn mode_words(old: u32, new: u32) -> String {
+    let numbers = format!("{old:06o} → {new:06o}");
+    match (old, new) {
+        (PLAIN_FILE, PROGRAM) => format!("now runs as a program ({numbers})"),
+        (PROGRAM, PLAIN_FILE) => format!("no longer runs as a program ({numbers})"),
+        (_, LINK) => format!("now a link ({numbers})"),
+        (_, SUBMODULE) => format!("now a submodule ({numbers})"),
+        _ => format!("mode {numbers}"),
+    }
+}
+
+const REPOSITORY: &str = "a repository of its own";
+
+fn endings_words(endings: LineEndings) -> &'static str {
+    match endings {
+        LineEndings::ToCrlf => "line endings changed · LF → CRLF",
+        LineEndings::ToLf => "line endings changed · CRLF → LF",
+        LineEndings::Mixed => "line endings changed",
+    }
+}
+
+pub fn kind_of_change(file: &FileDiff) -> Option<String> {
+    let what = if let Some((old, new)) = file.mode_change() {
+        Some(mode_words(old, new))
+    } else if file.is_repository() {
+        Some(REPOSITORY.to_string())
+    } else if file.is_link() {
+        Some(match file.link_target() {
+            Some(target) => format!(
+                "link → {}",
+                util::truncate_left(&parts::shown_name(&target), LONGEST_SECTION)
+            ),
+            None => "link".to_string(),
+        })
+    } else {
+        None
+    };
+    let endings = file.line_endings().map(endings_words);
+    match (what, endings) {
+        (Some(what), Some(endings)) => Some(format!("{what} · {endings}")),
+        (what, endings) => what.or(endings.map(str::to_string)),
+    }
+}
+
+pub fn kind_spans(file: &FileDiff, t: &Theme) -> Vec<Span> {
+    match kind_of_change(file) {
+        Some(said) => vec![
+            ("   ".into(), style(t.text, t.body)),
+            (said, style(t.renamed, t.body)),
+        ],
+        None => Vec::new(),
+    }
+}
+
+pub fn without_text(file: &FileDiff) -> Option<String> {
+    if file.binary || !file.hunks.is_empty() || file.unread.is_some() {
+        return None;
+    }
+    match file.status {
+        FileStatus::Modified | FileStatus::Copied => {
+            file.mode_change().map(|(old, new)| mode_words(old, new))
+        }
+        _ if file.is_repository() => Some(REPOSITORY.to_string()),
+        _ => None,
+    }
+}
+
 pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
     let mut out: Vec<Span> = vec![(parts::shown_name(&file.path), look)];
     if let Some(old) = &file.old_path {
@@ -97,6 +165,7 @@ pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
         out.push(("   ".into(), style(t.text, t.body)));
         out.extend(counts);
     }
+    out.extend(kind_spans(file, t));
     out
 }
 
@@ -665,6 +734,7 @@ pub fn commit_files(
         left.push(("   ".into(), style(t.text, t.body)));
         left.extend(counts);
     }
+    left.extend(kind_spans(file, t));
     let right = facts_at_the_right(place, hunk_of(hunk, file.hunks.len(), t), t);
     Line::new()
         .extend(spread(
@@ -840,6 +910,56 @@ rename to new.rs
             "@@ lines 1–3",
             "a hunk that only removes names the lines it removed"
         );
+    }
+
+    #[test]
+    fn the_words_for_a_change_of_mode_name_what_the_file_became() {
+        assert_eq!(
+            mode_words(0o100644, 0o100755),
+            "now runs as a program (100644 → 100755)"
+        );
+        assert_eq!(
+            mode_words(0o100755, 0o100644),
+            "no longer runs as a program (100755 → 100644)"
+        );
+        assert_eq!(
+            mode_words(0o100644, 0o120000),
+            "now a link (100644 → 120000)"
+        );
+        assert_eq!(
+            mode_words(0o120000, 0o160000),
+            "now a submodule (120000 → 160000)"
+        );
+        assert_eq!(mode_words(0o120000, 0o100644), "mode 120000 → 100644");
+        assert_eq!(mode_words(0o100664, 0o100755), "mode 100664 → 100755");
+    }
+
+    #[test]
+    fn the_kind_of_change_joins_what_the_file_is_and_its_line_endings() {
+        let said = |text: &str| kind_of_change(&diff::parse(text)[0]);
+        let mode_and_endings = "diff --git a/r.sh b/r.sh\nold mode 100644\nnew mode 100755\n--- a/r.sh\n+++ b/r.sh\n@@ -1 +1 @@\n-x\n+x\r\n";
+        assert_eq!(
+            said(mode_and_endings).as_deref(),
+            Some("now runs as a program (100644 → 100755) · line endings changed · LF → CRLF")
+        );
+        let mixed = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-a\r\n-b\n+a\n+b\r\n";
+        assert_eq!(said(mixed).as_deref(), Some("line endings changed"));
+        let gone_link = "diff --git a/l b/l\ndeleted file mode 120000\n--- a/l\n+++ /dev/null\n@@ -1 +0,0 @@\n-t\n";
+        assert_eq!(said(gone_link).as_deref(), Some("link"));
+        let far = format!(
+            "diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/{}/end\n",
+            "x".repeat(80)
+        );
+        let told = said(&far).unwrap();
+        assert!(
+            told.starts_with("link → …") && told.ends_with("x/end"),
+            "{told}"
+        );
+        assert_eq!(
+            crate::util::width(&told),
+            crate::util::width("link → ") + 50
+        );
+        assert_eq!(said(RENAMED_WITH_TWO_HUNKS), None);
     }
 
     #[test]

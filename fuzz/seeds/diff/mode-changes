@@ -1,0 +1,19 @@
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/tool.sh b/tool.sh
+old mode 100755
+new mode 100644
+index 1111111..2222222
+--- a/tool.sh
++++ b/tool.sh
+@@ -1 +1,2 @@
+ echo
++echo more
+diff --git a/same.py b/same.py
+index 1111111..2222222 100644
+--- a/same.py
++++ b/same.py
+@@ -1 +1 @@
+-a
++b

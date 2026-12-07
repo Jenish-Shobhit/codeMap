@@ -2737,7 +2737,7 @@ fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
 }
 
 #[test]
-fn status_says_why_it_shows_nothing_of_a_pipe_or_a_device_and_cuts_a_huge_file() {
+fn status_shows_a_link_to_a_pipe_or_a_device_as_its_path_and_cuts_a_huge_file() {
     let repo = repo_with(&[("a.py", "x = 1\n")]);
     let outside = TempDir::new("status-pipe");
     let made = std::process::Command::new("mkfifo")
@@ -2770,11 +2770,18 @@ fn status_says_why_it_shows_nothing_of_a_pipe_or_a_device_and_cuts_a_huge_file()
         "{}",
         frames[0]
     );
-    assert!(frames[1].contains("not a regular file"), "{}", frames[1]);
-    assert!(frames[2].contains("not a regular file"), "{}", frames[2]);
-    let below_the_header: Vec<&str> = frames[1].lines().skip(1).collect();
+    assert!(
+        frames[1].contains("pipe.txt   +1   link → ") && frames[1].contains("/pipe    untracked"),
+        "{}",
+        frames[1]
+    );
+    assert!(frames[2].contains("link → /dev/zero"), "{}", frames[2]);
+    for frame in &frames[1..] {
+        assert!(!frame.contains("not a regular file"), "{frame}");
+    }
+    let below_the_header: Vec<&str> = frames[2].lines().skip(1).collect();
     snapshot(
-        "status_not_a_regular_file",
+        "status_link_to_a_device",
         &normalize(&below_the_header.join("\n"), repo.path()),
     );
 }
@@ -10463,6 +10470,7 @@ fn changed_file(path: &str) -> codemap::git::FileDiff {
         hunks: Vec::new(),
         unread: None,
         cut: None,
+        modes: codemap::git::Modes::default(),
     }
 }
 
@@ -11267,4 +11275,322 @@ fn review_sizes_a_binary_file_like_files_does() {
     app.select_file(at);
     let shown = text(&mut app);
     assert!(shown.contains("binary · 4.9 KB"), "{shown}");
+}
+
+fn below_the_tabs(app: &mut App, base: &std::path::Path) -> String {
+    let frame = text(app);
+    let rows: Vec<&str> = frame.lines().skip(1).collect();
+    normalize(&rows.join("\n"), base)
+}
+
+fn review_select(app: &mut App, path: &str) {
+    let at = app
+        .diffs
+        .iter()
+        .position(|f| f.path == path)
+        .unwrap_or_else(|| panic!("{path} is not in the review"));
+    app.select_file(at);
+}
+
+fn plain_git_repo(files: &[(&str, &str)]) -> TempDir {
+    let repo = repo_with(files);
+    git(repo.path(), &["config", "core.autocrlf", "false"]);
+    git(repo.path(), &["config", "core.fileMode", "true"]);
+    repo
+}
+
+fn make_runnable(repo: &std::path::Path, rel: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(repo.join(rel), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_change_of_mode_says_what_it_did_beside_the_counts_and_where_no_text_changes_stood() {
+    let repo = plain_git_repo(&[
+        ("run.sh", "echo run\n"),
+        ("both.sh", "echo both\n"),
+        ("lost.sh", "echo lost\n"),
+    ]);
+    let p = repo.path();
+    git(p, &["update-index", "--chmod=+x", "lost.sh"]);
+    git(p, &["commit", "-q", "-m", "lost.sh runs"]);
+    make_runnable(p, "lost.sh");
+    git(p, &["update-index", "--chmod=-x", "lost.sh"]);
+    std::fs::remove_file(p.join("lost.sh")).unwrap();
+    write(p, "lost.sh", "echo lost\n");
+    make_runnable(p, "run.sh");
+    write(p, "both.sh", "echo both\necho more\n");
+    make_runnable(p, "both.sh");
+    let state = TempDir::new("mode-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "run.sh", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("run.sh   now runs as a program (100644 → 100755)    not staged"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows[2], "now runs as a program (100644 → 100755)");
+    assert!(!text(&mut app).contains("no text changes"));
+    let (fg, _, _) = cell_at(&mut app, "now runs as a program").unwrap();
+    assert_eq!(fg, app.theme.renamed);
+    assert!(rail_rows_at(&mut app, W, H)
+        .iter()
+        .any(|r| r.starts_with("M run.sh")));
+    snapshot("status_mode_only", &below_the_tabs(&mut app, p));
+    select(&mut app, "both.sh", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("both.sh   +1   now runs as a program (100644 → 100755)    not staged"),
+        "{rows:#?}"
+    );
+    assert!(rows.iter().any(|r| r.ends_with("+ echo more")), "{rows:#?}");
+    select(&mut app, "lost.sh", true);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("lost.sh   no longer runs as a program (100755 → 100644)    staged"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows[2], "no longer runs as a program (100755 → 100644)");
+    let mut review = app_at(p, &state, View::Changes);
+    review_select(&mut review, "run.sh");
+    let rows = body_rows(&mut review);
+    assert!(
+        rows[0].starts_with("run.sh   now runs as a program (100644 → 100755)"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows[2], "now runs as a program (100644 → 100755)");
+}
+
+fn line_endings_repo() -> TempDir {
+    let repo = plain_git_repo(&[
+        ("crlf.txt", "unchanged\nsecond\n"),
+        ("tolf.txt", "one\r\ntwo\r\n"),
+        ("mixed.txt", "keep\nedit me\n"),
+        ("both.txt", "a line\r\nb line\r\n"),
+        ("long.txt", &format!("{} end\n", "word ".repeat(40))),
+    ]);
+    let p = repo.path();
+    write(p, "crlf.txt", "unchanged\r\nsecond\r\n");
+    write(p, "tolf.txt", "one\ntwo\n");
+    write(p, "mixed.txt", "keep\r\nedited\n");
+    write(p, "both.txt", "a line\r\nB line\r\n");
+    write(p, "long.txt", &format!("{} end\r\n", "word ".repeat(40)));
+    repo
+}
+
+fn diff_rows_with(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let buf = draw(app, w, h);
+    let body = ui::page_areas(buf.area, app).body;
+    (body.y..body.y + body.height)
+        .map(|y| row_from(&buf, body.x, y))
+        .collect()
+}
+
+#[test]
+fn a_change_of_line_endings_marks_the_carriage_return_and_says_so_when_it_is_the_whole_change() {
+    let repo = line_endings_repo();
+    let p = repo.path();
+    let state = TempDir::new("endings-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "crlf.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("crlf.txt   +2 −2   line endings changed · LF → CRLF    not staged"),
+        "{rows:#?}"
+    );
+    let changed: Vec<&str> = rows[3..7].iter().map(|r| r.trim_start()).collect();
+    assert_eq!(
+        changed,
+        [
+            "1      − unchanged",
+            "2      − second",
+            "1 + unchanged␍",
+            "2 + second␍"
+        ]
+    );
+    let buf = draw(&mut app, W, H);
+    let t = app.theme;
+    let marks: Vec<(u16, u16)> = (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|at| buf[*at].symbol() == "␍")
+        .collect();
+    assert_eq!(marks.len(), 2, "one mark on each added line");
+    for at in marks {
+        assert_eq!((buf[at].fg, buf[at].bg), (t.muted, t.add_bg), "{at:?}");
+    }
+    let lit = (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|at| [t.add_word, t.del_word].contains(&buf[*at].bg))
+        .count();
+    assert_eq!(lit, 0, "no word is marked for a change of line endings");
+    snapshot("status_line_endings", &below_the_tabs(&mut app, p));
+
+    select(&mut app, "tolf.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].contains("line endings changed · CRLF → LF"),
+        "{rows:#?}"
+    );
+    assert!(rows.iter().any(|r| r.ends_with("− one␍")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.ends_with("+ one")), "{rows:#?}");
+
+    select(&mut app, "mixed.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(!rows[0].contains("line endings"), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.ends_with("+ keep␍")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.ends_with("+ edited")), "{rows:#?}");
+
+    select(&mut app, "both.txt", false);
+    let shown = text(&mut app);
+    assert!(
+        !shown.contains('␍') && !shown.contains("line endings"),
+        "{shown}"
+    );
+    assert!(shown.contains("+ B line"), "{shown}");
+
+    select(&mut app, "long.txt", false);
+    key(&mut app, KeyCode::Char('l'));
+    diff_rows_with(&mut app, 100, 14);
+    key(&mut app, KeyCode::Char('$'));
+    let rows = diff_rows_with(&mut app, 100, 14);
+    assert!(rows[0].contains("–205 · hunk 1 of 1"), "{rows:#?}");
+    assert!(rows[3].ends_with("word  end"), "{rows:#?}");
+    assert!(rows[4].ends_with("word  end␍"), "{rows:#?}");
+    key(&mut app, KeyCode::Char('w'));
+    let rows: Vec<String> = diff_rows_with(&mut app, 100, 24)
+        .into_iter()
+        .map(|r| r.trim().to_string())
+        .collect();
+    let ends: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.starts_with("end"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(ends, ["end", "end␍"], "{rows:#?}");
+
+    let mut review = app_at(p, &state, View::Changes);
+    review_select(&mut review, "crlf.txt");
+    let rows = body_rows(&mut review);
+    assert!(
+        rows[0].starts_with("crlf.txt   +2 −2   line endings changed · LF → CRLF"),
+        "{rows:#?}"
+    );
+    assert!(rows.iter().any(|r| r.ends_with("+ second␍")), "{rows:#?}");
+}
+
+#[test]
+fn an_untracked_link_shows_the_path_it_points_at_and_never_the_file_it_reaches() {
+    let repo = plain_git_repo(&[("a.txt", "target a\n"), ("b.txt", "target b\n")]);
+    let p = repo.path();
+    std::os::unix::fs::symlink("a.txt", p.join("tracked")).unwrap();
+    git(p, &["add", "tracked"]);
+    git(p, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(p.join("tracked")).unwrap();
+    std::os::unix::fs::symlink("b.txt", p.join("tracked")).unwrap();
+    let outside = TempDir::new("link-outside");
+    write(outside.path(), "secret.txt", "secret one\nsecret two\n");
+    std::os::unix::fs::symlink(outside.path().join("secret.txt"), p.join("out")).unwrap();
+    std::os::unix::fs::symlink("a.txt", p.join("near")).unwrap();
+    std::os::unix::fs::symlink("gone/nowhere", p.join("broken")).unwrap();
+    let state = TempDir::new("link-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "near", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("near   +1   link → a.txt    untracked"),
+        "{rows:#?}"
+    );
+    assert!(rows.iter().any(|r| r.ends_with("1 + a.txt")), "{rows:#?}");
+    assert!(!text(&mut app).contains("target a"));
+    snapshot("status_untracked_link", &below_the_tabs(&mut app, p));
+    select(&mut app, "out", false);
+    let shown = text(&mut app);
+    assert!(!shown.contains("secret one"), "{shown}");
+    let rows = body_rows(&mut app);
+    assert!(rows[0].starts_with("out   +1   link → "), "{rows:#?}");
+    assert!(rows[0].contains("secret.txt"), "{rows:#?}");
+    select(&mut app, "broken", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("broken   +1   link → gone/nowhere    untracked"),
+        "{rows:#?}"
+    );
+    assert!(!text(&mut app).contains("no such file"));
+    select(&mut app, "tracked", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("tracked   +1 −1   link → b.txt    not staged"),
+        "{rows:#?}"
+    );
+    let counts: Vec<String> = rail_rows_at(&mut app, W, H)
+        .into_iter()
+        .filter(|r| r.starts_with("? "))
+        .map(|r| r.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(counts, ["? broken +1", "? near +1", "? out +1"]);
+    let mut review = app_at(p, &state, View::Changes);
+    review_select(&mut review, "out");
+    let shown = text(&mut review);
+    assert!(!shown.contains("secret one"), "{shown}");
+    assert!(body_rows(&mut review)[0].starts_with("out   +1   link → "));
+}
+
+#[test]
+fn a_repository_inside_is_listed_by_its_name_with_a_slash_and_says_what_it_is() {
+    let repo = plain_git_repo(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    let inner = p.join("nested");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    write(&inner, "inner.txt", "inner\n");
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    write(p, "z.txt", "z\n");
+    let state = TempDir::new("nested-state");
+    let mut app = app_at(p, &state, View::Status);
+    let rows = rail_rows_at(&mut app, W, H);
+    let listed: Vec<&str> = rows
+        .iter()
+        .skip_while(|r| !r.starts_with("not staged"))
+        .skip(1)
+        .take(3)
+        .map(|r| r.split("  ").next().unwrap_or_default())
+        .collect();
+    assert_eq!(listed, ["./", "? nested/", "? z.txt"], "{rows:#?}");
+    select(&mut app, "nested/", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("nested/   a repository of its own    untracked"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows[2], "a repository of its own");
+    let mut review = app_at(p, &state, View::Changes);
+    let rows = rail_rows_at(&mut review, W, H);
+    assert!(rows.iter().any(|r| r.starts_with("A nested/")), "{rows:#?}");
+    review_select(&mut review, "nested/");
+    assert_eq!(body_rows(&mut review)[2], "a repository of its own");
+}
+
+#[test]
+fn the_files_preview_through_an_untracked_link_marks_no_line_of_the_file_it_reaches() {
+    let kinds = kinds_repo();
+    let state = TempDir::new("kinds-added-state");
+    let mut app = kinds_app(&kinds, &state);
+    app.select_path("to-file");
+    let buf = draw(&mut app, W, H);
+    let body = ui::page_areas(buf.area, &app).body;
+    let green = (body.y..body.y + body.height)
+        .filter(|&y| buf[(body.x, y)].bg == app.theme.add_bg)
+        .count();
+    assert_eq!(green, 0, "{}", ui::buffer_text(&buf));
+    assert!(ui::buffer_text(&buf).contains("alpha"));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy("to-file".into())
+    );
+    app.select_path("a.txt");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy("a.txt".into())
+    );
 }

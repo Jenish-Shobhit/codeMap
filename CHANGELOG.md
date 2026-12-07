@@ -188,6 +188,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The diff in a file's history and the diff of a blamed line's commit no
   longer go blank when `G`, `End`, `space` or `PgDn` moves past their end:
   the same frame shows their last row.
+- A diff says what changed when it is not the text. A change of mode reads
+  `now runs as a program (100644 → 100755)` beside the counts and in place of
+  "no text changes"; a change of line endings alone reads `line endings
+  changed · LF → CRLF`, and a removed and an added line that differ only by
+  a carriage return show a muted `␍` on the side that has it; a link says
+  `link → target`. A link not tracked yet shows as git will add it, one line
+  with the path it points at, and the file it leads to is no longer read. A
+  repository inside the worktree is listed as `nested/`, as git lists it.
+  The same in Status, Review, an opened commit and a file's history (#84).
 
 ### Security
 
