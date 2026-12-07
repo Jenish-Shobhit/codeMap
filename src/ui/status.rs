@@ -39,23 +39,13 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     diff_body(buf, body, app);
 }
 
-pub(super) fn no_working_folder(app: &App) -> Option<String> {
-    let bare = app.repo.as_ref().is_some_and(|repo| repo.bare);
-    bare.then(|| {
-        format!(
-            "a bare repository has no working folder · {}",
-            app.tilde(&app.root)
-        )
-    })
-}
-
 fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));
         return Some(("", text, t.modified));
     }
-    if let Some(text) = no_working_folder(app) {
+    if let Some(text) = app.no_working_folder() {
         return Some(("", text, t.modified));
     }
     if !app.repo_known || !app.status.loaded {
@@ -473,7 +463,7 @@ fn branch_line(app: &App, t: &Theme) -> Line<'static> {
         let (text, look) = parts::chip(rebased, t.accent, t);
         return Line::new()
             .push(text, look)
-            .push("  detached while it is rebased", style(t.muted, bg));
+            .push("  HEAD detached", style(t.muted, bg));
     }
     let Some(branch) = branch else {
         let (text, look) = parts::chip("HEAD", t.modified, t);

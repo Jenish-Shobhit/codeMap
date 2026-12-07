@@ -26,7 +26,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;
     if let Some((said, color)) = notice(app) {
-        put(buf, body.x, body.y, &said, style(color, t.body), body.width);
+        super::said(buf, body, "", &said, style(color, t.body));
         return;
     }
     diff_body(buf, body, app);
@@ -36,6 +36,9 @@ fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let said = format!("not a git repository · {}", app.tilde(&app.root));
+        return Some((said, t.modified));
+    }
+    if let Some(said) = app.no_working_folder() {
         return Some((said, t.modified));
     }
     if !app.repo_known || !app.diffs_loaded {

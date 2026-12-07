@@ -6,7 +6,7 @@ use super::branches::upstream_words;
 use super::files::status_color;
 use super::history::BAR_CELLS;
 use super::parts::{self, Span};
-use super::{bold, put, style, Areas, Line, Rail};
+use super::{bold, style, Areas, Line, Rail};
 use crate::app::App;
 use crate::git::branch::short_sha;
 use crate::git::worktree::{Change, Changes, Checkout, Uncommitted};
@@ -29,8 +29,8 @@ const FEWEST_NAME_WIDTH: usize = 26;
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;
-    if let Some((text, color)) = notice(app) {
-        put(buf, body.x, body.y, &text, style(color, t.body), body.width);
+    if let Some((lead, text, color)) = notice(app) {
+        super::said(buf, body, lead, &text, style(color, t.body));
         return;
     }
     app.worktrees.scroll = list(buf, a.rail, app);
@@ -43,19 +43,22 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-fn notice(app: &App) -> Option<(String, Color)> {
+fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));
-        return Some((text, t.modified));
+        return Some(("", text, t.modified));
+    }
+    if let Some(text) = app.no_working_folder() {
+        return Some(("", text, t.modified));
     }
     if !app.worktrees.loaded {
-        return Some(("reading worktrees…".into(), t.muted));
+        return Some(("", "reading worktrees…".into(), t.muted));
     }
     app.worktrees
         .error
         .as_ref()
-        .map(|e| (format!("git: {}", parts::shown(e)), t.del))
+        .map(|e| ("git: ", e.clone(), t.del))
 }
 
 fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
