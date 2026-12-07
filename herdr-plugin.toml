@@ -1,6 +1,6 @@
 id = "dev.codemap"
 name = "codeMap"
-version = "0.2.0"
+version = "0.3.0"
 min_herdr_version = "0.9.0"
 description = "Your agents' files, what they changed and what they run with, in three popups: Files, Customisations and Git."
 platforms = ["macos", "linux"]
