@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                                2 commits · 1 branch · 1 worktree · HEAD main
+
+ history · 2 commits · all branches                                                               commit 3
+ ◉ d90f95a commit 4  main   origin/main                                         Test         2m   04b56f2 · Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+ ● 04b56f2 commit 3  shallow · history ends here                                Test         2m   shallow · history ends here
+
+                                                                                                  1 file                      +1
+                                                                                                  A a.txt                     +1         █████
+                                                                                                  ────────────────────────────────────────────────────────────
+                                                                                                  a.txt   +1
+                                                                                                  @@ line 1
+                                                                                                          1 + 3
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

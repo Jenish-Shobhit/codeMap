@@ -6,7 +6,7 @@ use super::diff::{self, Painter};
 use super::parts::{self, Span};
 use super::{bold, commit_page, put, style, Areas, Line, Rail};
 use crate::app::{App, HISTORY_LIMIT};
-use crate::git::graph::{Fit, Glyph, Mark, Reach, RefKind, HEAD_COMMIT};
+use crate::git::graph::{Fit, Glyph, Mark, Reach, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::paint::Paint;
@@ -68,14 +68,6 @@ pub fn header_summary(app: &App) -> Option<String> {
     if repo.head.is_none() {
         return Some("no commits yet".into());
     }
-    let branches: std::collections::BTreeSet<String> = app
-        .history
-        .commits
-        .iter()
-        .flat_map(|c| c.chips())
-        .filter(|label| label.kind == RefKind::Local)
-        .map(|label| label.name)
-        .collect();
     Some(format!(
         "{} · {} · {} · HEAD {}",
         util::plural(
@@ -83,7 +75,7 @@ pub fn header_summary(app: &App) -> Option<String> {
             "commit",
             "commits"
         ),
-        util::plural(branches.len().max(1), "branch", "branches"),
+        util::plural(app.history.branches, "branch", "branches"),
         util::plural(app.history.worktrees.max(1), "worktree", "worktrees"),
         head_name(app)
     ))
@@ -160,6 +152,18 @@ pub fn commit_line(row: Row, width: usize, now: i64, t: &Theme, bg: Color) -> Li
         .push(" ".repeat(BEFORE_AUTHOR), muted)
         .push(util::pad(&author, AUTHOR_WIDTH), muted)
         .push(format!("{age:>AGE_WIDTH$}"), muted)
+}
+
+pub const SHALLOW_END: &str = "shallow · history ends here";
+
+fn shallow_note(c: &Commit, t: &Theme, bg: Color) -> Option<Span> {
+    c.history_ends_here()
+        .then(|| (format!("  {SHALLOW_END}"), style(t.muted, bg)))
+}
+
+pub fn shallow_line(c: &Commit, t: &Theme, bg: Color) -> Option<Line<'static>> {
+    c.history_ends_here()
+        .then(|| Line::new().push(SHALLOW_END, style(t.muted, bg)))
 }
 
 fn rename_note(file: &FileHistory, i: usize, t: &Theme, bg: Color) -> Option<Span> {
@@ -449,6 +453,7 @@ fn side(
     for chips in parts::chip_rows(&c.chips(), w, w, t, t.body) {
         top.push(Line::new().extend(chips));
     }
+    top.extend(shallow_line(c, t, t.body));
     let listed = files.map_or(1, |f| f.len().min(FILES_IN_THE_SIDE + 1));
     let below = match in_a_file {
         true => 2 + FEWEST_DIFF_LINES,
@@ -555,6 +560,29 @@ pub fn history_title(app: &App) -> String {
     format!("history · {count} · {reach}")
 }
 
+pub struct Searched {
+    pub matches: usize,
+    pub loaded: usize,
+    pub total: usize,
+}
+
+impl Searched {
+    pub fn title(&self, width: usize) -> String {
+        let found = format!("matches · {}", self.matches);
+        if self.loaded >= self.total {
+            return found;
+        }
+        let (loaded, total) = (self.loaded, self.total);
+        [
+            format!("{found} · searched the latest {loaded} of {total}"),
+            format!("{found} · latest {loaded} of {total}"),
+        ]
+        .into_iter()
+        .find(|title| util::width(title) <= width)
+        .unwrap_or(found)
+    }
+}
+
 fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     if area.width == 0 {
         return;
@@ -587,7 +615,7 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: plain_dot(&t, bg),
             commit: c,
-            note: rename_note(file, i, &t, bg),
+            note: rename_note(file, i, &t, bg).or_else(|| shallow_note(c, &t, bg)),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));
@@ -613,7 +641,12 @@ fn find_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let start = keep_in_view(at, 0, rows);
     let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
-    r.section(&format!("matches · {}", find.matches.len()));
+    let searched = Searched {
+        matches: find.matches.len(),
+        loaded: history.commits.len(),
+        total: history.total,
+    };
+    r.section(&searched.title(width));
     if find.matches.is_empty() {
         r.line(Line::new().push("no commit matches", style(t.muted, t.rail)));
     }
@@ -624,7 +657,7 @@ fn find_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: plain_dot(&t, bg),
             commit: c,
-            note: None,
+            note: shallow_note(c, &t, bg),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));
@@ -669,7 +702,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: graph_spans(&glyphs, &t, bg),
             commit: c,
-            note: None,
+            note: shallow_note(c, &t, bg),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));

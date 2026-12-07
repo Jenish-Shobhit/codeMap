@@ -145,6 +145,7 @@ fn summary(
     }
     lines.push(top);
     lines.extend(chip_rows.map(|row| Line::new().extend(row)));
+    lines.extend(history::shallow_line(commit, t, bg));
     for chunk in parts::wrap(&parts::shown(&commit.subject), w) {
         lines.push(Line::new().push(chunk, bold(style(t.text, bg))));
     }

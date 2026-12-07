@@ -11594,3 +11594,110 @@ fn the_files_preview_through_an_untracked_link_marks_no_line_of_the_file_it_reac
         Action::Copy("a.txt".into())
     );
 }
+
+fn history_header(app: &mut App) -> String {
+    let buf = draw(app, W, H);
+    row_from(&buf, 0, 0)
+}
+
+#[test]
+fn the_history_header_counts_every_local_branch_from_the_refs() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    for n in 0..3 {
+        git(p, &["switch", "-q", "-c", &format!("side-{n}"), "main"]);
+        commit_file(
+            p,
+            "a.txt",
+            &format!("side {n}\n"),
+            &format!("feat: side {n}"),
+        );
+    }
+    git(p, &["switch", "-q", "main"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let state = TempDir::new("branch-count-state");
+    let mut app = app_at(p, &state, View::History);
+    let all = history_header(&mut app);
+    assert!(
+        all.ends_with("4 commits · 4 branches · 1 worktree · HEAD main"),
+        "{all}"
+    );
+    key(&mut app, KeyCode::Char('a'));
+    let only_main = history_header(&mut app);
+    assert!(
+        only_main.ends_with("1 commit · 4 branches · 1 worktree · HEAD main"),
+        "the branches a page does not list still count\n{only_main}"
+    );
+}
+
+fn shallow_clone(tmp: &TempDir) -> std::path::PathBuf {
+    let source = tmp.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    commits_as_test(&source);
+    for n in 1..=4 {
+        commit_file(&source, "a.txt", &format!("{n}\n"), &format!("commit {n}"));
+    }
+    let url = format!("file://{}", source.display());
+    git(tmp.path(), &["clone", "-q", "--depth", "2", &url, "copy"]);
+    tmp.path().join("copy")
+}
+
+#[test]
+fn a_shallow_clone_ends_its_history_quietly_and_counts_no_branch_for_it() {
+    let tmp = TempDir::new("shallow-history");
+    let copy = shallow_clone(&tmp);
+    let state = TempDir::new("shallow-history-state");
+    let mut app = app_at(&copy, &state, View::History);
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(selected_subject(&app), "commit 3");
+    let t = text(&mut app);
+    assert!(!t.contains("grafted"), "{t}");
+    assert!(
+        history_header(&mut app).ends_with("2 commits · 1 branch · 1 worktree · HEAD main"),
+        "{t}"
+    );
+    let rail = rail_rows_at(&mut app, W, H);
+    let row = rail.iter().find(|r| r.contains("commit 3")).unwrap();
+    assert!(
+        row.contains("commit 3  shallow · history ends here"),
+        "{row}"
+    );
+    let muted = app.theme.muted;
+    let (fg, _, _) = cell_at(&mut app, "shallow · history ends here").unwrap();
+    assert_eq!(fg, muted);
+    assert_eq!(
+        t.matches("shallow · history ends here").count(),
+        2,
+        "the row and the details say it\n{t}"
+    );
+    snapshot("history_shallow", &normalize(&t, tmp.path()));
+
+    key(&mut app, KeyCode::Enter);
+    let opened = text(&mut app);
+    assert!(opened.contains("shallow · history ends here"), "{opened}");
+    assert!(!opened.contains("grafted"), "{opened}");
+}
+
+#[test]
+fn find_says_how_many_commits_it_searched_when_not_every_commit_is_loaded() {
+    let (pm, _) = panemorph_with_a_spike();
+    let mut app = app_for(&pm, View::History, true);
+    let loaded = app.history.commits.len();
+    key(&mut app, KeyCode::Char('/'));
+    typed(&mut app, "nothing like this");
+    let rail = rail_rows_at(&mut app, W, H);
+    assert_eq!(rail[0], "matches · 0", "every commit was searched");
+    app.history.total = 20_000;
+    let rail = rail_rows_at(&mut app, W, H);
+    assert_eq!(
+        rail[0],
+        format!("matches · 0 · searched the latest {loaded} of 20000")
+    );
+    let narrow = rail_rows_at(&mut app, 80, 20);
+    assert!(narrow[0].starts_with("matches · 0"), "{narrow:?}");
+    assert!(
+        !narrow[0].contains('…'),
+        "a shorter form, not a cut one: {narrow:?}"
+    );
+}
