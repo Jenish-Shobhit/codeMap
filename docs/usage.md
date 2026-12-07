@@ -228,7 +228,9 @@ side that has more. `h` at the left edge goes back: to the file list in Status
 and Review, and to the page the diff was opened from elsewhere. `w` wraps long
 lines instead (`wrapped` on the top line) and `w` again stops; the choice holds
 for every diff until codeMap closes. Only the rows on screen are built, so a
-diff of 20,000 lines moves as quickly as a short one.
+diff of 20,000 lines moves as quickly as a short one. A diff stops scrolling
+when its last line reaches the bottom of the pane, wrapped or not, and a diff
+shorter than the pane does not scroll.
 
 <img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying how many files are staged and the lines they add and remove, and the keys that commit, change field, clear and close, named in words.">
 
@@ -305,7 +307,11 @@ a remote branch that repeats a local one beside it, such as `origin/main`
 beside `main`. A chip that does not fit is cut with `…`, and the ones left
 over are counted in a muted chip such as `+2`. The list's title says how many
 commits it holds, all branches or only the current one, and when the 2,000
-most recent are only part of the history.
+most recent are only part of the history. All branches means the local
+branches, the remote branches, the tags and `HEAD`; stashes and notes are not
+listed. The header counts every local branch, listed or not. In a shallow
+clone the oldest commit git has says `shallow · history ends here`, since the
+commits before it were not copied.
 
 On the right, the selected commit: its whole subject and message, the short
 sha, author, date and age, all its chips over as many rows as they need, the
@@ -318,11 +324,23 @@ jump between hunks, `l` `h` scroll long lines sideways, and `backspace`,
 `e`, `E`, `b` and `o` open the chosen file, `L` shows its history and `A` its
 blame.
 
+When the commit's message is longer than its subject, the left side shows the
+first lines of the message under the subject, as many as leave room for six
+files, and `… 12 lines more` when it is cut. Above the files a row says
+`message · 14 lines`; `k` from the first file chooses it, and the right side
+shows the whole message as plain text: the subject, a blank line and the rest,
+wrapped to the pane. The moving keys scroll it after `tab`, as they scroll a
+diff, and only the rows on screen are built, so a message of thousands of
+lines moves as quickly as a short one. With the message chosen there is no
+file to open: `e`, `E`, `b`, `o`, `L` and `A` say "no file is selected".
+
 <img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
 
 `/` finds a commit: type words from its message, part of its author's name,
 or the start of its sha, and the list narrows to the commits that match every
-word. `↑` `↓` pick one, `enter` goes there, `esc` goes back to where you were. `a`
+word. Find looks only through the commits the list holds; when that is the
+2,000 most recent of a longer history, its title says so, as in `matches · 3 ·
+searched the latest 2000 of 20000`. `↑` `↓` pick one, `enter` goes there, `esc` goes back to where you were. `a`
 shows only the commits of the current branch, and `a` again all branches.
 
 `B` opens the selected commit on GitHub and `y` copies its full sha. Before it

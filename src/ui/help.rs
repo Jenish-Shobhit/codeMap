@@ -254,7 +254,7 @@ const HISTORY_COMMIT: Sections = &[
     (
         "in a commit",
         &[
-            both("j   k", "choose a file; in the diff, scroll"),
+            both("j   k", "choose the message or a file; in the diff, scroll"),
             list("enter   l →", "into the diff"),
             both("]   [", "next, previous hunk"),
             both("space", "down 30 rows of the diff"),

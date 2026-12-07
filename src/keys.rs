@@ -315,7 +315,11 @@ fn open(app: &mut App, opener: Opener) -> Action {
 }
 
 fn nothing_to_open(app: &mut App) -> Action {
-    match app.missing_worktree() {
+    let why = match app.message_chosen() {
+        true => Some("no file is selected".to_string()),
+        false => app.missing_worktree(),
+    };
+    match why {
         Some(why) => {
             app.message = Some(why);
             Action::Redraw
@@ -849,7 +853,7 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
-    if app.history.focus == Focus::Body {
+    if app.history.focus == Focus::Body && !app.message_chosen() {
         match diff_sideways_key(app, key) {
             DiffKey::Done => return Action::Redraw,
             DiffKey::AtTheLeftEdge => {

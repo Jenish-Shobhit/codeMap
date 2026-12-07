@@ -308,6 +308,7 @@ pub struct HistoryState {
     pub keep: Option<String>,
     pub find: Option<Find>,
     pub file: usize,
+    pub on_message: bool,
     pub focus: Focus,
 }
 
@@ -1291,6 +1292,7 @@ impl App {
         shown.show_diff = true;
         shown.diff_scroll = 0;
         shown.file = 0;
+        shown.on_message = false;
         shown.focus = Focus::Rail;
         if shown.detail.as_ref().map(|(s, _)| s) != Some(&sha) {
             self.request_commit_diff(sha);
@@ -1327,6 +1329,7 @@ impl App {
         };
         if sel != shown.sel {
             shown.file = 0;
+            shown.on_message = false;
         }
         shown.sel = sel;
         shown.show_diff = false;

@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                                2 commits · 1 branch · 1 worktree · HEAD main
+
+ 2352d2d   main                                           message · 5 lines
+ feat: one long paragraph
+ Test · 21 Sep 2026, 9:44 PM · 2 minutes ago              feat: one long paragraph
+
+ wide words wide words wide words wide words wide words   wide words wide words wide words wide words wide words wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words   wide words wide words wide words wide words wide words wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words   wide words wide words wide words wide words wide words wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words   wide words wide words wide words wide words wide words wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words   wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words
+ wide words wide words wide words wide words wide words       indented·[31m red
+ wide words wide words wide words wide words wide words
+
+ indented·[31m red
+
+ message · 5 lines
+ 1 file                              +1 −1
+ M a.txt                             +1 −1     █████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

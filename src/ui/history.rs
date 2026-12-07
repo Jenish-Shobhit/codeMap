@@ -318,31 +318,51 @@ pub fn facts(c: &Commit, now: i64, width: usize) -> Vec<String> {
     parts::joined_lines(&facts, FACTS_BETWEEN, width)
 }
 
-fn message_lines(c: &Commit, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
-    let mut lines: Vec<String> = Vec::new();
-    for paragraph in c.body.lines() {
-        lines.extend(parts::wrap(&parts::shown(paragraph), width));
+struct BodyRow {
+    line: usize,
+    ends_its_line: bool,
+    text: String,
+}
+
+pub fn body_preview(
+    body: &str,
+    width: usize,
+    room: usize,
+    t: &Theme,
+    bg: Color,
+) -> Vec<Line<'static>> {
+    let mut rows: Vec<BodyRow> = Vec::new();
+    for (line, paragraph) in body.lines().enumerate() {
+        let wrapped = parts::wrap(&parts::shown(paragraph), width);
+        let last = wrapped.len().saturating_sub(1);
+        rows.extend(wrapped.into_iter().enumerate().map(|(i, text)| BodyRow {
+            line,
+            ends_its_line: i == last,
+            text,
+        }));
+        if rows.len() > room {
+            break;
+        }
     }
-    let room = room.max(FEWEST_BODY_LINES);
-    let mut out: Vec<Line> = Vec::new();
-    if lines.len() > room {
-        let hidden = lines.len() + 1 - room;
-        lines.truncate(room - 1);
-        out.extend(
-            lines
-                .into_iter()
-                .map(|l| Line::new().push(l, style(t.text, t.body))),
-        );
+    let cut = rows.len() > room;
+    if cut {
+        rows.truncate(room.saturating_sub(1));
+    }
+    let whole_lines = rows
+        .last()
+        .map_or(0, |row| row.line + usize::from(row.ends_its_line));
+    let mut out: Vec<Line> = rows
+        .into_iter()
+        .map(|row| Line::new().push(row.text, style(t.text, bg)))
+        .collect();
+    if cut {
+        let hidden = body.lines().count().saturating_sub(whole_lines);
         out.push(Line::new().push(
             format!("… {} more", util::plural(hidden, "line", "lines")),
-            style(t.muted, t.body),
+            style(t.muted, bg),
         ));
-        return out;
     }
-    lines
-        .into_iter()
-        .map(|l| Line::new().push(l, style(t.text, t.body)))
-        .collect()
+    out
 }
 
 pub fn totals(files: &[FileDiff]) -> (usize, usize) {
@@ -460,8 +480,8 @@ fn side(
     };
     if !in_a_file && !c.body.is_empty() {
         top.push(Line::new());
-        let room = h.saturating_sub(top.len() + below);
-        top.extend(message_lines(c, w, room, t));
+        let room = h.saturating_sub(top.len() + below).max(FEWEST_BODY_LINES);
+        top.extend(body_preview(&c.body, w, room, t, t.body));
     }
     top.push(Line::new());
     let Some(files) = files else {

@@ -438,28 +438,52 @@ impl App {
     }
 
     pub fn open_commit_file(&self) -> Option<&FileDiff> {
+        if self.message_chosen() {
+            return None;
+        }
         let files = self.open_commit_files()?;
         files.get(self.history.file.min(files.len().checked_sub(1)?))
     }
 
+    pub fn open_commit_has_a_body(&self) -> bool {
+        let history = &self.history;
+        history
+            .commits
+            .get(history.sel)
+            .is_some_and(Commit::has_body)
+    }
+
+    pub fn message_chosen(&self) -> bool {
+        self.commit_is_open() && self.history.on_message && self.open_commit_has_a_body()
+    }
+
     pub fn commit_file_move(&mut self, delta: i64) {
-        let Some(last) = self
-            .open_commit_files()
-            .and_then(|f| f.len().checked_sub(1))
-        else {
+        let Some(files) = self.open_commit_files().map(<[FileDiff]>::len) else {
             return;
         };
-        let to = (self.history.file as i64)
-            .saturating_add(delta)
-            .clamp(0, last as i64) as usize;
-        if to != self.history.file {
-            self.history.file = to;
+        let above = usize::from(self.open_commit_has_a_body());
+        let Some(last) = (files + above).checked_sub(1) else {
+            return;
+        };
+        let at = match self.message_chosen() {
+            true => 0,
+            false => self.history.file.min(files.saturating_sub(1)) + above,
+        };
+        let to = (at as i64).saturating_add(delta).clamp(0, last as i64) as usize;
+        if to != at {
+            self.history.on_message = above > 0 && to == 0;
+            self.history.file = to.saturating_sub(above);
             self.history.diff_scroll = 0;
         }
     }
 
     pub fn commit_diff_scroll(&mut self, delta: i64) {
-        let rows = self.open_commit_file().map(diff_row_count).unwrap_or(0);
+        let rows = match self.message_chosen() {
+            true => self
+                .selected_commit()
+                .map_or(0, |c| c.message_lines().count()),
+            false => self.open_commit_file().map(diff_row_count).unwrap_or(0),
+        };
         let last = rows.saturating_sub(1) as i64;
         self.history.diff_scroll = (self.history.diff_scroll as i64)
             .saturating_add(delta)

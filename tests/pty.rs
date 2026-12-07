@@ -2337,3 +2337,41 @@ fn the_real_diff_of_a_commit_stops_when_its_last_line_reaches_the_bottom() {
     );
     quits_with_q(p);
 }
+
+#[test]
+fn the_real_commit_page_reads_a_long_message_to_its_end() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    write(repo.path(), "a.txt", "2\n");
+    let body: String = (1..=300)
+        .map(|n| format!("reason {n:03}: why it changed\n"))
+        .collect();
+    git(
+        repo.path(),
+        &["commit", "-qam", "feat: a long story", "-m", &body],
+    );
+    let (mut p, _state) = history_popup(repo.path(), 100, 20);
+    p.wait_for("history · 2 commits", 0, NEVER)
+        .expect("the history");
+    press_until_gone(&mut p, b"\r", "history · 2 commits");
+    wait_for_all(&p, &["message · 302 lines", "lines more", "a.txt   +1 −1"]);
+    press_until_gone(&mut p, b"k", "a.txt   +1 −1");
+    wait_for_all(&p, &["reason 001: why it changed"]);
+    p.send(b"\t");
+    press(&mut p, b"G", "reason 300: why it changed");
+    press(&mut p, b"e", "no file is selected");
+    press_until_gone(&mut p, b"g", "reason 300");
+    wait_for_all(&p, &["reason 001: why it changed"]);
+    quits_with_q(p);
+}
+
+fn to_the_message_of_the_second_commit(r: &mut Reach) {
+    to_the_second_commit(r);
+    r.typed("k");
+}
+
+#[test]
+fn the_message_row_of_a_real_commit_answers_every_key_its_box_lists() {
+    let name = "a commit, its message";
+    let route = to_the_message_of_the_second_commit;
+    every_listed_key_works_in_the_real_popup(name, View::History, route, keys_world);
+}

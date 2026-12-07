@@ -11846,3 +11846,207 @@ fn a_wrapped_diff_stops_with_its_last_wrapped_row_at_the_bottom() {
     key(&mut app, KeyCode::Char('G'));
     ends_on_its_last_wrapped_row(&mut app, "blame's commit");
 }
+
+fn reasons(count: usize) -> String {
+    (1..=count)
+        .map(|n| format!("reason {n:02}: the words of a long commit message\n"))
+        .collect()
+}
+
+fn repo_with_a_long_message(body_lines: usize) -> (TempDir, TempDir) {
+    let repo = repo_with(&[("a.txt", "1\n"), ("b.txt", "1\n")]);
+    let p = repo.path();
+    write(p, "a.txt", "2\n");
+    write(p, "b.txt", "2\n");
+    let body = reasons(body_lines);
+    git(
+        p,
+        &["commit", "-qam", "feat: explain it at length", "-m", &body],
+    );
+    (repo, TempDir::new("long-message-state"))
+}
+
+fn left_rows(app: &mut App) -> Vec<String> {
+    app.message = None;
+    let buf = draw(app, SCROLLED_W, SCROLLED_H);
+    let rail = ui::page_areas(buf.area, app).rail;
+    (rail.y..rail.y + rail.height)
+        .map(|y| rail_text_row(&buf, rail, y))
+        .collect()
+}
+
+#[test]
+fn an_opened_commit_reads_its_whole_message_from_a_row_above_the_files() {
+    let (repo, state) = repo_with_a_long_message(40);
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.open_commit_file().unwrap().path, "a.txt");
+    let left = left_rows(&mut app);
+    let row = |text: &str| left.iter().position(|r| r.starts_with(text));
+    let message = row("message · 42 lines").expect("the message row");
+    let head = row("2 files").expect("the files head");
+    assert_eq!(head, message + 1, "{left:#?}");
+    assert!(row("reason 01: the words").is_some(), "{left:#?}");
+    let more = row("… ").expect("the cut body ends in a count");
+    assert!(left[more].ends_with("lines more"), "{left:#?}");
+    assert!(more < message);
+    let files_room = left.len() - head - 1;
+    assert!(files_room >= 2, "{left:#?}");
+
+    key(&mut app, KeyCode::Char('k'));
+    assert!(app.open_commit_file().is_none(), "the message is chosen");
+    let pane = pane_rows(&mut app);
+    assert!(pane[0].starts_with("message · 42 lines"), "{pane:#?}");
+    assert_eq!(pane[2], "feat: explain it at length");
+    assert_eq!(pane[3], "");
+    assert_eq!(pane[4], "reason 01: the words of a long commit message");
+    let buf = draw(&mut app, SCROLLED_W, SCROLLED_H);
+    let rail = ui::page_areas(buf.area, &app).rail;
+    let at = (rail.x + 1, rail.y + message as u16);
+    assert_eq!(buf[at].symbol(), "m");
+    assert_eq!(buf[at].bg, app.theme.active_row, "the row is chosen");
+    key(&mut app, KeyCode::Char('k'));
+    assert!(
+        app.open_commit_file().is_none(),
+        "nothing above the message"
+    );
+
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('G'));
+    let end = pane_rows(&mut app);
+    assert_eq!(
+        end.last().unwrap(),
+        "reason 40: the words of a long commit message"
+    );
+    for nothing in ['j', ']', '[', 'l', '0', '$', 'w'] {
+        key(&mut app, KeyCode::Char(nothing));
+        assert_eq!(pane_rows(&mut app), end, "{nothing} does nothing here");
+    }
+    key(&mut app, KeyCode::Char('k'));
+    assert!(pane_rows(&mut app).last().unwrap().starts_with("reason 39"));
+    key(&mut app, KeyCode::Char('g'));
+    assert_eq!(pane_rows(&mut app)[2], "feat: explain it at length");
+    ctrl(&mut app, 'd');
+    assert_eq!(
+        pane_rows(&mut app)[2],
+        "reason 14: the words of a long commit message"
+    );
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(pane_rows(&mut app), end, "space stops at the end too");
+
+    for (pressed, said) in [('e', "no file is selected"), ('L', "no file is selected")] {
+        app.message = None;
+        let action = key(&mut app, KeyCode::Char(pressed));
+        assert_eq!(action, Action::Redraw, "{pressed} opens nothing");
+        assert_eq!(app.message.as_deref(), Some(said), "{pressed}");
+        assert!(app.file_history.is_none() && app.commit_is_open());
+    }
+    app.message = None;
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.message.as_deref(), Some("no file is selected"));
+    assert!(app.blame.is_none());
+
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.open_commit_file().unwrap().path, "a.txt");
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.open_commit_file().unwrap().path, "b.txt");
+    key(&mut app, KeyCode::Char('g'));
+    assert!(app.open_commit_file().is_none());
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('h'));
+    assert!(!app.commit_is_open(), "h goes back to the history");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.open_commit_file().unwrap().path,
+        "a.txt",
+        "it opens on the first file again"
+    );
+}
+
+#[test]
+fn a_commit_without_a_body_has_no_message_row() {
+    let (repo, state) = repo_with_a_long_and_a_short_change();
+    let mut app = opened_on_the_long_change(&repo, &state);
+    let left = left_rows(&mut app);
+    assert!(!left.iter().any(|r| r.starts_with("message")), "{left:#?}");
+    key(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.open_commit_file().unwrap().path, "long.txt");
+}
+
+#[test]
+fn the_message_wraps_to_the_pane_and_stops_at_its_last_row() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    write(p, "a.txt", "2\n");
+    let long = format!("{}\n\n\tindented\u{1b}[31m red\n", "wide words ".repeat(40));
+    git(
+        p,
+        &["commit", "-qam", "feat: one long paragraph", "-m", &long],
+    );
+    let state = TempDir::new("wrapped-message-state");
+    let mut app = app_at(p, &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Tab);
+    let pane = pane_rows(&mut app);
+    assert!(pane[0].starts_with("message · 5 lines"), "{pane:#?}");
+    let words: Vec<&String> = pane.iter().filter(|r| r.contains("wide words")).collect();
+    assert!(words.len() > 1, "the long line wraps\n{pane:#?}");
+    assert!(
+        words.iter().all(|r| codemap::util::width(r) <= 79),
+        "{pane:#?}"
+    );
+    let text = text(&mut app);
+    assert!(!text.contains('\u{1b}'), "{text}");
+    assert!(text.contains("indented"), "{text}");
+    let before = pane_rows(&mut app);
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(
+        pane_rows(&mut app),
+        before,
+        "a short message does not scroll"
+    );
+    snapshot("history_commit_message", &normalize(&text, p));
+}
+
+#[test]
+fn a_five_thousand_line_message_reads_to_its_end_at_every_size() {
+    let (repo, state) = repo_with_a_long_message(5000);
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Tab);
+    for (w, h) in [(164, 34), (80, 24), (60, 12), (40, 8)] {
+        key(&mut app, KeyCode::Char('G'));
+        let buf = draw(&mut app, w, h);
+        let frame = ui::buffer_text(&buf);
+        let body = ui::page_areas(buf.area, &app).body;
+        let last = row_from(&buf, body.x, body.y + body.height - 1);
+        assert!(
+            frame.contains("reason 5000") && !last.trim().is_empty(),
+            "{w}x{h}\n{frame}"
+        );
+        key(&mut app, KeyCode::Char('g'));
+        let frame = text_at(&mut app, w, h);
+        assert!(
+            frame.contains("feat: explain it at length"),
+            "{w}x{h}\n{frame}"
+        );
+    }
+}
+
+fn text_at(app: &mut App, w: u16, h: u16) -> String {
+    ui::buffer_text(&draw(app, w, h))
+}
+
+#[test]
+fn the_keys_box_of_a_commit_is_exact_from_its_message_row() {
+    let repo = keys_repo();
+    the_box_is_exact("a commit, its message", &|| {
+        let mut app = keys_commit_open(&repo);
+        key(&mut app, KeyCode::Char('k'));
+        assert!(app.message_chosen());
+        app
+    });
+}

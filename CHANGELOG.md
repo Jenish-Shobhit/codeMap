@@ -197,6 +197,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the path it points at, and the file it leads to is no longer read. A
   repository inside the worktree is listed as `nested/`, as git lists it.
   The same in Status, Review, an opened commit and a file's history (#84).
+- History's "all branches" lists the local branches, the remote branches, the
+  tags and `HEAD`, and no longer the commits of a stash or of notes; the title
+  counts the same commits (#79).
+- An opened commit with a message longer than its subject shows the first
+  lines of the message on the left and a `message · N lines` row above the
+  files. `k` from the first file chooses the row, and the right side shows
+  the whole message, wrapped and scrolled like a diff; `e`, `L` and the other
+  keys that open a file say "no file is selected" there (#80).
+- Every diff of an opened commit, of a file's history and of a blamed line's
+  commit stops scrolling when its last line reaches the bottom of the pane,
+  wrapped or not, and a diff shorter than the pane does not scroll (#81).
+- History's header counts every local branch, not only those among the
+  loaded commits. When the list holds only the latest 2,000 commits, find
+  says so: `matches · 0 · searched the latest 2000 of 20000`. In a shallow
+  clone the oldest commit says `shallow · history ends here` instead of
+  showing a `grafted` branch chip (#82).
 
 ### Security
 

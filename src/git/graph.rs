@@ -46,6 +46,18 @@ impl Commit {
         self.refs.iter().any(|r| r == SHALLOW_END)
     }
 
+    pub fn has_body(&self) -> bool {
+        !self.body.is_empty()
+    }
+
+    pub fn message_lines(&self) -> impl Iterator<Item = &str> {
+        let body = self.has_body().then_some(self.body.as_str());
+        let after_the_subject = body
+            .into_iter()
+            .flat_map(|body| std::iter::once("").chain(body.lines()));
+        std::iter::once(self.subject.as_str()).chain(after_the_subject)
+    }
+
     pub fn chips(&self) -> Vec<Label> {
         self.refs.iter().filter_map(|r| label_of(r)).collect()
     }
@@ -933,6 +945,30 @@ mod tests {
         );
         assert_eq!(commit.short(), "1111111");
         assert_eq!(commit.body, "Why it matters.\n\n\u{1e}\u{1f} Closes #4.");
+    }
+
+    #[test]
+    fn a_message_is_its_subject_a_blank_line_and_its_body() {
+        let mut commit = Commit {
+            sha: "a".repeat(40),
+            parents: Vec::new(),
+            refs: Vec::new(),
+            author: "Test".into(),
+            time: 0,
+            subject: "feat: a subject".into(),
+            body: String::new(),
+        };
+        assert!(!commit.has_body());
+        assert_eq!(
+            commit.message_lines().collect::<Vec<_>>(),
+            ["feat: a subject"]
+        );
+        commit.body = "Why.\n\n  - and how".into();
+        assert!(commit.has_body());
+        assert_eq!(
+            commit.message_lines().collect::<Vec<_>>(),
+            ["feat: a subject", "", "Why.", "", "  - and how"]
+        );
     }
 
     #[test]

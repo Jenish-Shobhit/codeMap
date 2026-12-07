@@ -7,7 +7,7 @@
 │                                                                      │
 │ in a commit                                                          │
 │  1 2 3 4 5        status, review, history, branches, worktrees       │
-│  j   k            choose a file; in the diff, scroll                 │
+│  j   k            choose the message or a file; in the diff, scroll  │
 │  enter   l →      into the diff                                      │
 │  ]   [            next, previous hunk                                │
 │  space            down 30 rows of the diff                           │

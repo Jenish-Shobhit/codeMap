@@ -405,7 +405,10 @@ pub fn keys_repo() -> KeysRepo {
         "src/small.rs",
         "pub fn small() {}\npub fn smaller() {}\n",
     );
-    git(p, &["commit", "-qam", SECOND_COMMIT]);
+    let why: String = (1..=40)
+        .map(|n| format!("Why {n}: the second lines say what changed and why.\n"))
+        .collect();
+    git(p, &["commit", "-qam", SECOND_COMMIT, "-m", &why]);
     let third = [second.as_slice(), &[(70, "third")]].concat();
     write(p, LONG_SOURCE, &long_source(&third));
     git(p, &["commit", "-qam", "fix: change one more long line"]);
