@@ -143,8 +143,9 @@ fn history_opens_a_commit_steps_into_its_diff_and_finds_a_commit() {
         &[" ab0eaac   v0.1.0", "panemorph/actions/__init__.py   +2"],
     );
     press(&mut p, b"j", "panemorph/actions/extract.py   +27");
+    press(&mut p, b"j", "panemorph/actions/open_selector.py   +64");
     p.send(b"\t");
-    press_until_gone(&mut p, b"j", "@@ lines 1–27");
+    press_until_gone(&mut p, b"j", "@@ lines 1–64");
     press(&mut p, b"\x7f", "history · 4 commits · all branches");
     press(&mut p, b"/", "pick");
     press(&mut p, b"describe", "matches · 1");
@@ -2241,5 +2242,98 @@ fn status_shows_a_mode_line_endings_and_a_link_as_they_changed_and_writes_only_t
     );
     let screen = p.screen();
     assert!(!screen.contains("no text changes"), "{screen}");
+    quits_with_q(p);
+}
+
+struct SlowGit {
+    _stubs: TempDir,
+    path: String,
+}
+
+fn slow_git(name: &str) -> SlowGit {
+    let stubs = TempDir::new(name);
+    git_made_slow(stubs.path());
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    SlowGit {
+        _stubs: stubs,
+        path,
+    }
+}
+
+fn history_popup(root: &std::path::Path, cols: u16, rows: u16) -> (Pty, TempDir) {
+    let state = TempDir::new("pty-history-state");
+    let slow = slow_git("pty-history-stubs");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let p = spawn(
+        &[&root_s, "--view", "history"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &slow.path)],
+        cols,
+        rows,
+    );
+    (p, state)
+}
+
+#[test]
+fn the_real_history_walks_only_the_branches_and_ends_a_shallow_clone_quietly() {
+    let tmp = TempDir::new("pty-shallow");
+    let source = tmp.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q"]);
+    for n in 1..=4 {
+        commit_file(&source, "a.txt", &format!("{n}\n"), &format!("commit {n}"));
+    }
+    let url = format!("file://{}", source.display());
+    git(tmp.path(), &["clone", "-q", "--depth", "2", &url, "copy"]);
+    let copy = tmp.path().join("copy");
+    git(&copy, &["notes", "add", "-m", "a note"]);
+    write(&copy, "a.txt", "stashed\n");
+    git(&copy, &["stash", "push", "-q", "-m", "my stash"]);
+    let (mut p, _state) = history_popup(&copy, 120, 16);
+    let screen = wait_for_all(
+        &p,
+        &[
+            "history · 2 commits · all branches",
+            "2 commits · 1 branch · 1 worktree · HEAD main",
+            "commit 4  main   origin/main",
+            "commit 3  shallow · history ends here",
+        ],
+    );
+    for left_out in ["grafted", "my stash", "Notes added", "index on main"] {
+        assert!(!screen.contains(left_out), "{left_out}\n{screen}");
+    }
+    press_until_gone(&mut p, b"G\r", "history · 2 commits");
+    let opened = wait_for_all(&p, &["commit 3", "shallow · history ends here"]);
+    assert!(!opened.contains("grafted"), "{opened}");
+    quits_with_q(p);
+}
+
+#[test]
+fn the_real_diff_of_a_commit_stops_when_its_last_line_reaches_the_bottom() {
+    let repo = repo_with(&[("short.txt", "one\n")]);
+    let long: String = (1..=60).map(|n| format!("line {n:02}\n")).collect();
+    commit_file(repo.path(), "long.txt", &long, "feat: a long file");
+    let (mut p, _state) = history_popup(repo.path(), 100, 20);
+    p.wait_for("history · 2 commits", 0, NEVER)
+        .expect("the history");
+    press_until_gone(&mut p, b"\r", "history · 2 commits");
+    wait_for_all(&p, &["long.txt   +60", "@@ lines 1–60"]);
+    p.send(b"\t");
+    press_until_gone(&mut p, b"G", "@@ lines 1–60");
+    let screen = wait_for_all(&p, &["60 + line 60"]);
+    let rows: Vec<&str> = screen.lines().collect();
+    let last = rows.iter().rposition(|r| r.contains("line 60")).unwrap();
+    assert!(rows[last - 1].contains("line 59"), "{screen}");
+    press_until_gone(&mut p, b"k", "line 60");
+    let up = p.screen();
+    let rows: Vec<&str> = up.lines().collect();
+    assert!(
+        rows[last].contains("line 59"),
+        "line 60 was on the last row of the pane\n{up}"
+    );
     quits_with_q(p);
 }
