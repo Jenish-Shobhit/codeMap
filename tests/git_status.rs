@@ -910,3 +910,80 @@ fn a_staged_submodule_commit_says_new_commits_and_shows_no_text() {
     );
     assert!(status.unstaged.iter().all(|f| f.path != "newcommits"));
 }
+
+#[test]
+fn a_file_that_became_a_submodule_is_one_row_that_keeps_its_text() {
+    let repo = repo_with(&[("p.txt", "p\n"), ("lib", "a file at first\n")]);
+    let root = repo.path();
+    std::fs::remove_file(root.join("lib")).unwrap();
+    let inside = root.join("lib");
+    std::fs::create_dir_all(&inside).unwrap();
+    git(&inside, &["init", "-q"]);
+    write(&inside, "a.txt", "one\n");
+    git(&inside, &["add", "a.txt"]);
+    git(&inside, &["commit", "-q", "-m", "one"]);
+    let head = git(&inside, &["rev-parse", "HEAD"]).trim().to_string();
+    git(root, &["rm", "-q", "--cached", "lib"]);
+    let gitlink = format!("160000,{head},lib");
+    git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    let modules = "[submodule \"lib\"]\n\tpath = lib\n\turl = ./lib\n";
+    write(root, ".gitmodules", modules);
+    git(root, &["add", ".gitmodules"]);
+    let status = status_of(root);
+    let lib: Vec<&FileDiff> = status.staged.iter().filter(|f| f.path == "lib").collect();
+    assert_eq!(lib.len(), 1, "{:?}", status.staged);
+    assert_eq!(lib[0].status, FileStatus::KindChanged);
+    let became = lib[0].kind_change().map(|k| (k.was, k.now));
+    assert_eq!(
+        became,
+        Some((
+            codemap::git::diff::Kind::File,
+            codemap::git::diff::Kind::Submodule
+        ))
+    );
+    assert!(lib[0].submodule.is_none());
+    assert_eq!(lib[0].adds() + lib[0].dels(), 2);
+    assert!(status.unstaged.iter().all(|f| f.path != "lib"));
+
+    git(root, &["commit", "-q", "-m", "lib is a submodule"]);
+    write(root, "other", "a file\n");
+    let both = format!("{modules}[submodule \"other\"]\n\tpath = other\n\turl = ./other\n");
+    write(root, ".gitmodules", &both);
+    git(root, &["add", "other", ".gitmodules"]);
+    git(root, &["commit", "-q", "-m", "other is a file"]);
+    std::fs::remove_file(root.join("other")).unwrap();
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    write(&other, "b.txt", "two\n");
+    git(&other, &["add", "b.txt"]);
+    git(&other, &["commit", "-q", "-m", "two"]);
+    let status = status_of(root);
+    let other: Vec<&FileDiff> = status
+        .unstaged
+        .iter()
+        .filter(|f| f.path == "other")
+        .collect();
+    assert_eq!(other.len(), 1, "{:?}", status.unstaged);
+    assert_eq!(other[0].status, FileStatus::KindChanged);
+    assert!(other[0].submodule.is_none());
+    assert_eq!(other[0].adds() + other[0].dels(), 2);
+    std::fs::remove_dir_all(root.join("other")).unwrap();
+    write(root, "other", "a file\n");
+    std::fs::remove_dir_all(root.join("lib")).unwrap();
+    write(root, "lib", "a file again\n");
+    let status = status_of(root);
+    let lib: Vec<&FileDiff> = status.unstaged.iter().filter(|f| f.path == "lib").collect();
+    assert_eq!(lib.len(), 1, "{:?}", status.unstaged);
+    assert_eq!(lib[0].status, FileStatus::KindChanged);
+    let became = lib[0].kind_change().map(|k| (k.was, k.now));
+    assert_eq!(
+        became,
+        Some((
+            codemap::git::diff::Kind::Submodule,
+            codemap::git::diff::Kind::File
+        ))
+    );
+    assert!(lib[0].submodule.is_none());
+    assert_eq!(lib[0].adds() + lib[0].dels(), 2);
+}
