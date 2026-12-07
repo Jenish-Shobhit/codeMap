@@ -2901,14 +2901,32 @@ fn rows_of_tall_words(screen: &str, mark: char) -> Vec<String> {
         .collect()
 }
 
+fn a_whole_frame(rows: &[String], mark: char) -> bool {
+    let words: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.split(' '))
+        .filter_map(|word| word.strip_prefix(mark))
+        .collect();
+    let numbers: Vec<u32> = words.iter().filter_map(|word| word.parse().ok()).collect();
+    let begins_first = words.iter().skip(1).all(|word| *word != "BEGIN");
+    let ends_last = words.iter().rev().skip(1).all(|word| *word != "END");
+    begins_first && ends_last && numbers.windows(2).all(|pair| pair[1] == pair[0] + 1)
+}
+
 fn one_row_down(before: &str, now: &str) -> bool {
-    highest_word(now, 'v') > highest_word(before, 'v')
+    let (before, now) = (
+        rows_of_tall_words(before, 'v'),
+        rows_of_tall_words(now, 'v'),
+    );
+    a_whole_frame(&now, 'v') && before.get(1).is_some() && before.get(1) == now.first()
 }
 
 fn one_row_up(before: &str, now: &str) -> bool {
-    let before = rows_of_tall_words(before, 'v');
-    let came_down = before.len().checked_sub(2).map(|at| &before[at]);
-    came_down.is_some() && rows_of_tall_words(now, 'v').last() == came_down
+    let (before, now) = (
+        rows_of_tall_words(before, 'v'),
+        rows_of_tall_words(now, 'v'),
+    );
+    a_whole_frame(&now, 'v') && before.first().is_some() && now.get(1) == before.first()
 }
 
 struct RowByRow<'a> {
