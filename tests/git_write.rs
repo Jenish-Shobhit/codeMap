@@ -629,7 +629,7 @@ fn a_file_that_became_tracked_is_not_deleted() {
     assert_eq!(seen.status, FileStatus::Untracked);
     git(p, &["add", "notes.md"]);
     let err = write::discard_file(p, &seen).unwrap_err();
-    assert_eq!(err.0, "notes.md is tracked now: nothing deleted");
+    assert_eq!(err.0, "notes.md is tracked now · nothing deleted");
     assert_eq!(text(on_disk(p, "notes.md")), "one\n");
 }
 
@@ -1022,4 +1022,440 @@ fn discard_reads_what_the_folder_holds_now() {
     assert_eq!(text(on_disk(p, "became-a-folder/kept.txt")), "kept\n");
     assert_eq!(text(on_disk(&inner, "inner.txt")), "inner\n");
     assert_eq!(text(on_disk(outside.path(), "a-link.txt")), "outside\n");
+}
+
+fn whole_status(repo: &Path) -> Vec<String> {
+    let out = git_command(
+        repo,
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    )
+    .env("GIT_OPTIONAL_LOCKS", "0")
+    .output()
+    .unwrap();
+    assert!(out.status.success());
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| String::from_utf8_lossy(entry).into_owned())
+        .collect()
+}
+
+fn swap_for_a_link(repo: &Path, folder: &str, to: &Path) {
+    std::fs::remove_dir_all(repo.join(folder)).unwrap();
+    std::os::unix::fs::symlink(to, repo.join(folder)).unwrap();
+}
+
+const THROUGH_D: &str = "d is a link now · codeMap will not delete through it";
+
+#[test]
+fn deleting_an_untracked_file_never_follows_a_link_above_it() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    write(p, "d/x.txt", "junk\n");
+    let outside = TempDir::new("write-beside");
+    write(outside.path(), "x.txt", "precious\n");
+    write(outside.path(), "other.txt", "keep\n");
+    let row = unstaged(p, "d/x.txt");
+    assert_eq!(write::delete_stops_at(p, "d/x.txt"), None);
+    swap_for_a_link(p, "d", outside.path());
+    let before = (whole_status(p), tree_bytes(outside.path()));
+    assert_eq!(write::discard_file(p, &row).unwrap_err().0, THROUGH_D);
+    assert_eq!(
+        write::delete_stops_at(p, "d/x.txt").as_deref(),
+        Some(THROUGH_D)
+    );
+    assert_eq!(before, (whole_status(p), tree_bytes(outside.path())));
+    assert_eq!(text(on_disk(outside.path(), "x.txt")), "precious\n");
+}
+
+#[test]
+fn deleting_an_untracked_file_leaves_every_tracked_file_alone() {
+    let repo = repo_with(&[("kept/x.txt", "tracked\n")]);
+    let p = repo.path();
+    write(p, "d/x.txt", "junk\n");
+    let row = unstaged(p, "d/x.txt");
+    swap_for_a_link(p, "d", Path::new("kept"));
+    let before = (whole_status(p), tree_bytes(p));
+    assert_eq!(write::discard_file(p, &row).unwrap_err().0, THROUGH_D);
+    assert_eq!(before, (whole_status(p), tree_bytes(p)));
+    assert_eq!(text(on_disk(p, "kept/x.txt")), "tracked\n");
+}
+
+#[test]
+fn deleting_an_untracked_file_says_plainly_what_stands_in_its_way() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    let names = [
+        "file/x.txt",
+        "gone/x.txt",
+        "folder.txt",
+        "missing.txt",
+        "deep/er/x.txt",
+    ];
+    for name in names {
+        write(p, name, "junk\n");
+    }
+    let rows: Vec<FileDiff> = names.iter().map(|name| unstaged(p, name)).collect();
+    std::fs::remove_dir_all(p.join("file")).unwrap();
+    write(p, "file", "a file now\n");
+    std::fs::remove_dir_all(p.join("gone")).unwrap();
+    std::fs::remove_file(p.join("folder.txt")).unwrap();
+    write(p, "folder.txt/in.txt", "in\n");
+    std::fs::remove_file(p.join("missing.txt")).unwrap();
+    swap_for_a_link(p, "deep/er", Path::new(".."));
+    let before = (whole_status(p), tree_bytes(p));
+    let told: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let why = write::discard_file(p, row).unwrap_err().0;
+            assert_eq!(write::delete_stops_at(p, &row.path), Some(why.clone()));
+            why
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "file is a file now · codeMap will not delete through it",
+            "gone/x.txt is no longer there",
+            "folder.txt is a folder now · codeMap will not delete a folder",
+            "missing.txt is no longer there",
+            "deep/er is a link now · codeMap will not delete through it",
+        ]
+    );
+    assert_eq!(before, (whole_status(p), tree_bytes(p)));
+}
+
+#[test]
+fn an_untracked_path_is_tracked_only_when_git_holds_that_very_path() {
+    let outside = TempDir::new("write-where-a-folder-was");
+    write(outside.path(), "d/f", "outside\n");
+    for link in [true, false] {
+        let repo = repo_with(&[("d/f", "tracked d/f\n")]);
+        let p = repo.path();
+        std::fs::remove_dir_all(p.join("d")).unwrap();
+        match link {
+            true => std::os::unix::fs::symlink(outside.path().join("d"), p.join("d")).unwrap(),
+            false => write(p, "d", "a file\n"),
+        }
+        assert_eq!(whole_status(p), [" D d/f", "?? d"]);
+        let row = unstaged(p, "d");
+        assert_eq!(write::delete_stops_at(p, "d"), None, "link {link}");
+        write::discard_file(p, &row).unwrap();
+        assert_eq!(whole_status(p), [" D d/f"], "link {link}");
+        assert!(std::fs::symlink_metadata(p.join("d")).is_err());
+    }
+    assert_eq!(text(on_disk(outside.path(), "d/f")), "outside\n");
+}
+
+fn tracked_f_and_d() -> TempDir {
+    repo_with(&[
+        ("a.txt", "a\n"),
+        ("d/f", "tracked d/f\n"),
+        ("f", "tracked f\n"),
+    ])
+}
+
+fn f_becomes_a_folder(repo: &Path) {
+    std::fs::remove_file(repo.join("f")).unwrap();
+    write(repo, "f/one", "1\n");
+    write(repo, "f/two", "2\n");
+}
+
+#[test]
+fn staging_a_deletion_where_a_folder_now_stands_stages_that_deletion_only() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    f_becomes_a_folder(p);
+    assert_eq!(whole_status(p), [" D f", "?? f/one", "?? f/two"]);
+    write::stage_file(p, &unstaged(p, "f")).unwrap();
+    assert_eq!(whole_status(p), ["D  f", "?? f/one", "?? f/two"]);
+    assert_eq!(text(on_disk(p, "f/one")), "1\n");
+}
+
+#[test]
+fn unstaging_a_deletion_never_takes_the_files_of_a_folder_along() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    f_becomes_a_folder(p);
+    git(p, &["add", "-A"]);
+    assert_eq!(whole_status(p), ["D  f", "A  f/one", "A  f/two"]);
+    let before = (whole_status(p), fingerprint(p).0);
+    let err = write::unstage_file(p, &staged(p, "f")).unwrap_err();
+    assert_eq!(
+        err.0,
+        "f is a folder in the index · unstage the files in it first"
+    );
+    assert_eq!(before, (whole_status(p), fingerprint(p).0));
+    write::unstage_file(p, &staged(p, "f/one")).unwrap();
+    assert_eq!(whole_status(p), ["D  f", "A  f/two", "?? f/one"]);
+    write::unstage_file(p, &staged(p, "f/two")).unwrap();
+    write::unstage_file(p, &staged(p, "f")).unwrap();
+    assert_eq!(whole_status(p), [" D f", "?? f/one", "?? f/two"]);
+}
+
+#[test]
+fn a_change_whose_path_became_a_folder_is_not_staged() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    write(p, "f", "tracked f\nmore\n");
+    let row = unstaged(p, "f");
+    assert_eq!(row.status, FileStatus::Modified);
+    f_becomes_a_folder(p);
+    let before = (whole_status(p), fingerprint(p).0);
+    assert_eq!(
+        write::stage_file(p, &row).unwrap_err().0,
+        "f is a folder now · codeMap will not stage a folder"
+    );
+    assert_eq!(before, (whole_status(p), fingerprint(p).0));
+}
+
+#[test]
+fn a_new_file_is_staged_only_when_no_entry_of_the_index_stands_in_its_way() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    f_becomes_a_folder(p);
+    std::fs::remove_dir_all(p.join("d")).unwrap();
+    write(p, "d", "a file now\n");
+    let status = [" D d/f", " D f", "?? d", "?? f/one", "?? f/two"];
+    assert_eq!(whole_status(p), status);
+    let before = fingerprint(p).0;
+    for (path, why) in [
+        ("f/one", "f is a file in the index · stage f first"),
+        (
+            "d",
+            "d is a folder in the index · stage the files in it first",
+        ),
+    ] {
+        assert_eq!(write::stage_file(p, &unstaged(p, path)).unwrap_err().0, why);
+    }
+    assert_eq!(before, fingerprint(p).0);
+    assert_eq!(whole_status(p), status);
+    write::stage_file(p, &unstaged(p, "d/f")).unwrap();
+    write::stage_file(p, &unstaged(p, "d")).unwrap();
+    assert_eq!(
+        whole_status(p),
+        ["A  d", "D  d/f", " D f", "?? f/one", "?? f/two"]
+    );
+}
+
+#[test]
+fn staging_writes_only_entries_inside_the_repository() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    let outside = TempDir::new("write-stage-beside");
+    write(outside.path(), "d/f", "outside\n");
+    swap_for_a_link(p, "d", &outside.path().join("d"));
+    assert_eq!(whole_status(p), [" D d/f", "?? d"]);
+    let before = (
+        whole_status(p),
+        fingerprint(p).0,
+        tree_bytes(outside.path()),
+    );
+    let err = write::stage_file(p, &unstaged(p, "d/f")).unwrap_err();
+    assert!(!err.0.trim().is_empty(), "git says why in its own words");
+    assert_eq!(
+        write::stage_file(p, &unstaged(p, "d")).unwrap_err().0,
+        "d is a folder in the index · stage the files in it first"
+    );
+    assert_eq!(
+        before,
+        (
+            whole_status(p),
+            fingerprint(p).0,
+            tree_bytes(outside.path())
+        )
+    );
+}
+
+#[test]
+fn unstaging_one_entry_where_the_last_commit_had_a_folder_leaves_the_other_entries() {
+    let repo = tracked_f_and_d();
+    let p = repo.path();
+    std::fs::remove_dir_all(p.join("d")).unwrap();
+    write(p, "d", "a file now\n");
+    git(p, &["add", "-A"]);
+    assert_eq!(whole_status(p), ["A  d", "D  d/f"]);
+    let before = (whole_status(p), fingerprint(p).0);
+    assert_eq!(
+        write::unstage_file(p, &staged(p, "d/f")).unwrap_err().0,
+        "d is a file in the index · unstage d first"
+    );
+    assert_eq!(before, (whole_status(p), fingerprint(p).0));
+    write::unstage_file(p, &staged(p, "d")).unwrap();
+    assert_eq!(whole_status(p), ["D  d/f", "?? d"]);
+    write::unstage_file(p, &staged(p, "d/f")).unwrap();
+    assert_eq!(whole_status(p), [" D d/f", "?? d"]);
+}
+
+#[test]
+fn a_file_in_conflict_that_became_a_folder_is_not_marked_resolved() {
+    let repo = repo_with(&[("f.py", "one\ntwo\nthree\n")]);
+    let p = repo.path();
+    git(p, &["checkout", "-q", "-b", "side"]);
+    write(p, "f.py", "one\nTWO side\nthree\n");
+    git(p, &["commit", "-q", "-am", "side"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.py", "one\nTWO main\nthree\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    assert_eq!(
+        git_output(p, &["merge", "-q", "side"]).status.code(),
+        Some(1)
+    );
+    std::fs::remove_file(p.join("f.py")).unwrap();
+    write(p, "f.py/in", "in\n");
+    write(p, "f.py/in2", "in2\n");
+    let conflicted = status_of(p).conflicts[0].file.clone();
+    let before = (whole_status(p), fingerprint(p).0);
+    let why = "f.py is a folder now · codeMap will not mark a folder as resolved";
+    assert_eq!(
+        write::resolve_stops_at(p, &conflicted).as_deref(),
+        Some(why)
+    );
+    assert_eq!(write::resolve_file(p, &conflicted).unwrap_err().0, why);
+    assert_eq!(before, (whole_status(p), fingerprint(p).0));
+}
+
+#[test]
+fn a_nested_repository_stages_as_one_entry_and_never_as_the_files_in_it() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    let inner = p.join("nested");
+    write(&inner, "n.txt", "n\n");
+    git(&inner, &["init", "-q"]);
+    let row = unstaged(p, "nested/");
+    std::fs::remove_dir_all(inner.join(".git")).unwrap();
+    let before = (fingerprint(p).0, tree_bytes(p));
+    assert_eq!(
+        write::stage_file(p, &row).unwrap_err().0,
+        "nested/ is no longer a repository of its own · codeMap will not stage a folder"
+    );
+    assert_eq!(before, (fingerprint(p).0, tree_bytes(p)));
+    git(&inner, &["init", "-q"]);
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    write::stage_file(p, &unstaged(p, "nested/")).unwrap();
+    assert_eq!(whole_status(p), ["A  nested"]);
+}
+
+#[test]
+fn a_hunk_is_discarded_only_from_the_file_its_diff_names() {
+    let lines = numbered(20);
+    let repo = repo_with(&[("d/f", &joined(&lines))]);
+    let p = repo.path();
+    let changed = with_changed(&lines, &[2, 18]);
+    write(p, "d/f", &changed);
+    let row = unstaged(p, "d/f");
+    assert_eq!(row.hunks.len(), 2);
+    let outside = TempDir::new("write-hunk-beside");
+    write(outside.path(), "d/f", &changed);
+    swap_for_a_link(p, "d", &outside.path().join("d"));
+    let before = (
+        whole_status(p),
+        fingerprint(p).0,
+        tree_bytes(outside.path()),
+    );
+    for hunk in 0..2 {
+        assert!(write::discard_hunk(p, &row, hunk).is_err(), "hunk {hunk}");
+    }
+    assert_eq!(
+        before,
+        (
+            whole_status(p),
+            fingerprint(p).0,
+            tree_bytes(outside.path())
+        )
+    );
+}
+
+fn the_disk_takes_two_cases_for_one_name() -> bool {
+    let probe = TempDir::new("write-case-probe");
+    write(probe.path(), "A", "");
+    probe.path().join("a").exists()
+}
+
+fn object_of(repo: &Path, text: &str) -> String {
+    let scratch = TempDir::new("write-object");
+    write(scratch.path(), "blob", text);
+    let from = scratch.path().join("blob").display().to_string();
+    git(repo, &["hash-object", "-w", "--", &from])
+        .trim()
+        .to_string()
+}
+
+fn two_index_names(repo: &Path, upper: &str, lower: &str) {
+    for (text, name) in [(upper, "README"), (lower, "readme")] {
+        let entry = format!("100644,{},{name}", object_of(repo, text));
+        git(repo, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    git(repo, &["commit", "-q", "-m", "two names"]);
+}
+
+fn two_names_for_one_file() -> TempDir {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    two_index_names(p, "upper line\n", "lower line\n");
+    write(p, "README", "upper line\nMY UNCOMMITTED WORK\n");
+    if !the_disk_takes_two_cases_for_one_name() {
+        std::fs::hard_link(p.join("README"), p.join("readme")).unwrap();
+    }
+    repo
+}
+
+#[test]
+fn two_index_names_for_one_file_on_the_disk_are_neither_discarded_nor_staged() {
+    let repo = two_names_for_one_file();
+    let p = repo.path();
+    assert_eq!(whole_status(p), [" M README", " M readme"]);
+    let before = (whole_status(p), fingerprint(p).0, tree_bytes(p));
+    for (name, other) in [("README", "readme"), ("readme", "README")] {
+        let row = unstaged(p, name);
+        let pair = format!("{name} and {other} are one file on this disk");
+        let discarding = format!("{pair} · discarding one would overwrite the other");
+        let staging = format!("{pair} · staging one would stage the other's text");
+        assert_eq!(write::restore_stops_at(p, &row), Some(discarding.clone()));
+        assert_eq!(write::discard_file(p, &row).unwrap_err().0, discarding);
+        assert_eq!(
+            write::discard_hunk_stops_at(p, &row),
+            Some(discarding.clone())
+        );
+        assert_eq!(write::discard_hunk(p, &row, 0).unwrap_err().0, discarding);
+        assert_eq!(write::stage_stops_at(p, &row), Some(staging.clone()));
+        assert_eq!(write::stage_file(p, &row).unwrap_err().0, staging);
+        assert_eq!(write::stage_hunk(p, &row, 0).unwrap_err().0, staging);
+    }
+    assert_eq!(before, (whole_status(p), fingerprint(p).0, tree_bytes(p)));
+    assert_eq!(
+        text(on_disk(p, "README")),
+        "upper line\nMY UNCOMMITTED WORK\n"
+    );
+    let staged_text = format!("100644,{},README", object_of(p, "staged\n"));
+    git(p, &["update-index", "--cacheinfo", &staged_text]);
+    assert_eq!(whole_status(p), ["MM README", " M readme"]);
+    write::unstage_file(p, &staged(p, "README")).unwrap();
+    assert_eq!(whole_status(p), [" M README", " M readme"]);
+}
+
+#[test]
+fn an_untracked_name_the_disk_takes_for_a_tracked_file_is_neither_deleted_nor_staged() {
+    if !the_disk_takes_two_cases_for_one_name() {
+        return;
+    }
+    let repo = repo_with(&[("README", "tracked\n")]);
+    let p = repo.path();
+    git(p, &["config", "core.ignorecase", "false"]);
+    std::fs::rename(p.join("README"), p.join("renamed")).unwrap();
+    std::fs::rename(p.join("renamed"), p.join("readme")).unwrap();
+    write(p, "readme", "tracked\nWORK\n");
+    let row = unstaged(p, "readme");
+    assert_eq!(row.status, FileStatus::Untracked);
+    let before = (whole_status(p), fingerprint(p).0, tree_bytes(p));
+    let pair = "readme and README are one file on this disk";
+    let deleting = format!("{pair} · deleting one would delete the other");
+    assert_eq!(write::delete_stops_at(p, "readme"), Some(deleting.clone()));
+    assert_eq!(write::discard_file(p, &row).unwrap_err().0, deleting);
+    assert_eq!(
+        write::stage_file(p, &row).unwrap_err().0,
+        format!("{pair} · staging one would stage the other's text")
+    );
+    assert_eq!(before, (whole_status(p), fingerprint(p).0, tree_bytes(p)));
 }
