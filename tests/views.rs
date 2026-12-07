@@ -12417,12 +12417,7 @@ fn review_marks_a_file_in_conflict_and_keeps_it_from_being_marked_reviewed() {
     let (repo, state) = merge_stopped();
     let mut app = app_at(repo.path(), &state, View::Changes);
     let t = text(&mut app);
-    for shown in [
-        "U both.txt",
-        "U f.txt",
-        "2 files in conflict",
-        "A h.txt",
-    ] {
+    for shown in ["U both.txt", "U f.txt", "2 files in conflict", "A h.txt"] {
         assert!(t.contains(shown), "{shown:?}\n{t}");
     }
     let conflict = dracula().conflict;
@@ -13610,17 +13605,20 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
         "{t}"
     );
     let row = row_with(&t, "● linkedb");
-    assert!(row.contains("no upstream  1 in conflict"), "{t}");
+    assert!(row.contains("no upstream  merging · 1 conflict"), "{t}");
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
         Some(theme.conflict)
     );
-    assert_eq!(colour_at(&mut app, "1 in conflict"), Some(theme.conflict));
+    assert_eq!(
+        colour_at(&mut app, "merging · 1 conflict"),
+        Some(theme.conflict)
+    );
     for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
         let frame = text_at(&mut app, w, h);
         let row = row_with(&frame, "● linkedb");
-        assert!(row.contains("in conflict"), "{w}x{h}\n{frame}");
+        assert!(row.contains(" conflict"), "{w}x{h}\n{frame}");
         for row in frame.lines() {
             assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
         }
@@ -13628,7 +13626,7 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     key(&mut app, KeyCode::Tab);
     let beside = text_at(&mut app, 60, 12);
     assert!(
-        row_with(&beside, "linkedb   current branch").contains("merging · 1 in conflict"),
+        row_with(&beside, "linkedb   current branch").contains("merging · 1 file in conflict"),
         "{beside}"
     );
     let below = text_at(&mut app, 40, 8);

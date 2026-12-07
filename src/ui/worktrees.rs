@@ -750,11 +750,16 @@ mod tests {
         let row = |uncommitted: Uncommitted| row_in(uncommitted, 60);
         assert_eq!(
             row_in(merging(&["f.txt"], &["h.txt"]), 30),
-            "merging · 1 in conflict · 1 file +1",
+            "merging · 1 file in conflict · 1 file +1",
             "a narrow row says it in fewer words"
         );
         assert_eq!(
-            row_in(merging(&["f.txt"], &[]), 20),
+            row_in(merging(&["f.txt"], &["h.txt"]), 25),
+            "merging · 1 in conflict · 1 file +1",
+            "and fewer still"
+        );
+        assert_eq!(
+            row_in(merging(&["f.txt"], &[]), 15),
             "1 in conflict",
             "and keeps the count when there is no room for more"
         );

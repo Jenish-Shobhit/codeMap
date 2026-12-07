@@ -306,8 +306,9 @@ this from the worktree's own git folder, so each worktree of a repository
 shows its own. During a rebase the branch row names the branch being rebased.
 When the row is narrow, a rebase gives up `onto main` first, then the
 branch name is cut in its middle and then left out, and only then do the
-words beside the count of files shorten, to `2 in conflict` and `2 conflict`.
-The step, `2 of 5`, and the count are always whole.
+words beside the count of files shorten, to `2 in conflict` and `2 conflict`;
+then the step reads `2/5`, and last only the count stays. No number is ever
+cut. Worktrees and Branches shorten what is under way in the same steps.
 
 Files in conflict get their own list, **in conflict**, above **staged**. Each
 is marked `U` and says what happened to it: both changed, both added, both

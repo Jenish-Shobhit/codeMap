@@ -316,7 +316,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number whole: `17 in conflict · 1 staged · 1 not staged` becomes
   `17 conflict · 1 staged · 1 not`, then `17 · 1 · 1` in the same colours. A
   rebase gives up `onto main` first, then cuts the branch name in its middle,
-  and keeps `25 of 50` and the count of files in conflict (#97).
+  and keeps `25 of 50` and the count of files in conflict. Worktrees and
+  Branches shorten what is under way in the same steps (#97).
 - Review's list title keeps what it compares and the number of files whole,
   `since HEAD · 1000 files`, from 70 columns up; the reviewed hunks beside it
   shorten first, from `reviewed 3 of 30 hunks` to `3 of 30 hunks`, `3 of 30`

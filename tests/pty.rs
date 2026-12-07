@@ -2661,14 +2661,14 @@ fn the_real_status_list_keeps_its_title_and_folder_in_view_as_it_scrolls() {
         100,
         16,
     );
-    let top = wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
-    assert!(!top.contains("↑ more"), "{top}");
+    wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
+    wait_until_gone(&p, "↑ more");
     press(&mut p, b"G", "c5.txt");
-    let bottom = wait_for_all(&p, &["not staged · 18", "c/", "↑ more", "c5.txt"]);
-    assert!(!bottom.contains("↓ more"), "{bottom}");
+    wait_for_all(&p, &["not staged · 18", "c/", "↑ more", "c5.txt"]);
+    wait_until_gone(&p, "↓ more");
     press(&mut p, b"g", "a0.txt");
-    let top = wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
-    assert!(!top.contains("↑ more"), "{top}");
+    wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
+    wait_until_gone(&p, "↑ more");
     press(&mut p, b"\x04", "c/c3.txt");
     wait_for_all(&p, &["not staged · 18", "\n c/ ", "↑ more", "c4.txt"]);
     for path in ["c/c2.txt", "c/c1.txt", "c/c0.txt", "b/b5.txt"] {
@@ -2676,4 +2676,16 @@ fn the_real_status_list_keeps_its_title_and_folder_in_view_as_it_scrolls() {
     }
     wait_for_all(&p, &["not staged · 18", "\n b/ ", "↑ more", "b4.txt"]);
     quits_with_q(p);
+}
+
+fn wait_until_gone(p: &Pty, gone: &str) {
+    let deadline = std::time::Instant::now() + NEVER;
+    while p.screen().contains(gone) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{gone:?} is still shown; screen:\n{}",
+            p.screen()
+        );
+        std::thread::sleep(LOOK_AGAIN);
+    }
 }
