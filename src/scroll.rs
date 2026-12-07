@@ -1,0 +1,232 @@
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct At {
+    pub line: usize,
+    pub row: usize,
+}
+
+impl At {
+    pub const START: At = At { line: 0, row: 0 };
+    pub const END: At = At {
+        line: usize::MAX,
+        row: usize::MAX,
+    };
+
+    pub fn line(line: usize) -> At {
+        At { line, row: 0 }
+    }
+}
+
+pub struct Lines<F> {
+    count: usize,
+    height: F,
+}
+
+impl<F: FnMut(usize) -> usize> Lines<F> {
+    pub fn new(count: usize, height: F) -> Lines<F> {
+        Lines { count, height }
+    }
+
+    pub fn rows(&mut self, line: usize) -> usize {
+        (self.height)(line).max(1)
+    }
+
+    pub fn last_row(&mut self) -> At {
+        let Some(last) = self.count.checked_sub(1) else {
+            return At::START;
+        };
+        At {
+            line: last,
+            row: self.rows(last) - 1,
+        }
+    }
+
+    pub fn within(&mut self, at: At) -> At {
+        if at.line >= self.count {
+            return self.last_row();
+        }
+        let rows = self.rows(at.line);
+        At {
+            line: at.line,
+            row: at.row.min(rows - 1),
+        }
+    }
+
+    pub fn moved(&mut self, from: At, by: i64) -> At {
+        match by {
+            i64::MIN => return At::START,
+            i64::MAX => return self.last_row(),
+            _ => {}
+        }
+        if self.count == 0 {
+            return At::START;
+        }
+        let At { mut line, mut row } = self.within(from);
+        let mut rows = self.rows(line);
+        let mut left = by.unsigned_abs();
+        while left > 0 {
+            if by > 0 {
+                let below = (rows - 1 - row) as u64;
+                if left <= below {
+                    row += left as usize;
+                    break;
+                }
+                if line + 1 >= self.count {
+                    row = rows - 1;
+                    break;
+                }
+                left -= below + 1;
+                line += 1;
+                rows = self.rows(line);
+                row = 0;
+            } else {
+                if left <= row as u64 {
+                    row -= left as usize;
+                    break;
+                }
+                if line == 0 {
+                    row = 0;
+                    break;
+                }
+                left -= row as u64 + 1;
+                line -= 1;
+                rows = self.rows(line);
+                row = rows - 1;
+            }
+        }
+        At { line, row }
+    }
+
+    pub fn last_top(&mut self, room: usize) -> At {
+        let mut left = room.max(1);
+        for line in (0..self.count).rev() {
+            let rows = self.rows(line);
+            if rows >= left {
+                return At {
+                    line,
+                    row: rows - left,
+                };
+            }
+            left -= rows;
+        }
+        At::START
+    }
+
+    pub fn settle(&mut self, top: At, room: usize) -> At {
+        let top = self.within(top);
+        if self.count - top.line.min(self.count) >= room.max(1) {
+            return top;
+        }
+        top.min(self.last_top(room))
+    }
+
+    pub fn rows_down_to(&mut self, top: At, to: At, most: usize) -> usize {
+        if to < top {
+            return 0;
+        }
+        if top.line == to.line {
+            return to.row - top.row + 1;
+        }
+        let mut used = self.rows(top.line) - top.row.min(self.rows(top.line) - 1);
+        for line in top.line + 1..to.line {
+            if used > most {
+                return used;
+            }
+            used += self.rows(line);
+        }
+        used + to.row + 1
+    }
+
+    pub fn keep_in_view(&mut self, top: At, cursor: At, room: usize) -> At {
+        let cursor = self.within(cursor);
+        if room == 0 || cursor < top {
+            return cursor;
+        }
+        match self.rows_down_to(top, cursor, room) <= room {
+            true => top,
+            false => self.moved(cursor, 1 - room as i64),
+        }
+    }
+
+    pub fn keep_line_in_view(&mut self, top: At, line: usize, room: usize) -> At {
+        if line < top.line {
+            return At::line(line);
+        }
+        let end = At {
+            line,
+            row: self.rows(line) - 1,
+        };
+        self.keep_in_view(top, end, room)
+            .min(At::line(line))
+            .max(top)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(heights: &[usize]) -> Lines<impl FnMut(usize) -> usize + '_> {
+        Lines::new(heights.len(), |line| heights[line])
+    }
+
+    fn at(line: usize, row: usize) -> At {
+        At { line, row }
+    }
+
+    #[test]
+    fn moving_counts_drawn_rows_through_tall_lines() {
+        let heights = [1, 5, 1, 1];
+        let mut text = lines(&heights);
+        assert_eq!(text.moved(At::START, 1), at(1, 0));
+        assert_eq!(text.moved(at(1, 0), 3), at(1, 3));
+        assert_eq!(text.moved(at(1, 3), 2), at(2, 0));
+        assert_eq!(text.moved(at(2, 0), -2), at(1, 3));
+        assert_eq!(text.moved(at(1, 3), -99), At::START);
+        assert_eq!(text.moved(At::START, 99), at(3, 0));
+        assert_eq!(text.moved(at(2, 0), i64::MIN), At::START);
+        assert_eq!(text.moved(At::START, i64::MAX), at(3, 0));
+        assert_eq!(text.moved(At::END, -1), at(2, 0));
+    }
+
+    #[test]
+    fn the_last_top_puts_the_last_row_at_the_bottom() {
+        let heights = [1, 1, 1, 8];
+        let mut text = lines(&heights);
+        assert_eq!(text.last_top(3), at(3, 5), "a line taller than the pane");
+        assert_eq!(text.last_top(9), at(2, 0));
+        assert_eq!(text.last_top(20), At::START, "everything fits");
+        assert_eq!(text.settle(At::END, 3), at(3, 5));
+        assert_eq!(text.settle(at(3, 7), 3), at(3, 5));
+        assert_eq!(text.settle(at(3, 2), 3), at(3, 2));
+        assert_eq!(text.settle(at(1, 4), 2), at(1, 0), "a row past the line");
+        let none: [usize; 0] = [];
+        assert_eq!(lines(&none).settle(At::END, 5), At::START);
+        assert_eq!(lines(&none).moved(At::END, 3), At::START);
+    }
+
+    #[test]
+    fn settling_is_cheap_far_from_the_end() {
+        let mut asked = 0;
+        let mut text = Lines::new(10_000, |_| {
+            asked += 1;
+            3
+        });
+        assert_eq!(text.settle(at(10, 1), 30), at(10, 1));
+        drop(text);
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn the_cursor_stays_in_view_in_rows() {
+        let heights = [1, 1, 4, 1, 1];
+        let mut text = lines(&heights);
+        assert_eq!(text.keep_in_view(At::START, at(2, 3), 6), At::START);
+        assert_eq!(text.keep_in_view(At::START, at(3, 0), 6), at(1, 0));
+        assert_eq!(text.keep_in_view(at(3, 0), at(2, 1), 6), at(2, 1));
+        assert_eq!(text.keep_line_in_view(At::START, 2, 3), at(2, 0));
+        assert_eq!(text.keep_line_in_view(At::START, 2, 5), at(1, 0));
+        assert_eq!(text.keep_line_in_view(at(2, 2), 2, 3), at(2, 2));
+        assert_eq!(text.keep_line_in_view(at(3, 0), 1, 3), at(1, 0));
+        assert_eq!(text.rows_down_to(at(2, 1), at(4, 0), 99), 5);
+    }
+}

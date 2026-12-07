@@ -11,6 +11,7 @@ use crate::app::{App, Focus, Location};
 use crate::binary::{self, Binary};
 use crate::contents::{self, Unread};
 use crate::git::{self, FileDiff, LineKind, Listed};
+use crate::scroll::{At, Lines};
 use crate::syntax::{self, Lang, Span};
 use crate::ui::text;
 use crate::util;
@@ -699,6 +700,19 @@ impl Measures {
     }
 }
 
+pub fn lines_of<'a>(
+    preview: &'a Preview,
+    measures: &'a mut Measures,
+    room: usize,
+    wraps: bool,
+) -> Lines<impl FnMut(usize) -> usize + 'a> {
+    let wraps = wraps && room > 0;
+    Lines::new(preview.lines(), move |line| match wraps {
+        true => measures.rows(preview, line, room),
+        false => 1,
+    })
+}
+
 pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
     let first = lines.first().map_or("", String::as_str);
     let mut colours = match Lang::detect(rel, first) {
@@ -1196,63 +1210,35 @@ impl App {
     }
 
     pub fn preview_end(&mut self) {
+        self.preview_to(None);
+    }
+
+    pub fn preview_scroll_by(&mut self, delta: i32) {
+        self.preview_to(Some(i64::from(delta)));
+    }
+
+    fn preview_to(&mut self, by: Option<i64>) {
         let wraps = self.preview_wraps();
         let files = &mut self.files;
         let Some(preview) = files.preview.as_ref() else {
             return;
         };
-        let last = preview.lines().saturating_sub(1);
-        files.preview_scroll = last;
-        files.preview_row = match wraps {
-            true => files.measures.rows(preview, last, files.seen.room) - 1,
-            false => 0,
+        let seen = files.seen;
+        let from = At {
+            line: files.preview_scroll,
+            row: files.preview_row,
         };
-    }
-
-    pub fn preview_scroll_by(&mut self, delta: i32) {
-        if self.preview_wraps() && self.files.seen.room > 0 {
-            self.preview_rows_by(delta);
-            return;
-        }
-        let lines = self.files.preview.as_ref().map(Preview::lines).unwrap_or(0);
-        let last = lines.saturating_sub(1) as i64;
-        self.files.preview_scroll =
-            (self.files.preview_scroll as i64 + delta as i64).clamp(0, last) as usize;
-    }
-
-    fn preview_rows_by(&mut self, delta: i32) {
-        let files = &mut self.files;
-        let Some(preview) = files.preview.as_ref() else {
-            return;
+        let mut lines = lines_of(preview, &mut files.measures, seen.room, wraps);
+        let moved = match by {
+            Some(by) => lines.moved(from, by),
+            None => At::END,
         };
-        let lines = preview.lines();
-        if lines == 0 {
-            return;
-        }
-        let room = files.seen.room;
-        let measures = &mut files.measures;
-        let mut line = files.preview_scroll.min(lines - 1);
-        let mut rows_here = measures.rows(preview, line, room);
-        let mut row = files.preview_row.min(rows_here - 1);
-        for _ in 0..delta.unsigned_abs() {
-            if delta > 0 && row + 1 < rows_here {
-                row += 1;
-            } else if delta > 0 && line + 1 < lines {
-                line += 1;
-                row = 0;
-                rows_here = measures.rows(preview, line, room);
-            } else if delta < 0 && row > 0 {
-                row -= 1;
-            } else if delta < 0 && line > 0 {
-                line -= 1;
-                rows_here = measures.rows(preview, line, room);
-                row = rows_here - 1;
-            } else {
-                break;
-            }
-        }
-        files.preview_scroll = line;
-        files.preview_row = row;
+        let to = match seen.rows {
+            0 => lines.within(moved),
+            rows => lines.settle(moved, rows),
+        };
+        files.preview_scroll = to.line;
+        files.preview_row = to.row;
     }
 
     pub fn file_location(&self) -> Option<Location> {
