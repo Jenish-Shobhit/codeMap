@@ -15925,7 +15925,7 @@ fn the_commit_box_keeps_its_keys_and_the_end_of_what_is_typed_at_every_size() {
                     "{w}x{h} in the {field}: the keys are not whole at the foot\n{shown:#?}"
                 );
                 assert!(
-                    shown.iter().any(|row| row.ends_with(end)),
+                    shown.iter().any(|row| without_a_mark(row).ends_with(end)),
                     "{w}x{h}: the end of the {field} is not shown\n{shown:#?}"
                 );
             }
@@ -17009,4 +17009,14 @@ fn a_file_that_did_not_change_is_discarded_as_asked() {
         "z = 1\n"
     );
     assert!(!p.join("notes.md").exists());
+}
+
+const BODY_MARKS: [&str; 6] = ["↑↓ more", "↑ more", "↓ more", "↑↓", "↑", "↓"];
+
+fn without_a_mark(row: &str) -> &str {
+    BODY_MARKS
+        .iter()
+        .find_map(|mark| row.strip_suffix(mark))
+        .unwrap_or(row)
+        .trim_end()
 }

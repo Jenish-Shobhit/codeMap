@@ -1,3 +1,7 @@
+use std::ops::Range;
+
+use crate::scroll::{At, Lines};
+use crate::ui::text::{self, Spot};
 use crate::util;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -11,6 +15,13 @@ pub const EMPTY_SUBJECT: &str = "an empty subject does not commit · write one f
 pub const SAID_NOTHING: &str = "a hook refused the commit and said nothing";
 const MOST_PROBLEM_LINES: usize = 2_000;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BodyView {
+    pub width: usize,
+    pub rows: usize,
+    pub top: At,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CommitBox {
     pub open: bool,
@@ -21,10 +32,104 @@ pub struct CommitBox {
     pub problem: Vec<String>,
     pub dropped: usize,
     pub makes_a_merge: bool,
+    pub view: BodyView,
+    subject_after_caret: usize,
+    body_after_caret: usize,
 }
 
 fn typed(c: char) -> bool {
     !c.is_control()
+}
+
+pub fn on_a_char(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn line_around(text: &str, at: usize) -> Range<usize> {
+    let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |newline| at + newline);
+    start..end
+}
+
+pub struct Wrapped<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+    width: usize,
+}
+
+impl<'a> Wrapped<'a> {
+    pub fn new(text: &'a str, width: usize) -> Wrapped<'a> {
+        let starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        Wrapped {
+            text,
+            starts,
+            width,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.starts.len()
+    }
+
+    pub fn start(&self, line: usize) -> usize {
+        self.starts[line]
+    }
+
+    pub fn line(&self, line: usize) -> &'a str {
+        let start = self.starts[line];
+        let end = self
+            .starts
+            .get(line + 1)
+            .map_or(self.text.len(), |next| next - 1);
+        &self.text[start..end]
+    }
+
+    pub fn rows(&self, line: usize) -> Vec<Range<usize>> {
+        text::wrap_ranges(self.line(line), self.width)
+    }
+
+    pub fn lines(&self) -> Lines<impl FnMut(usize) -> usize + '_> {
+        Lines::new(self.count(), |line| self.rows(line).len())
+    }
+
+    pub fn rows_up_to(&self, most: usize) -> usize {
+        let mut seen = 0;
+        for line in 0..self.count() {
+            if seen >= most {
+                break;
+            }
+            seen += self.rows(line).len();
+        }
+        seen.min(most)
+    }
+
+    pub fn spot(&self, caret: usize) -> (At, usize) {
+        let line = self.starts.partition_point(|&start| start <= caret) - 1;
+        let within = caret - self.starts[line];
+        let spot = text::spot_of(self.line(line), &self.rows(line), within);
+        (
+            At {
+                line,
+                row: spot.row,
+            },
+            spot.column,
+        )
+    }
+
+    pub fn caret(&self, at: At, column: usize) -> usize {
+        let line = at.line.min(self.count() - 1);
+        let spot = Spot {
+            row: at.row,
+            column,
+        };
+        self.starts[line] + text::caret_at(self.line(line), &self.rows(line), spot)
+    }
 }
 
 impl CommitBox {
@@ -33,6 +138,117 @@ impl CommitBox {
             Field::Subject => &mut self.subject,
             Field::Body => &mut self.body,
         }
+    }
+
+    fn text_of(&self, field: Field) -> &str {
+        match field {
+            Field::Subject => &self.subject,
+            Field::Body => &self.body,
+        }
+    }
+
+    fn after_caret(&self, field: Field) -> usize {
+        match field {
+            Field::Subject => self.subject_after_caret,
+            Field::Body => self.body_after_caret,
+        }
+    }
+
+    pub fn caret_in(&self, field: Field) -> usize {
+        let text = self.text_of(field);
+        on_a_char(text, text.len().saturating_sub(self.after_caret(field)))
+    }
+
+    pub fn caret(&self) -> usize {
+        self.caret_in(self.field)
+    }
+
+    fn put_caret(&mut self, at: usize) {
+        let after = self.text_of(self.field).len().saturating_sub(at);
+        match self.field {
+            Field::Subject => self.subject_after_caret = after,
+            Field::Body => self.body_after_caret = after,
+        }
+    }
+
+    fn insert(&mut self, typed: &str) {
+        let at = self.caret();
+        self.text().insert_str(at, typed);
+    }
+
+    pub fn fill_subject(&mut self, subject: String) {
+        self.subject = subject;
+        self.subject_after_caret = 0;
+    }
+
+    pub fn left(&mut self) {
+        let (text, at) = (self.text_of(self.field), self.caret());
+        let line = line_around(text, at);
+        let to = match at == line.start {
+            true => at.saturating_sub(1),
+            false => line.start + text::cluster_before(&text[line.clone()], at - line.start),
+        };
+        self.put_caret(to);
+    }
+
+    pub fn right(&mut self) {
+        let (text, at) = (self.text_of(self.field), self.caret());
+        let line = line_around(text, at);
+        let to = match at == line.end {
+            true => (at + 1).min(text.len()),
+            false => line.start + text::cluster_after(&text[line.clone()], at - line.start),
+        };
+        self.put_caret(to);
+    }
+
+    pub fn home(&mut self) {
+        let line = line_around(self.text_of(self.field), self.caret());
+        self.put_caret(line.start);
+    }
+
+    pub fn end(&mut self) {
+        let line = line_around(self.text_of(self.field), self.caret());
+        self.put_caret(line.end);
+    }
+
+    fn body_moved(&self, rows: i64) -> (usize, At) {
+        let wrapped = Wrapped::new(&self.body, self.view.width);
+        let (at, column) = wrapped.spot(self.caret_in(Field::Body));
+        let mut lines = wrapped.lines();
+        let to = lines.moved(at, rows);
+        let top = lines.moved(self.view.top, rows);
+        (wrapped.caret(to, column), top)
+    }
+
+    fn move_in_the_body(&mut self, rows: i64, view_too: bool) {
+        if self.field != Field::Body {
+            return;
+        }
+        let (caret, top) = self.body_moved(rows);
+        self.put_caret(caret);
+        if view_too {
+            self.view.top = top;
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.move_in_the_body(-1, false);
+    }
+
+    pub fn down(&mut self) {
+        self.move_in_the_body(1, false);
+    }
+
+    fn page(&self) -> i64 {
+        i64::try_from(self.view.rows.max(1)).unwrap_or(i64::MAX)
+    }
+
+    pub fn page_up(&mut self) {
+        self.move_in_the_body(-self.page(), true);
+    }
+
+    pub fn page_down(&mut self) {
+        self.move_in_the_body(self.page(), true);
     }
 
     fn clear_problem(&mut self) {
@@ -54,7 +270,7 @@ impl CommitBox {
 
     pub fn type_char(&mut self, c: char) {
         if typed(c) {
-            self.text().push(c);
+            self.insert(c.encode_utf8(&mut [0; 4]));
             self.clear_problem();
         }
     }
@@ -71,26 +287,35 @@ impl CommitBox {
             Field::Body => lines,
         };
         let body = self.field == Field::Body;
-        self.text().extend(kept.chars().filter_map(|c| match c {
-            '\n' if body => Some(c),
-            c => util::as_pasted(c),
-        }));
+        let cleaned: String = kept
+            .chars()
+            .filter_map(|c| match c {
+                '\n' if body => Some(c),
+                c => util::as_pasted(c),
+            })
+            .collect();
+        self.insert(&cleaned);
         self.clear_problem();
     }
 
     pub fn backspace(&mut self) {
-        self.text().pop();
+        let at = self.caret();
+        let text = self.text();
+        if let Some(gone) = text[..at].chars().next_back() {
+            text.replace_range(at - gone.len_utf8()..at, "");
+        }
         self.clear_problem();
     }
 
     pub fn clear_field(&mut self) {
         self.text().clear();
+        self.put_caret(0);
         self.clear_problem();
     }
 
     pub fn new_line(&mut self) {
         if self.field == Field::Body {
-            self.body.push('\n');
+            self.insert("\n");
         }
     }
 
