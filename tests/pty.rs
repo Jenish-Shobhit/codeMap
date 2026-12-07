@@ -2264,7 +2264,12 @@ fn slow_git(name: &str) -> SlowGit {
     }
 }
 
-fn history_popup(root: &std::path::Path, cols: u16, rows: u16) -> (Pty, TempDir) {
+struct KeptForThePopup {
+    _state: TempDir,
+    _slow: SlowGit,
+}
+
+fn history_popup(root: &std::path::Path, cols: u16, rows: u16) -> (Pty, KeptForThePopup) {
     let state = TempDir::new("pty-history-state");
     let slow = slow_git("pty-history-stubs");
     let state_s = state.path().display().to_string();
@@ -2275,7 +2280,11 @@ fn history_popup(root: &std::path::Path, cols: u16, rows: u16) -> (Pty, TempDir)
         cols,
         rows,
     );
-    (p, state)
+    let kept = KeptForThePopup {
+        _state: state,
+        _slow: slow,
+    };
+    (p, kept)
 }
 
 #[test]
