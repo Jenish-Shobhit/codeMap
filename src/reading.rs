@@ -1,4 +1,5 @@
-use crate::files::{Body, Measures, Preview, Seen, SIDEWAYS_STEP};
+use crate::files::{lines_of, Body, Measures, Preview, Seen, SIDEWAYS_STEP};
+use crate::scroll::At;
 use crate::syntax::Span;
 use crate::ui::text::{self, Row};
 
@@ -188,12 +189,14 @@ impl Reading {
     }
 
     pub fn to_end(&mut self, wraps: bool) {
-        let last = self.lines().saturating_sub(1);
-        self.top = last;
-        self.row = match wraps && self.seen.room > 0 {
-            true => self.measures.rows(&self.text, last, self.seen.room) - 1,
-            false => 0,
+        let seen = self.seen;
+        let mut lines = lines_of(&self.text, &mut self.measures, seen.room, wraps);
+        let end = match seen.rows {
+            0 => lines.within(At::END),
+            rows => lines.settle(At::END, rows),
         };
+        self.top = end.line;
+        self.row = end.row;
     }
 
     fn furthest_column(&self) -> usize {
@@ -317,7 +320,13 @@ mod tests {
         r.scroll_by(-30, false);
         assert_eq!((r.top, r.row), (0, 0));
         r.to_end(true);
+        assert_eq!((r.top, r.row), (1, 0), "the last row at the bottom");
+        r.seen.rows = 1;
+        r.to_end(true);
         assert_eq!((r.top, r.row), (2, 0));
+        r.seen.rows = 2;
+        r.to_end(false);
+        assert_eq!((r.top, r.row), (1, 0));
         r.to_top();
         assert_eq!((r.top, r.row), (0, 0));
     }
