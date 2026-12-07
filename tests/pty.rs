@@ -813,14 +813,14 @@ fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
     press(&mut p, b"/", "pick");
     press(&mut p, b"plan", "   6  Plan first.");
     press_until_gone(&mut p, b"\r", "pick");
-    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    wait_for_all(&p, &["   6  Plan first."]);
     press(&mut p, b"/", "pick");
     press(&mut p, b"\x1b[200~CLAUDE\x1b[201~", "   3  First rule.");
     press_until_gone(&mut p, b"\x1b", "pick");
     press(&mut p, b"/", "pick");
     press(&mut p, b"zzz", "no entry matches");
     press_until_gone(&mut p, b"\x1b", "no entry matches");
-    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    wait_for_all(&p, &["   6  Plan first."]);
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
 }

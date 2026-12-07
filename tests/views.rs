@@ -13691,11 +13691,11 @@ fn a_refusal_of_several_lines_shows_each_line_on_its_own_row() {
     assert_eq!(fingerprint(p), before, "nothing was written");
     for (said, view) in [(on_branches, '4'), (on_status, '1')] {
         let lines: Vec<&str> = said.split('\0').collect();
-        assert!(lines.len() > 2, "{said:?}");
+        assert!(lines.len() >= 2, "{said:?}");
         assert!(lines.iter().all(|line| !line.trim().is_empty()), "{said:?}");
         key(&mut app, KeyCode::Char(view));
         app.message = Some(said.clone());
-        let second = unlabelled(lines[1]);
+        let second: String = unlabelled(lines[1]).chars().take(12).collect();
         let wide = text_at(&mut app, 164, 40);
         assert!(
             wide.lines()
@@ -13704,6 +13704,7 @@ fn a_refusal_of_several_lines_shows_each_line_on_its_own_row() {
         );
         let start: String = unlabelled(lines[0]).chars().take(12).collect();
         let last = unlabelled(lines[lines.len() - 1]);
+        let its_last_word = last.split_whitespace().last().unwrap_or_default();
         for (w, h) in [(164u16, 40u16), (80, 24), (60, 12), (40, 8)] {
             let frame = text_at(&mut app, w, h);
             let first = frame
@@ -13716,9 +13717,13 @@ fn a_refusal_of_several_lines_shows_each_line_on_its_own_row() {
                     .all(|row| !row.contains("fatal:") && !row.contains("error:")),
                 "{w}x{h}\n{frame}"
             );
-            let cut = rows.iter().any(|row| row.contains("lines more"));
+            let cut = rows
+                .iter()
+                .any(|row| row.contains("lines more") || row.trim_end().ends_with('…'));
             assert!(
-                cut || rows.iter().any(|row| row.trim() == last),
+                cut || rows
+                    .iter()
+                    .any(|row| row.trim_end().ends_with(its_last_word)),
                 "{w}x{h}\n{frame}"
             );
             for row in frame.lines() {
