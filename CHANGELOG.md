@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commit box changed its width and place when `tab` moved between the
   subject and the body, so the text wrapped again on every `tab`. It now
   keeps one frame whichever field has the caret (#135).
+- In a repository whose index holds out-of-date file times, as after the
+  folder is copied or restored from a backup, every read of Status, Review,
+  blame and Worktrees made git read every file again, for as long as the
+  popup was open. The popup now keeps the copy of the index git brought up
+  to date and uses it until the repository's own index changes, so only the
+  first read is slow (#133).
 
 ## [0.3.0] - 2026-12-08
 

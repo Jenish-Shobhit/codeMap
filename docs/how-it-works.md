@@ -74,8 +74,13 @@ stash, no index changes and no objects.
   "freshen" (touch) objects in it. Read-only diffs borrow it for one process
   through `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
 - The "since `HEAD`" diff, the Status tab, the Worktrees tab and blame read
-  private copies of the index: one for each read, and for the Worktrees tab
-  one for each worktree.
+  private copies of the index, in `index-copies/` in the repository's folder
+  of the state directory. The popup keeps one copy for each repository and
+  worktree while it is open, so when the index holds out-of-date file times
+  git checks every file once, not on every read. Before each read it
+  compares the index byte for byte with the one the copy was made from, and
+  makes the copy again when they differ. It removes its copies when it
+  closes. A split index is copied again for every read.
 - The test suite fingerprints every file under `.git` before and after each
   read, after a walk through the Status tab that opens and cancels the commit
   box and the discard question, after a walk through the Branches tab that

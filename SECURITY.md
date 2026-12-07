@@ -328,9 +328,16 @@ the agent's working directory is in, whatever its size. State lives in
 `herdr/plugins/dev.codemap` under `$XDG_STATE_HOME`, `~/.local/state`, or
 the system temporary directory if `HOME` is unset. It holds
 `repos/<name>-<hash>/shadow.git` (every file git does not ignore, untracked
-ones too) with short-lived index copies only you can read, made there even when
-the repository's own `.git` cannot be written, `panes/*.json` (turn logs with
-repository paths and agent names), `reviews/` and `drafts/`. Refs are kept
+ones too), `repos/<name>-<hash>/index-copies/` (copies of the index, in a
+folder only you can open, made there even when the repository's own `.git`
+cannot be written), `panes/*.json` (turn logs with
+repository paths and agent names), `reviews/` and `drafts/`. An open popup
+keeps two files in `index-copies/` for each repository and worktree it
+reads: a copy of the index and the index it was made from. It makes them
+again when the repository's index changes and removes them when it closes;
+the next codeMap to read there removes those of a popup that ended without
+closing. A split index gets a copy for each read, removed when the read
+ends. Refs are kept
 for the last 50 turns of each pane and agent; data stays until you delete
 it. Names there use only letters, digits, `.`, `-` and `_`, so a name from
 herdr cannot point elsewhere. The folder is as private as your umask makes
