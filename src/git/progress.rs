@@ -289,6 +289,7 @@ enum Said {
     NameCutTo(usize),
     WithoutName,
     StepInShort,
+    VerbAlone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,11 +297,12 @@ enum Files {
     InFull,
     InConflict,
     Conflict,
+    Unsaid,
 }
 
 fn files_said(in_conflict: usize, files: Files) -> Option<String> {
     match (in_conflict, files) {
-        (0, _) => None,
+        (0, _) | (_, Files::Unsaid) => None,
         (n, Files::InFull) => Some(util::plural(n, "file in conflict", "files in conflict")),
         (n, Files::InConflict) => Some(format!("{n} in conflict")),
         (n, Files::Conflict) => Some(format!("{n} conflict")),
@@ -330,12 +332,19 @@ pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec
         said(Said::WithoutName, Files::InConflict),
         said(Said::WithoutName, Files::Conflict),
         said(Said::StepInShort, Files::Conflict),
+        said(Said::VerbAlone, Files::Conflict),
+        said(Said::StepInShort, Files::Unsaid),
     ];
-    let count = files_said(in_conflict, Files::InConflict);
-    let last = count.or_else(|| doing.map(|d| d.verb().to_string()));
+    let last = match doing {
+        Some(doing) => Some(doing.verb().to_string()),
+        None => files_said(in_conflict, Files::InConflict),
+    };
     let mut kept: Vec<String> = Vec::new();
     for words in named.chain(shorter).chain([last]).flatten() {
-        if !kept.contains(&words) {
+        let narrower = kept
+            .last()
+            .is_none_or(|before| util::width(&words) < util::width(before));
+        if narrower {
             kept.push(words);
         }
     }
@@ -390,7 +399,7 @@ impl Doing {
 
     fn said(&self, how: Said) -> String {
         let step = match (self.step(), how) {
-            (None, _) => String::new(),
+            (None, _) | (_, Said::VerbAlone) => String::new(),
             (Some(step), Said::StepInShort) => format!(" {}/{}", step.at, step.of),
             (Some(step), _) => format!(" · {} of {}", step.at, step.of),
         };
@@ -616,7 +625,7 @@ mod tests {
                 "merging · 1 file in conflict",
                 "merging · 1 in conflict",
                 "merging · 1 conflict",
-                "1 in conflict"
+                "merging"
             ]
         );
         let rebasing = Doing::Rebasing {
@@ -665,17 +674,70 @@ mod tests {
         assert!(said.contains(&"rebasing fe…ch · 25 of 50 · 1 file in conflict".to_string()));
         assert!(!said.iter().any(|words| words.contains("rebasing f…h")));
         assert_eq!(
-            said[said.len() - 5..],
+            said[said.len() - 7..],
             [
                 "rebasing · 25 of 50 · 1 file in conflict",
                 "rebasing · 25 of 50 · 1 in conflict",
                 "rebasing · 25 of 50 · 1 conflict",
                 "rebasing 25/50 · 1 conflict",
-                "1 in conflict",
+                "rebasing · 1 conflict",
+                "rebasing 25/50",
+                "rebasing",
             ]
         );
         let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
         assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
+    }
+
+    #[test]
+    fn what_is_under_way_is_the_last_thing_a_short_row_gives_up() {
+        let every = [
+            Doing::Merging {
+                with: vec!["b1".into(), "b2".into(), "b3".into()],
+            },
+            Doing::Rebasing {
+                branch: some("topic"),
+                onto: some("main"),
+                step: Some(Step { at: 25, of: 50 }),
+            },
+            Doing::Applying {
+                step: Some(Step { at: 1, of: 3 }),
+            },
+            Doing::CherryPicking {
+                commit: some("1a2b3c4"),
+            },
+            Doing::Reverting {
+                commit: some("1a2b3c4"),
+            },
+            Doing::Bisecting,
+        ];
+        for doing in &every {
+            for in_conflict in [0, 1, 17] {
+                let said = under_way_longest_first(Some(doing), in_conflict);
+                assert_eq!(said.last().map(String::as_str), Some(doing.verb()));
+                assert!(
+                    said.iter().all(|words| words.starts_with(doing.verb())),
+                    "{said:#?}"
+                );
+                let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
+                assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
+            }
+        }
+        assert_eq!(
+            under_way_longest_first(
+                Some(&Doing::Applying {
+                    step: Some(Step { at: 1, of: 3 })
+                }),
+                1
+            )[2..],
+            [
+                "applying patches · 1 of 3 · 1 conflict",
+                "applying patches 1/3 · 1 conflict",
+                "applying patches · 1 conflict",
+                "applying patches 1/3",
+                "applying patches",
+            ]
+        );
     }
 
     #[test]
