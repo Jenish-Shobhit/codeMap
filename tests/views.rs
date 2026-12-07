@@ -12050,3 +12050,25 @@ fn the_keys_box_of_a_commit_is_exact_from_its_message_row() {
         app
     });
 }
+
+#[test]
+fn an_opened_commit_that_only_changes_a_mode_scrolls_nowhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = repo_with(&[("run.sh", "echo run\n")]);
+    let p = repo.path();
+    git(p, &["config", "core.fileMode", "true"]);
+    let runnable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(p.join("run.sh"), runnable).unwrap();
+    git(p, &["commit", "-qam", "chore: make it run"]);
+    let state = TempDir::new("mode-only-commit-state");
+    let mut app = app_at(p, &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    let before = pane_rows(&mut app);
+    assert!(before[0].starts_with("run.sh"), "{before:#?}");
+    for scroll in [KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::PageDown] {
+        key(&mut app, scroll);
+        assert_eq!(pane_rows(&mut app), before);
+        assert_eq!(app.history.diff_scroll, 0);
+    }
+}
