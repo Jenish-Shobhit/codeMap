@@ -447,7 +447,13 @@ pub fn plain_lines(s: &str) -> String {
 }
 
 pub fn is_hidden_in_a_name(c: char) -> bool {
-    SHOWN_JOINERS_AND_EMOJI_STYLE.contains(&c) || is_hidden_or_control(c)
+    SHOWN_JOINERS_AND_EMOJI_STYLE.contains(&c)
+        || is_hidden_or_control(c)
+        || is_a_space_other_than_the_plain_one(c)
+}
+
+fn is_a_space_other_than_the_plain_one(c: char) -> bool {
+    c.is_whitespace() && c != ' '
 }
 
 fn shown_part_of_a_name(part: &str) -> String {
@@ -724,6 +730,32 @@ mod tests {
     }
 
     #[test]
+    fn a_space_other_than_the_plain_one_shows_as_a_dot_inside_a_name() {
+        let spaces = [
+            ('\u{a0}', '\u{a0}'),
+            ('\u{1680}', '\u{1680}'),
+            ('\u{2000}', '\u{200a}'),
+            ('\u{202f}', '\u{202f}'),
+            ('\u{205f}', '\u{205f}'),
+            ('\u{3000}', '\u{3000}'),
+        ];
+        for c in every_char_of(&spaces) {
+            assert!(c.is_whitespace(), "U+{:04X}", c as u32);
+            assert_eq!(
+                shown_name(&format!("a{c}b.txt")),
+                "a·b.txt",
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        assert_eq!(shown_name("a b.txt"), "a b.txt");
+        assert_eq!(
+            shown_name("Screenshot at 10.00\u{202f}AM.png"),
+            "Screenshot at 10.00·AM.png"
+        );
+    }
+
+    #[test]
     fn a_name_shows_every_format_zero_width_and_control_character_as_a_dot() {
         let mut class: Vec<char> = (char::MIN..=char::MAX).filter(|c| c.is_control()).collect();
         class.extend(every_char_of(FORMAT_CHARACTERS));
@@ -744,13 +776,7 @@ mod tests {
         assert_eq!(shown_name("tab\there.txt"), "tab·here.txt");
         assert_eq!(shown_name("wt\nsecond line"), "wt·second line");
         assert_eq!(shown_name("👩\u{200d}💻.txt"), "👩·💻.txt");
-        for kept in [
-            "café.txt",
-            "cafe\u{301}.txt",
-            "日本語.md",
-            "a b.txt",
-            "nbsp\u{a0}x.txt",
-        ] {
+        for kept in ["café.txt", "cafe\u{301}.txt", "日本語.md", "a b.txt"] {
             assert_eq!(shown_name(kept), kept);
         }
     }

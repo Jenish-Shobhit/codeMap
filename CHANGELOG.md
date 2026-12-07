@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row before it looks at the file, both when it asks and when `y` answers.
 - Every question, and the message after it, names a file, branch or folder
   as the list writes it: a zero-width, bidi or other hidden character shows
-  as `·`, and so does a space at the start or end of a name (`·lead.txt`).
+  as `·`, and so does a space at the start or end of a name (`·lead.txt`)
+  and, anywhere in a name, a space that is not the plain one, such as a
+  no-break space.
   Before, the question dropped such a character or space, so it could read
   as the name of another file. The list now shows U+200C, U+200D and U+FE0F
   in a name as `·` too, and the top line shows a line break in a worktree's

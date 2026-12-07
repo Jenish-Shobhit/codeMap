@@ -301,7 +301,8 @@ and C1 controls, `DEL`): ratatui drops them, and most views first show them
 as `·`. Every file name and link target on every page shows a tab, a line
 break, bidi, zero-width and other format characters, U+200C, U+200D and
 U+FE0F included, as `·` too, and a space at the start or end of a name or of
-a folder in it as `·` (`shown_name` in `src/util.rs`). Every question box and
+a folder in it, and any space other than the plain one, as `·` (`shown_name`
+in `src/util.rs`). Every question box and
 message names a file, branch or worktree folder by the same function, as do
 the Branches list, the worktree paths and the top line. Customisations,
 History's commit subjects, messages, authors, branch and tag names, in

@@ -72,7 +72,8 @@ Ignored files stay out of the tree. Names are coloured by kind from your
 herdr theme: folders, documents, configuration and media each have a colour,
 hidden files are muted, and source code keeps the text colour. A tab, a line
 break, a zero-width or other hidden character in a name shows as `·`, and so
-does a space at the start or end of a name (`·lead.txt`, `end·`). Every
+does a space at the start or end of a name (`·lead.txt`, `end·`) and any
+space that is not the plain one, such as a no-break space. Every
 question and message writes a name, a branch or a folder the same way.
 
 Links, submodules, pipes and sockets are in the tree too, each with a muted
