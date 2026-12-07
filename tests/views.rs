@@ -11859,10 +11859,7 @@ fn repo_with_a_long_message(body_lines: usize) -> (TempDir, TempDir) {
     write(p, "a.txt", "2\n");
     write(p, "b.txt", "2\n");
     let body = reasons(body_lines);
-    git(
-        p,
-        &["commit", "-qam", "feat: explain it at length", "-m", &body],
-    );
+    commit_with_a_long_message(p, &["-a"], "feat: explain it at length", &body);
     (repo, TempDir::new("long-message-state"))
 }
 

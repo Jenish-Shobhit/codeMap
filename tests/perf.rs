@@ -244,10 +244,7 @@ fn a_wrapped_diff_of_20000_lines_and_a_message_of_5000_lines_draw_quickly_at_the
         .map(|n| format!("reason {n}: the words of a long commit message that says why\n"))
         .collect();
     git(repo.path(), &["add", "-A"]);
-    git(
-        repo.path(),
-        &["commit", "-q", "-m", "feat: a big change", "-m", &body],
-    );
+    commit_with_a_long_message(repo.path(), &[], "feat: a big change", &body);
     let state = TempDir::new("perf-message-state");
     let mut app = App::new(Options {
         path: Some(repo.path().to_path_buf()),
