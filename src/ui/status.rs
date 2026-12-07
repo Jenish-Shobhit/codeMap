@@ -470,12 +470,23 @@ pub(super) fn visible(
     }
 }
 
+const BESIDE_THE_MARK: usize = 2;
+
+pub(super) fn folder_heading(name: &str, room: usize) -> String {
+    let name = parts::shown_name(name);
+    util::path_end(&name, room).unwrap_or_else(|| util::truncate_left(&name, room))
+}
+
 pub(super) fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let left = vec![(parts::shown_name(name), style(t.muted, t.rail))];
     let right = match more_above {
         true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
         false => Vec::new(),
     };
+    let room = match more_above {
+        true => width.saturating_sub(util::width(MORE_ABOVE) + BESIDE_THE_MARK),
+        false => width,
+    };
+    let left = vec![(folder_heading(name, room), style(t.muted, t.rail))];
     Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
 }
 
