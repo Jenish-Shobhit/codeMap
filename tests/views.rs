@@ -14321,3 +14321,102 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
         }
     }
 }
+
+fn held(app: &mut App, code: KeyCode, with: KeyModifiers) -> Action {
+    let shift = match code {
+        KeyCode::Char(c) if c.is_ascii_uppercase() => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    };
+    keys::handle(app, KeyEvent::new(code, with | shift))
+}
+
+fn typed_so_far(app: &App) -> Option<String> {
+    match app.commit.open {
+        true => Some(format!("{}|{}", app.commit.subject, app.commit.body)),
+        false => app.input.as_ref().map(|input| input.text.clone()),
+    }
+}
+
+#[test]
+fn a_line_being_typed_takes_no_key_held_with_alt_or_ctrl_and_ctrl_u_still_clears_it() {
+    let repo = keys_repo();
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("held-typing-state");
+    let opened_with = |mut app: App, keys: &str| {
+        chars(&mut app, keys);
+        app
+    };
+    let boxes = [
+        (
+            "find a file",
+            opened_with(keys_app(&repo, View::Files), "/"),
+        ),
+        (
+            "find a commit",
+            opened_with(keys_app(&repo, View::History), "/"),
+        ),
+        (
+            "find an entry",
+            opened_with(custom_app(&roots, state.path()), "/"),
+        ),
+        (
+            "a comment",
+            opened_with(keys_app(&repo, View::Changes), "jc"),
+        ),
+        (
+            "a branch name",
+            opened_with(keys_app(&repo, View::Branches), "n"),
+        ),
+        (
+            "the commit box",
+            opened_with(keys_app(&repo, View::Status), "c"),
+        ),
+    ];
+    for (name, mut app) in boxes {
+        chars(&mut app, "ab");
+        let before = typed_so_far(&app);
+        assert!(
+            before.as_deref().is_some_and(|t| t.starts_with("ab")),
+            "{name}: {before:?}"
+        );
+        for with in [
+            KeyModifiers::ALT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::SUPER,
+        ] {
+            for code in [
+                KeyCode::Char('e'),
+                KeyCode::Char('E'),
+                KeyCode::Char('q'),
+                KeyCode::Char(' '),
+                KeyCode::Char('1'),
+                KeyCode::Enter,
+                KeyCode::Backspace,
+                KeyCode::Tab,
+            ] {
+                held(&mut app, code, with);
+                assert_eq!(typed_so_far(&app), before, "{name}: {with:?} {code:?}");
+            }
+        }
+        ctrl(&mut app, 'u');
+        let cleared = typed_so_far(&app).unwrap_or_default();
+        assert!(
+            !cleared.contains("ab"),
+            "{name}: ctrl u clears: {cleared:?}"
+        );
+    }
+}
+
+#[test]
+fn a_question_takes_a_key_held_with_alt_or_ctrl_as_no() {
+    let repo = keys_repo();
+    for with in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
+        let mut app = keys_app(&repo, View::Status);
+        select(&mut app, "notes.txt", false);
+        key(&mut app, KeyCode::Char('x'));
+        assert!(app.confirm.is_some(), "{:?}", app.message);
+        held(&mut app, KeyCode::Char('y'), with);
+        assert!(app.confirm.is_none(), "{with:?}");
+        assert!(repo.root.join("notes.txt").exists(), "{with:?}");
+    }
+}

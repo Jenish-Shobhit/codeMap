@@ -23,10 +23,40 @@ pub enum Action {
     Pin(&'static str),
 }
 
+const HELD: KeyModifiers = KeyModifiers::CONTROL
+    .union(KeyModifiers::ALT)
+    .union(KeyModifiers::SUPER)
+    .union(KeyModifiers::HYPER)
+    .union(KeyModifiers::META);
+
+fn let_through(key: KeyEvent) -> Option<KeyEvent> {
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    if key.modifiers.intersects(HELD) {
+        let listed = crate::ui::help::held_keys()
+            .iter()
+            .any(|held| held.code == key.code && held.modifiers == key.modifiers);
+        return listed.then_some(key);
+    }
+    match key.code {
+        KeyCode::Char(c) if shift => Some(KeyEvent {
+            code: KeyCode::Char(c.to_ascii_uppercase()),
+            ..key
+        }),
+        KeyCode::Char(_) | KeyCode::BackTab => Some(key),
+        _ if shift => None,
+        _ => Some(key),
+    }
+}
+
 pub fn handle(app: &mut App, key: KeyEvent) -> Action {
     if key.kind == KeyEventKind::Release {
         return Action::None;
     }
+    let key = match let_through(key) {
+        Some(key) => key,
+        None if app.confirm.is_some() => key,
+        None => return Action::None,
+    };
     let had_message = app.message.take().is_some();
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         app.outcome = Some(Outcome::Quit);
@@ -1037,4 +1067,63 @@ fn worktrees_move_key(app: &mut App, key: KeyEvent) -> Action {
         _ => return Action::None,
     }
     Action::Redraw
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pressed(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn a_key_held_with_alt_ctrl_or_super_passes_only_when_a_box_lists_it() {
+        let ctrl = |c| pressed(KeyCode::Char(c), KeyModifiers::CONTROL);
+        for listed in [ctrl('c'), ctrl('d'), ctrl('u')] {
+            assert_eq!(let_through(listed), Some(listed));
+        }
+        for held in [KeyModifiers::ALT, KeyModifiers::SUPER, KeyModifiers::META] {
+            for c in ['e', 'o', 'b', 'y', 'j', '?', '1', '/', ' ', 'd'] {
+                assert_eq!(let_through(pressed(KeyCode::Char(c), held)), None, "{c}");
+            }
+            assert_eq!(let_through(pressed(KeyCode::Enter, held)), None);
+        }
+        for c in ['e', 'j', 'h', 'q', 'p'] {
+            assert_eq!(let_through(ctrl(c)), None, "{c}");
+        }
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        assert_eq!(let_through(pressed(KeyCode::Char('E'), ctrl_shift)), None);
+        assert_eq!(let_through(pressed(KeyCode::Char('d'), ctrl_shift)), None);
+        let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert_eq!(let_through(pressed(KeyCode::Char('d'), ctrl_alt)), None);
+    }
+
+    #[test]
+    fn shift_makes_a_capital_letter_and_its_own_key_of_enter_and_the_arrows() {
+        let shift = KeyModifiers::SHIFT;
+        let capital = pressed(KeyCode::Char('E'), shift);
+        assert_eq!(let_through(capital), Some(capital));
+        let bare = pressed(KeyCode::Char('E'), KeyModifiers::NONE);
+        assert_eq!(let_through(bare), Some(bare));
+        let reported_small = let_through(pressed(KeyCode::Char('e'), shift));
+        assert_eq!(reported_small.map(|k| k.code), Some(KeyCode::Char('E')));
+        let question = pressed(KeyCode::Char('?'), shift);
+        assert_eq!(let_through(question), Some(question));
+        let back_tab = pressed(KeyCode::BackTab, shift);
+        assert_eq!(let_through(back_tab), Some(back_tab));
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Esc,
+            KeyCode::Backspace,
+        ] {
+            assert_eq!(let_through(pressed(code, shift)), None, "{code:?}");
+            let plain = pressed(code, KeyModifiers::NONE);
+            assert_eq!(let_through(plain), Some(plain), "{code:?}");
+        }
+    }
 }

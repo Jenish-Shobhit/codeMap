@@ -325,6 +325,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file's name and its counts: `✓ 1 of 4 reviewed` becomes `✓ 1/4`, the chip
   loses its words and then goes, long words about what changed are cut, then
   the hunk number or `✓ 1/4` goes, then the place in a long line (#100).
+- A key held with `alt`, `ctrl` or another modifier does only what the `?` box
+  lists for it, `ctrl c`, `ctrl d` and `ctrl u`; any other does nothing, on a
+  page and in a line you type. Before, `alt e` started the editor, `alt y`
+  copied the path and `ctrl j` moved down, as the plain keys do (#99).
 
 ### Security
 

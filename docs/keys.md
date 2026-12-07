@@ -153,6 +153,13 @@ the sections it shares with other pages: [every page](#every-page),
 that page, and a plain key it does not list does nothing there; a test
 presses every key of every box to keep it so.
 
+A key held with `ctrl`, `alt` or another modifier does only what a box lists
+for it: `ctrl c`, `ctrl d` and `ctrl u`. Any other, such as `alt e` or
+`ctrl j`, does nothing, on a page and in a line you type. `shift` with a
+letter gives the capital letter; `shift tab` works as `tab`. Many terminals
+send `alt e` as `esc` and `e` in one go: codeMap reads that as `alt e`, and an
+`esc` pressed on its own as `esc`.
+
 ### Every page
 
 | Key | Action |

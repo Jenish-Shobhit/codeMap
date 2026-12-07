@@ -387,6 +387,54 @@ const WORKTREES: Sections = &[
     ("moving", MOVING),
 ];
 
+const EVERY_BOX: [Sections; 11] = [
+    FILES,
+    CUSTOMISATIONS,
+    STATUS,
+    REVIEW,
+    HISTORY,
+    HISTORY_COMMIT,
+    FILE_HISTORY,
+    BLAME,
+    BLAME_COMMIT,
+    BRANCHES,
+    WORKTREES,
+];
+
+fn every_line_of_every_box() -> impl Iterator<Item = KeyLine> {
+    let boxes = EVERY_BOX
+        .into_iter()
+        .flat_map(|sections| sections.iter())
+        .flat_map(|(_, lines)| lines.iter().copied());
+    every_page(None)
+        .into_iter()
+        .chain([GIT_TABS, CUSTOM_SCOPES])
+        .chain(boxes)
+}
+
+pub fn is_held(key: &KeyEvent) -> bool {
+    !key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+}
+
+fn listed_held_keys() -> Vec<KeyEvent> {
+    let mut held: Vec<KeyEvent> = Vec::new();
+    let listed = every_line_of_every_box()
+        .filter(|line| line.works != Works::Never)
+        .flat_map(|line| key_names(line.keys))
+        .filter_map(|name| named_key(&name));
+    for key in listed.filter(is_held) {
+        if !held.contains(&key) {
+            held.push(key);
+        }
+    }
+    held
+}
+
+pub fn held_keys() -> &'static [KeyEvent] {
+    static HELD: std::sync::OnceLock<Vec<KeyEvent>> = std::sync::OnceLock::new();
+    HELD.get_or_init(listed_held_keys)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shown {
     page: View,
@@ -656,19 +704,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
 mod tests {
     use super::*;
 
-    const EVERY_SECTION_LIST: [Sections; 11] = [
-        FILES,
-        CUSTOMISATIONS,
-        STATUS,
-        REVIEW,
-        HISTORY,
-        HISTORY_COMMIT,
-        FILE_HISTORY,
-        BLAME,
-        BLAME_COMMIT,
-        BRANCHES,
-        WORKTREES,
-    ];
+    const EVERY_SECTION_LIST: [Sections; 11] = EVERY_BOX;
 
     const EVERY_PAGE: [View; 8] = [
         View::Files,
@@ -743,6 +779,17 @@ mod tests {
             Some(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT))
         );
         assert_eq!(named_key("enter key"), None);
+    }
+
+    #[test]
+    fn the_keys_held_with_ctrl_or_alt_are_the_ones_the_boxes_list() {
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        assert_eq!(held_keys(), [ctrl('c'), ctrl('d'), ctrl('u')]);
+        for line in every_line().into_iter().filter(|l| l.works != Works::Never) {
+            for key in key_names(line.keys).iter().filter_map(|n| named_key(n)) {
+                assert_eq!(is_held(&key), held_keys().contains(&key), "{line:?}");
+            }
+        }
     }
 
     #[test]

@@ -69,7 +69,10 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   current branch, one checked out elsewhere, or one that moved since.
 
 Only a plain `y` answers yes; any other key or a paste is no
-(`only_y_discards`). codeMap asks the terminal for bracketed paste in every
+(`only_y_discards`). A key held with `ctrl`, `alt` or another modifier does
+only what the `?` box lists for it (`ctrl c`, `ctrl d`, `ctrl u`); held with
+any other key it does nothing, so it writes, opens and copies nothing
+(`keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page`). codeMap asks the terminal for bracketed paste in every
 tab, so a paste is never read as keys. The only git commands that write to
 the repository are, from these keys: `add -A`, `restore --staged`,
 `restore --worktree`, `rm --cached`, `apply` (`--cached`, `--reverse` or

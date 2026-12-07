@@ -124,9 +124,10 @@ fn tab_or_scope_shown(app: &App) -> Option<KeyEvent> {
 
 pub fn named(keys: &[KeyEvent]) -> Vec<String> {
     keys.iter()
-        .map(|k| match k.modifiers.contains(KeyModifiers::CONTROL) {
-            true => format!("ctrl {:?}", k.code),
-            false => format!("{:?}", k.code),
+        .map(|k| match k.modifiers.difference(KeyModifiers::SHIFT) {
+            KeyModifiers::NONE => format!("{:?}", k.code),
+            KeyModifiers::CONTROL => format!("ctrl {:?}", k.code),
+            held => format!("{held:?} {:?}", k.code),
         })
         .collect()
 }
@@ -281,6 +282,43 @@ pub fn every_key() -> Vec<KeyEvent> {
     every
 }
 
+pub fn listed_held(key: &KeyEvent) -> bool {
+    ui::help::held_keys()
+        .iter()
+        .any(|held| held.code == key.code && held.modifiers == key.modifiers)
+}
+
+pub fn held_with_alt_or_ctrl(keys: &[KeyEvent]) -> Vec<KeyEvent> {
+    let mut held: Vec<KeyEvent> = Vec::new();
+    for key in keys.iter().filter(|k| !ui::help::is_held(k)) {
+        for with in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
+            let pressed = KeyEvent::new(key.code, key.modifiers | with);
+            if !listed_held(&pressed) && !held.contains(&pressed) {
+                held.push(pressed);
+            }
+        }
+    }
+    held
+}
+
+pub fn shifted_keys_of_their_own() -> Vec<KeyEvent> {
+    [
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Backspace,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+    ]
+    .map(|code| KeyEvent::new(code, KeyModifiers::SHIFT))
+    .to_vec()
+}
+
 fn as_listed(pressed: KeyEvent) -> KeyEvent {
     let code = match pressed.code {
         KeyCode::BackTab => KeyCode::Tab,
@@ -306,6 +344,17 @@ pub fn keys_the_box_does_not_list_do_nothing(name: &str, open: &dyn Fn() -> App)
         if listed_as(&listed, pressed) {
             continue;
         }
+        if press_and_see(&mut app, pressed).acted {
+            acted.push(pressed);
+            app = open();
+        }
+    }
+    let mut plain = every_key();
+    plain.extend(listed.iter().copied());
+    for pressed in held_with_alt_or_ctrl(&plain)
+        .into_iter()
+        .chain(shifted_keys_of_their_own())
+    {
         if press_and_see(&mut app, pressed).acted {
             acted.push(pressed);
             app = open();

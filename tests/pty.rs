@@ -7,7 +7,8 @@ use codemap::keys;
 use codemap::open::Browser;
 use codemap::settings::{self, Platform, Settings};
 use common::keys_box::{
-    every_listed_key_does_something, named, rows_of, screen_of, Pressed, Step, KEYS_H, KEYS_W,
+    every_listed_key_does_something, held_with_alt_or_ctrl, named, rows_of, screen_of, Pressed,
+    Step, KEYS_H, KEYS_W,
 };
 use common::pty::*;
 use common::*;
@@ -2688,4 +2689,152 @@ fn wait_until_gone(p: &Pty, gone: &str) {
         );
         std::thread::sleep(LOOK_AGAIN);
     }
+}
+
+fn modifier_number(held: KeyModifiers) -> u8 {
+    1 + u8::from(held.contains(KeyModifiers::SHIFT))
+        + 2 * u8::from(held.contains(KeyModifiers::ALT))
+        + 4 * u8::from(held.contains(KeyModifiers::CONTROL))
+}
+
+fn every_way_to_send_a_held_key(key: KeyEvent) -> Vec<Vec<u8>> {
+    let n = modifier_number(key.modifiers);
+    let alt_alone = key.modifiers.difference(KeyModifiers::SHIFT) == KeyModifiers::ALT;
+    let ctrl_alone = key.modifiers == KeyModifiers::CONTROL;
+    let csi_u = |codepoint: u32| format!("\x1b[{codepoint};{n}u").into_bytes();
+    let csi = |code: &str| {
+        format!("\x1b[{code}")
+            .replace('#', &n.to_string())
+            .into_bytes()
+    };
+    let escaped = |bytes: &[u8]| [b"\x1b".as_slice(), bytes].concat();
+    let mut ways = Vec::new();
+    match key.code {
+        KeyCode::Char(c) => {
+            if alt_alone && !matches!(c, '[' | 'O') {
+                ways.push(escaped(c.to_string().as_bytes()));
+            }
+            if ctrl_alone && c.is_ascii_lowercase() && !matches!(c, 'i' | 'm') {
+                ways.push(vec![(c as u8) & 0x1f]);
+            }
+            ways.push(csi_u(c as u32));
+        }
+        KeyCode::Enter | KeyCode::Tab | KeyCode::Backspace => {
+            let (byte, codepoint) = match key.code {
+                KeyCode::Enter => (b'\r', 13),
+                KeyCode::Tab => (b'\t', 9),
+                _ => (0x7f, 127),
+            };
+            if alt_alone {
+                ways.push(escaped(&[byte]));
+            }
+            ways.push(csi_u(codepoint));
+        }
+        KeyCode::Esc => ways.push(csi_u(27)),
+        KeyCode::BackTab => ways.push(format!("\x1b[9;{}u", n | 1).into_bytes()),
+        KeyCode::Up => ways.push(csi("1;#A")),
+        KeyCode::Down => ways.push(csi("1;#B")),
+        KeyCode::Right => ways.push(csi("1;#C")),
+        KeyCode::Left => ways.push(csi("1;#D")),
+        KeyCode::Home => ways.push(csi("1;#H")),
+        KeyCode::End => ways.push(csi("1;#F")),
+        KeyCode::PageUp => ways.push(csi("5;#~")),
+        KeyCode::PageDown => ways.push(csi("6;#~")),
+        other => panic!("no way to send {other:?} held"),
+    }
+    ways
+}
+
+fn held_keys_change_nothing_in_the_real_popup(
+    name: &str,
+    view: View,
+    route: Route,
+    world: &KeysWorld,
+) {
+    let as_it_was = world.as_it_is();
+    let mut app = world.app(view);
+    let first = screen_of(&mut app);
+    let mut reach = Reach {
+        app: &mut app,
+        route: Vec::new(),
+    };
+    route(&mut reach);
+    let opening = Opening {
+        first,
+        route: reach.route,
+    };
+    let held = held_with_alt_or_ctrl(&codemap::ui::help::keys_here(&app));
+    let shown = screen_of(&mut app);
+    keys::handle(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+    );
+    let with_the_box = screen_of(&mut app);
+    world.put_back(as_it_was);
+    let mut popup = Popup::open(name, world, view, &opening);
+    for key in &held {
+        for bytes in every_way_to_send_a_held_key(*key) {
+            popup.pty.send(&bytes);
+        }
+    }
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box, once every held key was sent");
+    popup.pty.send(ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY);
+    popup.comes_to(&shown, "the page as it was before the held keys");
+    assert_eq!(world.ran(), 0, "{name}: a held key ran a program");
+}
+
+#[test]
+fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
+    the_clock_set_to_the_real_time();
+    let world = keys_world();
+    for (name, view) in [
+        ("files, held keys", View::Files),
+        ("status, held keys", View::Status),
+        ("review, held keys", View::Changes),
+        ("history, held keys", View::History),
+        ("branches, held keys", View::Branches),
+        ("worktrees, held keys", View::Worktrees),
+    ] {
+        held_keys_change_nothing_in_the_real_popup(name, view, nowhere, &world);
+    }
+    let custom = custom_keys_world();
+    let name = "customisations, held keys";
+    held_keys_change_nothing_in_the_real_popup(name, View::Custom, nowhere, &custom);
+}
+
+#[test]
+fn a_lone_escape_then_a_key_both_act_but_escape_and_a_key_in_one_write_are_one_held_key() {
+    the_clock_set_to_the_real_time();
+    let world = keys_world();
+    let mut app = world.app(View::Files);
+    let tree = screen_of(&mut app);
+    let pressed = |app: &mut App, code: KeyCode| {
+        keys::handle(app, KeyEvent::new(code, KeyModifiers::NONE));
+        screen_of(app)
+    };
+    let with_the_box = pressed(&mut app, KeyCode::Char('?'));
+    pressed(&mut app, KeyCode::Esc);
+    let moved = pressed(&mut app, KeyCode::Char('k'));
+    assert_ne!(moved, tree);
+    let opening = Opening {
+        first: tree.clone(),
+        route: Vec::new(),
+    };
+    let mut popup = Popup::open("escape and a key", &world, View::Files, &opening);
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box");
+    popup.pty.send(b"\x1bq");
+    popup.pty.send(ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY);
+    popup.comes_to(
+        &tree,
+        "the box and the tree as they were: escape and q in one write are alt q",
+    );
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box again");
+    popup.pty.send(b"\x1b");
+    popup.comes_to(&tree, "the box closed by an escape sent alone");
+    popup.pty.send(b"k");
+    popup.comes_to(&moved, "k moving up once the escape had acted");
+    assert_eq!(world.ran(), 0);
 }
