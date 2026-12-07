@@ -7,8 +7,9 @@ use codemap::open::{Browser, Opener};
 use codemap::settings::{Platform, Settings};
 use codemap::ui;
 use common::keys_box::{
-    every_listed_key_does_something, keys_the_box_does_not_list_do_nothing, screen_of,
-    the_box_is_exact, with_keys_size, Pressed, Step, KEYS_H, KEYS_W,
+    every_key_does_something_when_listed, every_listed_key_does_something,
+    keys_the_box_does_not_list_do_nothing, screen_of, the_box_is_exact, with_keys_size, Pressed,
+    Step, KEYS_H, KEYS_W,
 };
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -9272,6 +9273,36 @@ fn the_keys_box_of_branches_and_worktrees_is_exact() {
     let repo = keys_repo();
     the_box_is_exact("branches", &|| keys_app(&repo, View::Branches));
     the_box_is_exact("worktrees", &|| keys_app(&repo, View::Worktrees));
+}
+
+fn keys_pressed(steps: &[Step]) -> Vec<Option<KeyEvent>> {
+    let pressed = |step: &Step| match step {
+        Step::Opened => None,
+        Step::Pressed(pressed) => Some(pressed.key),
+    };
+    steps.iter().map(pressed).collect()
+}
+
+#[test]
+fn the_keys_box_test_presses_the_same_keys_whatever_order_the_box_lists_them_in() {
+    let pressed_when_listed = |listed: &dyn Fn(Vec<KeyEvent>) -> Vec<KeyEvent>| {
+        let repo = keys_repo();
+        let open = || keys_app(&repo, View::Files);
+        keys_pressed(&every_key_does_something_when_listed(
+            "files, the tree",
+            &open,
+            listed,
+        ))
+    };
+    let as_the_box_lists_them = pressed_when_listed(&|keys| keys);
+    let reversed = pressed_when_listed(&|keys| keys.into_iter().rev().collect());
+    let halves_swapped = pressed_when_listed(&|mut keys| {
+        let half = keys.len() / 2;
+        keys.rotate_left(half);
+        keys
+    });
+    assert_eq!(as_the_box_lists_them, reversed);
+    assert_eq!(as_the_box_lists_them, halves_swapped);
 }
 
 #[test]
