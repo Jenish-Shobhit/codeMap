@@ -26,7 +26,7 @@ pub const BAR_CELLS: usize = 5;
 
 pub fn file_summary(app: &App) -> Option<String> {
     let file = app.file_history.as_ref()?;
-    let mut line = format!("history of {}", parts::shown(&file.path));
+    let mut line = format!("history of {}", parts::shown_name(&file.path));
     if file.loaded && file.log.error.is_none() {
         let shown = file.log.commits.len();
         let count = if shown >= HISTORY_LIMIT {
@@ -47,7 +47,10 @@ fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme)
     }
     let lines = [
         (
-            format!("no commit has touched {} yet", parts::shown(&file.path)),
+            format!(
+                "no commit has touched {} yet",
+                parts::shown_name(&file.path)
+            ),
             style(t.text, t.body),
         ),
         (
@@ -167,7 +170,7 @@ fn rename_note(file: &FileHistory, i: usize, t: &Theme, bg: Color) -> Option<Spa
         "renamed"
     };
     Some((
-        format!("  {how} from {}", parts::shown(from)),
+        format!("  {how} from {}", parts::shown_name(from)),
         style(t.renamed, bg),
     ))
 }
@@ -366,7 +369,7 @@ pub fn file_row(
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let name = util::truncate_left(&parts::shown(&f.path), columns.name.saturating_sub(1));
+    let name = util::truncate_left(&parts::shown_name(&f.path), columns.name.saturating_sub(1));
     let counts = match f.binary {
         true => vec![("binary".to_string(), style(t.modified, bg))],
         false => parts::counts(f.adds(), f.dels(), t, bg),
@@ -392,7 +395,7 @@ pub fn files_head(files: &[FileDiff], name_w: usize, t: &Theme, bg: Color) -> Li
 }
 
 pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Line<'static> {
-    let mut head = Line::new().push(parts::shown(&f.path), look);
+    let mut head = Line::new().push(parts::shown_name(&f.path), look);
     let counts = parts::counts(f.adds(), f.dels(), t, t.body);
     if !counts.is_empty() {
         head = head.push("   ", style(t.text, t.body)).extend(counts);
@@ -402,8 +405,12 @@ pub fn diff_head(f: &FileDiff, t: &Theme, look: ratatui::style::Style) -> Line<'
 
 fn named_then(f: &FileDiff, t: &Theme) -> Line<'static> {
     let name = match &f.old_path {
-        Some(old) => format!("{} → {}", parts::shown(old), parts::shown(&f.path)),
-        None => parts::shown(&f.path),
+        Some(old) => format!(
+            "{} → {}",
+            parts::shown_name(old),
+            parts::shown_name(&f.path)
+        ),
+        None => parts::shown_name(&f.path),
     };
     Line::new()
         .push(
@@ -483,7 +490,7 @@ fn side(
     }
     let longest = files
         .iter()
-        .map(|f| util::width(&parts::shown(&f.path)))
+        .map(|f| util::width(&parts::shown_name(&f.path)))
         .max()
         .unwrap_or(0);
     let counts_w = 11;
@@ -563,7 +570,7 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let file = &*file;
     let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
-    r.section(&format!("history of {}", parts::shown(&file.path)));
+    r.section(&format!("history of {}", parts::shown_name(&file.path)));
     if let Some(e) = &file.log.error {
         r.line(Line::new().push(format!("git: {e}"), style(t.del, t.rail)));
     }

@@ -338,7 +338,7 @@ fn has_bar(change: &Change) -> bool {
 pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
     let longest = listed
         .iter()
-        .map(|change| util::width(&parts::shown(&change.path)))
+        .map(|change| util::width(&parts::shown_name(&change.path)))
         .max()
         .unwrap_or(0);
     let largest = listed
@@ -355,7 +355,10 @@ pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
 }
 
 pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<'static> {
-    let name = util::truncate_left(&parts::shown(&change.path), columns.name.saturating_sub(1));
+    let name = util::truncate_left(
+        &parts::shown_name(&change.path),
+        columns.name.saturating_sub(1),
+    );
     let counts = match change.binary {
         true => vec![("binary".to_string(), style(t.modified, t.body))],
         false => parts::counts(change.adds, change.dels, t, t.body),

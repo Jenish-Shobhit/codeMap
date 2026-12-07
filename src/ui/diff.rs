@@ -81,14 +81,14 @@ pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> V
 }
 
 pub fn path_and_counts(file: &FileDiff, t: &Theme, look: Style) -> Vec<Span> {
-    let mut out: Vec<Span> = vec![(parts::shown(&file.path), look)];
+    let mut out: Vec<Span> = vec![(parts::shown_name(&file.path), look)];
     if let Some(old) = &file.old_path {
         let how = match file.status {
             FileStatus::Copied => "copied from",
             _ => "←",
         };
         out.push((
-            format!("  {how} {}", parts::shown(old)),
+            format!("  {how} {}", parts::shown_name(old)),
             style(t.renamed, t.body),
         ));
     }
@@ -566,7 +566,7 @@ pub fn draw_rows(
                 let old = file.old_path.as_deref().unwrap_or_default();
                 Line::new()
                     .push(
-                        format!("{how} from {}", parts::shown(old)),
+                        format!("{how} from {}", parts::shown_name(old)),
                         style(t.renamed, t.body),
                     )
                     .draw(buf, area.x, y, area.width);
@@ -656,7 +656,7 @@ pub fn commit_files(
         _ => 1,
     };
     let mut left: Vec<Span> = vec![
-        (parts::shown(&file.path), bold(style(t.text, t.body))),
+        (parts::shown_name(&file.path), bold(style(t.text, t.body))),
         (" in that commit".into(), style(t.muted, t.body)),
     ];
     let counts = parts::counts(file.adds(), file.dels(), t, t.body);

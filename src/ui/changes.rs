@@ -361,7 +361,7 @@ impl Columns {
 }
 
 fn name_of(file: &FileDiff) -> String {
-    parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path))
+    parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
@@ -530,7 +530,7 @@ fn visible(rows: &[ListRow], selected: usize, top: usize, height: usize) -> (usi
 }
 
 fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let left = vec![(parts::shown(name), style(t.muted, t.rail))];
+    let left = vec![(parts::shown_name(name), style(t.muted, t.rail))];
     let right = match more_above {
         true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
         false => Vec::new(),

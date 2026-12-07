@@ -32,7 +32,7 @@ const GAP: &str = "   ";
 
 pub fn summary(app: &App) -> Option<String> {
     let page = app.blame.as_ref()?;
-    let mut line = format!("blame {}", parts::shown(&page.path));
+    let mut line = format!("blame {}", parts::shown_name(&page.path));
     if let Some(blamed) = page.blamed() {
         let count = blamed.lines.len();
         let said = match page.diff {
@@ -54,7 +54,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     if body.width == 0 || body.height == 0 {
         return;
     }
-    let name = parts::shown(&page.path);
+    let name = parts::shown_name(&page.path);
     match &page.read {
         None => say(
             buf,
