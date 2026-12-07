@@ -1,5 +1,6 @@
 #![no_main]
 
+use codemap::commit::{char_after, char_before};
 use codemap::syntax::{highlight, Lang};
 use codemap::ui::text::{
     caret_at, cluster_after, cluster_before, columns, cut, cut_marked, piece, piece_marked, rows,
@@ -55,6 +56,34 @@ fn every_caret_finds_its_row_and_back(line: &str, ranges: &[std::ops::Range<usiz
     let _ = spot_of(line, ranges, usize::from(f));
 }
 
+fn stops_of(text: &str) -> Vec<usize> {
+    let mut stops = vec![0];
+    let mut at = 0;
+    while at < text.len() {
+        let next = char_after(text, at);
+        assert!(
+            next > at && text.is_char_boundary(next),
+            "{text:?} {at} {next}"
+        );
+        assert_eq!(char_before(text, next), at, "{text:?} {at}");
+        at = next;
+        stops.push(at);
+    }
+    stops
+}
+
+fn backspace_and_delete_take_whole_characters(text: &str, f: u8) {
+    let stops = stops_of(text);
+    if let Some((_, before_the_last)) = stops.split_last().filter(|_| !text.is_empty()) {
+        let erased = &text[..char_before(text, text.len())];
+        assert_eq!(stops_of(erased), before_the_last, "{text:?}");
+    }
+    let caret = usize::from(f).min(text.len());
+    let (back, on) = (char_before(text, caret), char_after(text, caret));
+    assert!(text.is_char_boundary(back) && text.is_char_boundary(on));
+    assert!(back <= caret && caret <= on, "{text:?} {caret}");
+}
+
 fuzz_target!(|data: &[u8]| {
     let Some((&[w, f], rest)) = data.split_first_chunk::<2>().map(|(a, b)| (a, b)) else {
         return;
@@ -99,6 +128,7 @@ fuzz_target!(|data: &[u8]| {
         runs_fit(&row, width, &line);
     }
     every_caret_finds_its_row_and_back(&line, &ranges, f);
+    backspace_and_delete_take_whole_characters(&text, f);
 
     let other = sanitize_line(text.lines().nth(1).unwrap_or_default());
     let Some(found) = changed(&line, &other) else {
