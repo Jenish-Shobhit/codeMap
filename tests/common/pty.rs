@@ -104,6 +104,55 @@ impl Screen {
     }
 }
 
+pub struct Watch {
+    screen: Screen,
+    fed: usize,
+    unfinished: Vec<u8>,
+}
+
+fn sequence_finished(sequence: &[u8]) -> bool {
+    match sequence.get(1) {
+        None => false,
+        Some(b'[') => sequence[2..].iter().any(|b| (0x40..=0x7e).contains(b)),
+        Some(b']') => sequence[2..].contains(&0x07),
+        Some(_) => true,
+    }
+}
+
+fn finished_part(bytes: &[u8]) -> usize {
+    let cut = match bytes.iter().rposition(|b| *b == 0x1b) {
+        Some(at) if !sequence_finished(&bytes[at..]) => at,
+        _ => bytes.len(),
+    };
+    match std::str::from_utf8(&bytes[..cut]) {
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        _ => cut,
+    }
+}
+
+impl Watch {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        Watch {
+            screen: Screen::new(cols as usize, rows as usize),
+            fed: 0,
+            unfinished: Vec::new(),
+        }
+    }
+
+    pub fn text(&mut self, pty: &Pty) -> String {
+        let mut fresh = std::mem::take(&mut self.unfinished);
+        {
+            let out = pty.out.lock().unwrap();
+            fresh.extend_from_slice(&out[self.fed..]);
+            self.fed = out.len();
+        }
+        let finished = finished_part(&fresh);
+        self.screen.feed(&fresh[..finished]);
+        self.unfinished = fresh[finished..].to_vec();
+        self.screen.text()
+    }
+}
+
 pub struct Pty {
     pub child: Child,
     pub writer: File,

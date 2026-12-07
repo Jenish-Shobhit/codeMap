@@ -44,22 +44,36 @@ pub fn where_keys_go(app: &App) -> WhereKeysGo {
 }
 
 fn drawn(app: &mut App) -> Buffer {
-    codemap::util::freeze_time(super::NOW);
+    codemap::util::freeze_time(super::the_clock());
     let area = Rect::new(0, 0, KEYS_W, KEYS_H);
     let mut buf = Buffer::empty(area);
     ui::render_buf(&mut buf, area, app);
     buf
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub fn rows_of(text: &str) -> String {
+    let rows: Vec<&str> = text.lines().map(str::trim_end).collect();
+    rows.join("\n").trim_end().to_string()
+}
+
+pub fn screen_of(app: &mut App) -> String {
+    rows_of(&ui::buffer_text(&drawn(app)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pressed {
     pub key: KeyEvent,
     pub acted: bool,
     pub stirs: bool,
+    pub named_action: bool,
+    pub lends_the_terminal: bool,
+    pub closes: bool,
     pub leaves_a_message: bool,
+    pub before: String,
+    pub after: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Opened,
     Pressed(Pressed),
@@ -76,7 +90,12 @@ pub fn press_and_see(app: &mut App, key: KeyEvent) -> Pressed {
         key,
         acted: named_action || changed,
         stirs: changed && !named_action,
+        named_action,
+        lends_the_terminal: matches!(action, Action::Edit(_)),
+        closes: app.outcome.is_some(),
         leaves_a_message: named_action || app.message.is_some(),
+        before: rows_of(&ui::buffer_text(&before)),
+        after: rows_of(&ui::buffer_text(&after)),
     }
 }
 
@@ -121,7 +140,7 @@ struct Presses<'a> {
 impl Presses<'_> {
     fn press(&mut self, key: KeyEvent) -> (Pressed, bool) {
         let pressed = press_and_see(&mut self.app, key);
-        self.steps.push(Step::Pressed(pressed));
+        self.steps.push(Step::Pressed(pressed.clone()));
         if pressed.acted {
             self.pending.retain(|k| *k != key);
         }
@@ -136,8 +155,9 @@ impl Presses<'_> {
         if self.app.outcome.is_none() {
             let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
             let back = press_and_see(&mut self.app, esc);
+            let acted = back.acted;
             self.steps.push(Step::Pressed(back));
-            if back.acted {
+            if acted {
                 self.pending.retain(|k| *k != esc);
             }
             if where_keys_go(&self.app) == self.start {

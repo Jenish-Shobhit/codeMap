@@ -84,12 +84,22 @@ touches your clipboard.
 
 The test of every key in the box rehearses each pane in-process first
 (`tests/common/keys_box.rs`): it presses the listed keys in the box's order,
-tries the ones that did nothing again after keys that did something, and
-opens the pane again when a key leaves it. The pseudo-terminal test then
-sends the same keys, in the same order, to the real binary on a copy of the
-same repository, and fails when one draws nothing, runs nothing and does not
-close the popup. It sends `esc` as `CSI 27 u`, which cannot run into the next
-key as a lone escape byte can.
+tries the ones that did nothing again after keys that did something, opens
+the pane again when a key leaves it, and keeps the screen before and after
+each key. The pseudo-terminal test then puts the repository back as it was
+before the rehearsal, at the same paths, and sends the same keys in the same
+order to the real binary. It sends a key only once the real screen is the
+screen the rehearsal pressed it on, and then waits for the screen the
+rehearsal saw next, for the popup to come back from the editor, for the stub
+a key runs, or for the popup to close; a popup that shows anything else for a
+minute fails with both screens. The popup runs with `TZ=UTC` and the
+rehearsal's clock is set to the real time, so dates and ages match. In
+Customisations, rows where the popup writes a path under its home as `~/`
+are not compared, since the rehearsal runs with your own `HOME`. Nothing
+waits on a timer, so a slow machine only makes the test slower:
+`CODEMAP_TEST_SLOW_GIT_MS=400 cargo test --test pty` puts a `git` that sleeps
+400 ms before each command first on the popup's `PATH`. `esc` is sent as
+`CSI 27 u`, which cannot run into the next key as a lone escape byte can.
 
 ### Snapshot tests
 
@@ -154,8 +164,9 @@ DRIVE_ARGS="--view status /tmp/some-repo" DRIVE_SIZE=120x30 DRIVE_QUIET=1 DRIVE_
 a named key (`<esc>` `<enter>` `<tab>` `<bs>` `<space>` `<up>` `<down>`
 `<left>` `<right>` `<home>` `<end>` `<pgup>` `<pgdn>`, `<C-d>` for any control
 key, `<bar>` for `|`), `<show>` to print the screen there, or text to type.
-`DRIVE_SIZE` is the terminal (`164x34` by default), `DRIVE_PAUSE` the wait
-after each key in milliseconds (450). `DRIVE_QUIET` prints only at `<show>`
+`DRIVE_SIZE` is the terminal (`164x34` by default), `DRIVE_PAUSE` how long
+the screen must stay still, at the start and after each key, before it is
+read, in milliseconds (450). `DRIVE_QUIET` prints only at `<show>`
 and after the last key, `DRIVE_LAST` the screen once the popup has ended, and
 the line `===== ended: clean (exit 0)` tells a clean end from an error. A
 variable `DRIVE_ENV_<NAME>` sets `NAME` for the binary. The editor,

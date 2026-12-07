@@ -187,6 +187,24 @@ pub fn fixtures_dir() -> PathBuf {
 
 pub const NOW: i64 = 1_790_027_160;
 
+static THE_CLOCK: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+pub fn the_clock() -> i64 {
+    *THE_CLOCK.get_or_init(|| NOW)
+}
+
+pub fn the_clock_set_to_the_real_time() -> i64 {
+    let now = *THE_CLOCK.get_or_init(|| {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.unwrap().as_secs() as i64
+    });
+    assert_ne!(
+        now, NOW,
+        "the clock was read before it was set to the real time"
+    );
+    now
+}
+
 pub struct PmRepo {
     pub tmp: TempDir,
     pub root: PathBuf,
@@ -582,7 +600,7 @@ pub fn keys_custom_roots() -> (TempDir, codemap::custom::Roots) {
 }
 
 pub fn custom_app(roots: &codemap::custom::Roots, state: &Path) -> codemap::app::App {
-    codemap::util::freeze_time(NOW);
+    codemap::util::freeze_time(the_clock());
     let mut app = codemap::app::App::new(codemap::app::Options {
         path: Some(roots.repo.clone()),
         view: codemap::app::View::Custom,
