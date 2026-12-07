@@ -51,7 +51,9 @@ pub fn on_a_char(text: &str, at: usize) -> usize {
 
 fn line_around(text: &str, at: usize) -> Range<usize> {
     let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |newline| at + newline);
+    let end = text[at..]
+        .find('\n')
+        .map_or(text.len(), |newline| at + newline);
     start..end
 }
 
@@ -563,7 +565,10 @@ mod tests {
         }
         assert_eq!(split_at_the_caret(&b).1, "x");
         b.backspace();
-        assert!(b.subject.ends_with("\u{200d}x"), "backspace takes one character");
+        assert!(
+            b.subject.ends_with("\u{200d}x"),
+            "backspace takes one character"
+        );
     }
 
     #[test]
@@ -589,16 +594,23 @@ mod tests {
     #[test]
     fn up_and_down_move_the_caret_a_drawn_row_in_the_same_column() {
         let mut b = in_the_body("one\ntwo words here\nthree", 5, 6);
-        let mut after_each = |b: &mut CommitBox, step: fn(&mut CommitBox)| {
+        let after_each = |b: &mut CommitBox, step: fn(&mut CommitBox)| {
             step(b);
             split_at_the_caret(b).1.to_string()
         };
-        assert_eq!(after_each(&mut b, CommitBox::up), "\nthree", "a shorter row");
+        assert_eq!(
+            after_each(&mut b, CommitBox::up),
+            "\nthree",
+            "a shorter row"
+        );
         assert_eq!(after_each(&mut b, CommitBox::up), "s here\nthree");
         b.left();
         b.left();
         assert_eq!(after_each(&mut b, CommitBox::up), "o words here\nthree");
-        assert_eq!(after_each(&mut b, CommitBox::up), "e\ntwo words here\nthree");
+        assert_eq!(
+            after_each(&mut b, CommitBox::up),
+            "e\ntwo words here\nthree"
+        );
         assert_eq!(
             after_each(&mut b, CommitBox::up),
             "e\ntwo words here\nthree",

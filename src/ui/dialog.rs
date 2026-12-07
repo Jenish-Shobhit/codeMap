@@ -674,7 +674,11 @@ fn show_body(body: &str, caret: usize, top: At, typed: usize, room: usize) -> Bo
     }
     BodyShown {
         rows,
-        view: BodyView { width, rows: room, top },
+        view: BodyView {
+            width,
+            rows: room,
+            top,
+        },
     }
 }
 
@@ -880,7 +884,12 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &mut App) {
     let gaps = plan.frame.ends.gaps;
     d.gap_if(gaps >= 4);
     if plan.shown.subject {
-        d.row(field("subject", subject_spans(app, room, &t), on_subject, &t));
+        d.row(field(
+            "subject",
+            subject_spans(app, room, &t),
+            on_subject,
+            &t,
+        ));
     }
     d.gap_if(gaps >= 2);
     for (i, row) in body.rows.iter().enumerate() {
@@ -1035,5 +1044,135 @@ mod tests {
         assert_eq!(shown(8, true, 3).problem, 3);
         assert_eq!(shown(8, true, 3).body, 3);
         assert_eq!(shown(40, true, 3).body, 6);
+    }
+
+    #[test]
+    fn a_long_subject_shows_the_text_around_its_caret() {
+        let subject = "fix: the parser drops the last line of a file";
+        assert_eq!(
+            around_the_caret(subject, subject.len(), 20),
+            (
+                "…last line of a file".to_string(),
+                "…last line of a file".len()
+            ),
+            "at the end, as before: the end of what is typed"
+        );
+        assert_eq!(
+            around_the_caret(subject, 0, 20),
+            ("fix: the parser drop…".to_string(), 0)
+        );
+        let last = subject.find("last").unwrap_or_default();
+        let (shown, at) = around_the_caret(subject, last, 20);
+        assert_eq!(shown, "… parser drops the l…");
+        assert!(shown[at..].starts_with("l"), "{shown} {at}");
+        assert!(util::width(&shown) <= 20 + CURSOR);
+        assert_eq!(around_the_caret("short", 2, 20), ("short".to_string(), 2));
+        let wide = "日本語のテキストを書く";
+        for caret in (0..=wide.len()).step_by(3) {
+            let (shown, at) = around_the_caret(wide, caret, 7);
+            assert!(util::width(&shown) <= 7 + CURSOR, "{caret}: {shown}");
+            assert!(shown.is_char_boundary(at), "{caret}: {shown} {at}");
+            if caret < wide.len() {
+                assert_eq!(shown[at..].chars().next(), wide[caret..].chars().next());
+            }
+        }
+    }
+
+    type Seen = (String, Option<usize>, Option<&'static str>);
+
+    fn rows_of(shown: &BodyShown) -> Vec<Seen> {
+        shown
+            .rows
+            .iter()
+            .map(|row| (row.text.clone(), row.caret, row.mark))
+            .collect()
+    }
+
+    fn seen(text: &str, caret: Option<usize>, mark: Option<&'static str>) -> Seen {
+        (text.to_string(), caret, mark)
+    }
+
+    #[test]
+    fn the_body_shows_the_row_of_its_caret_and_marks_what_is_out_of_view() {
+        let body: String = (1..=10).map(|n| format!("L{n}\n")).collect::<String>() + "end";
+        let at_the_end = show_body(&body, body.len(), At::START, 40, 3);
+        assert_eq!(
+            rows_of(&at_the_end),
+            [
+                seen("L9", None, Some(MORE_ABOVE)),
+                seen("L10", None, None),
+                seen("end", Some(3), None),
+            ]
+        );
+        assert_eq!(at_the_end.view.width, 40 - MARKS_IN_WORDS.width_for(3));
+        let line_five = body.find("L5").unwrap_or_default();
+        let up = show_body(&body, line_five, at_the_end.view.top, 40, 3);
+        assert_eq!(
+            rows_of(&up),
+            [
+                seen("L5", Some(0), Some(MORE_ABOVE)),
+                seen("L6", None, None),
+                seen("L7", None, Some(MORE_BELOW)),
+            ],
+            "the caret at the top row"
+        );
+        let held = show_body(&body, line_five + 3, up.view.top, 40, 3);
+        assert_eq!(
+            held.view.top, up.view.top,
+            "the view stays while the caret is in it"
+        );
+        let top = show_body(&body, 0, held.view.top, 40, 3);
+        assert_eq!(rows_of(&top)[0], seen("L1", Some(0), None));
+        assert_eq!(top.rows[2].mark, Some(MORE_BELOW));
+        let one_row = show_body(&body, line_five, At::START, 40, 1);
+        assert_eq!(
+            rows_of(&one_row),
+            [seen("L5", Some(0), Some(MARKS_IN_WORDS.both))]
+        );
+        let narrow = show_body(&body, line_five, At::START, 8, 1);
+        assert_eq!(narrow.rows[0].mark, Some(MARKS_AS_ARROWS.both));
+        assert!(narrow.view.width >= 1);
+    }
+
+    #[test]
+    fn a_body_that_fits_keeps_its_whole_width_and_has_no_marks() {
+        let shown = show_body("one\ntwo", 3, At::line(1), 30, 6);
+        assert_eq!(
+            rows_of(&shown),
+            [seen("one", Some(3), None), seen("two", None, None)]
+        );
+        assert_eq!(
+            shown.view,
+            BodyView {
+                width: 30,
+                rows: 6,
+                top: At::START
+            }
+        );
+        assert!(show_body("one\ntwo", 3, At::START, 30, 0).rows.is_empty());
+    }
+
+    #[test]
+    fn a_wrapped_line_puts_the_caret_on_the_row_that_holds_it() {
+        let body = "words that wrap onto a second row 日本語 and a third";
+        for caret in [0, 6, 25, 34, 37, body.len()] {
+            let shown = show_body(body, caret, At::START, 30, 2);
+            let with_caret: Vec<&BodyRow> = shown
+                .rows
+                .iter()
+                .filter(|row| row.caret.is_some())
+                .collect();
+            assert_eq!(with_caret.len(), 1, "{caret}: {:?}", shown.rows);
+            let row = with_caret[0];
+            let column = row.caret.unwrap_or_default().min(row.text.len());
+            assert!(row.text.is_char_boundary(column), "{caret} {row:?}");
+            assert!(
+                body[caret..].starts_with(&row.text[column..]),
+                "{caret} {row:?}"
+            );
+            for row in &shown.rows {
+                assert!(util::width(&row.text) <= shown.view.width, "{row:?}");
+            }
+        }
     }
 }

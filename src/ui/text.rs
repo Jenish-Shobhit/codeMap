@@ -782,7 +782,11 @@ mod tests {
         assert_eq!(caret_at(three, &rows, Spot { row: 0, column: 3 }), 3);
         assert_eq!(caret_at(three, &rows, Spot { row: 0, column: 4 }), 6);
         let mark = "e\u{301}x";
-        assert_eq!(cluster_after(mark, 0), 3, "the letter and its mark move together");
+        assert_eq!(
+            cluster_after(mark, 0),
+            3,
+            "the letter and its mark move together"
+        );
         assert_eq!(cluster_before(mark, 3), 0);
         assert_eq!(cluster_after(mark, 3), 4);
         let family = "a👩‍👩‍👧b";
