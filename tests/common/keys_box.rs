@@ -150,6 +150,11 @@ fn tab_or_scope_shown(app: &App) -> Option<KeyEvent> {
     Some(KeyEvent::new(KeyCode::Char(digit), KeyModifiers::NONE))
 }
 
+fn in_a_fixed_order(mut keys: Vec<KeyEvent>) -> Vec<KeyEvent> {
+    keys.sort_by_key(|key| format!("{key:?}"));
+    keys
+}
+
 pub fn named(keys: &[KeyEvent]) -> Vec<String> {
     keys.iter()
         .map(|k| match k.modifiers.difference(KeyModifiers::SHIFT) {
@@ -238,6 +243,12 @@ impl Presses<'_> {
         false
     }
 
+    fn try_what_is_left_here(&mut self) {
+        for key in self.pending.clone() {
+            self.press(key);
+        }
+    }
+
     fn open_again(&mut self) {
         self.app = (self.open)();
         self.steps.push(Step::Opened);
@@ -245,13 +256,22 @@ impl Presses<'_> {
 }
 
 pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Vec<Step> {
+    every_key_does_something_when_listed(name, open, &|as_the_box_lists_them| as_the_box_lists_them)
+}
+
+pub fn every_key_does_something_when_listed(
+    name: &str,
+    open: &dyn Fn() -> App,
+    listed: &dyn Fn(Vec<KeyEvent>) -> Vec<KeyEvent>,
+) -> Vec<Step> {
     let app = open();
     let start = where_keys_go(&app);
     let shown = tab_or_scope_shown(&app);
-    let pending: Vec<KeyEvent> = ui::help::keys_here(&app)
+    let in_the_box = ui::help::keys_here(&app)
         .into_iter()
         .filter(|k| Some(*k) != shown)
         .collect();
+    let pending = in_a_fixed_order(listed(in_the_box));
     assert!(!pending.is_empty(), "{name}: the box lists no keys");
     let mut presses = Presses {
         open,
@@ -294,10 +314,15 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
             break;
         }
         let key = pool[walk.next(pool.len())];
-        let (_, moved) = presses.press(key);
+        let (pressed, moved) = presses.press(key);
         if moved {
             pool.retain(|k| *k != key || presses.pending.contains(k));
-        } else if step % STEPS_BEFORE_STARTING_AGAIN == 0 {
+            continue;
+        }
+        if pressed.acted {
+            presses.try_what_is_left_here();
+        }
+        if step % STEPS_BEFORE_STARTING_AGAIN == 0 {
             presses.open_again();
         }
     }
