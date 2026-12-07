@@ -641,6 +641,7 @@ mod tests {
             hunks: Vec::new(),
             unread: None,
             cut: None,
+            modes: crate::git::Modes::default(),
         }
     }
 

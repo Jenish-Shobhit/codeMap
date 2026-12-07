@@ -410,24 +410,24 @@ fn an_untracked_link_to_a_device_or_a_pipe_is_listed_without_reading_it() {
     std::os::unix::fs::symlink(outside.path().join("pipe"), repo.path().join("pipe.txt")).unwrap();
     let root = repo.path().to_path_buf();
     let status = within(move || status_of(&root));
-    let listed: Vec<(&str, bool, bool, Option<Unread>)> = status
+    let listed: Vec<(&str, bool, Option<Unread>, Vec<&str>)> = status
         .unstaged
         .iter()
         .map(|f| {
             (
                 f.path.as_str(),
-                f.binary,
-                f.hunks.is_empty(),
+                f.is_link(),
                 f.unread.clone(),
+                added_text(f),
             )
         })
         .collect();
-    let not_regular = Some(Unread::NotRegular);
+    let pipe = outside.path().join("pipe").display().to_string();
     assert_eq!(
         listed,
         [
-            ("pipe.txt", false, true, not_regular.clone()),
-            ("zero", false, true, not_regular)
+            ("pipe.txt", true, None, vec![pipe.as_str()]),
+            ("zero", true, None, vec!["/dev/zero"])
         ]
     );
 }

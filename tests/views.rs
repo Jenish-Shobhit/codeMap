@@ -2737,7 +2737,7 @@ fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
 }
 
 #[test]
-fn status_says_why_it_shows_nothing_of_a_pipe_or_a_device_and_cuts_a_huge_file() {
+fn status_shows_a_link_to_a_pipe_or_a_device_as_its_path_and_cuts_a_huge_file() {
     let repo = repo_with(&[("a.py", "x = 1\n")]);
     let outside = TempDir::new("status-pipe");
     let made = std::process::Command::new("mkfifo")
@@ -2770,11 +2770,15 @@ fn status_says_why_it_shows_nothing_of_a_pipe_or_a_device_and_cuts_a_huge_file()
         "{}",
         frames[0]
     );
-    assert!(frames[1].contains("not a regular file"), "{}", frames[1]);
-    assert!(frames[2].contains("not a regular file"), "{}", frames[2]);
-    let below_the_header: Vec<&str> = frames[1].lines().skip(1).collect();
+    let pipe = outside.path().join("pipe").display().to_string();
+    assert!(frames[1].contains(&pipe), "{}", frames[1]);
+    assert!(frames[2].contains("link → /dev/zero"), "{}", frames[2]);
+    for frame in &frames[1..] {
+        assert!(!frame.contains("not a regular file"), "{frame}");
+    }
+    let below_the_header: Vec<&str> = frames[2].lines().skip(1).collect();
     snapshot(
-        "status_not_a_regular_file",
+        "status_link_to_a_device",
         &normalize(&below_the_header.join("\n"), repo.path()),
     );
 }
@@ -10463,6 +10467,7 @@ fn changed_file(path: &str) -> codemap::git::FileDiff {
         hunks: Vec::new(),
         unread: None,
         cut: None,
+        modes: codemap::git::Modes::default(),
     }
 }
 

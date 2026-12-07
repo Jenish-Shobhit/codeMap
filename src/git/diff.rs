@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 use crate::contents::{self, Unread};
 use crate::util;
+use crate::words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileStatus {
@@ -90,6 +93,24 @@ impl Hunk {
     }
 }
 
+pub const PLAIN_FILE: u32 = 0o100644;
+pub const PROGRAM: u32 = 0o100755;
+pub const LINK: u32 = 0o120000;
+pub const SUBMODULE: u32 = 0o160000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modes {
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEndings {
+    ToCrlf,
+    ToLf,
+    Mixed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     pub path: String,
@@ -99,6 +120,7 @@ pub struct FileDiff {
     pub hunks: Vec<Hunk>,
     pub unread: Option<Unread>,
     pub cut: Option<Cut>,
+    pub modes: Modes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +193,65 @@ impl FileDiff {
         set
     }
 
+    pub fn mode_change(&self) -> Option<(u32, u32)> {
+        match (self.modes.old, self.modes.new) {
+            (Some(old), Some(new)) if old != new => Some((old, new)),
+            _ => None,
+        }
+    }
+
+    pub fn is_link(&self) -> bool {
+        self.modes.new.or(self.modes.old) == Some(LINK)
+    }
+
+    pub fn link_target(&self) -> Option<String> {
+        if self.modes.new != Some(LINK) {
+            return None;
+        }
+        let added: Vec<&str> = self
+            .hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| l.kind == LineKind::Add)
+            .map(|l| l.text.as_str())
+            .collect();
+        (!added.is_empty()).then(|| added.join("\n"))
+    }
+
+    pub fn is_repository(&self) -> bool {
+        self.modes.old.is_none() && self.modes.new == Some(SUBMODULE)
+    }
+
+    pub fn line_endings(&self) -> Option<LineEndings> {
+        let (mut gained, mut lost) = (0usize, 0usize);
+        for hunk in &self.hunks {
+            if hunk.adds() != hunk.dels() {
+                return None;
+            }
+            let kinds: Vec<LineKind> = hunk.lines.iter().map(|l| l.kind).collect();
+            let pairs = words::pairs(&kinds);
+            if pairs.len() != hunk.adds() {
+                return None;
+            }
+            for (removed, added) in pairs {
+                let (old, new) = (&hunk.lines[removed].text, &hunk.lines[added].text);
+                if gains_a_carriage_return(old, new) {
+                    gained += 1;
+                } else if gains_a_carriage_return(new, old) {
+                    lost += 1;
+                } else {
+                    return None;
+                }
+            }
+        }
+        match (gained, lost) {
+            (0, 0) => None,
+            (_, 0) => Some(LineEndings::ToCrlf),
+            (0, _) => Some(LineEndings::ToLf),
+            _ => Some(LineEndings::Mixed),
+        }
+    }
+
     pub fn mark_for_range(&self, start: u32, end: u32) -> Option<char> {
         if self.status == FileStatus::Added {
             return Some('A');
@@ -188,23 +269,89 @@ impl FileDiff {
     }
 }
 
+pub fn gains_a_carriage_return(from: &str, to: &str) -> bool {
+    to.strip_suffix('\r') == Some(from)
+}
+
 const ADDED_FILE_LINES: usize = 20_000;
 pub const ADDED_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
-fn not_shown(rel: &str, why: Unread) -> FileDiff {
+fn new_entry(rel: &str, new_mode: Option<u32>) -> FileDiff {
     FileDiff {
         path: rel.to_string(),
         old_path: None,
         status: FileStatus::Added,
         binary: false,
         hunks: Vec::new(),
-        unread: Some(why),
+        unread: None,
         cut: None,
+        modes: Modes {
+            old: None,
+            new: new_mode,
+        },
     }
 }
 
-pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
-    let head = match contents::head(&root.join(rel), ADDED_FILE_BYTES) {
+fn not_shown(rel: &str, why: Unread) -> FileDiff {
+    FileDiff {
+        unread: Some(why),
+        ..new_entry(rel, None)
+    }
+}
+
+fn added_lines(text: &str) -> Vec<DiffLine> {
+    text.lines()
+        .take(ADDED_FILE_LINES)
+        .enumerate()
+        .map(|(i, l)| DiffLine {
+            kind: LineKind::Add,
+            old_no: None,
+            new_no: Some(i as u32 + 1),
+            text: l.to_string(),
+            no_newline: false,
+        })
+        .collect()
+}
+
+fn all_added(lines: Vec<DiffLine>) -> Hunk {
+    Hunk {
+        old_start: 0,
+        old_lines: 0,
+        new_start: 1,
+        new_lines: lines.len() as u32,
+        section: String::new(),
+        lines,
+    }
+}
+
+fn added_link(rel: &str, path: &Path) -> FileDiff {
+    let target = match std::fs::read_link(path) {
+        Ok(target) => target,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return not_shown(rel, Unread::Missing)
+        }
+        Err(e) => return not_shown(rel, Unread::Failed(e.to_string())),
+    };
+    let text = String::from_utf8_lossy(target.as_os_str().as_bytes());
+    let mut lines = added_lines(&text);
+    if let Some(last) = lines.last_mut() {
+        last.no_newline = !text.ends_with('\n');
+    }
+    FileDiff {
+        hunks: vec![all_added(lines)],
+        ..new_entry(rel, Some(LINK))
+    }
+}
+
+pub fn added_file(root: &Path, rel: &str) -> FileDiff {
+    if rel.ends_with('/') {
+        return new_entry(rel, Some(SUBMODULE));
+    }
+    let path = root.join(rel);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return added_link(rel, &path);
+    }
+    let head = match contents::head(&path, ADDED_FILE_BYTES) {
         Ok(head) => head,
         Err(why) => return not_shown(rel, why),
     };
@@ -220,18 +367,7 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
             (true, Some(end)) => (&text[..=end], false),
             (true, None) => (text.trim_end_matches('\u{fffd}'), true),
         };
-        let mut lines: Vec<DiffLine> = complete
-            .lines()
-            .take(ADDED_FILE_LINES)
-            .enumerate()
-            .map(|(i, l)| DiffLine {
-                kind: LineKind::Add,
-                old_no: None,
-                new_no: Some(i as u32 + 1),
-                text: l.to_string(),
-                no_newline: false,
-            })
-            .collect();
+        let mut lines = added_lines(complete);
         let more_lines = complete.lines().nth(ADDED_FILE_LINES).is_some();
         cut = if one_long_line {
             Some(Cut::OneLongLine)
@@ -243,24 +379,13 @@ pub fn added_file(root: &std::path::Path, rel: &str) -> FileDiff {
         if let Some(last) = lines.last_mut().filter(|_| cut.is_none()) {
             last.no_newline = !complete.ends_with('\n');
         }
-        let n = lines.len() as u32;
-        hunks.push(Hunk {
-            old_start: 0,
-            old_lines: 0,
-            new_start: 1,
-            new_lines: n,
-            section: String::new(),
-            lines,
-        });
+        hunks.push(all_added(lines));
     }
     FileDiff {
-        path: rel.to_string(),
-        old_path: None,
-        status: FileStatus::Added,
         binary,
         hunks,
-        unread: None,
         cut,
+        ..new_entry(rel, None)
     }
 }
 
@@ -292,6 +417,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 hunks: Vec::new(),
                 unread: None,
                 cut: None,
+                modes: Modes::default(),
             });
             continue;
         }
@@ -364,11 +490,28 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
     files
 }
 
+fn mode(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let octal = (1..=6).contains(&text.len()) && text.bytes().all(|b| (b'0'..=b'7').contains(&b));
+    octal.then(|| u32::from_str_radix(text, 8).ok()).flatten()
+}
+
 fn parse_header_line(file: &mut FileDiff, line: &str) {
-    if line.starts_with("new file mode") {
+    if let Some(m) = line.strip_prefix("new file mode") {
         file.status = FileStatus::Added;
-    } else if line.starts_with("deleted file mode") {
+        file.modes.new = mode(m);
+    } else if let Some(m) = line.strip_prefix("deleted file mode") {
         file.status = FileStatus::Deleted;
+        file.modes.old = mode(m);
+    } else if let Some(m) = line.strip_prefix("old mode ") {
+        file.modes.old = mode(m);
+    } else if let Some(m) = line.strip_prefix("new mode ") {
+        file.modes.new = mode(m);
+    } else if let Some(ids) = line.strip_prefix("index ") {
+        if let Some(m) = ids.split_once(' ').and_then(|(_, m)| mode(m)) {
+            file.modes.old.get_or_insert(m);
+            file.modes.new.get_or_insert(m);
+        }
     } else if let Some(p) = line.strip_prefix("rename from ") {
         file.status = FileStatus::Renamed;
         file.old_path = Some(unquote(p));
@@ -799,6 +942,236 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(file.hunks[0].new_end(), u32::MAX);
         assert!(file.touched_lines().contains(&u32::MAX));
         assert_eq!(file.mark_for_range(1, 2), None);
+    }
+
+    const MODES: &str = "diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/both.sh b/both.sh
+old mode 100755
+new mode 100644
+index 1111111..2222222
+--- a/both.sh
++++ b/both.sh
+@@ -1 +1,2 @@
+ echo
++more
+diff --git a/same.py b/same.py
+index 1111111..2222222 100644
+--- a/same.py
++++ b/same.py
+@@ -1 +1 @@
+-a
++b
+diff --git a/new.sh b/new.sh
+new file mode 100755
+index 0000000..3333333
+--- /dev/null
++++ b/new.sh
+@@ -0,0 +1 @@
++echo
+diff --git a/gone b/gone
+deleted file mode 120000
+index 4444444..0000000
+--- a/gone
++++ /dev/null
+@@ -1 +0,0 @@
+-target
+\\ No newline at end of file
+diff --git a/link b/link
+index 5555555..6666666 120000
+--- a/link
++++ b/link
+@@ -1 +1 @@
+-a.txt
+\\ No newline at end of file
++b.txt
+\\ No newline at end of file
+";
+
+    fn modes(old: Option<u32>, new: Option<u32>) -> Modes {
+        Modes { old, new }
+    }
+
+    #[test]
+    fn modes_are_read_from_every_line_that_names_one() {
+        let files = parse(MODES);
+        let read: Vec<(&str, Modes)> = files.iter().map(|f| (f.path.as_str(), f.modes)).collect();
+        assert_eq!(
+            read,
+            [
+                ("run.sh", modes(Some(PLAIN_FILE), Some(PROGRAM))),
+                ("both.sh", modes(Some(PROGRAM), Some(PLAIN_FILE))),
+                ("same.py", modes(Some(PLAIN_FILE), Some(PLAIN_FILE))),
+                ("new.sh", modes(None, Some(PROGRAM))),
+                ("gone", modes(Some(LINK), None)),
+                ("link", modes(Some(LINK), Some(LINK))),
+            ]
+        );
+        let changes: Vec<Option<(u32, u32)>> = files.iter().map(FileDiff::mode_change).collect();
+        assert_eq!(
+            changes,
+            [
+                Some((PLAIN_FILE, PROGRAM)),
+                Some((PROGRAM, PLAIN_FILE)),
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+        assert!(files[0].hunks.is_empty() && files[0].status == FileStatus::Modified);
+        assert_eq!((files[1].adds(), files[1].dels()), (1, 0));
+        assert_eq!(files[3].status, FileStatus::Added);
+        assert_eq!(files[4].status, FileStatus::Deleted);
+        let links: Vec<(bool, Option<String>)> = files
+            .iter()
+            .map(|f| (f.is_link(), f.link_target()))
+            .collect();
+        assert_eq!(links[4], (true, None));
+        assert_eq!(links[5], (true, Some("b.txt".to_string())));
+        assert!(links[..4].iter().all(|l| *l == (false, None)));
+    }
+
+    #[test]
+    fn a_mode_that_is_not_octal_is_not_kept() {
+        for odd in [
+            "old mode 1006448",
+            "old mode +10064",
+            "old mode 10064x",
+            "old mode ",
+            "old mode 100 644",
+            "old mode 1009",
+        ] {
+            let text = format!("diff --git a/f b/f\n{odd}\nnew mode 100755\n");
+            assert_eq!(parse(&text)[0].modes, modes(None, Some(PROGRAM)), "{odd}");
+        }
+        assert_eq!(mode("777777"), Some(0o777777));
+        assert_eq!(mode(" 120000\t"), Some(LINK));
+    }
+
+    fn endings(old: &[&str], new: &[&str]) -> Option<LineEndings> {
+        let mut text = format!(
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,{} +1,{} @@\n",
+            old.len(),
+            new.len()
+        );
+        for line in old {
+            text.push_str(&format!("-{line}\n"));
+        }
+        for line in new {
+            text.push_str(&format!("+{line}\n"));
+        }
+        parse(&text).remove(0).line_endings()
+    }
+
+    #[test]
+    fn a_change_of_line_endings_alone_is_told_apart_from_a_change_of_text() {
+        assert_eq!(
+            endings(&["one", "two"], &["one\r", "two\r"]),
+            Some(LineEndings::ToCrlf)
+        );
+        assert_eq!(
+            endings(&["one\r", "two\r"], &["one", "two"]),
+            Some(LineEndings::ToLf)
+        );
+        assert_eq!(
+            endings(&["one\r", "two"], &["one", "two\r"]),
+            Some(LineEndings::Mixed)
+        );
+        assert_eq!(endings(&["one", "two"], &["one\r", "TWO\r"]), None);
+        assert_eq!(endings(&["one\r"], &["ONE\r"]), None, "both sides have it");
+        assert_eq!(endings(&["one", "two"], &["one\r"]), None);
+        assert_eq!(endings(&[], &["one\r"]), None);
+        assert_eq!(endings(&["a\rb"], &["ab"]), None, "a lone one inside");
+        assert_eq!(endings(&["x\r"], &["x\r\r"]), Some(LineEndings::ToCrlf));
+        let with_context = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n same\r\n-two\n+two\r\n same\r\n";
+        assert_eq!(
+            parse(with_context)[0].line_endings(),
+            Some(LineEndings::ToCrlf)
+        );
+        assert!(gains_a_carriage_return("x", "x\r"));
+        assert!(!gains_a_carriage_return("x\r", "x"));
+        assert!(!gains_a_carriage_return("x", "x"));
+    }
+
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir =
+                std::env::temp_dir().join(format!("codemap-diff-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the read returns")
+    }
+
+    #[test]
+    fn an_untracked_link_is_the_path_it_points_at_and_its_target_is_never_read() {
+        let repo = Scratch::new("links-repo");
+        let outside = Scratch::new("links-outside");
+        std::fs::write(outside.0.join("secret.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::create_dir(repo.0.join("folder")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(outside.0.join("pipe"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let secret = outside.0.join("secret.txt").display().to_string();
+        let pipe = outside.0.join("pipe").display().to_string();
+        let links = [
+            ("out", secret.as_str()),
+            ("folder-link", "folder"),
+            ("nowhere", "missing/file"),
+            ("zero", "/dev/zero"),
+            ("pipe.txt", pipe.as_str()),
+        ];
+        for (name, target) in links {
+            std::os::unix::fs::symlink(target, repo.0.join(name)).unwrap();
+        }
+        let root = repo.0.clone();
+        let names = links.map(|(name, _)| name);
+        let read = within(move || names.map(|name| added_file(&root, name)));
+        for (file, (name, target)) in read.iter().zip(links) {
+            assert_eq!(file.path, name);
+            assert_eq!(file.status, FileStatus::Added);
+            assert_eq!(file.modes, modes(None, Some(LINK)), "{name}");
+            assert!(file.is_link() && !file.binary && file.unread.is_none());
+            assert_eq!((file.adds(), file.dels()), (1, 0), "{name}");
+            let line = &file.hunks[0].lines[0];
+            assert_eq!((line.text.as_str(), line.no_newline), (target, true));
+            assert_eq!(file.link_target().as_deref(), Some(target));
+        }
+        assert_eq!(
+            std::fs::read_to_string(outside.0.join("secret.txt")).unwrap(),
+            "one\ntwo\nthree\n"
+        );
+    }
+
+    #[test]
+    fn a_repository_inside_is_named_and_not_read() {
+        let repo = Scratch::new("nested");
+        std::fs::create_dir_all(repo.0.join("inner/.git")).unwrap();
+        let file = added_file(&repo.0, "inner/");
+        assert_eq!(file.path, "inner/");
+        assert!(file.is_repository() && file.hunks.is_empty() && file.unread.is_none());
+        assert!(!added_file(&repo.0, "other").is_repository());
     }
 
     #[test]
