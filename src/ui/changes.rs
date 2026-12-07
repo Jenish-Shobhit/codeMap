@@ -94,6 +94,9 @@ fn heading(file: &FileDiff, t: &Theme) -> Vec<Span> {
 }
 
 fn without_hunks(file: &FileDiff) -> (String, bool) {
+    if let Some(said) = diff::without_text(file) {
+        return (said, false);
+    }
     match (&file.unread, file.status) {
         (Some(why), _) => (why.says(), true),
         (None, FileStatus::Renamed) => ("renamed, content unchanged".into(), false),

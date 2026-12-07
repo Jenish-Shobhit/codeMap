@@ -1,0 +1,48 @@
+
+  main   no upstream                                      crlf.txt   +2 −2   line endings changed · LF → CRLF    not staged                         hunk 1 of 1
+ last 7eadac4 initial                                 2m
+ ███████████████████████████████████████████████████████  @@ lines 1–2
+ 0 staged · 5 not staged                                     1      − unchanged
+                                                             2      − second
+ staged · 0                                                       1 + unchanged␍
+                                                                  2 + second␍
+ not staged · 5                      +8 −8
+ ./
+ M both.txt                          +1 −1     ████
+ M crlf.txt                          +2 −2     ████████
+ M long.txt                          +1 −1     ████
+ M mixed.txt                         +2 −2     ████████
+ M tolf.txt                          +2 −2     ████████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

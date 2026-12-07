@@ -1,0 +1,48 @@
+
+  main   no upstream                                      zero   +1   link → /dev/zero    untracked
+ last 7973faa initial                                 2m
+ ███████████████████████████████████████████████████████  @@ line 1
+ 0 staged · 3 not staged · 3 of them new                          1 + /dev/zero
+
+ staged · 0
+
+ not staged · 3                      +20002
+ ./
+ ? big.log                           +20000    ████████
+ ? pipe.txt                          +1        █
+ ? zero                              +1        █
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

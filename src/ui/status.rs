@@ -75,6 +75,9 @@ fn without_hunks(file: &FileDiff) -> String {
     if let Some(why) = &file.unread {
         return why.says();
     }
+    if let Some(said) = diff::without_text(file) {
+        return said;
+    }
     match file.status {
         _ if file.binary => "binary",
         FileStatus::Renamed => "renamed, content unchanged",

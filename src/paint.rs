@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::git::diff::gains_a_carriage_return;
 use crate::git::{Hunk, LineKind};
-use crate::syntax::{Highlighter, Lang, Span};
+use crate::syntax::{Highlighter, Kind, Lang, Span};
 use crate::ui::text::columns;
 use crate::util;
 use crate::words;
@@ -64,10 +65,13 @@ impl Side {
     }
 }
 
+pub const CARRIAGE_RETURN: &str = "␍";
+
 struct Painted {
     edge: u64,
     kinds: Vec<LineKind>,
     shown: Vec<String>,
+    ending: Vec<Option<usize>>,
     spans: Vec<Option<Vec<Span>>>,
     widths: Vec<Option<usize>>,
     partner: Vec<Option<usize>>,
@@ -88,23 +92,51 @@ fn language(path: &str, hunk: &Hunk) -> Option<Lang> {
     Lang::detect(path, first)
 }
 
+fn without_mark(shown: &str, ending: Option<usize>) -> &str {
+    &shown[..ending.unwrap_or(shown.len())]
+}
+
+fn with_mark(mut spans: Vec<Span>, ending: Option<usize>) -> Vec<Span> {
+    if let Some(start) = ending {
+        spans.push(Span {
+            start,
+            end: start + CARRIAGE_RETURN.len(),
+            kind: Kind::Marker,
+        });
+    }
+    spans
+}
+
 impl Painted {
     fn new(path: &str, hunk: &Hunk, edge: u64) -> Painted {
         let lang = language(path, hunk);
         let kinds: Vec<LineKind> = hunk.lines.iter().map(|l| l.kind).collect();
         let mut partner = vec![None; kinds.len()];
+        let mut shown: Vec<String> = hunk
+            .lines
+            .iter()
+            .map(|l| util::sanitize_line(&l.text))
+            .collect();
+        let mut ending = vec![None; kinds.len()];
         for (removed, added) in words::pairs(&kinds) {
             partner[removed] = Some(added);
             partner[added] = Some(removed);
+            let (old, new) = (&hunk.lines[removed].text, &hunk.lines[added].text);
+            let marked = if gains_a_carriage_return(old, new) {
+                added
+            } else if gains_a_carriage_return(new, old) {
+                removed
+            } else {
+                continue;
+            };
+            ending[marked] = Some(shown[marked].len());
+            shown[marked].push_str(CARRIAGE_RETURN);
         }
         let count = kinds.len();
         Painted {
             edge,
-            shown: hunk
-                .lines
-                .iter()
-                .map(|l| util::sanitize_line(&l.text))
-                .collect(),
+            shown,
+            ending,
             kinds,
             spans: vec![None; count],
             widths: vec![None; count],
@@ -122,7 +154,7 @@ impl Painted {
         };
         let takes = side.takes;
         let Some(highlighter) = side.highlighter.as_mut() else {
-            self.spans[i] = Some(Vec::new());
+            self.spans[i] = Some(with_mark(Vec::new(), self.ending[i]));
             return;
         };
         while side.fed <= i {
@@ -132,14 +164,14 @@ impl Painted {
             if kind != LineKind::Context && kind != takes {
                 continue;
             }
-            let spans = highlighter.line(&self.shown[at]);
+            let spans = highlighter.line(without_mark(&self.shown[at], self.ending[at]));
             let keeps = takes != LineKind::Del || kind == LineKind::Del;
             if keeps && self.spans[at].is_none() {
-                self.spans[at] = Some(spans);
+                self.spans[at] = Some(with_mark(spans, self.ending[at]));
             }
         }
         if self.spans[i].is_none() {
-            self.spans[i] = Some(Vec::new());
+            self.spans[i] = Some(with_mark(Vec::new(), self.ending[i]));
         }
     }
 
@@ -155,7 +187,11 @@ impl Painted {
             LineKind::Del => (i, other),
             _ => (other, i),
         };
-        let found = words::changed(&self.shown[old], &self.shown[new]).unwrap_or_default();
+        let found = words::changed(
+            without_mark(&self.shown[old], self.ending[old]),
+            without_mark(&self.shown[new], self.ending[new]),
+        )
+        .unwrap_or_default();
         self.marks[old] = Some(found.old);
         self.marks[new] = Some(found.new);
     }
