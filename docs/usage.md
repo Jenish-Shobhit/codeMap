@@ -229,9 +229,9 @@ commit, the history of a file and blame. The top line names the file and the
 lines it adds and removes; in Status a chip says `staged`, `not staged`,
 `untracked` or `in conflict · both changed`, and the right end says `hunk 2 of 4` (in Review, `✓ 1 of 4
 reviewed`). When the pane is narrow, the file's name and its counts stay:
-the place in a long line goes first, then `✓ 1 of 4 reviewed` becomes `✓ 1/4`
-and goes, or `hunk 2 of 4` goes, then the chip, and only then is the name cut
-at its start. Each hunk starts with a heading in blue-green: the function git
+`✓ 1 of 4 reviewed` becomes `✓ 1/4`, the chip loses its words and then goes,
+long words about what changed are cut, then `hunk 2 of 4` or `✓ 1/4` goes,
+then the place in a long line, and only then is the name cut at its start. Each hunk starts with a heading in blue-green: the function git
 names for it and the lines it covers, as in `@@ fn render · 120–148`, or
 `@@ lines 1–12` when git names none. Each line has two muted numbers, its line
 in the old file and in the new one, then `−` or `+`, then the code in the

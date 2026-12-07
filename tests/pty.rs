@@ -2637,3 +2637,43 @@ fn the_real_branches_tab_says_a_merge_is_under_way_and_refuses_a_switch_in_plain
         "linkedb"
     );
 }
+
+#[test]
+fn the_real_status_list_keeps_its_title_and_folder_in_view_as_it_scrolls() {
+    let mut files: Vec<String> = Vec::new();
+    for folder in ["a", "b", "c"] {
+        for n in 0..6 {
+            files.push(format!("{folder}/{folder}{n}.txt"));
+        }
+    }
+    let listed: Vec<(&str, &str)> = files.iter().map(|path| (path.as_str(), "one\n")).collect();
+    let repo = repo_with(&listed);
+    let root = repo.path();
+    for path in &files {
+        write(root, path, "one\ntwo\n");
+    }
+    let state = TempDir::new("pty-status-scroll-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        100,
+        16,
+    );
+    let top = wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
+    assert!(!top.contains("↑ more"), "{top}");
+    press(&mut p, b"G", "c5.txt");
+    let bottom = wait_for_all(&p, &["not staged · 18", "c/", "↑ more", "c5.txt"]);
+    assert!(!bottom.contains("↓ more"), "{bottom}");
+    press(&mut p, b"g", "a0.txt");
+    let top = wait_for_all(&p, &["not staged · 18", "a/", "a0.txt", "↓ more"]);
+    assert!(!top.contains("↑ more"), "{top}");
+    press(&mut p, b"\x04", "c/c3.txt");
+    wait_for_all(&p, &["not staged · 18", "\n c/ ", "↑ more", "c4.txt"]);
+    for path in ["c/c2.txt", "c/c1.txt", "c/c0.txt", "b/b5.txt"] {
+        press(&mut p, b"k", path);
+    }
+    wait_for_all(&p, &["not staged · 18", "\n b/ ", "↑ more", "b4.txt"]);
+    quits_with_q(p);
+}

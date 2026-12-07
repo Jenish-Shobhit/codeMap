@@ -320,9 +320,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review's list title keeps what it compares and the number of files whole,
   `since HEAD · 1000 files`, from 70 columns up; the reviewed hunks beside it
   shorten first, from `reviewed 3 of 30 hunks` to `3 of 30 hunks`, `3 of 30`
-  and `3/30`, then go. The top row of the diff in Status and Review keeps the file's name and
-  its counts: the place in the line goes first, then the reviewed hunks or the
-  hunk number shorten and go, then the group or conflict words (#100).
+  and `3/30`, then go. The top row of the diff in Status and Review keeps the
+  file's name and its counts: `✓ 1 of 4 reviewed` becomes `✓ 1/4`, the chip
+  loses its words and then goes, long words about what changed are cut, then
+  the hunk number or `✓ 1/4` goes, then the place in a long line (#100).
 
 ### Security
 
