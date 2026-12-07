@@ -81,6 +81,7 @@ pub struct Place {
     path: String,
     hunk: Option<usize>,
     scroll: usize,
+    top: At,
 }
 
 fn changed_lines(hunks: &[Hunk]) -> String {
@@ -203,6 +204,7 @@ impl StatusState {
         by_folder_then_path(&mut self.unstaged);
         self.sel = self.sel.min(self.len().saturating_sub(1));
         self.scroll = 0;
+        self.top = At::START;
     }
 
     pub fn len(&self) -> usize {
@@ -274,6 +276,7 @@ impl StatusState {
         if next != self.sel {
             self.sel = next;
             self.scroll = 0;
+            self.top = At::START;
         }
     }
 
@@ -341,6 +344,7 @@ impl StatusState {
                 _ => None,
             },
             scroll: self.scroll,
+            top: self.top,
         }
     }
 
@@ -368,18 +372,21 @@ impl StatusState {
             self.focus = Focus::Rail;
         }
         self.scroll = 0;
+        self.top = At::START;
         let (Some(_), Some(file)) = (same_entry, self.selected()) else {
             return;
         };
         let rows = diff_rows(file);
-        self.scroll = match place.hunk {
+        (self.scroll, self.top) = match place.hunk {
             Some(h) => {
                 let near = h.min(file.hunks.len().saturating_sub(1));
-                rows.iter()
+                let heading = rows
+                    .iter()
                     .position(|row| *row == DiffRow::Hunk(near))
-                    .unwrap_or(0)
+                    .unwrap_or(0);
+                (heading, At::line(heading))
             }
-            None => place.scroll.min(rows.len().saturating_sub(1)),
+            None => (place.scroll.min(rows.len().saturating_sub(1)), place.top),
         };
     }
 
