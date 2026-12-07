@@ -212,7 +212,6 @@ const REVIEW: Sections = &[
     (
         "review",
         &[
-            both("r", "read the changes again"),
             body("]   [", "next or previous hunk"),
             body("}   {", "next or previous file"),
             body("space", "mark the hunk reviewed, or unmark it"),
@@ -223,6 +222,7 @@ const REVIEW: Sections = &[
             body("S", "send the comments to the agent"),
             both("s", "what counts: last turn, session, since HEAD"),
             both("a", "the next agent"),
+            both("r", "read the changes again"),
             list("enter   l →", "in the file list, go to the file's diff"),
         ],
     ),
