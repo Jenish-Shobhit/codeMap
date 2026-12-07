@@ -6786,12 +6786,7 @@ fn walking_the_worktrees_tab_writes_nothing() {
     keys::paste(&mut app, "\rjk\n");
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Quit);
     assert_eq!(before, untouched(&repo), "a worktree changed while looking");
-    let copies: Vec<_> = std::fs::read_dir(state.path().join("repos"))
-        .unwrap()
-        .flatten()
-        .flat_map(|folder| std::fs::read_dir(folder.path()).unwrap().flatten())
-        .filter(|file| file.file_name().to_string_lossy().starts_with("index"))
-        .collect();
+    let copies = index_copies_left_after_closing(state.path());
     assert!(copies.is_empty(), "{copies:?}");
 }
 

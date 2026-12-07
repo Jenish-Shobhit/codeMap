@@ -41,19 +41,6 @@ fn summary(checkout: &Checkout) -> (usize, usize, usize) {
     (all.files(), all.adds(), all.dels())
 }
 
-fn scratch_copies(state: &TempDir) -> Vec<String> {
-    let repos = state.path().join("repos");
-    let Ok(folders) = std::fs::read_dir(repos) else {
-        return Vec::new();
-    };
-    folders
-        .flatten()
-        .flat_map(|folder| std::fs::read_dir(folder.path()).unwrap().flatten())
-        .map(|file| file.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("index"))
-        .collect()
-}
-
 #[test]
 fn every_worktree_is_listed_with_its_branch_or_detached_head() {
     let repo = worktrees_repo();
@@ -401,7 +388,10 @@ fn reading_the_worktrees_writes_nothing_in_any_of_them() {
         assert!(listing.entries.iter().all(|e| e.agents.is_empty()));
     }
     assert_eq!(before, untouched(&repo), "a worktree changed while reading");
-    assert_eq!(scratch_copies(&state), Vec::<String>::new());
+    assert_eq!(
+        index_copies_left_after_closing(state.path()),
+        Vec::<String>::new()
+    );
     assert!(!repo.gone.exists(), "a missing folder is not made again");
 }
 
@@ -430,7 +420,10 @@ fn the_summaries_and_the_status_tab_can_read_one_worktree_at_once() {
             });
         }
     });
-    assert_eq!(scratch_copies(&state), Vec::<String>::new());
+    assert_eq!(
+        index_copies_left_after_closing(state.path()),
+        Vec::<String>::new()
+    );
     assert_eq!(before, untouched(&repo));
 }
 

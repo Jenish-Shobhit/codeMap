@@ -712,6 +712,20 @@ pub fn untouched(worktrees: &Worktrees) -> impl PartialEq + std::fmt::Debug {
     (fingerprint(&worktrees.main), each, worktrees.gone.exists())
 }
 
+pub fn index_copies_left_after_closing(state: &Path) -> Vec<String> {
+    codemap::git::forget_kept_index_copies();
+    let Ok(folders) = std::fs::read_dir(state.join("repos")) else {
+        return Vec::new();
+    };
+    folders
+        .flatten()
+        .flat_map(|folder| [folder.path(), folder.path().join("index-copies")])
+        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .map(|file| file.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("index") && name != "index-copies")
+        .collect()
+}
+
 pub struct FakeHerdr {
     pub socket: PathBuf,
     sent: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
