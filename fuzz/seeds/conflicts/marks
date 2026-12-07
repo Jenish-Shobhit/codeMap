@@ -1,0 +1,11 @@
+a
+<<<<<<< HEAD
+MAIN
+||||||| base
+b
+=======
+OTHER
+>>>>>>> other
+c
+======= not a mark
+<<<<<<<<

@@ -435,7 +435,7 @@ fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
         let pad = " ".repeat(indent);
         let pieces = text::wrap_ranges(&words, width - indent);
         rows.extend(pieces.into_iter().map(|range| SaidRow {
-            text: format!("{pad}{}", words[range].trim_end()),
+            text: util::truncate(&format!("{pad}{}", words[range].trim_end()), width),
             hint: label == Some(HINT),
         }));
     }

@@ -367,6 +367,7 @@ pub fn kept_apart(said: &str) -> String {
     said.lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
+        .map(|line| line.replace(BETWEEN_ROWS, &IN_PLACE_OF_HIDDEN.to_string()))
         .collect::<Vec<_>>()
         .join(&BETWEEN_ROWS.to_string())
 }

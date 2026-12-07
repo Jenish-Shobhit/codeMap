@@ -173,18 +173,18 @@ const MARK: usize = 7;
 
 pub fn is_conflict_mark(line: &str) -> bool {
     let line = line.strip_suffix('\r').unwrap_or(line);
-    let Some(first) = line.chars().next() else {
+    let Some(&first) = line.as_bytes().first() else {
         return false;
     };
-    if !matches!(first, '<' | '|' | '=' | '>') || line.len() < MARK {
+    if !matches!(first, b'<' | b'|' | b'=' | b'>') {
         return false;
     }
-    let (run, rest) = line.split_at(MARK);
-    if !run.chars().all(|c| c == first) {
+    if line.bytes().take_while(|&b| b == first).count() != MARK {
         return false;
     }
+    let rest = &line[MARK..];
     match first {
-        '=' => rest.is_empty(),
+        b'=' => rest.is_empty(),
         _ => rest.is_empty() || rest.starts_with(' '),
     }
 }
@@ -279,6 +279,9 @@ mod tests {
             ">>>>>>",
             "<<<<<<=",
             "ééééééé",
+            "=\u{1d}\u{fffd}==",
+            "<<é<<<<<",
+            "<<<<<<é",
         ] {
             assert!(!is_conflict_mark(plain), "{plain:?}");
         }
