@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::contents::Unread;
+
 pub use diff::{
     Cut, DiffLine, FileDiff, FileStatus, Hunk, LineEndings, LineKind, Modes, ADDED_FILE_BYTES,
 };
@@ -504,9 +506,75 @@ struct IndexCopy<'a> {
     path: PathBuf,
 }
 
+const OWN_FILE_MODE: u32 = 0o600;
+
+const COPYING_CHUNK: usize = 256 * 1024;
+
+#[derive(Debug)]
+enum CopyFailed {
+    Reading(String),
+    Writing(std::io::Error),
+}
+
+pub const NOT_SAID_BY_GIT: &str = "codeMap could not ";
+
+pub fn lead_for(said: &str) -> &'static str {
+    match said.starts_with(NOT_SAID_BY_GIT) {
+        true => "",
+        false => "git: ",
+    }
+}
+
+impl CopyFailed {
+    fn said(self, scratch: &Path) -> GitError {
+        GitError(match self {
+            CopyFailed::Reading(why) => format!("{NOT_SAID_BY_GIT}read the index: {why}"),
+            CopyFailed::Writing(e) => format!(
+                "{NOT_SAID_BY_GIT}copy the index into {}: {e}",
+                scratch.display()
+            ),
+        })
+    }
+}
+
+fn reading(e: std::io::Error) -> CopyFailed {
+    CopyFailed::Reading(e.to_string())
+}
+
+fn copy_with_its_time(theirs: &Path, ours: &Path) -> Result<(), CopyFailed> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut source = match crate::contents::open_regular(theirs) {
+        Ok((source, _)) => source,
+        Err(Unread::Missing | Unread::NotRegular) => return Ok(()),
+        Err(Unread::Failed(why)) => return Err(CopyFailed::Reading(why)),
+        Err(other) => return Err(CopyFailed::Reading(other.says())),
+    };
+    let time = source
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(reading)?;
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(OWN_FILE_MODE)
+        .open(ours)
+        .map_err(CopyFailed::Writing)?;
+    let mut chunk = vec![0; COPYING_CHUNK];
+    loop {
+        let n = match std::io::Read::read(&mut source, &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(reading(e)),
+        };
+        std::io::Write::write_all(&mut copy, &chunk[..n]).map_err(CopyFailed::Writing)?;
+    }
+    copy.set_modified(time).map_err(CopyFailed::Writing)
+}
+
 impl<'a> IndexCopy<'a> {
     fn new(info: &'a RepoInfo, scratch: &Path, kind: &str) -> Result<Self, GitError> {
-        std::fs::create_dir_all(scratch).map_err(|e| GitError(e.to_string()))?;
+        std::fs::create_dir_all(scratch).map_err(|e| CopyFailed::Writing(e).said(scratch))?;
         remove_copies_of_ended_processes(scratch);
         let serial = INDEX_COPIES.fetch_add(1, Ordering::Relaxed);
         let name = format!("index.{kind}.{}.{serial}", std::process::id());
@@ -514,19 +582,9 @@ impl<'a> IndexCopy<'a> {
             info,
             path: scratch.join(name),
         };
-        let theirs = info.git_dir.join("index");
         let _ = std::fs::remove_file(&copy.path);
-        if theirs.is_file() {
-            std::fs::copy(&theirs, &copy.path).map_err(|e| GitError(e.to_string()))?;
-            let mtime = std::fs::metadata(&theirs)
-                .and_then(|m| m.modified())
-                .map_err(|e| GitError(e.to_string()))?;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(&copy.path)
-                .and_then(|f| f.set_modified(mtime))
-                .map_err(|e| GitError(e.to_string()))?;
-        }
+        copy_with_its_time(&info.git_dir.join("index"), &copy.path)
+            .map_err(|failed| failed.said(scratch))?;
         Ok(copy)
     }
 
@@ -956,6 +1014,94 @@ mod tests {
             three("/a/return\r\n/g\n.git\n").map(|lines| lines[0].clone()),
             Some("/a/return\r".to_string())
         );
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("codemap-index-copy-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_copy_of_a_read_only_index_is_ours_to_write_and_keeps_the_time_of_the_index() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("read-only");
+        let theirs = scratch.0.join("index");
+        std::fs::write(&theirs, b"DIRC index bytes").unwrap();
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&theirs)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let ours = scratch.0.join("copy");
+        copy_with_its_time(&theirs, &ours).unwrap();
+        assert_eq!(std::fs::read(&ours).unwrap(), b"DIRC index bytes");
+        assert_eq!(mode_of(&ours), OWN_FILE_MODE);
+        assert_eq!(mode_of(&theirs), 0o444);
+        let time = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        assert_eq!(time(&ours), long_ago);
+        assert_eq!(time(&theirs), long_ago);
+        assert!(matches!(
+            copy_with_its_time(&theirs, &ours),
+            Err(CopyFailed::Writing(_))
+        ));
+    }
+
+    #[test]
+    fn no_copy_is_made_of_an_index_that_is_missing_or_not_a_regular_file() {
+        let scratch = Scratch::new("not-a-file");
+        let ours = scratch.0.join("copy");
+        copy_with_its_time(&scratch.0.join("missing"), &ours).unwrap();
+        assert!(!ours.exists());
+        let pipe = scratch.0.join("pipe");
+        let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (from, to) = (pipe.clone(), ours.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(copy_with_its_time(&from, &to).is_ok());
+        });
+        let copied = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(copied, Ok(true), "a pipe is never opened to be read");
+        assert!(!ours.exists());
+    }
+
+    #[test]
+    fn an_error_codemap_met_itself_is_not_said_to_come_from_git() {
+        let scratch = Scratch::new("said");
+        let reading = CopyFailed::Reading("Permission denied (os error 13)".into());
+        let said = reading.said(&scratch.0);
+        assert_eq!(
+            said.0,
+            "codeMap could not read the index: Permission denied (os error 13)"
+        );
+        assert_eq!(lead_for(&said.0), "");
+        let writing = CopyFailed::Writing(std::io::Error::from_raw_os_error(libc::ENOSPC));
+        let said = writing.said(&scratch.0);
+        assert!(said.0.starts_with("codeMap could not copy the index into "));
+        assert!(said.0.contains(&scratch.0.display().to_string()));
+        assert_eq!(lead_for(&said.0), "");
+        assert_eq!(lead_for("fatal: unable to read tree"), "git: ");
     }
 
     #[test]

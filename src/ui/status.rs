@@ -58,7 +58,7 @@ pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     app.status
         .error
         .as_ref()
-        .map(|e| ("git: ", e.clone(), t.del))
+        .map(|e| (crate::git::lead_for(e), e.clone(), t.del))
 }
 
 #[derive(Clone, Copy)]
