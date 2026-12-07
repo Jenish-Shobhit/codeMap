@@ -270,6 +270,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own that is not tracked is marked `repository` and says `a repository of
   its own · not tracked here`, as Status does; before, it was called a
   submodule, `not added yet` (#101).
+- A carriage return inside a line of a file shows as a muted `␍`, one column
+  wide, in a diff, the Files preview, blame and a commit's message; before,
+  `alpha\rbeta` read `alphabeta` (#102).
+- A commit that `git replace` put in place of another says `replaced with git
+  replace` as a quiet note; before, `replaced` was drawn as a local branch.
+  Any other mark git puts on a commit that is not a branch or a tag is a note
+  too (#102).
+- A box drawn over wide text, such as Chinese or Japanese, keeps its left
+  border; before, a character the edge cut was drawn over it. This holds for
+  the keys box, every question and the commit box (#102).
+- A merge commit's page says what it merged into what and that its diff is
+  against the first parent: `merge of feature into 1a2b3c4 · diff against the
+  first parent` (#102).
 
 ### Security
 

@@ -269,6 +269,8 @@ messages, authors, branch and tag names, in Branches and Worktrees the branch
 and remote names, pull request titles, commit subjects, authors and agent
 names, and in Blame the authors and commit subjects; elsewhere they are drawn
 as they are, so a worktree's path can show reordered. The
+text of a file (a diff, the Files preview, Blame) and a commit's message show
+a carriage return inside a line as `␍`. The
 Files preview and Blame colour a file after this cleaning and change only the
 colour of what they draw, never the characters. codeMap writes one
 sequence

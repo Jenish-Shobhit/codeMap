@@ -235,7 +235,8 @@ CRLF` when only the line
 endings changed, and `link → target` for a link. A change of mode with no
 text says the same in place of the diff. Where a removed and an added line
 differ only by a carriage return at the end, a muted `␍` marks the side that
-has it. A new link, not yet tracked, shows as git will add it: one line, the
+has it. A carriage return inside a line is a muted `␍` too, one column wide,
+in a diff, the Files preview, blame and a commit's message: `alpha␍beta`. A new link, not yet tracked, shows as git will add it: one line, the
 path it points at; codeMap never reads the file it leads to. A repository
 inside the worktree is listed as git lists it, `nested/`, and says it is a
 repository of its own.
@@ -377,7 +378,9 @@ most recent are only part of the history. All branches means the local
 branches, the remote branches, the tags and `HEAD`; stashes and notes are not
 listed. The header counts every local branch, listed or not. In a shallow
 clone the oldest commit git has says `shallow · history ends here`, since the
-commits before it were not copied.
+commits before it were not copied. A commit that `git replace` put in place of
+another says `replaced with git replace`; any other mark git puts on a commit
+that is not a branch or a tag is shown the same quiet way, never as a chip.
 
 On the right, the selected commit: its whole subject and message, the short
 sha, author, date and age, all its chips over as many rows as they need, the
@@ -388,7 +391,11 @@ chosen file's diff on the right, drawn [as in Status](#reading-a-diff). `j`
 jump between hunks, `l` `h` scroll long lines sideways, and `backspace`,
 `esc`, or `h` at the left edge go back to the history on the same commit.
 `e`, `E`, `b` and `o` open the chosen file, `L` shows its history and `A` its
-blame.
+blame. A merge commit says under its sha what it merged into what, by branch
+name when one points at the parent and by short sha otherwise, and that its
+files and diff are against the first parent: `merge of feature into 1a2b3c4 ·
+diff against the first parent`. An octopus merge names every parent it
+merged.
 
 When the commit's message is longer than its subject, the left side shows the
 first lines of the message under the subject, as many as leave room for six
