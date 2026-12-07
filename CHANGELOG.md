@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The commit box scrolls, so a long message stays workable. Its body wraps
+  long lines between words and follows the caret, its first and last rows
+  end with `↑ more` or `↓ more` when there is more above or below, and what
+  you type and paste goes in at the caret. `←` `→` move the caret a
+  character, `Home` `End` to the ends of the line, and in the body `↑` `↓` a
+  row and `PgUp` `PgDn` a page. A long subject shows the part around the
+  caret (#124).
+
+### Fixed
+
+- The commit box hands its message to git on standard input. Before, a body
+  longer than 128 KiB could not be committed on Linux, and on macOS git
+  changed a letter typed with a separate accent into the one character that
+  looks the same.
+
 ## [0.3.0] - 2026-12-08
 
 The Git popup is redrawn to be read at a glance: Status opens on the branch
@@ -70,13 +87,6 @@ in 0.2.0, listed under Security, so update.
   first, then the date, then the sha. `enter` marks the blamed line in its
   commit's diff and opens the diff on it, and `G` and `End` now work there
   too (#65).
-- The commit box scrolls, so a long message stays workable. Its body wraps
-  long lines between words and follows the caret, its first and last rows
-  end with `↑ more` or `↓ more` when there is more above or below, and what
-  you type and paste goes in at the caret. `←` `→` move the caret a
-  character, `Home` `End` to the ends of the line, and in the body `↑` `↓` a
-  row and `PgUp` `PgDn` a page. A long subject shows the part around the
-  caret (#124).
 
 ### Changed
 
@@ -454,10 +464,6 @@ in 0.2.0, listed under Security, so update.
   lines that are there at that moment, and says
   `a.py changed since the list was read · nothing asked` when the row is no
   longer in the list.
-- The commit box hands its message to git on standard input. Before, a body
-  longer than 128 KiB could not be committed on Linux, and on macOS git
-  changed a letter typed with a separate accent into the one character that
-  looks the same.
 
 ### Security
 
