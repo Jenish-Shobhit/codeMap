@@ -987,3 +987,99 @@ fn a_file_that_became_a_submodule_is_one_row_that_keeps_its_text() {
     assert!(lib[0].submodule.is_none());
     assert_eq!(lib[0].adds() + lib[0].dels(), 2);
 }
+
+fn changed_in_each_group() -> TempDir {
+    let repo = repo_with(&[("f.txt", "a\nb\n"), ("deep/g.txt", "one\n")]);
+    write(repo.path(), "f.txt", "a\nB\n");
+    write(repo.path(), "staged.txt", "new\n");
+    git(repo.path(), &["add", "staged.txt"]);
+    write(repo.path(), "deep/new.txt", "two\n");
+    repo
+}
+
+fn the_index_of(repo: &Path) -> (Vec<u8>, std::time::SystemTime) {
+    let index = repo.join(".git/index");
+    let time = std::fs::metadata(&index).unwrap().modified().unwrap();
+    (std::fs::read(&index).unwrap(), time)
+}
+
+fn reads_in_full(repo: &Path) {
+    let status = status_of(repo);
+    assert_eq!(shown(&status.staged), ["A staged.txt +1 -0"]);
+    assert_eq!(
+        shown(&status.unstaged),
+        ["? deep/new.txt +1 -0", "M f.txt +1 -1"]
+    );
+    assert_eq!(status.tip.last.unwrap().subject, "initial");
+    let since_head: Vec<String> = since_head_of(repo).iter().map(|f| f.path.clone()).collect();
+    assert_eq!(since_head, ["deep/new.txt", "f.txt", "staged.txt"]);
+}
+
+#[test]
+fn a_repository_that_cannot_be_written_shows_its_status_and_its_changes_and_its_index_is_untouched()
+{
+    for taken_from in [".git", ""] {
+        let repo = changed_in_each_group();
+        let before = the_index_of(repo.path());
+        let Some(read_only) = ModesTaken::write_from_all_of(&repo.path().join(taken_from)) else {
+            return;
+        };
+        reads_in_full(repo.path());
+        drop(read_only);
+        assert_eq!(the_index_of(repo.path()), before, "{taken_from:?}");
+    }
+}
+
+#[test]
+fn a_locked_index_or_an_objects_folder_that_cannot_be_listed_still_reads() {
+    let repo = changed_in_each_group();
+    let lock = repo.path().join(".git/index.lock");
+    std::fs::write(&lock, "held by another git\n").unwrap();
+    let before = the_index_of(repo.path());
+    reads_in_full(repo.path());
+    assert_eq!(the_index_of(repo.path()), before);
+    assert_eq!(std::fs::read(&lock).unwrap(), b"held by another git\n");
+    std::fs::remove_file(&lock).unwrap();
+    let Some(_unlisted) = ModesTaken::read_from(&repo.path().join(".git/objects")) else {
+        return;
+    };
+    reads_in_full(repo.path());
+}
+
+#[test]
+fn a_repository_with_no_index_yet_reads_when_its_git_folder_cannot_be_written() {
+    let repo = TempDir::new("no-index-yet");
+    git(repo.path(), &["init", "-q"]);
+    write(repo.path(), "a.txt", "one\n");
+    assert!(!repo.path().join(".git/index").exists());
+    let Some(_read_only) = ModesTaken::write_from_all_of(&repo.path().join(".git")) else {
+        return;
+    };
+    let status = status_of(repo.path());
+    assert_eq!(shown(&status.unstaged), ["? a.txt +1 -0"]);
+    assert_eq!(shown(&since_head_of(repo.path())), ["A a.txt +1 -0"]);
+}
+
+#[test]
+fn an_index_that_cannot_be_read_is_said_with_what_codemap_was_doing() {
+    let repo = changed_in_each_group();
+    let Some(_unreadable) = ModesTaken::read_from(&repo.path().join(".git/index")) else {
+        return;
+    };
+    let state = TempDir::new("unreadable-index-state");
+    let info = git::discover(repo.path()).unwrap();
+    let scratch = Store::new(state.path()).shadow(&info).dir;
+    let said = [
+        git::status(&info, &scratch).unwrap_err(),
+        git::diff_head(&info, &scratch).unwrap_err(),
+    ];
+    for error in said {
+        assert!(
+            error.0.starts_with("codeMap could not read the index: "),
+            "{error}"
+        );
+        assert!(error.0.len() > "codeMap could not read the index: ".len());
+        assert_eq!(git::lead_for(&error.0), "");
+    }
+    assert_eq!(git::lead_for("fatal: not a git repository"), "git: ");
+}

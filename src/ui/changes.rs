@@ -53,7 +53,7 @@ pub(super) fn notice(app: &App) -> Option<(String, Color)> {
         return Some(("reading git status…".into(), t.muted));
     }
     if let Some(e) = &app.diff_error {
-        return Some((format!("git: {e}"), t.del));
+        return Some((format!("{}{e}", crate::git::lead_for(e)), t.del));
     }
     if !app.diffs.is_empty() {
         return None;

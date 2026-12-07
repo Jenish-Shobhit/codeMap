@@ -39,7 +39,7 @@ In Files and Review it ends with what counts as changed, which `s` switches:
 session, `since HEAD · 1a2b3c4` for everything since the last commit, and
 `since HEAD · no turn checkpoint yet` until codeMap has recorded a turn.
 
-A popup narrower than 70 columns shows one pane at a time, the list first and
+A popup narrower than 76 columns shows one pane at a time, the list first and
 across the whole width. `tab`, or the key that steps into the diff, preview or
 details (`l`, `enter`), shows the other pane; `tab` again, `esc` or `h` at the
 left edge come back to the list. Review opens on its file list there. Tabs
@@ -194,8 +194,10 @@ with no commits yet say so. Then one bar splits what changed into files in
 conflict (orange), staged (green), not staged (yellow) and new files
 (blue-green), and a line counts them: `3 staged · 3 not staged · 1 of them
 new`. When the list is narrow the line shortens and keeps every number whole:
-`3 staged · 3 not staged · 1 new`, then `3 staged · 3 not · 1 new`, then
-`3 · 3 · 1` in the same colours. A clean tree has no bar. A bare repository has no working folder, and
+`3 staged · 3 not staged · 1 new`, then `3 staged · 3 not · 1 new`; then a
+count of nothing gives up its words, `2 conflict · 0 · 1 not`, then the others
+from the right, `2 conflict · 0 · 1`, and only where nothing else fits is it
+`2 · 0 · 1`, each number in its own colour. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
@@ -213,8 +215,13 @@ keep a row of room above and below it. The first rows always name the group
 and the folder of the top file, as in `not staged · 3` and `src/`; `↑ more`
 at their right says there are rows above, and `↓ more` on the last row that
 there are rows below. A long folder keeps its end, `…/d38/d39/`. In a very
-short pane the folder goes first, then the group's title, and the selected
-file always stays.
+short pane the blank row above the lists goes first, then the folder, then the
+group's title, and the selected file always stays. A file row without its
+folder above names the file with its folder, `deep/a/b/c/au.txt` or
+`…/c/au.txt`; without its group's title it says `staged` or `not staged` at
+its right (a file in conflict already says what happened to it); and where no
+`↑ more` or `↓ more` row has room, `↑`, `↓` or `↑↓` at its right end say that
+rows are hidden.
 
 `space` stages the selected file, or unstages it when it is in the staged
 list. In the diff, `]` and `[` move between hunks, the heading of the hunk
@@ -553,7 +560,7 @@ eight and ends with `and N more` for the rest. Words too long for the pane wrap
 between their parts. When the details are longer than the pane, `tab` steps
 into them and the moving keys scroll them, with `↑ more` and `↓ more` on rows
 of their own for what is hidden; `tab`, `esc`, `h` and `←` go back to the
-list. Below 70 columns, where the details fill the popup, the moving keys
+list. Below 76 columns, where the details fill the popup, the moving keys
 scroll them whenever they are longer than it. These are read in the background when you
 select the branch, once until the list is read again. The default branch is
 where `origin/HEAD` points, else `main`, else `master`; selected, it says so.

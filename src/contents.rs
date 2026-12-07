@@ -41,7 +41,7 @@ fn unread(e: std::io::Error) -> Unread {
     }
 }
 
-fn open_regular(path: &Path) -> Result<(File, u64), Unread> {
+pub(crate) fn open_regular(path: &Path) -> Result<(File, u64), Unread> {
     if !std::fs::metadata(path).map_err(unread)?.is_file() {
         return Err(Unread::NotRegular);
     }

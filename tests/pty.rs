@@ -3180,3 +3180,20 @@ fn the_smallest_question_box_still_says_y_deletes_and_only_y_deletes() {
     assert!(!root.join("notes.md").exists());
     quits_with_q(p);
 }
+
+#[test]
+fn status_and_review_read_a_repository_whose_git_folder_cannot_be_written() {
+    let repo = repo_with(&[("f.txt", "a\nb\n")]);
+    write(repo.path(), "f.txt", "a\nB\n");
+    let state = TempDir::new("pty-read-only-state");
+    let Some(_read_only) = ModesTaken::write_from_all_of(&repo.path().join(".git")) else {
+        return;
+    };
+    let mut p = page_on(repo.path(), &state, "status", 120, 14);
+    let screen = wait_for_all(&p, &["main", "not staged · 1", "M f.txt", "hunk 1 of 1"]);
+    assert!(!screen.contains("Permission denied"), "{screen}");
+    press(&mut p, b"2", "since HEAD · 1 file");
+    let screen = wait_for_all(&p, &["M f.txt", "0 of 1 reviewed"]);
+    assert!(!screen.contains("Permission denied"), "{screen}");
+    quits_with_q(p);
+}

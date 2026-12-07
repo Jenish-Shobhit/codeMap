@@ -390,6 +390,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `?` box wraps what a key does under its own column in a narrow popup,
   and scrolls with every moving key: `j` `k`, `ctrl d` `ctrl u`, `PgDn` `PgUp`,
   `g` `G`. Before, below 74 columns it cut the words off (#111).
+- Status and Review read a repository whose `.git` cannot be written, with
+  its branch and its lists. Before, they showed only `git: Permission denied
+  (os error 13)`. An index codeMap cannot read is said with what it was doing,
+  `codeMap could not read the index: …` (#112).
+- In a Status popup of 8 or 9 rows the selected file still says its folder,
+  `deep/a/b/c/au.txt`, its group, `staged` or `not staged`, and `↑↓` when rows
+  are hidden; the blank row above the lists gives way first. Before, the list
+  was one bare file name (#112).
+- The Status count line keeps its words wherever they fit, `17 conflict · 0 ·
+  1 not` at 80 columns; before, it fell to `17 · 0 · 1` there (#112).
+- Two panes show side by side from 76 columns; from 70 to 75 one pane reads
+  better, with History's subjects and the details of a worktree whole (#112).
 
 ### Security
 

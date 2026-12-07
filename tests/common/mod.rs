@@ -885,3 +885,86 @@ pub fn highest_word(screen: &str, mark: char) -> Option<u32> {
         .filter_map(|digits| digits.parse().ok())
         .max()
 }
+
+pub struct ModesTaken(Vec<(PathBuf, u32)>);
+
+const WRITE_BITS: u32 = 0o222;
+const READ_BITS: u32 = 0o444;
+
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+}
+
+fn everything_under(folder: &Path) -> Vec<PathBuf> {
+    let mut found = vec![folder.to_path_buf()];
+    let mut at = 0;
+    while at < found.len() {
+        let here = found[at].clone();
+        at += 1;
+        if std::fs::symlink_metadata(&here).unwrap().is_dir() {
+            let mut inside: Vec<PathBuf> = std::fs::read_dir(&here)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .collect();
+            inside.sort();
+            found.extend(inside);
+        }
+    }
+    found
+        .into_iter()
+        .filter(|path| !std::fs::symlink_metadata(path).unwrap().is_symlink())
+        .collect()
+}
+
+impl ModesTaken {
+    fn taking(paths: Vec<PathBuf>, bits: u32) -> ModesTaken {
+        let kept = paths
+            .into_iter()
+            .map(|path| {
+                let mode = mode_of(&path);
+                (path, mode)
+            })
+            .collect();
+        let taken = ModesTaken(kept);
+        for (path, mode) in &taken.0 {
+            set_mode(path, mode & !bits);
+        }
+        taken
+    }
+
+    pub fn write_from_all_of(folder: &Path) -> Option<ModesTaken> {
+        let taken = ModesTaken::taking(everything_under(folder), WRITE_BITS);
+        let probe = folder.join(".can-it-still-be-written");
+        let still_writable = std::fs::write(&probe, "").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        (!still_writable).then_some(taken)
+    }
+
+    pub fn read_from(path: &Path) -> Option<ModesTaken> {
+        let taken = ModesTaken::taking(vec![path.to_path_buf()], READ_BITS);
+        let still_readable = match std::fs::symlink_metadata(path).unwrap().is_dir() {
+            true => std::fs::read_dir(path).is_ok(),
+            false => std::fs::File::open(path).is_ok(),
+        };
+        (!still_readable).then_some(taken)
+    }
+}
+
+impl Drop for ModesTaken {
+    fn drop(&mut self) {
+        for (path, mode) in self.0.iter().rev() {
+            set_mode(path, *mode);
+        }
+    }
+}
