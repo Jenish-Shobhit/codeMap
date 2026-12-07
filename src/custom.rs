@@ -248,7 +248,7 @@ impl Reader {
             Err(Unread::NotRegular) => Some(Err(NotRead::NotRegular)),
             Err(Unread::TooLarge(size)) if size > cap => Some(Err(NotRead::TooLarge(size))),
             Err(Unread::TooLarge(size)) => Some(Err(NotRead::OverBudget(size))),
-            Err(Unread::Missing | Unread::Failed(_)) => None,
+            Err(Unread::Missing | Unread::Failed(_) | Unread::NotReadByGit) => None,
         }
     }
 

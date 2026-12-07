@@ -89,6 +89,10 @@ impl CommitBox {
         };
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.subject.trim().is_empty() && self.body.trim().is_empty()
+    }
+
     pub fn message(&self) -> Option<(String, String)> {
         let subject = self.subject.trim();
         (!subject.is_empty()).then(|| (subject.to_string(), self.body.trim_end().to_string()))

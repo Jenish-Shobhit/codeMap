@@ -11,6 +11,7 @@ pub enum Unread {
     NotRegular,
     TooLarge(u64),
     Failed(String),
+    NotReadByGit,
 }
 
 impl Unread {
@@ -18,6 +19,7 @@ impl Unread {
         match self {
             Unread::Missing => "no such file".to_string(),
             Unread::NotRegular => "not a regular file".to_string(),
+            Unread::NotReadByGit => "git cannot read it (not a regular file)".to_string(),
             Unread::TooLarge(size) => format!("too large to show · {}", human_size(*size)),
             Unread::Failed(why) => format!("cannot read this file: {why}"),
         }
