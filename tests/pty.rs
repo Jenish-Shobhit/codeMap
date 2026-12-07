@@ -2195,11 +2195,18 @@ fn status_shows_a_mode_line_endings_and_a_link_as_they_changed_and_writes_only_t
         assert_eq!(read, "secret one\nsecret two\n", "{why}");
     };
     let state = TempDir::new("pty-kinds-of-change-state");
+    let stubs = TempDir::new("pty-kinds-of-change-stubs");
+    git_made_slow(stubs.path());
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let state_s = state.path().display().to_string();
     let root_s = root.display().to_string();
     let mut p = spawn(
         &[&root_s, "--view", "status"],
-        &[("CODEMAP_STATE_DIR", &state_s)],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
         120,
         30,
     );
