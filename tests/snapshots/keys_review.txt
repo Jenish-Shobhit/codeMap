@@ -7,6 +7,7 @@
 │                                                                      │
 │ review                                                               │
 │  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  r                read the changes again                             │
 │  ]   [            next or previous hunk                              │
 │  }   {            next or previous file                              │
 │  space            mark the hunk reviewed, or unmark it               │

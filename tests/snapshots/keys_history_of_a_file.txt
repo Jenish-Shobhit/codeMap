@@ -14,6 +14,7 @@
 │  y                copy its full sha                                  │
 │  e   E   b   o    open the file                                      │
 │  A                blame the file                                     │
+│  r                read the file's history again                      │
 │                                                                      │
 │ long lines                                                           │
 │  l →   h ←        in the diff, scroll sideways                       │

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::again::{Page, ReadAgain};
 use crate::ask::Ask;
 use crate::blame::BlamePage;
 use crate::branches::{BranchesState, Pulls};
@@ -292,6 +293,7 @@ pub struct ChangesState {
     pub focus: Focus,
     pub list_scroll: usize,
     pub keep: Option<String>,
+    pub again: ReadAgain,
 }
 
 #[derive(Debug, Default)]
@@ -316,6 +318,7 @@ pub struct HistoryState {
     pub on_message: bool,
     pub focus: Focus,
     pub details: bool,
+    pub again: ReadAgain,
 }
 
 impl HistoryState {
@@ -335,6 +338,15 @@ impl HistoryState {
                 Some(e)
             }
         }
+    }
+
+    pub(crate) fn select_again(&mut self, sha: Option<String>) {
+        let found = sha.and_then(|sha| self.commits.iter().position(|c| c.sha == sha));
+        if found.is_none() {
+            self.show_diff = false;
+        }
+        let last = self.commits.len().saturating_sub(1);
+        self.sel = found.unwrap_or(self.sel.min(last));
     }
 
     fn should_read_detail_of(&self, sha: &str) -> bool {
@@ -715,6 +727,7 @@ impl App {
                 if set.scope != self.scope {
                     return;
                 }
+                let asked_again = self.changes.again.answered();
                 let shown = self
                     .changes
                     .keep
@@ -738,6 +751,9 @@ impl App {
                 self.diffs_loaded = true;
                 self.select_again(shown);
                 self.place_files();
+                if asked_again && self.diff_error.is_none() {
+                    self.message = Some(Page::Review.read_again(self.diffs.len()));
+                }
             }
             Msg::Status(result) => {
                 self.status.load(result);
@@ -818,9 +834,14 @@ impl App {
 
     pub fn request_changes(&mut self) {
         self.diffs_loaded = false;
-        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
+        if !self.read_changes() {
             self.diffs_loaded = true;
-            return;
+        }
+    }
+
+    pub(crate) fn read_changes(&mut self) -> bool {
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
+            return false;
         };
         let scope = self.scope.clone();
         let store = self.store.clone();
@@ -830,6 +851,7 @@ impl App {
             let set = compute_changes(&store, &repo, &scope, agent.as_ref(), wanted);
             let _ = tx.send(Msg::Changes(Box::new(set)));
         });
+        true
     }
 
     pub fn request_status(&mut self) {
@@ -895,10 +917,6 @@ impl App {
             return;
         };
         let reach = self.history.reach;
-        if self.history.keep.is_none() {
-            let shown = self.history.commits.get(self.history.sel);
-            self.history.keep = shown.map(|c| c.sha.clone());
-        }
         self.spawn(move |tx| {
             let (commits, total) = if repo.head.is_none() {
                 (Ok(Vec::new()), 0)
@@ -933,9 +951,12 @@ impl App {
         if reach != self.history.reach {
             return;
         }
+        let asked_again = self.history.again.answered();
         self.history.branches = branches;
         self.history_loaded = true;
-        let kept = self.history.keep.take();
+        let shown = self.history.commits.get(self.history.sel);
+        let shown = shown.map(|c| c.sha.clone());
+        let kept = self.history.keep.take().or(shown);
         match commits {
             Ok(c) => {
                 self.history.rows = graph::layout(&c);
@@ -944,15 +965,13 @@ impl App {
             }
             Err(e) => self.history.error = Some(e),
         }
-        let last = self.history.commits.len().saturating_sub(1);
-        let found = kept.and_then(|sha| self.history.commits.iter().position(|c| c.sha == sha));
-        if found.is_none() {
-            self.history.show_diff = false;
-        }
-        self.history.sel = found.unwrap_or(self.history.sel.min(last));
+        self.history.select_again(kept);
         self.history.total = total;
         self.history.worktrees = worktrees;
         self.refresh_find();
+        if asked_again && self.history.error.is_none() {
+            self.message = Some(Page::History.read_again(self.history.commits.len()));
+        }
     }
 
     pub fn request_commit_diff(&mut self, sha: String) {

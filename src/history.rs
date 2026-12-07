@@ -1,3 +1,4 @@
+use crate::again::Page;
 use crate::app::{App, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT};
 use crate::git::{self, branch, graph, Commit, FileCommit, FileDiff};
 use crate::open;
@@ -271,7 +272,7 @@ impl App {
         })
     }
 
-    fn request_file_history(&mut self) {
+    pub(crate) fn request_file_history(&mut self) {
         let (Some(repo), Some(file)) = (self.repo.clone(), self.file_history.as_ref()) else {
             return;
         };
@@ -295,16 +296,22 @@ impl App {
             return;
         };
         file.loaded = true;
+        let asked_again = file.log.again.answered();
         match read {
             Ok(touched) => {
+                let shown = file.log.commits.get(file.log.sel).map(|c| c.sha.clone());
                 file.copied = touched.iter().map(|t| t.copied).collect();
                 let (commits, paths) = touched.into_iter().map(|t| (t.commit, t.paths)).unzip();
                 file.log.commits = commits;
                 file.paths = paths;
                 file.log.total = file.log.commits.len();
                 file.log.error = None;
+                file.log.select_again(shown);
             }
             Err(e) => file.log.error = Some(e),
+        }
+        if asked_again && file.log.error.is_none() {
+            self.message = Some(Page::FileHistory.read_again(file.log.commits.len()));
         }
     }
 

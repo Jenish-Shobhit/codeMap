@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::again::{Page, ReadAgain};
 use crate::app::{App, Location, Msg, View};
 use crate::details::Details;
 use crate::git::worktree::{self, Checkout};
@@ -135,7 +136,7 @@ pub struct WorktreesState {
     pub scroll: usize,
     pub asks: u64,
     pub outdated: bool,
-    pub asked_again: bool,
+    pub again: ReadAgain,
     pub details: bool,
     pub pane: Details,
 }
@@ -202,13 +203,6 @@ impl WorktreesState {
 
 const NAMED_IN_A_MESSAGE: usize = 40;
 
-fn read_again(found: usize) -> String {
-    format!(
-        "read {} again",
-        util::plural(found, "worktree", "worktrees")
-    )
-}
-
 pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
     util::plain_line(&util::tilde(path, home))
 }
@@ -249,15 +243,9 @@ impl App {
         }
         let showing = self.root.clone();
         self.worktrees.load(read, &showing);
-        if std::mem::take(&mut self.worktrees.asked_again) && self.worktrees.error.is_none() {
-            self.message = Some(read_again(self.worktrees.entries.len()));
+        if self.worktrees.again.answered() && self.worktrees.error.is_none() {
+            self.message = Some(Page::Worktrees.read_again(self.worktrees.entries.len()));
         }
-    }
-
-    pub fn read_worktrees_again(&mut self) {
-        self.worktrees.asked_again = true;
-        self.worktrees_entered();
-        self.drain_if_sync();
     }
 
     pub fn worktrees_move(&mut self, delta: i32) {
@@ -554,13 +542,6 @@ mod tests {
         let carried = state.carried_to_another_worktree();
         assert!(carried.outdated && carried.loaded);
         assert_eq!((carried.asks, on(&carried).as_str()), (1, "/code/wt-a"));
-    }
-
-    #[test]
-    fn reading_again_says_one_worktree_or_many() {
-        assert_eq!(read_again(0), "read 0 worktrees again");
-        assert_eq!(read_again(1), "read 1 worktree again");
-        assert_eq!(read_again(2), "read 2 worktrees again");
     }
 
     #[test]

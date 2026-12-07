@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `r` reads the page again on Status, Review, History, a file's history and
+  Branches, as it already did on Worktrees. The page stays on screen while it
+  is read, the selected row, the scroll and an open commit stay where they
+  were, and the last row says what was read, as in `read 6 files again`. A
+  second `r` before the first read is back does nothing (#123).
+
 ## [0.3.0] - 2026-12-08
 
 The Git popup is redrawn to be read at a glance: Status opens on the branch
