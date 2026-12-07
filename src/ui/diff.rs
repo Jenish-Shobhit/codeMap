@@ -111,7 +111,7 @@ pub fn kind_of_change(file: &FileDiff) -> Option<String> {
         Some(match file.link_target() {
             Some(target) => format!(
                 "link → {}",
-                util::truncate_left(&parts::shown(&target), LONGEST_SECTION)
+                util::truncate_left(&parts::shown_name(&target), LONGEST_SECTION)
             ),
             None => "link".to_string(),
         })

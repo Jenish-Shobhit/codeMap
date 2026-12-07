@@ -235,8 +235,22 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
+fn without_the_last_slash(path: &str) -> &str {
+    path.strip_suffix('/').unwrap_or(path)
+}
+
 pub fn parent_dir(file: &str) -> &str {
-    file.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+    without_the_last_slash(file)
+        .rsplit_once('/')
+        .map(|(d, _)| d)
+        .unwrap_or("")
+}
+
+pub fn file_name(path: &str) -> &str {
+    match without_the_last_slash(path).rfind('/') {
+        Some(at) => &path[at + 1..],
+        None => path,
+    }
 }
 
 pub fn extension_of(name: &str) -> Option<String> {
@@ -402,6 +416,18 @@ mod tests {
     fn fnv_is_stable() {
         assert_eq!(fnv_hex(b"codemap"), fnv_hex(b"codemap"));
         assert_ne!(fnv64(b"a"), fnv64(b"b"));
+    }
+
+    #[test]
+    fn a_repository_git_lists_with_a_slash_keeps_it_on_its_name() {
+        let split = |path| (parent_dir(path), file_name(path));
+        assert_eq!(split("src/app.rs"), ("src", "app.rs"));
+        assert_eq!(split("app.rs"), ("", "app.rs"));
+        assert_eq!(split("nested/"), ("", "nested/"));
+        assert_eq!(split("vendor/nested/"), ("vendor", "nested/"));
+        assert_eq!(split("a/b/c"), ("a/b", "c"));
+        assert_eq!(split(""), ("", ""));
+        assert_eq!(split("/"), ("", "/"));
     }
 
     #[test]

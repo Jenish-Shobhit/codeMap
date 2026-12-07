@@ -356,7 +356,7 @@ impl Columns {
 }
 
 fn name_of(file: &FileDiff) -> String {
-    parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path))
+    parts::shown_name(util::file_name(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {

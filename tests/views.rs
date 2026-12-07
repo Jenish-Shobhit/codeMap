@@ -11534,3 +11534,63 @@ fn an_untracked_link_shows_the_path_it_points_at_and_never_the_file_it_reaches()
     assert!(!shown.contains("secret one"), "{shown}");
     assert!(body_rows(&mut review)[0].starts_with("out   +1   link → "));
 }
+
+#[test]
+fn a_repository_inside_is_listed_by_its_name_with_a_slash_and_says_what_it_is() {
+    let repo = plain_git_repo(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    let inner = p.join("nested");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    write(&inner, "inner.txt", "inner\n");
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    write(p, "z.txt", "z\n");
+    let state = TempDir::new("nested-state");
+    let mut app = app_at(p, &state, View::Status);
+    let rows = rail_rows_at(&mut app, W, H);
+    let listed: Vec<&str> = rows
+        .iter()
+        .skip_while(|r| !r.starts_with("not staged"))
+        .skip(1)
+        .take(3)
+        .map(|r| r.split("  ").next().unwrap_or_default())
+        .collect();
+    assert_eq!(listed, ["./", "? nested/", "? z.txt"], "{rows:#?}");
+    select(&mut app, "nested/", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows[0].starts_with("nested/   a repository of its own    untracked"),
+        "{rows:#?}"
+    );
+    assert_eq!(rows[2], "a repository of its own");
+    let mut review = app_at(p, &state, View::Changes);
+    let rows = rail_rows_at(&mut review, W, H);
+    assert!(rows.iter().any(|r| r.starts_with("A nested/")), "{rows:#?}");
+    review_select(&mut review, "nested/");
+    assert_eq!(body_rows(&mut review)[2], "a repository of its own");
+}
+
+#[test]
+fn the_files_preview_through_an_untracked_link_marks_no_line_of_the_file_it_reaches() {
+    let kinds = kinds_repo();
+    let state = TempDir::new("kinds-added-state");
+    let mut app = kinds_app(&kinds, &state);
+    app.select_path("to-file");
+    let buf = draw(&mut app, W, H);
+    let body = ui::page_areas(buf.area, &app).body;
+    let green = (body.y..body.y + body.height)
+        .filter(|&y| buf[(body.x, y)].bg == app.theme.add_bg)
+        .count();
+    assert_eq!(green, 0, "{}", ui::buffer_text(&buf));
+    assert!(ui::buffer_text(&buf).contains("alpha"));
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy("to-file".into())
+    );
+    app.select_path("a.txt");
+    assert_eq!(
+        key(&mut app, KeyCode::Char('y')),
+        Action::Copy("a.txt".into())
+    );
+}

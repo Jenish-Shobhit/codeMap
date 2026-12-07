@@ -456,13 +456,17 @@ pub fn diff_head(info: &RepoInfo, scratch: &Path) -> Result<Vec<FileDiff>, GitEr
         }
     } else {
         for listed in list_files(&info.root)? {
-            if info.root.join(listed.path()).is_file() {
+            if is_a_file_or_a_link(&info.root.join(listed.path())) {
                 files.push(diff::added_file(&info.root, listed.path()));
             }
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+fn is_a_file_or_a_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
