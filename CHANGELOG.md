@@ -378,6 +378,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
 - `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
 - `x` refuses to discard a change when a folder now stands where the file was, or when a folder above it has become a link or a file, and says why. Before, putting the file back removed that folder with everything in it.
+- `x` deletes an untracked file only while every folder above it is still a real folder, checked when it asks and again as it deletes. Before, if a folder above the file had become a link, the file the link led to was deleted, which could be a file outside the repository.
+- `x` and `space` leave alone two paths in the index that are one file on the disk, as `README` and `readme` are where the disk does not tell case apart, and say so. Before, discarding the changes to one overwrote the other's uncommitted text.
 
 ## [0.2.0] - 2026-12-04
 
