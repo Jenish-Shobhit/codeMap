@@ -118,6 +118,9 @@ impl Discard {
             ),
             Discard::File(file) => match (file.status, file.kind_change()) {
                 (_, Some(change)) => kind_question(&file.path, change),
+                (FileStatus::Untracked, _) if file.is_link() => {
+                    Question::naming("delete the untracked link ", &file.path, "?")
+                }
                 (FileStatus::Untracked, _) => {
                     Question::naming("delete the untracked file ", &file.path, "?")
                 }
@@ -149,21 +152,17 @@ impl Discard {
                 "discarded hunk {} of {} in {}",
                 at + 1,
                 file.hunks.len(),
-                file.path
+                util::shown_name(&file.path)
             ),
-            Discard::File(file) => match (file.status, file.kind_change()) {
-                (_, Some(change)) => format!("{} is a {} again", file.path, change.was.noun()),
-                (FileStatus::Untracked, _) => format!("deleted {}", file.path),
-                (FileStatus::Deleted, _) => format!("restored {}", file.path),
-                _ => format!("discarded the changes to {}", file.path),
-            },
-        }
-    }
-
-    fn run(&self, root: &std::path::Path) -> Result<(), GitError> {
-        match self {
-            Discard::File(file) => write::discard_file(root, file),
-            Discard::Hunk(file, at) => write::discard_hunk(root, file, *at),
+            Discard::File(file) => {
+                let name = util::shown_name(&file.path);
+                match (file.status, file.kind_change()) {
+                    (_, Some(change)) => format!("{name} is a {} again", change.was.noun()),
+                    (FileStatus::Untracked, _) => format!("deleted {name}"),
+                    (FileStatus::Deleted, _) => format!("restored {name}"),
+                    _ => format!("discarded the changes to {name}"),
+                }
+            }
         }
     }
 }
@@ -545,25 +544,24 @@ impl App {
 
     fn row_read_again(&mut self, listed: &FileDiff) -> Option<FileDiff> {
         let place = self.status.place();
-        self.status.seen_when_asked = Some(on_disk::seen(&self.root, &listed.path));
         self.reload_status();
         self.status.restore(&place);
         let now = self.status.place();
         let same_row = now.group == place.group && now.path == place.path;
         let row = self.status.selected().filter(|_| same_row).cloned();
-        if row.is_none() {
-            self.message = Some(format!(
-                "{} changed since the list was read · nothing asked",
-                listed.path
-            ));
+        match &row {
+            Some(row) => self.status.seen_when_asked = Some(on_disk::seen(&self.root, &row.path)),
+            None => {
+                self.message = Some(format!(
+                    "{} changed since the list was read · nothing asked",
+                    util::shown_name(&listed.path)
+                ))
+            }
         }
         row
     }
 
-    fn still_as_asked(&mut self, asked: &Discard) -> Result<(), GitError> {
-        let Discard::File(file) = asked else {
-            return Ok(());
-        };
+    fn as_asked(&mut self, file: &FileDiff) -> Result<write::Expect, GitError> {
         let then = self.status.seen_when_asked.take();
         let stops_at = match file.status {
             FileStatus::Untracked => write::delete_stops_at(&self.root, &file.path),
@@ -572,18 +570,24 @@ impl App {
         if let Some(why) = stops_at {
             return Err(GitError(why));
         }
-        let same_on_disk = then == Some(on_disk::seen(&self.root, &file.path));
-        if same_on_disk && self.unstaged_row_now(&file.path)?.as_ref() == Some(file) {
-            return Ok(());
+        let same_row = self.unstaged_row_now(&file.path)?.as_ref() == Some(file);
+        match then {
+            Some(seen) if same_row => Ok(write::Expect::AsSeen(seen)),
+            _ => Err(write::changed_since_asked(
+                &file.path,
+                write::nothing_done(file),
+            )),
         }
-        let kept = match file.status {
-            FileStatus::Untracked => "nothing deleted",
-            _ => "nothing discarded",
-        };
-        Err(GitError(format!(
-            "{} changed since the question was asked · {kept}",
-            file.path
-        )))
+    }
+
+    fn discard_as_asked(&mut self, asked: &Discard) -> Result<(), GitError> {
+        match asked {
+            Discard::File(file) => {
+                let expect = self.as_asked(file)?;
+                write::discard_file_if(&self.root, file, expect)
+            }
+            Discard::Hunk(file, at) => write::discard_hunk(&self.root, file, *at),
+        }
     }
 
     fn discard_stops_at(&self, file: &FileDiff, target: Target) -> Option<String> {
@@ -647,9 +651,7 @@ impl App {
     }
 
     pub(crate) fn discard(&mut self, asked: &Discard) {
-        let result = self
-            .still_as_asked(asked)
-            .and_then(|()| asked.run(&self.root));
+        let result = self.discard_as_asked(asked);
         let place = self.status.place();
         self.after_write(&place, result.map(|()| asked.done()));
         self.reload_review();

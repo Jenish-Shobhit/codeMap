@@ -14968,7 +14968,7 @@ fn x_deletes_an_untracked_link_that_stands_where_a_tracked_folder_was() {
     let mut app = app_at(p, &state, View::Status);
     select(&mut app, "d", false);
     key(&mut app, KeyCode::Char('x'));
-    assert_eq!(question(&mut app)[0], "delete the untracked file d?");
+    assert_eq!(question(&mut app)[0], "delete the untracked link d?");
     key(&mut app, KeyCode::Char('y'));
     says(&mut app, "deleted d");
     assert_eq!(porcelain(p), [" D d/f"]);

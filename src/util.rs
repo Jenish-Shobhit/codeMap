@@ -446,6 +446,34 @@ pub fn plain_lines(s: &str) -> String {
     s.split('\n').map(plain_line).collect::<Vec<_>>().join("\n")
 }
 
+pub fn is_hidden_in_a_name(c: char) -> bool {
+    SHOWN_JOINERS_AND_EMOJI_STYLE.contains(&c) || is_hidden_or_control(c)
+}
+
+fn shown_part_of_a_name(part: &str) -> String {
+    let leading = part.len() - part.trim_start_matches(char::is_whitespace).len();
+    let inner_end = part
+        .trim_end_matches(char::is_whitespace)
+        .len()
+        .max(leading);
+    part.char_indices()
+        .map(|(at, c)| {
+            let at_an_end = at < leading || at >= inner_end;
+            match at_an_end || is_hidden_in_a_name(c) {
+                true => IN_PLACE_OF_HIDDEN,
+                false => c,
+            }
+        })
+        .collect()
+}
+
+pub fn shown_name(name: &str) -> String {
+    name.split('/')
+        .map(shown_part_of_a_name)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 pub const BETWEEN_ROWS: char = '\0';
 
 pub fn kept_apart(said: &str) -> String {
@@ -685,6 +713,65 @@ mod tests {
         assert_eq!(plain_line("❤\u{fe0f} a\u{fe00}b"), "❤\u{fe0f} a·b");
         for kept in ['\u{200c}', '\u{200d}', '\u{fe0f}', 'ㄱ', 'a', ' '] {
             assert!(!is_hidden_or_control(kept), "U+{:04X}", kept as u32);
+        }
+    }
+
+    fn every_char_of(ranges: &[(char, char)]) -> Vec<char> {
+        ranges
+            .iter()
+            .flat_map(|(first, last)| *first..=*last)
+            .collect()
+    }
+
+    #[test]
+    fn a_name_shows_every_format_zero_width_and_control_character_as_a_dot() {
+        let mut class: Vec<char> = (char::MIN..=char::MAX).filter(|c| c.is_control()).collect();
+        class.extend(every_char_of(FORMAT_CHARACTERS));
+        class.extend(every_char_of(DEFAULT_IGNORABLE_CHARACTERS));
+        class.extend(every_char_of(LINE_AND_PARAGRAPH_SEPARATORS));
+        class.extend(SHOWN_JOINERS_AND_EMOJI_STYLE);
+        for c in class {
+            assert!(is_hidden_in_a_name(c), "U+{:04X}", c as u32);
+            assert_eq!(
+                shown_name(&format!("a{c}b.txt")),
+                "a·b.txt",
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        assert_eq!(shown_name("a\u{200c}b.txt"), "a·b.txt");
+        assert_eq!(shown_name("x\u{202e}txt.exe"), "x·txt.exe");
+        assert_eq!(shown_name("tab\there.txt"), "tab·here.txt");
+        assert_eq!(shown_name("wt\nsecond line"), "wt·second line");
+        assert_eq!(shown_name("👩\u{200d}💻.txt"), "👩·💻.txt");
+        for kept in [
+            "café.txt",
+            "cafe\u{301}.txt",
+            "日本語.md",
+            "a b.txt",
+            "nbsp\u{a0}x.txt",
+        ] {
+            assert_eq!(shown_name(kept), kept);
+        }
+    }
+
+    #[test]
+    fn a_space_at_either_end_of_a_part_of_a_name_shows_as_a_dot() {
+        for (name, shown) in [
+            ("end ", "end·"),
+            (" lead.txt", "·lead.txt"),
+            ("  two  ", "··two··"),
+            ("   ", "···"),
+            ("dir /f.txt", "dir·/f.txt"),
+            ("a/ b /c", "a/·b·/c"),
+            ("\u{a0}nbsp\u{3000}", "·nbsp·"),
+            ("in the middle.txt", "in the middle.txt"),
+            ("nested/", "nested/"),
+            ("/etc/x", "/etc/x"),
+            ("", ""),
+        ] {
+            assert_eq!(shown_name(name), shown, "{name:?}");
+            assert_eq!(shown_name(shown), shown, "{name:?} a second time");
         }
     }
 

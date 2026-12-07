@@ -10,6 +10,7 @@ use super::{
     diff, git_cmd, run, run_cmd, stdout_of, FileDiff, FileStatus, GitError, Hunk, DIFF_FORMAT,
     STAGED_DIFF, UNSTAGED_DIFF,
 };
+use crate::util;
 
 fn on_paths(root: &Path, args: &[&str], paths: &[&str]) -> Command {
     let mut cmd = git_cmd(root);
@@ -470,17 +471,56 @@ pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expect {
+    Anything,
+    AsSeen(Option<on_disk::Seen>),
+}
+
+impl Expect {
+    fn holds(self, now: Option<on_disk::Seen>) -> bool {
+        match self {
+            Expect::Anything => true,
+            Expect::AsSeen(then) => then == now,
+        }
+    }
+}
+
+pub fn nothing_done(file: &FileDiff) -> &'static str {
+    match file.status {
+        FileStatus::Untracked => NOTHING_DELETED,
+        _ => NOTHING_DISCARDED,
+    }
+}
+
+const NOTHING_DELETED: &str = "nothing deleted";
+const NOTHING_DISCARDED: &str = "nothing discarded";
+
+pub fn changed_since_asked(path: &str, kept: &str) -> GitError {
+    GitError(format!(
+        "{} changed since the question was asked · {kept}",
+        util::shown_name(path)
+    ))
+}
+
 pub fn discard_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
+    discard_file_if(root, file, Expect::Anything)
+}
+
+pub fn discard_file_if(root: &Path, file: &FileDiff, expect: Expect) -> Result<(), GitError> {
     if file.status == FileStatus::Untracked {
-        return delete_untracked(root, &file.path);
+        return delete_untracked_if(root, &file.path, expect);
     }
     if !restores_from_index(file) {
         return Err(GitError(format!(
             "{} is new to the index · there is nothing to restore it from",
-            file.path
+            util::shown_name(&file.path)
         )));
     }
     refused(restore_stops_at(root, file))?;
+    if !expect.holds(on_disk::seen(root, &file.path)) {
+        return Err(changed_since_asked(&file.path, NOTHING_DISCARDED));
+    }
     run_cmd(on_paths(root, &["restore", "--worktree"], &[&file.path])).map(drop)
 }
 
@@ -531,7 +571,14 @@ pub fn delete_stops_at(root: &Path, rel: &str) -> Option<String> {
 }
 
 pub fn delete_untracked(root: &Path, rel: &str) -> Result<(), GitError> {
+    delete_untracked_if(root, rel, Expect::Anything)
+}
+
+fn delete_untracked_if(root: &Path, rel: &str, expect: Expect) -> Result<(), GitError> {
     let reached = untracked_to_delete(root, rel)?;
+    if !expect.holds(reached.seen()) {
+        return Err(changed_since_asked(rel, NOTHING_DELETED));
+    }
     reached.remove().map_err(|e| match reached.kind() {
         Ok(Some(Kind::Folder)) => GitError(now_a_folder(rel, "codeMap will not delete a folder")),
         Ok(None) => no_longer_there(rel),

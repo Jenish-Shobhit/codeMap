@@ -37,7 +37,7 @@ pub fn returns_muted(text: &str, look: Style, muted: Style) -> Vec<Span> {
 }
 
 pub fn shown_name(file_name: &str) -> String {
-    util::plain_line(file_name)
+    util::shown_name(file_name)
 }
 
 pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec<String> {

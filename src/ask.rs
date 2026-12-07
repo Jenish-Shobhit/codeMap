@@ -23,7 +23,7 @@ impl Question {
     pub fn naming(before: impl Into<String>, name: &str, after: impl Into<String>) -> Question {
         Question {
             before: before.into(),
-            name: name.to_string(),
+            name: crate::util::shown_name(name),
             after: after.into(),
         }
     }
@@ -82,9 +82,11 @@ impl Ask {
             Ask::Switch { branch } => {
                 Question::naming("switch to ", branch, " while the agent is working?")
             }
-            Ask::Merge { branch, into, .. } => {
-                Question::naming("merge ", branch, format!(" into {into}?"))
-            }
+            Ask::Merge { branch, into, .. } => Question::naming(
+                "merge ",
+                branch,
+                format!(" into {}?", crate::util::shown_name(into)),
+            ),
             Ask::Delete(deletion) => Question::naming("delete the branch ", &deletion.branch, "?"),
             Ask::Open(opening) => {
                 Question::naming("open ", &opening.name, " in its own application?")
