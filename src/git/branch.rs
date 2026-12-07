@@ -7,7 +7,8 @@ use super::write::{as_typed, said};
 use super::{run, FileStatus, GitError};
 use crate::util;
 
-const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)%00%(authordate:unix)%00%(authorname)";
+const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)%00%(authordate:unix)%00%(authorname)%00";
+pub const FIELDS_OF_A_BRANCH: usize = 8;
 const REMOTE_FIELDS: &str = "--format=%(refname)%00%(symref)";
 const LOCAL: &str = "refs/heads/";
 const REMOTE: &str = "refs/remotes/";
@@ -101,16 +102,15 @@ fn count_after(track: &str, word: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn parse_branch(line: &str) -> Option<Branch> {
-    let mut fields = line.split('\0');
-    let name = fields.next()?.strip_prefix(LOCAL)?.to_string();
-    let tip = fields.next()?.to_string();
-    let upstream = fields.next()?;
-    let track = fields.next()?;
-    let current = fields.next()? == "*";
-    let worktree = fields.next().unwrap_or_default();
-    let time = fields.next().and_then(|t| t.trim().parse().ok());
-    let author = fields.next().unwrap_or_default();
+fn parse_branch(record: &[&str; FIELDS_OF_A_BRANCH]) -> Option<Branch> {
+    let [refname, tip, upstream, track, head, worktree, time, author] = record;
+    let name = refname
+        .trim_start_matches('\n')
+        .strip_prefix(LOCAL)?
+        .to_string();
+    let tip = tip.to_string();
+    let current = *head == "*";
+    let time = time.trim().parse().ok();
     Some(Branch {
         name,
         tip,
@@ -120,7 +120,7 @@ fn parse_branch(line: &str) -> Option<Branch> {
             name: short_name(upstream).to_string(),
             ahead: count_after(track, "ahead "),
             behind: count_after(track, "behind "),
-            gone: track == "gone",
+            gone: *track == "gone",
         }),
         time: time.unwrap_or(0),
         author: author.to_string(),
@@ -128,7 +128,9 @@ fn parse_branch(line: &str) -> Option<Branch> {
 }
 
 pub fn parse_branches(out: &str) -> Vec<Branch> {
-    out.lines().filter_map(parse_branch).collect()
+    let fields: Vec<&str> = out.split('\0').collect();
+    let (records, _) = fields.as_chunks::<FIELDS_OF_A_BRANCH>();
+    records.iter().filter_map(parse_branch).collect()
 }
 
 pub fn parse_remotes(names: &str, refs: &str) -> Vec<Remote> {
@@ -538,7 +540,9 @@ mod tests {
     use super::*;
 
     fn line(fields: &[&str]) -> String {
-        fields.join("\0")
+        let mut all = fields.to_vec();
+        all.resize(FIELDS_OF_A_BRANCH, "");
+        format!("{}\0", all.join("\0"))
     }
 
     #[test]
@@ -579,7 +583,7 @@ mod tests {
                 " ",
                 "",
             ]),
-            "refs/tags/v1\0abc\0\0\0 \0".to_string(),
+            line(&["refs/tags/v1", "abc", "", "", " "]),
             "garbage".to_string(),
         ]
         .join("\n");
@@ -610,6 +614,45 @@ mod tests {
             (1_790_027_040, "Jenish Shobhit")
         );
         assert_eq!((branches[1].time, branches[1].author.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn a_worktree_folder_whose_name_holds_a_line_break_keeps_its_branch_whole() {
+        let out = [
+            line(&[
+                "refs/heads/nlb",
+                "6c4772177b2b",
+                "",
+                "",
+                " ",
+                "/code/wt\nsecond line",
+                "1790027040",
+                "Test",
+            ]),
+            line(&[
+                "refs/heads/main",
+                "6c4772177b2b",
+                "",
+                "",
+                "*",
+                "/code/repo",
+                "1790027000",
+                "Test",
+            ]),
+        ]
+        .join("\n");
+        let branches = parse_branches(&format!("{out}\n"));
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["nlb", "main"]);
+        assert_eq!(
+            branches[0].elsewhere,
+            Some(PathBuf::from("/code/wt\nsecond line"))
+        );
+        assert_eq!(
+            (branches[0].time, branches[0].author.as_str()),
+            (1_790_027_040, "Test")
+        );
+        assert!(branches[1].current);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use codemap::open::{Browser, Opener};
 use codemap::settings::{Platform, Settings};
 use codemap::ui;
 use common::keys_box::{
-    every_listed_key_does_something, keys_the_box_does_not_list_do_nothing, the_box_is_exact,
-    Pressed, Step, KEYS_H, KEYS_W,
+    every_listed_key_does_something, keys_the_box_does_not_list_do_nothing, screen_of,
+    the_box_is_exact, with_keys_size, Pressed, Step, KEYS_H, KEYS_W,
 };
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -4033,11 +4033,18 @@ fn on_branch(app: &App) -> String {
 }
 
 fn select_branch(app: &mut App, name: &str) {
+    let reading = app.in_the_details();
+    if reading {
+        key(app, KeyCode::Tab);
+    }
     key(app, KeyCode::Char('g'));
     while on_branch(app) != name {
         let before = app.branches.sel;
         key(app, KeyCode::Char('j'));
         assert_ne!(app.branches.sel, before, "{name} is not listed");
+    }
+    if reading {
+        key(app, KeyCode::Tab);
     }
 }
 
@@ -4327,11 +4334,17 @@ fn a_long_list_scrolls_with_the_selection_and_keeps_the_remotes_in_view() {
     key(&mut app, KeyCode::Char('G'));
     assert_eq!(on_branch(&app), "topic/39");
     let t = frame(&mut app);
-    assert!(t.contains("topic/39") && !t.contains("local · 41"), "{t}");
+    assert!(t.contains("topic/39"), "{t}");
+    assert!(
+        row_with(&t, " local · 41").contains("↑ more"),
+        "the title stays and says branches are hidden above\n{t}"
+    );
+    assert!(!t.contains("↓ more"), "{t}");
     assert!(t.contains(" origin · 1 branch"), "{t}");
     key(&mut app, KeyCode::Char('g'));
     let t = frame(&mut app);
     assert!(t.contains(" local · 41") && t.contains(" ● main"), "{t}");
+    assert!(!t.contains("↑ more") && t.contains("↓ more"), "{t}");
 }
 
 #[test]
@@ -4434,19 +4447,53 @@ fn a_branch_with_a_pull_request_fits_60_by_12_and_40_by_8() {
         "against main  ↑3 ██████████ │ ↓0",
         "pull request  #12 fix: keep both sides of the selector",
         "3 commits not on main",
-        " fix: the second local step",
     ] {
         assert!(wide.contains(needle), "missing {needle:?}\n{wide}");
     }
-    assert!(!wide.contains(" more"), "the title counts them\n{wide}");
-    let against = narrow
+    assert!(
+        wide.lines().last().unwrap_or("").ends_with("↓ more"),
+        "the commits are below\n{wide}"
+    );
+    assert!(
+        !wide.contains("and "),
+        "nothing is counted before it is listed\n{wide}"
+    );
+    let read = read_by_scrolling(app, 60, 12);
+    for needle in [" fix: the second local step", "1 file differs from main"] {
+        assert!(read.contains(needle), "missing {needle:?}\n{read}");
+    }
+    let narrow_read = read_by_scrolling(app, 40, 8);
+    let against = narrow_read
         .lines()
         .find(|line| line.contains("against main  ↑3 █"))
-        .unwrap_or_else(|| panic!("the bars do not fit\n{narrow}"));
+        .unwrap_or_else(|| panic!("the bars do not fit\n{narrow_read}"));
     assert!(against.ends_with("█ │ ↓0"), "{against:?}");
-    assert!(narrow.contains("pull request  #12 fix: keep both side…"));
+    assert!(
+        narrow.contains("pull request  #12 fix: keep both sides")
+            || narrow_read.contains("pull request  #12 fix: keep both sides"),
+        "{narrow_read}"
+    );
+    assert!(
+        narrow_read.contains("of the selector"),
+        "the title wraps\n{narrow_read}"
+    );
+    key(app, KeyCode::Char('g'));
     key(app, KeyCode::Char('?'));
     small_frames(app);
+}
+
+fn read_by_scrolling(app: &mut App, w: u16, h: u16) -> String {
+    key(app, KeyCode::Char('g'));
+    let mut read = ui::buffer_text(&draw(app, w, h));
+    for _ in 0..200 {
+        key(app, KeyCode::Char('j'));
+        let frame = ui::buffer_text(&draw(app, w, h));
+        if read.ends_with(&frame) {
+            break;
+        }
+        read.push_str(&frame);
+    }
+    read
 }
 
 #[test]
@@ -5651,11 +5698,18 @@ fn on_worktree(app: &App) -> std::path::PathBuf {
 }
 
 fn select_worktree(app: &mut App, folder: &std::path::Path) {
+    let reading = app.in_the_details();
+    if reading {
+        key(app, KeyCode::Tab);
+    }
     key(app, KeyCode::Char('g'));
     while on_worktree(app) != folder {
         let before = app.worktrees.sel;
         key(app, KeyCode::Char('j'));
         assert_ne!(app.worktrees.sel, before, "{folder:?} is not listed");
+    }
+    if reading {
+        key(app, KeyCode::Tab);
     }
 }
 
@@ -13529,6 +13583,17 @@ fn row_with<'a>(frame: &'a str, needle: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no row with {needle:?}\n{frame}"))
 }
 
+fn row_after<'a>(frame: &'a str, needle: &str) -> &'a str {
+    let rows: Vec<&str> = frame.lines().collect();
+    let at = rows
+        .iter()
+        .position(|row| row.contains(needle))
+        .unwrap_or_else(|| panic!("no row with {needle:?}\n{frame}"));
+    let column = rows[at].find(needle).unwrap_or(0);
+    let next = rows.get(at + 1).copied().unwrap_or("");
+    next.get(column..).unwrap_or("").trim_end()
+}
+
 #[test]
 fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
     let repo = a_merge_stopped_in_a_linked_worktree();
@@ -13562,8 +13627,8 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
 
     let at_80 = text_at(&mut app, 80, 24);
     assert!(
-        row_with(&at_80, "linkedb  ").contains("linkedb   1 in conflict"),
-        "{at_80}"
+        row_with(&at_80, "linkedb  ").contains("linkedb   merging"),
+        "what is under way is the last to go\n{at_80}"
     );
     let list_alone = text_at(&mut app, 60, 12);
     assert!(
@@ -13610,32 +13675,32 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     select_branch(&mut app, "linkedb");
     let t = text(&mut app);
     assert!(
-        t.contains("linkedb   current branch · merging other · 1 file in conflict"),
-        "{t}"
+        row_after(&t, "linkedb   current branch").ends_with("merging other · 1 file in conflict"),
+        "a row of its own in the details\n{t}"
     );
     let row = row_with(&t, "● linkedb");
-    assert!(row.contains("no upstream  merging · 1 conflict"), "{t}");
+    assert!(
+        row.contains("● linkedb    merging other · 1 file in conflict"),
+        "the columns give way to what is under way\n{t}"
+    );
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
         Some(theme.conflict)
     );
-    assert_eq!(
-        colour_at(&mut app, "merging · 1 conflict"),
-        Some(theme.conflict)
-    );
     for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
         let frame = text_at(&mut app, w, h);
         let row = row_with(&frame, "● linkedb");
-        assert!(row.contains(" conflict"), "{w}x{h}\n{frame}");
+        assert!(row.contains("linkedb    merging"), "{w}x{h}\n{frame}");
         for row in frame.lines() {
             assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
         }
     }
     key(&mut app, KeyCode::Tab);
     let beside = text_at(&mut app, 60, 12);
-    assert!(
-        row_with(&beside, "linkedb   current branch").contains("merging · 1 file in conflict"),
+    assert_eq!(
+        row_after(&beside, "linkedb   current branch").trim(),
+        "merging other · 1 file in conflict",
         "{beside}"
     );
     let below = text_at(&mut app, 40, 8);
@@ -13678,7 +13743,7 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     select_branch(&mut app, "linkedb");
     let t = text(&mut app);
     assert!(
-        t.contains("linkedb   current branch · merging other"),
+        row_after(&t, "linkedb   current branch").ends_with("merging other"),
         "{t}"
     );
     assert!(!t.contains("in conflict"), "{t}");
@@ -14998,4 +15063,561 @@ fn x_and_space_refuse_two_index_names_for_one_file_on_the_disk() {
         &format!("{pair} · staging one would stage the other's text"),
     );
     assert_eq!(before, (porcelain(p), on_disk(p, "README")));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Merge,
+    Octopus,
+    Rebase,
+    Am,
+    CherryPick,
+    Revert,
+    Bisect,
+}
+
+const EVERY_STOP: [Stop; 7] = [
+    Stop::Merge,
+    Stop::Octopus,
+    Stop::Rebase,
+    Stop::Am,
+    Stop::CherryPick,
+    Stop::Revert,
+    Stop::Bisect,
+];
+
+const WIDTHS_TO_CHECK: [u16; 8] = [164, 120, 100, 80, 70, 69, 60, 40];
+
+struct Stopped {
+    tmp: TempDir,
+    main: std::path::PathBuf,
+    here: std::path::PathBuf,
+    branch: String,
+}
+
+fn branch_off(here: &std::path::Path, name: &str, path: &str, text: &str, back_to: &str) {
+    git(here, &["switch", "-q", "-c", name]);
+    commit_file(here, path, text, name);
+    git(here, &["switch", "-q", back_to]);
+}
+
+fn stopped_in(stop: Stop, linked: bool, branch: &str) -> Stopped {
+    let tmp = TempDir::new("stopped");
+    let main = tmp.path().join("main");
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    commits_as_test(&main);
+    commit_file(&main, "f.txt", "a\nb\nc\n", "base");
+    git(&main, &["branch", branch]);
+    git(&main, &["branch", "quiet"]);
+    if stop == Stop::Rebase {
+        commit_file(&main, "f.txt", "a\nMAIN\nc\n", "main changes f");
+    }
+    let here = match linked {
+        true => {
+            let place = other.to_str().unwrap().to_string();
+            git(&main, &["worktree", "add", "-q", &place, branch]);
+            other
+        }
+        false => {
+            git(&main, &["switch", "-q", branch]);
+            let place = other.to_str().unwrap().to_string();
+            git(&main, &["worktree", "add", "-q", &place, "quiet"]);
+            main.clone()
+        }
+    };
+    let h = here.as_path();
+    let stops = match stop {
+        Stop::Merge => {
+            branch_off(h, "theirs", "f.txt", "a\nTHEIRS\nc\n", branch);
+            commit_file(h, "f.txt", "a\nOURS\nc\n", "ours");
+            git_output(h, &["merge", "theirs"])
+        }
+        Stop::Octopus => {
+            branch_off(h, "b1", "b1.txt", "b1\n", branch);
+            branch_off(h, "b2", "b2.txt", "b2\n", branch);
+            branch_off(h, "b3", "f.txt", "a\nB3\nc\n", branch);
+            commit_file(h, "f.txt", "a\nOURS\nc\n", "ours");
+            git_output(h, &["merge", "b1", "b2", "b3"])
+        }
+        Stop::Rebase => {
+            for n in 1..=50 {
+                match n {
+                    25 => commit_file(h, "f.txt", "a\nTOPIC\nc\n", "step 25"),
+                    n => commit_file(h, &format!("{n}.txt"), "n\n", &format!("step {n}")),
+                }
+            }
+            git_output(h, &["rebase", "--merge", "main"])
+        }
+        Stop::Am => {
+            git(h, &["switch", "-q", "-c", "side"]);
+            commit_file(h, "f.txt", "a\nSIDE\nc\n", "side one");
+            commit_file(h, "g.txt", "two\n", "side two");
+            let patches = tmp.path().join("patches");
+            let out = patches.to_str().unwrap().to_string();
+            git(h, &["format-patch", "-q", "-2", "-o", &out]);
+            git(h, &["switch", "-q", branch]);
+            commit_file(h, "f.txt", "a\nOURS\nc\n", "ours");
+            let mut files: Vec<String> = std::fs::read_dir(&patches)
+                .unwrap()
+                .flatten()
+                .map(|file| file.path().display().to_string())
+                .collect();
+            files.sort();
+            let mut args = vec!["am".to_string(), "-3".to_string()];
+            args.extend(files);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            git_output(h, &args)
+        }
+        Stop::CherryPick => {
+            branch_off(h, "pick", "f.txt", "a\nPICK\nc\n", branch);
+            commit_file(h, "f.txt", "a\nOURS\nc\n", "ours");
+            git_output(h, &["cherry-pick", "pick"])
+        }
+        Stop::Revert => {
+            commit_file(h, "f.txt", "a\nONE\nc\n", "one");
+            commit_file(h, "f.txt", "a\nTWO\nc\n", "two");
+            git_output(h, &["revert", "--no-edit", "HEAD~1"])
+        }
+        Stop::Bisect => git_output(h, &["bisect", "start"]),
+    };
+    assert_eq!(
+        stops.status.success(),
+        stop == Stop::Bisect,
+        "{stop:?}: {}",
+        String::from_utf8_lossy(&stops.stderr)
+    );
+    Stopped {
+        tmp,
+        main,
+        here,
+        branch: branch.to_string(),
+    }
+}
+
+fn rail_width(app: &App, w: u16, h: u16) -> usize {
+    let areas = ui::page_areas(ratatui::layout::Rect::new(0, 0, w, h), app);
+    match areas.body.width {
+        0 => usize::from(w),
+        _ => usize::from(areas.rail.width),
+    }
+}
+
+fn split_at_cell(row: &str, cells: usize) -> (String, String) {
+    let mut left = String::new();
+    let mut used = 0;
+    let mut chars = row.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        let wide = codemap::util::width(&c.to_string());
+        if used + wide > cells {
+            break;
+        }
+        used += wide;
+        left.push(c);
+        chars.next();
+    }
+    (left, chars.collect())
+}
+
+fn parts_of(side: &str) -> Vec<&str> {
+    side.split("  ")
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn every_part_whole(frame: &str, rail: usize, w: u16, said: &str) {
+    for row in frame.lines() {
+        assert!(codemap::util::width(row) <= usize::from(w), "{w}: {row:?}");
+        let (left, right) = split_at_cell(row, rail);
+        for part in parts_of(&left).into_iter().chain(parts_of(&right)) {
+            assert!(
+                !part.ends_with('·') && !part.starts_with('·'),
+                "{said} at {w}: a part ends on a dot: {row:?}\n{frame}"
+            );
+        }
+    }
+}
+
+fn rail_rows(frame: &str, rail: usize) -> Vec<String> {
+    frame
+        .lines()
+        .map(|row| split_at_cell(row, rail).0)
+        .collect()
+}
+
+fn details_rows(frame: &str, rail: usize) -> Vec<String> {
+    frame
+        .lines()
+        .map(|row| split_at_cell(row, rail).1.trim().to_string())
+        .collect()
+}
+
+fn said_in_full_in(body: &[String], room: usize, full: &str, said: &str) {
+    let joined = body.join(" ");
+    for part in full.split(" · ") {
+        let on_one_row = body.iter().any(|row| row.contains(part));
+        let tight = |text: &str| text.replace(' ', "");
+        let wrapped = codemap::util::width(part) > room
+            && (joined.contains(part) || tight(&joined).contains(&tight(part)));
+        assert!(
+            on_one_row || wrapped,
+            "{said}: {part:?} of {full:?} is not whole in the details\n{}",
+            body.join("\n")
+        );
+    }
+}
+
+fn the_verb_is_in_its_row(rows: &[String], verb: &str, said: &str, frame: &str) {
+    let with_it: Vec<&String> = rows.iter().filter(|row| row.contains(verb)).collect();
+    assert!(
+        !with_it.is_empty(),
+        "{said}: no row of the list says {verb:?}\n{frame}"
+    );
+    for row in rows {
+        assert!(
+            !row.contains("conflict") || row.contains(verb),
+            "{said}: a row counts conflicts without saying what is under way: {row:?}\n{frame}"
+        );
+    }
+}
+
+fn height_for(w: u16) -> u16 {
+    match w {
+        164 => 34,
+        40 => 8,
+        60 => 12,
+        _ => 24,
+    }
+}
+
+fn under_way_of(app: &App) -> (String, &'static str) {
+    let doing = app.status.doing.as_ref().expect("something is under way");
+    let full = codemap::git::progress::under_way(Some(doing), app.status.conflicts.len())
+        .expect("words for it");
+    (full, doing.verb())
+}
+
+fn check_branches_page(stopped: &Stopped, said: &str) {
+    let state = TempDir::new("stopped-branches-state");
+    let mut app = loaded(git_options(&stopped.here, &state, View::Branches, no_gh()));
+    let (full, verb) = under_way_of(&app);
+    let rebasing = app
+        .status
+        .doing
+        .as_ref()
+        .and_then(|doing| doing.rebased_branch())
+        .map(str::to_string);
+    let marked = rebasing.unwrap_or_else(|| stopped.branch.clone());
+    select_branch(&mut app, &marked);
+    for w in WIDTHS_TO_CHECK {
+        let h = height_for(w);
+        let frame = text_at(&mut app, w, h);
+        let rail = rail_width(&app, w, h);
+        let said = format!("{said} branches {w}x{h}");
+        every_part_whole(&frame, rail, w, &said);
+        the_verb_is_in_its_row(&rail_rows(&frame, rail), verb, &said, &frame);
+        if rail < usize::from(w) {
+            said_in_full_in(
+                &details_rows(&frame, rail),
+                usize::from(w) - rail - 2,
+                &full,
+                &said,
+            );
+            continue;
+        }
+        key(&mut app, KeyCode::Tab);
+        let details = text_at(&mut app, w, h);
+        every_part_whole(&details, 0, w, &said);
+        said_in_full_in(
+            &details_document(&mut app, w, h),
+            usize::from(w) - 2,
+            &full,
+            &said,
+        );
+        key(&mut app, KeyCode::Tab);
+    }
+}
+
+fn check_worktrees_page(stopped: &Stopped, said: &str) {
+    let state = TempDir::new("stopped-worktrees-state");
+    let mut app = loaded(git_options(&stopped.main, &state, View::Worktrees, no_gh()));
+    select_worktree(&mut app, &stopped.here);
+    let entry = app.worktrees.selected().expect("the stopped worktree");
+    let codemap::git::worktree::Changes::Read(uncommitted) = &entry.checkout.changes else {
+        panic!("{said}: the stopped worktree was not read");
+    };
+    let full = uncommitted.under_way().expect("words for it");
+    let verb = uncommitted.doing.as_ref().expect("under way").verb();
+    for w in WIDTHS_TO_CHECK {
+        let h = height_for(w);
+        let frame = text_at(&mut app, w, h);
+        let rail = rail_width(&app, w, h);
+        let said = format!("{said} worktrees {w}x{h}");
+        every_part_whole(&frame, rail, w, &said);
+        the_verb_is_in_its_row(&rail_rows(&frame, rail), verb, &said, &frame);
+        if rail < usize::from(w) {
+            said_in_full_in(
+                &details_rows(&frame, rail),
+                usize::from(w) - rail - 2,
+                &full,
+                &said,
+            );
+            continue;
+        }
+        key(&mut app, KeyCode::Tab);
+        let details = text_at(&mut app, w, h);
+        every_part_whole(&details, 0, w, &said);
+        said_in_full_in(
+            &details_document(&mut app, w, h),
+            usize::from(w) - 2,
+            &full,
+            &said,
+        );
+        key(&mut app, KeyCode::Tab);
+    }
+}
+
+#[test]
+fn what_is_under_way_stays_whole_and_last_to_go_at_every_width_in_either_worktree() {
+    for stop in EVERY_STOP {
+        for linked in [false, true] {
+            let stopped = stopped_in(stop, linked, "topic");
+            let said = format!(
+                "{stop:?} in the {} worktree",
+                if linked { "linked" } else { "main" }
+            );
+            check_branches_page(&stopped, &said);
+            check_worktrees_page(&stopped, &said);
+            drop(stopped.tmp);
+        }
+    }
+}
+
+#[test]
+fn a_rebase_of_a_long_branch_name_keeps_its_step_and_cuts_the_name_in_its_middle() {
+    let name = "feature/a-rather-long-branch-name-for-the-rows";
+    for linked in [false, true] {
+        let stopped = stopped_in(Stop::Rebase, linked, name);
+        let said = format!("long rebase, linked {linked}");
+        check_branches_page(&stopped, &said);
+        check_worktrees_page(&stopped, &said);
+        let state = TempDir::new("long-rebase-state");
+        let mut app = loaded(git_options(&stopped.here, &state, View::Branches, no_gh()));
+        select_branch(&mut app, name);
+        let frame = text_at(&mut app, 80, 24);
+        let rail = rail_width(&app, 80, 24);
+        let row = rail_rows(&frame, rail)
+            .into_iter()
+            .find(|row| row.contains("rebasing"))
+            .unwrap_or_else(|| panic!("{frame}"));
+        assert!(
+            row.contains("featur") && row.contains("…-rows"),
+            "{row:?}\n{frame}"
+        );
+        assert!(!row.contains(name), "{row:?}");
+        assert!(row.contains("rebasing"), "{row:?}");
+        let wide = text_at(&mut app, 164, 34);
+        assert!(
+            !rail_rows(&wide, rail_width(&app, 164, 34))
+                .iter()
+                .any(|row| row.contains("rebasing feature")),
+            "the rebased branch's own row does not name it again\n{wide}"
+        );
+    }
+}
+
+#[test]
+fn two_long_names_that_differ_at_the_end_still_read_apart_at_80_columns() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    let names = [
+        "feature/login-page-redesign-for-small-screens-one",
+        "feature/login-page-redesign-for-small-screens-two",
+    ];
+    for name in names {
+        git(p, &["branch", "-q", name]);
+    }
+    let state = TempDir::new("long-names-state");
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    let frame = text_at(&mut app, 80, 24);
+    let rail = rail_width(&app, 80, 24);
+    let rows = rail_rows(&frame, rail);
+    let one = rows
+        .iter()
+        .find(|row| row.contains("…") && row.trim_end().ends_with("one"));
+    let two = rows
+        .iter()
+        .find(|row| row.contains("…") && row.trim_end().ends_with("two"));
+    assert!(one.is_some() && two.is_some(), "{frame}");
+    assert_ne!(one, two);
+    for row in &rows {
+        assert!(
+            !row.trim_end().ends_with('…'),
+            "a name cut at its end: {row:?}\n{frame}"
+        );
+    }
+}
+
+fn worktree_with_many_files(staged: usize, unstaged: usize) -> (TempDir, std::path::PathBuf) {
+    let tmp = TempDir::new("many-files");
+    let main = tmp.path().join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    commits_as_test(&main);
+    for n in 0..staged + unstaged {
+        write(&main, &format!("f{n:02}.txt"), "one\n");
+    }
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "base"]);
+    for n in 0..staged + unstaged {
+        write(&main, &format!("f{n:02}.txt"), "one\ntwo\n");
+    }
+    for n in 0..staged {
+        git(&main, &["add", &format!("f{n:02}.txt")]);
+    }
+    (tmp, main)
+}
+
+#[test]
+fn long_details_scroll_to_their_last_line_with_marks_and_lists_count_only_after_a_file() {
+    let (_tmp, main) = worktree_with_many_files(3, 40);
+    let state = TempDir::new("many-files-state");
+    let mut app = loaded(git_options(&main, &state, View::Worktrees, no_gh()));
+    for h in [8u16, 10, 12, 16, 24] {
+        let rows = details_document(&mut app, 120, h);
+        let read = rows.join("\n");
+        for (at, row) in rows.iter().enumerate() {
+            if row.starts_with("and ") && row.ends_with(" more") {
+                let before = &rows[at - 1];
+                assert!(
+                    before.starts_with("M ") || before.starts_with("U "),
+                    "120x{h}: {row:?} with no file above it\n{read}"
+                );
+            }
+        }
+        assert!(
+            read.contains("f00.txt") && read.contains("f09.txt"),
+            "120x{h}\n{read}"
+        );
+        assert!(read.contains("and 18 more"), "120x{h}\n{read}");
+        assert!(!app.in_the_details(), "120x{h}");
+    }
+
+    text_at(&mut app, 120, 16);
+    key(&mut app, KeyCode::Tab);
+    assert!(app.in_the_details(), "tab steps into long details");
+    key(&mut app, KeyCode::Char('g'));
+    let first = text_at(&mut app, 120, 16);
+    assert!(first.contains("↓ more"), "{first}");
+    assert!(!first.contains("↑ more"), "{first}");
+    let worktree_before = app.worktrees.sel;
+    key(&mut app, KeyCode::Char('j'));
+    let scrolled = text_at(&mut app, 120, 16);
+    assert!(scrolled.contains("↑ more"), "{scrolled}");
+    assert_eq!(
+        app.worktrees.sel, worktree_before,
+        "j scrolls, it does not move"
+    );
+    key(&mut app, KeyCode::Char('G'));
+    let last = text_at(&mut app, 120, 16);
+    assert!(
+        last.contains("and 18 more"),
+        "the last line is read\n{last}"
+    );
+    assert!(
+        last.contains("↑ more") && !last.contains("↓ more"),
+        "{last}"
+    );
+    key(&mut app, KeyCode::Char('h'));
+    assert!(!app.in_the_details(), "h goes back to the list");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.in_the_details(), "esc goes back to the list");
+    assert!(app.outcome.is_none(), "and does not close");
+    let tall = text_at(&mut app, 120, 50);
+    assert!(
+        !tall.contains("↓ more") && !tall.contains("↑ more"),
+        "{tall}"
+    );
+    key(&mut app, KeyCode::Tab);
+    assert!(
+        !app.in_the_details(),
+        "details that fit cannot be stepped into"
+    );
+}
+
+fn details_document(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let first = text_at(app, w, h);
+    if !app.details_are_long() {
+        let rail = rail_width(app, w, h);
+        return details_rows(&first, rail).into_iter().skip(2).collect();
+    }
+    let stepped_in = !app.in_the_details();
+    if stepped_in {
+        key(app, KeyCode::Tab);
+    }
+    key(app, KeyCode::Char('g'));
+    let mut document: Vec<String> = Vec::new();
+    let mut last = String::new();
+    for _ in 0..400 {
+        let frame = text_at(app, w, h);
+        if frame == last {
+            break;
+        }
+        let rail = rail_width(app, w, h);
+        let top = app.details_pane().map_or(0, |pane| pane.top);
+        let shown = details_rows(&frame, rail)
+            .into_iter()
+            .skip(2)
+            .filter(|row| row != "↑ more" && row != "↓ more");
+        for (at, row) in shown.enumerate() {
+            match document.get_mut(top + at) {
+                Some(kept) => *kept = row,
+                None => document.push(row),
+            }
+        }
+        last = frame;
+        key(app, KeyCode::Char('j'));
+    }
+    if stepped_in {
+        key(app, KeyCode::Char('h'));
+    }
+    document
+}
+
+const SHORT_TWO_PANES: (u16, u16) = (100, 8);
+const SHORT_ONE_PANE: (u16, u16) = (60, 8);
+
+fn drawn_once(mut app: App) -> App {
+    screen_of(&mut app);
+    app
+}
+
+fn in_the_long_details(app: App) -> App {
+    let mut app = drawn_once(app);
+    key(&mut app, KeyCode::Tab);
+    let app = drawn_once(app);
+    assert!(
+        app.details_are_long(),
+        "the details are longer than the pane"
+    );
+    assert!(app.in_the_details(), "tab steps into them");
+    app
+}
+
+#[test]
+fn the_keys_box_of_long_details_is_exact_in_the_list_and_in_the_details() {
+    let repo = keys_repo();
+    for (size, panes) in [(SHORT_TWO_PANES, "two panes"), (SHORT_ONE_PANE, "one pane")] {
+        with_keys_size(size, || {
+            for view in [View::Branches, View::Worktrees] {
+                let list = || drawn_once(keys_app(&repo, view));
+                the_box_is_exact(&format!("{view:?}, long details, the list, {panes}"), &list);
+                let inside = || in_the_long_details(keys_app(&repo, view));
+                the_box_is_exact(&format!("{view:?}, in long details, {panes}"), &inside);
+            }
+        });
+    }
 }

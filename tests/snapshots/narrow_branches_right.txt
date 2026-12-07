@@ -2,11 +2,11 @@
  main   current branch
 
  upstream      none
- no pull request information · this repository has no remo…
+ no pull request information
+ this repository has no remote
  last commit   554896f · Test · 2 minutes ago
 
  main is the default branch
-
 
 
 

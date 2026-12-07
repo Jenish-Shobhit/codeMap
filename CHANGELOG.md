@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `backspace` does (#66).
 - The number keys do nothing in the Files popup, which has one page, and
   `tab` does nothing where there is only one pane, such as Branches and
-  Worktrees (#66).
+  Worktrees while their details fit (#66).
 - The foot of Review's file list no longer repeats the scope the header
   names. It stays when it says something the header does not, such as how
   long ago the turn ended or that there are no commits yet (#53).
@@ -353,12 +353,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletes it after the question, as it does any untracked file; before, it
   said the file was tracked. Its refusals read like the others, with `·`
   (#109).
+- A row in Branches and Worktrees keeps what is under way to the last. Its
+  other columns give way first, then the name is cut in its middle, then the
+  words shorten step by step, `rebasing · 25 of 50 · 1 file in conflict` down
+  to `rebasing 25/50` and `rebasing`. Before, a narrow row said only `1 in
+  conflict`, or was cut in the middle of a word or after a lone `·` (#110).
+- The details in Branches and Worktrees say what is under way in full words
+  on rows of their own, first under the name, and wrap long text between its
+  parts. Each list of files shows some of its files before it says `and 9
+  more`; before, `and 18 more` could stand with no file above it (#110).
+- Long details in Branches and Worktrees scroll as Status does: `tab` steps
+  in, `j` `k`, the page keys and `g` `G` scroll, and `tab`, `esc`, `h` or `←`
+  go back to the list. `↑ more` and `↓ more` mark rows hidden above and below
+  in the details and in both lists. Details that fit work as before (#110).
+- Branch names and a worktree's branch are cut in their middle, keeping
+  their start and end, so two long names that differ only at the end still
+  read apart at 80 columns (#110).
+- A worktree whose folder name holds a line break is read like any other.
+  Before, it showed as `folder missing` and its branch as checked out
+  nowhere (#110).
 
 ### Security
 
 - The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
 - `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
 - `x` refuses to discard a change when a folder now stands where the file was, or when a folder above it has become a link or a file, and says why. Before, putting the file back removed that folder with everything in it.
+- `x` deletes an untracked file only while every folder above it is still a real folder, checked when it asks and again as it deletes. Before, if a folder above the file had become a link, the file the link led to was deleted, which could be a file outside the repository.
+- `x` and `space` leave alone two paths in the index that are one file on the disk, as `README` and `readme` are where the disk does not tell case apart, and say so. Before, discarding the changes to one overwrote the other's uncommitted text.
 
 ## [0.2.0] - 2026-12-04
 

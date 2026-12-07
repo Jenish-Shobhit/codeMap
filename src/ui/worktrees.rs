@@ -1,8 +1,8 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
-use super::branches::upstream_words;
+use super::branches::{labelled_rows, upstream_words};
 use super::files::status_color;
 use super::history::BAR_CELLS;
 use super::parts::{self, Span};
@@ -23,6 +23,9 @@ const GAP: &str = "  ";
 const AFTER_AGENTS: &str = "   ";
 const BETWEEN_FACTS: &str = " · ";
 const FEWEST_CHIP_LETTERS: usize = 10;
+const CHIP_PADDING: usize = 2;
+const FILES_EACH_GROUP_KEEPS: usize = 8;
+const GROUPS_KEEP: usize = 3 * FILES_EACH_GROUP_KEEPS + 5;
 const FEWEST_SUBJECT_LETTERS: usize = 4;
 const COUNTS_WIDTH: usize = 11;
 const FEWEST_NAME_WIDTH: usize = 26;
@@ -42,9 +45,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         Some(entry) => detail(app, entry, body),
         None => vec![muted("no worktrees", &t)],
     };
-    for (row, line) in lines.iter().enumerate().take(body.height as usize) {
-        line.draw(buf, body.x, body.y + row as u16, body.width);
-    }
+    parts::draw_scrolled(buf, body, &lines, &mut app.worktrees.pane, &t);
 }
 
 pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
@@ -81,31 +82,20 @@ fn dot(agent: &Agent, t: &Theme) -> (&'static str, Color) {
     }
 }
 
-fn first_shown(selected: usize, top: usize, fit: usize) -> usize {
-    let fit = fit.max(1);
-    if selected < top {
-        selected
-    } else if selected >= top + fit {
-        selected + 1 - fit
-    } else {
-        top
-    }
-}
-
 fn path_line(
     checkout: &Checkout,
     shown: bool,
-    selected: bool,
+    chosen: parts::Chosen,
     width: usize,
     t: &Theme,
     home: Option<&std::path::Path>,
 ) -> Line<'static> {
-    let bg = if selected { t.active_row } else { t.rail };
-    let path = if selected {
-        bold(style(t.text, bg))
+    let bg = if chosen.is_selected() {
+        t.active_row
     } else {
-        style(t.text, bg)
+        t.rail
     };
+    let path = chosen.name_look(style(t.text, bg));
     let mark = if shown { "● " } else { "  " };
     let room = width.saturating_sub(util::width(mark));
     Line::new().bg(bg).push(mark, style(t.add, bg)).push(
@@ -128,51 +118,172 @@ pub fn chip_fill(checkout: &Checkout, shown: bool, t: &Theme) -> Color {
 }
 
 fn branch_chip(checkout: &Checkout, shown: bool, letters: usize, t: &Theme) -> Span {
-    let label = util::truncate(&parts::shown(&checkout.head_label()), letters);
+    let label = util::truncate_middle(&parts::shown(&checkout.head_label()), letters);
     parts::chip(&label, chip_fill(checkout, shown, t), t)
 }
 
-fn changed_spans(uncommitted: &Uncommitted, t: &Theme, bg: Color) -> Vec<Span> {
-    let mut spans = vec![(
-        util::plural(uncommitted.files(), "file", "files"),
-        style(t.muted, bg),
-    )];
+fn files_said(uncommitted: &Uncommitted) -> String {
+    util::plural(uncommitted.files(), "file", "files")
+}
+
+fn counts_spans(uncommitted: &Uncommitted, t: &Theme, bg: Color) -> Vec<Span> {
     let counts = parts::counts(uncommitted.adds(), uncommitted.dels(), t, bg);
-    if !counts.is_empty() {
-        spans.push((" ".into(), style(t.muted, bg)));
-        spans.extend(counts);
+    match counts.is_empty() {
+        true => counts,
+        false => std::iter::once((" ".to_string(), style(t.muted, bg)))
+            .chain(counts)
+            .collect(),
     }
-    spans
 }
 
-fn under_way_in(uncommitted: &Uncommitted, room: usize) -> Option<String> {
-    let said =
-        parts::under_way_longest_first(uncommitted.doing.as_ref(), uncommitted.conflicts.len());
-    parts::longest_that_fits(&said, room)
-        .or(said.last())
-        .cloned()
-}
-
-fn state_spans(checkout: &Checkout, room: usize, t: &Theme, bg: Color) -> Vec<Span> {
+fn state_said(checkout: &Checkout, t: &Theme, bg: Color) -> (Vec<String>, Style) {
     let uncommitted = match &checkout.changes {
-        Changes::Missing => return vec![("folder missing".into(), style(t.modified, bg))],
-        Changes::Unreadable(_) => return vec![("unreadable".into(), style(t.del, bg))],
+        Changes::Missing => return (vec!["folder missing".into()], style(t.modified, bg)),
+        Changes::Unreadable(_) => return (vec!["unreadable".into()], style(t.del, bg)),
         Changes::Read(uncommitted) => uncommitted,
     };
     if uncommitted.is_clean() {
-        return vec![("clean".into(), style(t.muted, bg))];
+        return (vec!["clean".into()], style(t.muted, bg));
     }
-    let mut spans = Vec::new();
-    if let Some(said) = under_way_in(uncommitted, room) {
-        spans.push((said, style(t.conflict, bg)));
+    let said =
+        parts::under_way_longest_first(uncommitted.doing.as_ref(), uncommitted.conflicts.len());
+    (said, style(t.conflict, bg))
+}
+
+fn changed(checkout: &Checkout) -> Option<&Uncommitted> {
+    match &checkout.changes {
+        Changes::Read(uncommitted) if uncommitted.has_changes() => Some(uncommitted),
+        _ => None,
     }
-    if uncommitted.has_changes() {
-        if !spans.is_empty() {
-            spans.push((BETWEEN_FACTS.into(), style(t.muted, bg)));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fact {
+    Counts,
+    Files,
+    Locked,
+    Agents,
+}
+
+const FIRST_FACTS_TO_GIVE_WAY: [Fact; 4] = [Fact::Counts, Fact::Files, Fact::Locked, Fact::Agents];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Facts {
+    counts: bool,
+    files: bool,
+    locked: bool,
+    agents: bool,
+}
+
+impl Facts {
+    const NONE: Facts = Facts {
+        counts: false,
+        files: false,
+        locked: false,
+        agents: false,
+    };
+
+    fn without(self, fact: Fact) -> Facts {
+        match fact {
+            Fact::Counts => Facts {
+                counts: false,
+                ..self
+            },
+            Fact::Files => Facts {
+                files: false,
+                ..self
+            },
+            Fact::Locked => Facts {
+                locked: false,
+                ..self
+            },
+            Fact::Agents => Facts {
+                agents: false,
+                ..self
+            },
         }
-        spans.extend(changed_spans(uncommitted, t, bg));
     }
-    spans
+
+    fn giving_way(self) -> Vec<Facts> {
+        let fewer = FIRST_FACTS_TO_GIVE_WAY.iter().scan(self, |kept, fact| {
+            *kept = kept.without(*fact);
+            Some(*kept)
+        });
+        std::iter::once(self).chain(fewer).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Widths {
+    label: usize,
+    agents: usize,
+    said: Vec<usize>,
+    files: usize,
+    counts: usize,
+    locked: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowFit {
+    facts: Facts,
+    said: Option<usize>,
+    label: usize,
+}
+
+fn facts_width(widths: &Widths, facts: Facts, said: Option<usize>) -> usize {
+    let counts = if facts.counts { widths.counts } else { 0 };
+    let kept: Vec<usize> = [
+        (facts.agents, widths.agents),
+        (true, said.map_or(0, |at| widths.said[at])),
+        (facts.files, widths.files + counts),
+        (facts.locked, widths.locked),
+    ]
+    .into_iter()
+    .filter(|&(on, cells)| on && cells > 0)
+    .map(|(_, cells)| cells)
+    .collect();
+    kept.iter().sum::<usize>() + util::width(BETWEEN_FACTS) * kept.len().saturating_sub(1)
+}
+
+fn row_fit(widths: &Widths, width: usize) -> RowFit {
+    let all = Facts {
+        counts: widths.counts > 0,
+        files: widths.files > 0,
+        locked: widths.locked > 0,
+        agents: widths.agents > 0,
+    };
+    let ways = all.giving_way();
+    let bare = ways.last().copied().unwrap_or(all);
+    let around = util::width(INDENT) + CHIP_PADDING + util::width(GAP);
+    let forms: Vec<Option<usize>> = match widths.said.len() {
+        0 => vec![None],
+        forms => (0..forms).map(Some).collect(),
+    };
+    for said in forms {
+        let whole = ways
+            .iter()
+            .find(|facts| around + widths.label + facts_width(widths, **facts, said) <= width);
+        if let Some(facts) = whole {
+            return RowFit {
+                facts: *facts,
+                said,
+                label: widths.label,
+            };
+        }
+        let room = width.saturating_sub(around + facts_width(widths, bare, said));
+        if room >= widths.label.min(FEWEST_CHIP_LETTERS) {
+            return RowFit {
+                facts: bare,
+                said,
+                label: room.min(widths.label),
+            };
+        }
+    }
+    RowFit {
+        facts: Facts::NONE,
+        said: None,
+        label: width.saturating_sub(around).min(widths.label),
+    }
 }
 
 fn agent_spans(state: &WorktreesState, entry: &Entry, t: &Theme, bg: Color) -> Vec<Span> {
@@ -180,10 +291,7 @@ fn agent_spans(state: &WorktreesState, entry: &Entry, t: &Theme, bg: Color) -> V
         return Vec::new();
     }
     if entry.agents.is_empty() {
-        return vec![
-            ("no agent".into(), style(t.muted, bg)),
-            (BETWEEN_FACTS.into(), style(t.muted, bg)),
-        ];
+        return vec![("no agent".into(), style(t.muted, bg))];
     }
     let mut spans = Vec::new();
     for (i, agent) in entry.agents.iter().enumerate() {
@@ -194,8 +302,14 @@ fn agent_spans(state: &WorktreesState, entry: &Entry, t: &Theme, bg: Color) -> V
         spans.push((mark.into(), style(tone, bg)));
         spans.push((parts::shown(&agent.name), style(t.text, bg)));
     }
-    spans.push((AFTER_AGENTS.into(), style(t.muted, bg)));
     spans
+}
+
+fn after_agents(entry: &Entry) -> &'static str {
+    match entry.agents.is_empty() {
+        true => BETWEEN_FACTS,
+        false => AFTER_AGENTS,
+    }
 }
 
 fn detail_line(
@@ -209,22 +323,59 @@ fn detail_line(
     let bg = if selected { t.active_row } else { t.rail };
     let checkout = &entry.checkout;
     let plain = style(t.muted, bg);
-    let letters = (width / 2).max(FEWEST_CHIP_LETTERS);
-    let chip = branch_chip(checkout, shown, letters, t);
-    let used = util::width(INDENT) + util::width(&chip.0) + util::width(GAP);
-    let mut facts = agent_spans(state, entry, t, bg);
-    let room = width.saturating_sub(used + parts::spans_width(&facts));
-    facts.extend(state_spans(checkout, room, t, bg));
-    if checkout.locked.is_some() {
-        facts.push((BETWEEN_FACTS.into(), plain));
-        facts.push(("locked".into(), plain));
+    let agents = agent_spans(state, entry, t, bg);
+    let (said, said_look) = state_said(checkout, t, bg);
+    let uncommitted = changed(checkout);
+    let files = uncommitted.map(files_said).unwrap_or_default();
+    let counts = uncommitted
+        .map(|uncommitted| counts_spans(uncommitted, t, bg))
+        .unwrap_or_default();
+    let locked = if checkout.locked.is_some() {
+        "locked"
+    } else {
+        ""
+    };
+    let widths = Widths {
+        label: util::width(&parts::shown(&checkout.head_label())),
+        agents: parts::spans_width(&agents),
+        said: said.iter().map(|words| util::width(words)).collect(),
+        files: util::width(&files),
+        counts: parts::spans_width(&counts),
+        locked: util::width(locked),
+    };
+    let fit = row_fit(&widths, width);
+    let mut kept: Vec<(Vec<Span>, &str)> = Vec::new();
+    if fit.facts.agents && !agents.is_empty() {
+        kept.push((agents, after_agents(entry)));
+    }
+    if let Some(words) = fit.said.and_then(|at| said.get(at)) {
+        kept.push((vec![(words.clone(), said_look)], BETWEEN_FACTS));
+    }
+    if fit.facts.files && !files.is_empty() {
+        let mut spans = vec![(files, plain)];
+        if fit.facts.counts {
+            spans.extend(counts);
+        }
+        kept.push((spans, BETWEEN_FACTS));
+    }
+    if fit.facts.locked && !locked.is_empty() {
+        kept.push((vec![(locked.to_string(), plain)], BETWEEN_FACTS));
+    }
+    let mut facts: Vec<Span> = Vec::new();
+    let mut between = "";
+    for (spans, after) in kept {
+        if !between.is_empty() {
+            facts.push((between.to_string(), plain));
+        }
+        facts.extend(spans);
+        between = after;
     }
     Line::new()
         .fill(bg)
         .push(INDENT, plain)
-        .extend([chip])
+        .extend([branch_chip(checkout, shown, fit.label, t)])
         .push(GAP, plain)
-        .extend(parts::clip(facts, width.saturating_sub(used)))
+        .extend(facts)
 }
 
 fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
@@ -233,61 +384,86 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         return state.scroll;
     }
     let t = app.theme;
-    let fit = (area.height as usize).saturating_sub(1) / ROWS_EACH;
-    let top = first_shown(state.sel, state.scroll.min(state.entries.len()), fit);
     let width = (area.width as usize).saturating_sub(1);
+    let room = (area.height as usize).saturating_sub(1);
+    let window = parts::window(
+        state.entries.len(),
+        room,
+        ROWS_EACH,
+        state.sel,
+        state.scroll,
+    );
     let mut rail = Rail::new(buf, area, t);
-    rail.section(&format!("worktrees · {}", state.entries.len()));
-    for (i, entry) in state.entries.iter().enumerate().skip(top).take(fit.max(1)) {
+    let title = format!("worktrees · {}", state.entries.len());
+    rail.line(parts::title_line(&title, window.above, width, &t));
+    let home = app.settings.home.as_deref();
+    let listed = state.entries.iter().enumerate().skip(window.top);
+    for (i, entry) in listed.take(window.shown) {
         let selected = i == state.sel;
         let shown = app.shows(&entry.checkout);
-        let home = app.settings.home.as_deref();
-        rail.line(path_line(&entry.checkout, shown, selected, width, &t, home));
+        let chosen = parts::Chosen::of(selected, !app.in_the_details());
+        rail.line(path_line(&entry.checkout, shown, chosen, width, &t, home));
         rail.line(detail_line(state, entry, shown, selected, width, &t));
     }
-    top
+    if window.below {
+        rail.line(parts::more_below_line(width, &t, t.rail));
+    }
+    window.top
 }
 
-fn standing(app: &App, checkout: &Checkout, t: &Theme) -> Line<'static> {
-    if checkout.is_missing() {
+fn standing(app: &App, checkout: &Checkout, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    let (said, look) = if checkout.is_missing() {
         let said = if checkout.locked.is_some() {
             "the folder is missing · locked, so git worktree prune keeps it"
         } else {
             "the folder is missing · git worktree prune forgets it"
         };
-        return Line::new().push(said, style(t.modified, t.body));
-    }
-    if !app.shows(checkout) {
-        return muted("enter shows this worktree in every tab", t);
-    }
-    let said = if app.worktrees.entries.len() == 1 {
-        "every tab shows this worktree · the repository has no other"
+        (said, style(t.modified, t.body))
+    } else if !app.shows(checkout) {
+        (
+            "enter shows this worktree in every tab",
+            style(t.muted, t.body),
+        )
+    } else if app.worktrees.entries.len() == 1 {
+        (
+            "every tab shows this worktree · the repository has no other",
+            style(t.branch, t.body),
+        )
     } else {
-        "every tab shows this worktree"
+        ("every tab shows this worktree", style(t.branch, t.body))
     };
-    Line::new().push(said, style(t.branch, t.body))
+    parts::in_parts(said, width.max(1))
+        .into_iter()
+        .map(|row| Line::new().push(row, look))
+        .collect()
 }
 
-fn branch_line(checkout: &Checkout, t: &Theme) -> Line<'static> {
-    let line = labelled("branch", t);
-    match (&checkout.branch, &checkout.head) {
-        (Some(branch), Some(_)) => line.push(parts::shown(branch), style(t.branch, t.body)),
-        (Some(branch), None) => line
-            .push(parts::shown(branch), style(t.branch, t.body))
-            .push(" · no commits yet", style(t.muted, t.body)),
-        (None, Some(head)) => line.push(
+fn branch_lines(checkout: &Checkout, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    let (words, look) = match (&checkout.branch, &checkout.head) {
+        (Some(branch), Some(_)) => (parts::shown(branch), style(t.branch, t.body)),
+        (Some(branch), None) => (
+            format!("{} · no commits yet", parts::shown(branch)),
+            style(t.branch, t.body),
+        ),
+        (None, Some(head)) => (
             format!("none · HEAD is detached at {}", short_sha(head)),
             style(t.text, t.body),
         ),
-        (None, None) => line.push("none", style(t.muted, t.body)),
-    }
+        (None, None) => ("none".to_string(), style(t.muted, t.body)),
+    };
+    labelled_rows("branch", &words, width, look, t)
 }
 
-fn upstream_line(checkout: &Checkout, t: &Theme) -> Line<'static> {
-    let line = labelled("upstream", t);
+fn upstream_lines(checkout: &Checkout, width: usize, t: &Theme) -> Vec<Line<'static>> {
     match &checkout.upstream {
-        Some(upstream) => line.push(upstream_words(upstream), style(t.text, t.body)),
-        None => line.push("none", style(t.muted, t.body)),
+        Some(upstream) => labelled_rows(
+            "upstream",
+            &upstream_words(upstream),
+            width,
+            style(t.text, t.body),
+            t,
+        ),
+        None => vec![labelled("upstream", t).push("none", style(t.muted, t.body))],
     }
 }
 
@@ -348,14 +524,16 @@ fn last_commit_line(
     Some(labelled("last commit", t).push(facts.join(BETWEEN_FACTS), text))
 }
 
-fn said_by_git(label: &str, why: &Option<String>, t: &Theme) -> Option<Line<'static>> {
-    let why = why.as_ref()?;
+fn said_by_git(label: &str, why: &Option<String>, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    let Some(why) = why.as_ref() else {
+        return Vec::new();
+    };
     let said = if why.is_empty() {
         "yes".to_string()
     } else {
         util::plain_line(why)
     };
-    Some(labelled(label, t).push(said, style(t.modified, t.body)))
+    labelled_rows(label, &said, width, style(t.modified, t.body), t)
 }
 
 pub struct ChangeColumns {
@@ -449,33 +627,52 @@ enum Row<'a> {
     More(usize),
 }
 
-fn is_file(row: &Row) -> bool {
-    matches!(row, Row::File(_) | Row::Conflict(_))
+fn shares_of(sizes: &[usize], room: usize) -> Vec<usize> {
+    let mut shares: Vec<usize> = sizes
+        .iter()
+        .map(|&files| files.min(FILES_EACH_GROUP_KEEPS))
+        .collect();
+    let mut left = room.saturating_sub(shares.iter().sum());
+    for (share, &files) in shares.iter_mut().zip(sizes) {
+        let more = (files - *share).min(left);
+        *share += more;
+        left -= more;
+    }
+    shares
 }
 
 fn change_rows(uncommitted: &Uncommitted, room: usize) -> Vec<Row<'_>> {
-    let mut rows = Vec::new();
+    let mut groups: Vec<(Group, Vec<Row>)> = Vec::new();
     if !uncommitted.conflicts.is_empty() {
-        rows.push(Row::Title(Group::InConflict, uncommitted.conflicts.len()));
-        rows.extend(uncommitted.conflicts.iter().map(Row::Conflict));
-        rows.push(Row::Gap);
+        let files = uncommitted.conflicts.iter().map(Row::Conflict).collect();
+        groups.push((Group::InConflict, files));
     }
-    rows.push(Row::Title(Group::Staged, uncommitted.staged.len()));
-    rows.extend(uncommitted.staged.iter().map(Row::File));
-    rows.push(Row::Gap);
-    rows.push(Row::Title(Group::NotStaged, uncommitted.unstaged.len()));
-    rows.extend(uncommitted.unstaged.iter().map(Row::File));
-    if rows.len() <= room {
-        return rows;
-    }
-    let files = rows.iter().filter(|row| is_file(row)).count();
-    rows.truncate(room.saturating_sub(1));
-    while rows.last().is_some_and(|row| !is_file(row)) {
-        rows.pop();
-    }
-    let listed = rows.iter().filter(|row| is_file(row)).count();
-    if room > 0 && listed < files {
-        rows.push(Row::More(files - listed));
+    groups.push((
+        Group::Staged,
+        uncommitted.staged.iter().map(Row::File).collect(),
+    ));
+    groups.push((
+        Group::NotStaged,
+        uncommitted.unstaged.iter().map(Row::File).collect(),
+    ));
+    let titles_and_gaps = 2 * groups.len() - 1;
+    let sizes: Vec<usize> = groups.iter().map(|(_, files)| files.len()).collect();
+    let shares = shares_of(&sizes, room.saturating_sub(titles_and_gaps));
+    let mut rows = Vec::new();
+    for (i, ((group, files), share)) in groups.into_iter().zip(shares).enumerate() {
+        if i > 0 {
+            rows.push(Row::Gap);
+        }
+        let total = files.len();
+        rows.push(Row::Title(group, total));
+        let shown = match total <= share {
+            true => total,
+            false => share.saturating_sub(1).max(1),
+        };
+        rows.extend(files.into_iter().take(shown));
+        if shown < total {
+            rows.push(Row::More(total - shown));
+        }
     }
     rows
 }
@@ -507,15 +704,17 @@ fn conflict_line(entry: &Unmerged, name_width: usize, t: &Theme) -> Line<'static
         .push(entry.conflict.words(), style(t.text2, t.body))
 }
 
-fn under_way_lines(uncommitted: &Uncommitted, t: &Theme) -> Vec<Line<'static>> {
+fn under_way_lines(checkout: &Checkout, width: usize, t: &Theme) -> Vec<Line<'static>> {
+    let Changes::Read(uncommitted) = &checkout.changes else {
+        return Vec::new();
+    };
     let Some(said) = uncommitted.under_way() else {
         return Vec::new();
     };
-    let line = Line::new().push(parts::shown(&said), style(t.conflict, t.body));
-    match uncommitted.has_changes() || !uncommitted.conflicts.is_empty() {
-        true => vec![line, Line::new()],
-        false => vec![line],
-    }
+    parts::in_parts(&parts::shown(&said), width.max(1))
+        .into_iter()
+        .map(|row| Line::new().push(row, style(t.conflict, t.body)))
+        .collect()
 }
 
 fn changes_lines(checkout: &Checkout, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
@@ -530,11 +729,10 @@ fn changes_lines(checkout: &Checkout, width: usize, room: usize, t: &Theme) -> V
     if uncommitted.is_clean() {
         return vec![muted("nothing to commit, working tree clean", t)];
     }
-    let mut lines = under_way_lines(uncommitted, t);
     if !uncommitted.has_changes() && uncommitted.conflicts.is_empty() {
-        return lines;
+        return Vec::new();
     }
-    let rows = change_rows(uncommitted, room.saturating_sub(lines.len()));
+    let rows = change_rows(uncommitted, room.max(GROUPS_KEEP));
     let listed: Vec<&Change> = rows
         .iter()
         .filter_map(|row| match row {
@@ -544,17 +742,18 @@ fn changes_lines(checkout: &Checkout, width: usize, room: usize, t: &Theme) -> V
         .collect();
     let columns = change_columns(&listed, width);
     let conflict_names = conflict_name_width(&rows, &columns, width);
-    lines.extend(rows.iter().map(|row| match row {
-        Row::Title(group, files) => Line::new().push(
-            format!("{} · {files}", group.title()),
-            bold(style(group.color(t), t.body)),
-        ),
-        Row::File(change) => change_line(change, &columns, t),
-        Row::Conflict(entry) => conflict_line(entry, conflict_names, t),
-        Row::Gap => Line::new(),
-        Row::More(files) => muted(format!("and {files} more"), t),
-    }));
-    lines
+    rows.iter()
+        .map(|row| match row {
+            Row::Title(group, files) => Line::new().push(
+                format!("{} · {files}", group.title()),
+                bold(style(group.color(t), t.body)),
+            ),
+            Row::File(change) => change_line(change, &columns, t),
+            Row::Conflict(entry) => conflict_line(entry, conflict_names, t),
+            Row::Gap => Line::new(),
+            Row::More(files) => muted(format!("and {files} more"), t),
+        })
+        .collect()
 }
 
 fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
@@ -565,20 +764,22 @@ fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
         &shown_path(&checkout.path, app.settings.home.as_deref()),
         width,
     );
-    let mut lines = vec![
-        Line::new().push(path, bold(style(t.text, t.body))),
-        standing(app, checkout, &t),
-        Line::new(),
-        branch_line(checkout, &t),
-        upstream_line(checkout, &t),
-    ];
+    let mut lines = vec![Line::new().push(path, bold(style(t.text, t.body)))];
+    lines.extend(under_way_lines(checkout, width, &t));
+    lines.extend(standing(app, checkout, width, &t));
+    lines.push(Line::new());
+    lines.extend(branch_lines(checkout, width, &t));
+    lines.extend(upstream_lines(checkout, width, &t));
     lines.extend(agent_lines(&app.worktrees, entry, &t));
     lines.extend(last_commit_line(checkout, width, util::now_unix(), &t));
-    lines.extend(said_by_git("locked", &checkout.locked, &t));
-    lines.extend(said_by_git("prunable", &checkout.prunable, &t));
-    lines.push(Line::new());
-    let room = (body.height as usize).saturating_sub(lines.len());
-    lines.extend(changes_lines(checkout, width, room, &t));
+    lines.extend(said_by_git("locked", &checkout.locked, width, &t));
+    lines.extend(said_by_git("prunable", &checkout.prunable, width, &t));
+    let left = (body.height as usize).saturating_sub(lines.len() + 1);
+    let changes = changes_lines(checkout, width, left, &t);
+    if !changes.is_empty() {
+        lines.push(Line::new());
+        lines.extend(changes);
+    }
     lines
 }
 
@@ -636,15 +837,6 @@ mod tests {
     }
 
     #[test]
-    fn the_list_scrolls_to_keep_the_selected_worktree_in_view() {
-        assert_eq!(first_shown(0, 0, 3), 0);
-        assert_eq!(first_shown(2, 0, 3), 0, "already in view");
-        assert_eq!(first_shown(3, 0, 3), 1, "down past the last one");
-        assert_eq!(first_shown(1, 4, 3), 1, "up");
-        assert_eq!(first_shown(5, 4, 0), 5, "a rail with room for none");
-    }
-
-    #[test]
     fn changed_files_are_grouped_as_staged_and_not_staged() {
         let both = uncommitted(&["a.py"], &["b.py", "c.py"]);
         assert_eq!(
@@ -659,29 +851,53 @@ mod tests {
         );
     }
 
+    fn named(prefix: &str, count: usize) -> Vec<String> {
+        (0..count).map(|n| format!("{prefix}{n}.py")).collect()
+    }
+
     #[test]
-    fn files_past_the_room_are_counted_not_listed() {
-        let many = uncommitted(&["a.py", "b.py"], &["c.py", "d.py", "e.py"]);
+    fn each_group_lists_files_before_it_counts_the_rest() {
+        let staged = named("s", 3);
+        let unstaged = named("u", 20);
+        let staged: Vec<&str> = staged.iter().map(String::as_str).collect();
+        let unstaged: Vec<&str> = unstaged.iter().map(String::as_str).collect();
+        let many = uncommitted(&staged, &unstaged);
+        let rows = told(&change_rows(&many, 0));
+        assert_eq!(rows[..5], ["staged · 3", "s0.py", "s1.py", "s2.py", ""]);
+        assert_eq!(rows[5], "not staged · 20");
+        assert_eq!(rows[6..13], unstaged[..7]);
+        assert_eq!(rows[13], "and 13 more");
+        assert_eq!(rows.len(), 14, "{rows:?}");
+        let roomy = told(&change_rows(&many, 18));
         assert_eq!(
-            told(&change_rows(&many, 7)),
-            [
-                "staged · 2",
-                "a.py",
-                "b.py",
-                "",
-                "not staged · 3",
-                "c.py",
-                "and 2 more"
-            ]
+            roomy[6..17],
+            unstaged[..11],
+            "room past what each keeps lists more"
         );
-        assert_eq!(
-            told(&change_rows(&many, 6)),
-            ["staged · 2", "a.py", "b.py", "and 3 more"],
-            "a title with no file under it is not left hanging"
-        );
-        assert_eq!(told(&change_rows(&many, 2)), ["and 5 more"]);
-        assert_eq!(told(&change_rows(&many, 1)), ["and 5 more"]);
-        assert!(change_rows(&many, 0).is_empty());
+        assert_eq!(roomy[17], "and 9 more");
+        let all = told(&change_rows(&many, 100));
+        assert_eq!(all.len(), 3 + 20 + 3, "{all:?}");
+        assert!(!all.iter().any(|row| row.starts_with("and ")));
+        for room in 0..40 {
+            let rows = change_rows(&many, room);
+            for (i, row) in rows.iter().enumerate() {
+                if let Row::More(_) = row {
+                    assert!(
+                        matches!(rows[i - 1], Row::File(_) | Row::Conflict(_)),
+                        "{room}: {:?}",
+                        told(&rows)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_left_goes_to_the_groups_in_order() {
+        assert_eq!(shares_of(&[3, 20], 0), [3, 8]);
+        assert_eq!(shares_of(&[3, 20], 14), [3, 11]);
+        assert_eq!(shares_of(&[12, 20], 20), [12, 8]);
+        assert_eq!(shares_of(&[0, 0], 5), [0, 0]);
     }
 
     fn merging(conflicts: &[&str], staged: &[&str]) -> Uncommitted {
@@ -720,7 +936,8 @@ mod tests {
         );
         assert_eq!(
             told(&change_rows(&stopped, 4)),
-            ["in conflict · 2", "U f.txt", "U g.txt", "and 1 more"]
+            told(&change_rows(&stopped, 20)),
+            "a short pane scrolls rather than hide a file"
         );
         assert_eq!(
             told(&change_rows(&merging(&[], &[]), 20)),
@@ -729,56 +946,162 @@ mod tests {
         );
         assert_eq!(
             told(&change_rows(&merging(&["f.txt"], &[]), 3)),
-            ["in conflict · 1", "U f.txt"],
-            "every file is listed, so nothing is left to count"
+            [
+                "in conflict · 1",
+                "U f.txt",
+                "",
+                "staged · 0",
+                "",
+                "not staged · 0"
+            ],
+            "every group is told, so nothing is left to count"
+        );
+    }
+
+    fn row_text(state: &WorktreesState, entry: &Entry, width: usize, t: &Theme) -> String {
+        words(&detail_line(state, entry, false, false, width, t))
+            .trim_end()
+            .to_string()
+    }
+
+    fn rebasing(conflicts: usize) -> Uncommitted {
+        use crate::git::conflict::Conflict;
+        use crate::git::progress::{Doing, Step};
+        Uncommitted {
+            conflicts: named("c", conflicts)
+                .into_iter()
+                .map(|path| Unmerged {
+                    path,
+                    conflict: Conflict::BothChanged,
+                })
+                .collect(),
+            doing: Some(Doing::Rebasing {
+                branch: Some("topic".into()),
+                onto: Some("main".into()),
+                step: Some(Step { at: 25, of: 50 }),
+            }),
+            ..uncommitted(&[], &["h.txt"])
+        }
+    }
+
+    #[test]
+    fn a_worktree_row_gives_up_counts_files_lock_agents_and_chip_before_what_is_under_way() {
+        let t = Theme::from_config_text("");
+        let state = WorktreesState {
+            agents_known: true,
+            ..WorktreesState::default()
+        };
+        let entry = Entry {
+            checkout: Checkout {
+                changes: Changes::Read(rebasing(1)),
+                locked: Some(String::new()),
+                ..checkout(Some("feature/a-long-branch-name"))
+            },
+            agents: Vec::new(),
+        };
+        let row = |width| row_text(&state, &entry, width, &t);
+        let wide = row(140);
+        assert_eq!(
+            wide,
+            "     feature/a-long-branch-name   no agent · rebasing topic onto main · 25 of 50 · 1 file in conflict · 1 file +1 · locked"
+        );
+        let mut seen: Vec<String> = Vec::new();
+        for width in (10..140).rev() {
+            let shown = row(width);
+            assert!(util::width(&shown) <= width.max(16), "{width}: {shown:?}");
+            assert!(!shown.ends_with('·'), "{width}: {shown:?}");
+            let words = shown.split("   ").last().unwrap_or("").to_string();
+            if !seen.contains(&words) {
+                seen.push(words);
+            }
+        }
+        let gone_before = |first: &str, then: &str| {
+            let last_with = |part: &str| seen.iter().rposition(|row| row.contains(part));
+            last_with(first) <= last_with(then)
+        };
+        assert!(gone_before("+1", "1 file"), "{seen:#?}");
+        assert!(gone_before("1 file +1", "locked"), "{seen:#?}");
+        assert!(gone_before("locked", "no agent"), "{seen:#?}");
+        assert!(
+            gone_before(
+                "no agent",
+                "rebasing topic onto main · 25 of 50 · 1 file in conflict"
+            ),
+            "{seen:#?}"
+        );
+        let alone = "rebasing 25/50";
+        let room_for_it = util::width(INDENT)
+            + CHIP_PADDING
+            + FEWEST_CHIP_LETTERS
+            + util::width(GAP)
+            + util::width(alone);
+        for width in room_for_it..140 {
+            let shown = row(width);
+            assert!(shown.contains("rebasing"), "{width}: {shown:?}");
+            assert!(
+                !shown.ends_with("in conflict") || shown.contains("rebasing"),
+                "{width}: {shown:?}"
+            );
+        }
+        let at_33 = row(33);
+        assert!(
+            at_33.contains(" featu…-name "),
+            "the chip is cut in its middle: {at_33:?}"
         );
     }
 
     #[test]
-    fn a_worktree_in_the_middle_of_a_merge_says_so_in_its_row_and_its_details() {
+    fn a_clean_or_missing_worktree_says_so_before_its_agents() {
         let t = Theme::from_config_text("");
-        let row_in = |uncommitted: Uncommitted, room: usize| {
-            let stopped = Checkout {
-                changes: Changes::Read(uncommitted),
-                ..checkout(Some("linkedb"))
-            };
-            state_spans(&stopped, room, &t, t.rail)
-                .iter()
-                .map(|(text, _)| text.as_str())
-                .collect::<String>()
+        let state = WorktreesState {
+            agents_known: true,
+            ..WorktreesState::default()
         };
-        let row = |uncommitted: Uncommitted| row_in(uncommitted, 60);
+        let missing = Entry {
+            checkout: Checkout {
+                changes: Changes::Missing,
+                ..checkout(Some("nlb"))
+            },
+            agents: Vec::new(),
+        };
         assert_eq!(
-            row_in(merging(&["f.txt"], &["h.txt"]), 30),
-            "merging · 1 file in conflict · 1 file +1",
-            "a narrow row says it in fewer words"
+            row_text(&state, &missing, 60, &t),
+            "     nlb   no agent · folder missing"
         );
         assert_eq!(
-            row_in(merging(&["f.txt"], &["h.txt"]), 25),
-            "merging · 1 in conflict · 1 file +1",
-            "and fewer still"
+            row_text(&state, &missing, 30, &t),
+            "     nlb   folder missing"
         );
+        let clean = Entry {
+            checkout: checkout(Some("main")),
+            agents: Vec::new(),
+        };
         assert_eq!(
-            row_in(merging(&["f.txt"], &[]), 15),
-            "1 in conflict",
-            "and keeps the count when there is no room for more"
+            row_text(&state, &clean, 60, &t),
+            "     main   no agent · clean"
         );
-        assert_eq!(row_in(merging(&[], &[]), 0), "merging");
-        assert_eq!(
-            row(merging(&["f.txt"], &[])),
-            "merging other · 1 file in conflict"
-        );
-        assert_eq!(
-            row(merging(&["f.txt"], &["h.txt"])),
-            "merging other · 1 file in conflict · 1 file +1"
-        );
-        assert_eq!(row(merging(&[], &["f.txt"])), "merging other · 1 file +1");
-        assert_eq!(row(merging(&[], &[])), "merging other");
-        assert_eq!(row(Uncommitted::default()), "clean");
+    }
+
+    #[test]
+    fn the_details_say_what_is_under_way_in_full_on_rows_of_their_own() {
+        let t = Theme::from_config_text("");
         let stopped = Checkout {
             changes: Changes::Read(merging(&["f.txt"], &[])),
             ..checkout(Some("linkedb"))
         };
+        let said = |width| -> Vec<String> {
+            under_way_lines(&stopped, width, &t)
+                .iter()
+                .map(words)
+                .collect()
+        };
+        assert_eq!(said(80), ["merging other · 1 file in conflict"]);
+        assert_eq!(said(20), ["merging other", "1 file in conflict"]);
+        assert_eq!(said(12), ["merging", "other", "1 file in", "conflict"]);
+        assert_eq!(
+            under_way_lines(&stopped, 80, &t)[0].spans[0].1.fg,
+            Some(t.conflict)
+        );
         let details: Vec<String> = changes_lines(&stopped, 80, 20, &t)
             .iter()
             .map(|line| words(line).trim_end().to_string())
@@ -786,8 +1109,6 @@ mod tests {
         assert_eq!(
             details,
             [
-                "merging other · 1 file in conflict",
-                "",
                 "in conflict · 1",
                 "U f.txt                     both changed",
                 "",
@@ -796,17 +1117,18 @@ mod tests {
                 "not staged · 0"
             ]
         );
-        let first = &changes_lines(&stopped, 80, 20, &t)[0];
-        assert_eq!(first.spans[0].1.fg, Some(t.conflict));
         let nothing_but_a_merge = Checkout {
             changes: Changes::Read(merging(&[], &[])),
             ..checkout(Some("linkedb"))
         };
-        let details: Vec<String> = changes_lines(&nothing_but_a_merge, 80, 20, &t)
-            .iter()
-            .map(words)
-            .collect();
-        assert_eq!(details, ["merging other"]);
+        assert!(changes_lines(&nothing_but_a_merge, 80, 20, &t).is_empty());
+        assert_eq!(
+            under_way_lines(&nothing_but_a_merge, 80, &t)
+                .iter()
+                .map(words)
+                .collect::<Vec<_>>(),
+            ["merging other"]
+        );
     }
 
     #[test]

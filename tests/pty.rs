@@ -7,8 +7,8 @@ use codemap::keys;
 use codemap::open::Browser;
 use codemap::settings::{self, Platform, Settings};
 use common::keys_box::{
-    every_listed_key_does_something, held_with_alt_or_ctrl, named, rows_of, screen_of, Pressed,
-    Step, KEYS_H, KEYS_W,
+    every_listed_key_does_something, held_with_alt_or_ctrl, keys_size, named, rows_of, screen_of,
+    with_keys_size, Pressed, Step,
 };
 use common::pty::*;
 use common::*;
@@ -1610,7 +1610,8 @@ impl KeysWorld {
         let envs: Vec<(&str, &str)> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let root = self.root.display().to_string();
         let args = [root.as_str(), "--view", view.name()];
-        spawn(&args, &envs, KEYS_W, KEYS_H)
+        let (w, h) = keys_size();
+        spawn(&args, &envs, w, h)
     }
 }
 
@@ -1782,7 +1783,7 @@ impl<'a> Popup<'a> {
             name,
             pty: world.popup(view),
             world,
-            watch: Watch::new(KEYS_W, KEYS_H),
+            watch: Watch::new(keys_size().0, keys_size().1),
         };
         popup.comes_to(&opening.first, "its first screen");
         let mut shown = &opening.first;
@@ -2618,13 +2619,18 @@ fn the_real_branches_tab_says_a_merge_is_under_way_and_refuses_a_switch_in_plain
         140,
         30,
     );
-    wait_for_all(
+    let screen = wait_for_all(
         &p,
         &[
             " local · 3",
-            "linkedb   current branch · merging other · 1 file in conflict",
-            "1 in conflict",
+            "linkedb   current branch",
+            "● linkedb    merging other · 1 file in conflict",
         ],
+    );
+    let said = screen.matches("merging other · 1 file in conflict").count();
+    assert_eq!(
+        said, 2,
+        "in the row and on a row of its own in the details\n{screen}"
     );
     press(&mut p, b"j", "main   checked out in");
     press(&mut p, b"j", "1 commit not on main");
@@ -3056,5 +3062,90 @@ fn the_real_x_checks_the_path_again_when_y_answers() {
     );
     assert_eq!(tree_bytes(outside.path()).len(), 2);
     assert_eq!(status_without_refreshing(root), "?? d\n");
+    quits_with_q(p);
+}
+
+const SHORT_POPUP: (u16, u16) = (100, 8);
+
+#[test]
+fn the_real_long_details_answer_every_key_their_box_lists() {
+    with_keys_size(SHORT_POPUP, || {
+        let name = "branches, in long details";
+        every_listed_key_works_in_the_real_popup(name, View::Branches, tab, keys_world);
+        let name = "worktrees, in long details";
+        every_listed_key_works_in_the_real_popup(name, View::Worktrees, tab, keys_world);
+    });
+}
+
+fn page_on(root: &std::path::Path, state: &TempDir, view: &str, cols: u16, rows: u16) -> Pty {
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    spawn(
+        &[&root_s, "--view", view],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        cols,
+        rows,
+    )
+}
+
+fn a_worktree_with_many_changed_files() -> TempDir {
+    let names: Vec<String> = (0..43).map(|n| format!("f{n:02}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "one\n")).collect();
+    let repo = repo_with(&files);
+    for name in &names {
+        write(repo.path(), name, "one\ntwo\n");
+    }
+    for name in &names[..3] {
+        git(repo.path(), &["add", name]);
+    }
+    repo
+}
+
+#[test]
+fn long_worktree_details_scroll_to_their_last_line_in_the_real_popup() {
+    let repo = a_worktree_with_many_changed_files();
+    let state = TempDir::new("pty-long-details-state");
+    let mut p = page_on(repo.path(), &state, "worktrees", 120, 16);
+    wait_for_all(&p, &["worktrees · 1", "staged · 3", "↓ more"]);
+    p.send(b"\t");
+    press(&mut p, b"j", "↑ more");
+    press(&mut p, b"G", "and 18 more");
+    let screen = wait_for_all(&p, &["and 18 more", "↑ more", "M f24.txt"]);
+    assert!(!screen.contains("↓ more"), "{screen}");
+    press(&mut p, b"g", "staged · 3");
+    press(&mut p, b"h", "↓ more");
+    quits_with_q(p);
+
+    let mut p = page_on(repo.path(), &state, "worktrees", 60, 12);
+    wait_for_all(&p, &["worktrees · 1", "43 files"]);
+    press(&mut p, b"\t", "staged · 3");
+    press(&mut p, b"G", "and 18 more");
+    let screen = wait_for_all(&p, &["and 18 more", "↑ more"]);
+    assert!(!screen.contains("↓ more"), "{screen}");
+    press(&mut p, b"h", "worktrees · 1");
+    quits_with_q(p);
+}
+
+#[test]
+fn a_worktree_whose_folder_name_holds_a_line_break_is_read_in_the_real_popup() {
+    let tmp = TempDir::new("pty-line-break");
+    let main = tmp.path().join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    commits_as_test(&main);
+    commit_file(&main, "f.txt", "one\n", "base");
+    let odd = tmp.path().join("two\nlines");
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "nlb", odd.to_str().unwrap()],
+    );
+    write(&odd, "added.txt", "one\n");
+    let state = TempDir::new("pty-line-break-state");
+    let mut p = page_on(&main, &state, "worktrees", 140, 16);
+    let screen = wait_for_all(&p, &["worktrees · 2", "two·lines", "nlb", "1 file"]);
+    assert!(!screen.contains("folder missing"), "{screen}");
+    press(&mut p, b"j", "? added.txt");
+    let screen = p.screen();
+    assert!(!screen.contains("the folder is missing"), "{screen}");
     quits_with_q(p);
 }

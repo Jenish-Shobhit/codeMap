@@ -326,8 +326,10 @@ shows its own. During a rebase the branch row names the branch being rebased.
 When the row is narrow, a rebase gives up `onto main` first, then the
 branch name is cut in its middle and then left out, and only then do the
 words beside the count of files shorten, to `2 in conflict` and `2 conflict`;
-then the step reads `2/5`, and last only the count stays. No number is ever
-cut. Worktrees and Branches shorten what is under way in the same steps.
+then the step reads `2/5`. After that the step goes (`rebasing · 2 conflict`),
+then the count (`rebasing 2/5`), and last only `rebasing` stays: what is under
+way is the last thing a row gives up. No number is ever cut. Worktrees and
+Branches shorten what is under way in the same steps.
 
 Files in conflict get their own list, **in conflict**, above **staged**. Each
 is marked `U` and says what happened to it: both changed, both added, both
@@ -526,8 +528,11 @@ branch is from its upstream (`↑2 ↓1`, `in step`, or `no upstream`), its pull
 request as a chip coloured by its checks (green `✓` passed, red `✗` failed,
 yellow `…` still running, plain with no checks, in the branch colour once
 merged and grey once closed), and how long ago its last commit was made. The
-columns line up; when the list is narrow the name is cut first, then the
-upstream column goes, then the age, then the chip. Under the list each
+columns line up; when the list is narrow the age goes first, then the upstream
+column, then the chip, and only then is the name cut, in its middle, so that
+its start and its end stay. When the list is longer than the rail, `↑ more`
+beside its title and `↓ more` under its last row say branches are hidden
+there. Under the list each
 remote's branches are named, the one `origin/HEAD` points to first, as many as
 fit, and the rest counted; they cannot be selected.
 
@@ -538,17 +543,24 @@ bars on one scale), its pull request with its state, base branch and how many
 checks passed, and its last commit with its author and age. Below come the
 commits it has that the default branch does not, newest first, drawn as in
 History, and the files that differ from the default branch since the two
-parted, biggest first, each with its counts and a bar. Each list ends with
-`and N more` when it does not fit. These are read in the background when you
+parted, biggest first, each with its counts and a bar. Each list shows up to
+eight and ends with `and N more` for the rest. Words too long for the pane wrap
+between their parts. When the details are longer than the pane, `tab` steps
+into them and the moving keys scroll them, with `↑ more` and `↓ more` on rows
+of their own for what is hidden; `tab`, `esc`, `h` and `←` go back to the
+list. Below 70 columns, where the details fill the popup, the moving keys
+scroll them whenever they are longer than it. These are read in the background when you
 select the branch, once until the list is read again. The default branch is
 where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
 While a merge, rebase, cherry-pick, revert, `git am` or bisect is under way,
 the current branch, or the branch being rebased, says so in orange in the
-words Status uses, `merging other · 2 files in conflict`, beside its name on
-the right and, as far as there is room, in its row (`merging · 2 in
-conflict`, or `2 in conflict` in place of the upstream when the row is
-narrow). Where git would refuse a key at such a time, codeMap says so at once
+words Status uses, `merging other · 2 files in conflict`, on a row of its
+own under its name on the right, wrapped when it is long, and in its row. In
+the row the age, the upstream column and the chip give way to it, then the
+name is cut, and only then does it shorten (`merging · 2 in conflict`, down to
+`merging`). The row of the branch being rebased does not name it again:
+`rebasing onto main · 2 of 5`. Where git would refuse a key at such a time, codeMap says so at once
 and runs nothing: `enter` and `n` say `a merge is in progress: finish it in
 Status, or stop it in a terminal` (a rebase or `git am` is finished in a
 terminal), `m` says so too while a merge or cherry-pick is under way or any
@@ -616,16 +628,21 @@ uncommitted there, as in `3 files +62 −26`, or `clean`, with `locked` after it
 when git keeps the worktree locked. A worktree stopped in a merge, rebase,
 cherry-pick, revert, `git am` or bisect says so first, in orange, with its
 files in conflict, as in `merging other · 1 file in conflict · 2 files +3 −1`,
-in shorter words when the row is narrow (`merging · 1 in conflict`, then `1 in
-conflict`); `clean` means nothing at all is uncommitted, in conflict or under
-way. Each worktree's state is read from its own git folder. The chip is in the branch colour on the
+in shorter words when the row is narrow (`merging · 1 in conflict`, down to
+`merging`). On a narrow row the counts give way first, then the files,
+`locked` and the agents, then the chip is cut in its middle, and what is under
+way goes last. `clean` means nothing at all is uncommitted, in conflict or
+under way. `↑ more` and `↓ more` mark worktrees hidden above and below. Each worktree's state is read from its own git folder. The chip is in the branch colour on the
 worktree the popup is showing, in a steady colour of its own for every other
 branch, and muted with the short hash when `HEAD` is detached. The right side
-tells the selected worktree in words: its branch, its upstream and how far
-apart they are, each agent and its state, its last commit (short hash, subject
-and age), what is under way there, and its changed files under **in
-conflict**, **staged** and **not staged** as the Status tab lists them, as many as fit, each with a bar for its size, except an
-untracked file, which keeps its `?`, and a binary one. A locked
+tells the selected worktree in words: what is under way there, first and in
+full under its path, its branch, its upstream and how far apart they are, each
+agent and its state, its last commit (short hash, subject and age), and its
+changed files under **in conflict**, **staged** and **not staged** as the
+Status tab lists them, each with a bar for its size, except an untracked file,
+which keeps its `?`, and a binary one. Each group lists up to eight, more when
+there is room, and ends with `and N more` for the rest; long details scroll as
+they do in Branches. A locked
 worktree says so with the reason git recorded, and one whose folder is gone
 says that `git worktree prune` forgets it. Outside herdr the tab shows no
 agents.

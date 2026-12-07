@@ -109,27 +109,47 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
     if !dir.is_dir() {
         return Err(Some(GitError(format!("{} does not exist", dir.display()))));
     }
-    let out = match run(
-        &dir,
-        &[
-            "rev-parse",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ],
-    ) {
-        Ok(out) => out,
+    let asked = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
+    let [root, git_dir, common] = match three_answers(&dir, asked) {
+        Ok(answers) => answers,
         Err(err) if err.0.contains("not a git repository") => return Err(None),
         Err(err) => return bare(&dir).ok_or(Some(err)),
     };
-    let mut lines = out.lines();
-    let root = PathBuf::from(lines.next().unwrap_or_default());
-    let git_dir = PathBuf::from(lines.next().unwrap_or_default());
-    let common = lines.next().unwrap_or_default();
-    if root.as_os_str().is_empty() {
+    if root.is_empty() {
         return Err(None);
     }
-    Ok(found(root, git_dir, absolute(&dir, common), false))
+    Ok(found(
+        PathBuf::from(root),
+        PathBuf::from(git_dir),
+        absolute(&dir, &common),
+        false,
+    ))
+}
+
+fn path_said(said: &str) -> &str {
+    said.strip_suffix('\n').unwrap_or(said)
+}
+
+fn one_path(dir: &Path, asked: &str) -> Result<String, GitError> {
+    run(dir, &["rev-parse", asked]).map(|said| path_said(&said).to_string())
+}
+
+fn one_line_each(said: &str) -> Option<[String; 3]> {
+    let lines: Vec<&str> = said.strip_suffix('\n')?.split('\n').collect();
+    let lines: [&str; 3] = lines.try_into().ok()?;
+    Some(lines.map(str::to_string))
+}
+
+fn three_answers(dir: &Path, asked: [&str; 3]) -> Result<[String; 3], GitError> {
+    let said = run(dir, &["rev-parse", asked[0], asked[1], asked[2]])?;
+    match one_line_each(&said) {
+        Some(answers) => Ok(answers),
+        None => Ok([
+            one_path(dir, asked[0])?,
+            one_path(dir, asked[1])?,
+            one_path(dir, asked[2])?,
+        ]),
+    }
 }
 
 fn absolute(dir: &Path, common: &str) -> PathBuf {
@@ -139,22 +159,17 @@ fn absolute(dir: &Path, common: &str) -> PathBuf {
 }
 
 fn bare(dir: &Path) -> Option<RepoInfo> {
-    let out = run(
-        dir,
-        &[
-            "rev-parse",
-            "--is-bare-repository",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ],
-    )
-    .ok()?;
-    let mut lines = out.lines();
-    if lines.next()? != "true" {
+    let asked = [
+        "--is-bare-repository",
+        "--absolute-git-dir",
+        "--git-common-dir",
+    ];
+    let [is_bare, git_dir, common] = three_answers(dir, asked).ok()?;
+    if is_bare != "true" || git_dir.is_empty() {
         return None;
     }
-    let git_dir = PathBuf::from(lines.next().filter(|dir| !dir.is_empty())?);
-    let common_dir = absolute(dir, lines.next().unwrap_or_default());
+    let git_dir = PathBuf::from(git_dir);
+    let common_dir = absolute(dir, &common);
     let root = git_dir.canonicalize().unwrap_or_else(|_| git_dir.clone());
     Some(found(root, git_dir, common_dir, true))
 }
@@ -919,5 +934,36 @@ mod tests {
         assert!(is_running(std::process::id()));
         assert!(!is_running(0));
         assert!(!is_running(u32::MAX));
+    }
+
+    #[test]
+    fn three_answers_are_taken_from_one_call_only_when_each_is_one_line() {
+        let three = |said: &str| one_line_each(said).map(|lines| lines.to_vec());
+        assert_eq!(
+            three("/a/repo\n/a/repo/.git\n.git\n"),
+            Some(vec![
+                "/a/repo".to_string(),
+                "/a/repo/.git".to_string(),
+                ".git".to_string()
+            ])
+        );
+        assert_eq!(three("/a/two\nlines\n/a/two\nlines/.git\n.git\n"), None);
+        assert_eq!(three("/a/ends in a break\n\n/g\n.git\n"), None);
+        assert_eq!(three("/a/repo\n/a/repo/.git\n"), None);
+        assert_eq!(three("/a/repo\n/a/repo/.git\n.git"), None);
+        assert_eq!(three(""), None);
+        assert_eq!(
+            three("/a/return\r\n/g\n.git\n").map(|lines| lines[0].clone()),
+            Some("/a/return\r".to_string())
+        );
+    }
+
+    #[test]
+    fn a_path_git_prints_keeps_every_line_break_but_the_one_git_adds() {
+        assert_eq!(path_said("/a/repo\n"), "/a/repo");
+        assert_eq!(path_said("/a/two\nlines\n"), "/a/two\nlines");
+        assert_eq!(path_said("/a/ends in a break\n\n"), "/a/ends in a break\n");
+        assert_eq!(path_said("/a/no break"), "/a/no break");
+        assert_eq!(path_said(""), "");
     }
 }

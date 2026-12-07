@@ -49,7 +49,8 @@ fuzz_target!(|data: &[u8]| {
     let checkouts = checkouts_of(porcelain);
     for each in &checkouts {
         let _ = each.head_label();
-        let _ = worktrees::shown_path(&each.path, Some(std::path::Path::new("/home/fuzz")));
+        let shown = worktrees::shown_path(&each.path, Some(std::path::Path::new("/home/fuzz")));
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
     }
     let agents = listed_agents(agents);
     let count = checkouts.len();

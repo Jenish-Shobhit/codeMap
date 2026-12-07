@@ -85,7 +85,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
                 app.leave_blame();
                 return Action::Redraw;
             }
-            if app.hide_details() || back_to_the_list_when_narrow(app) {
+            if app.hide_details() || back_to_the_list_when_narrow(app) || out_of_the_details(app) {
                 return Action::Redraw;
             }
             if page == View::History && app.shown_history().show_diff {
@@ -555,15 +555,51 @@ fn toggle_focus(app: &mut App) -> bool {
         View::Status => &mut app.status.focus,
         View::Changes => &mut app.changes.focus,
         View::History if app.commit_is_open() => &mut app.history.focus,
-        View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => {
-            return false
-        }
+        View::Branches | View::Worktrees => return into_or_out_of_the_details(app),
+        View::Custom | View::History | View::Blame => return false,
     };
     *focus = match *focus {
         Focus::Body => Focus::Rail,
         Focus::Rail => Focus::Body,
     };
     true
+}
+
+fn into_or_out_of_the_details(app: &mut App) -> bool {
+    let Some(pane) = app.details_pane() else {
+        return false;
+    };
+    if pane.inside {
+        pane.inside = false;
+        return true;
+    }
+    pane.inside = pane.overflows;
+    pane.inside
+}
+
+fn out_of_the_details(app: &mut App) -> bool {
+    match app.details_pane() {
+        Some(pane) if pane.inside => {
+            pane.inside = false;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn details_key(app: &mut App, key: KeyEvent) -> Option<Action> {
+    if !app.in_the_details() {
+        return None;
+    }
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if matches!(key.code, KeyCode::Char('h') | KeyCode::Left) && !ctrl {
+        let left = app.hide_details() || out_of_the_details(app);
+        return left.then_some(Action::Redraw);
+    }
+    let rows = moved_by(key)?;
+    let pane = app.details_pane().filter(|pane| pane.overflows)?;
+    pane.scroll_by(rows);
+    Some(Action::Redraw)
 }
 
 fn input_key(app: &mut App, key: KeyEvent) -> Action {
@@ -1011,6 +1047,9 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn branches_key(app: &mut App, key: KeyEvent) -> Action {
+    if let Some(done) = details_key(app, key) {
+        return done;
+    }
     let held = KeyModifiers::CONTROL | KeyModifiers::ALT;
     match key.code {
         _ if key.modifiers.intersects(held) => return branches_move_key(app, key),
@@ -1040,6 +1079,9 @@ fn branches_move_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn worktrees_key(app: &mut App, key: KeyEvent) -> Action {
+    if let Some(done) = details_key(app, key) {
+        return done;
+    }
     let held = KeyModifiers::CONTROL | KeyModifiers::ALT;
     match key.code {
         _ if key.modifiers.intersects(held) => return worktrees_move_key(app, key),

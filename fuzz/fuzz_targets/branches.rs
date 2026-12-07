@@ -1,17 +1,22 @@
 #![no_main]
 
-use codemap::git::branch::{self, short_name, short_sha};
+use codemap::git::branch::{self, short_name, short_sha, FIELDS_OF_A_BRANCH};
+use codemap::worktrees::shown_path;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let out = String::from_utf8_lossy(data);
     let branches = branch::parse_branches(&out);
-    assert!(branches.len() <= out.lines().count());
+    assert!(branches.len() <= out.split('\0').count() / FIELDS_OF_A_BRANCH);
     for found in &branches {
         assert!(found.tip.starts_with(short_sha(&found.tip)));
         assert!(!(found.current && found.elsewhere.is_some()));
         if let Some(upstream) = &found.upstream {
             let _ = short_name(&upstream.name);
+        }
+        if let Some(folder) = &found.elsewhere {
+            let shown = shown_path(folder, None);
+            assert!(!shown.chars().any(char::is_control), "{shown:?}");
         }
     }
 
