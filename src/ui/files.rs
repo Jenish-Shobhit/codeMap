@@ -15,6 +15,7 @@ use crate::files::{
     PREVIEW_BYTES,
 };
 use crate::git::{FileDiff, FileStatus};
+use crate::scroll::At;
 use crate::theme::Theme;
 use crate::util;
 
@@ -453,14 +454,15 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
     let gutter = digits + 3;
     let room = usize::from(body.width).saturating_sub(gutter);
     let wraps = app.files.wrapping.of(preview.reads_as_prose());
-    app.files.preview_scroll = app.files.preview_scroll.min(lines.len().saturating_sub(1));
-    let top = app.files.preview_scroll;
-    if wraps {
-        let rows_of_top = app.files.measures.rows(preview, top, room);
-        app.files.preview_row = app.files.preview_row.min(rows_of_top - 1);
-    } else {
-        app.files.preview_row = 0;
-    }
+    let rows = height.saturating_sub(usize::from(preview.truncated));
+    let wanted = At {
+        line: app.files.preview_scroll,
+        row: app.files.preview_row,
+    };
+    let settled = files::lines_of(preview, &mut app.files.measures, room, wraps).within(wanted);
+    app.files.preview_scroll = settled.line;
+    app.files.preview_row = settled.row;
+    let top = settled.line;
     let at = Window {
         top,
         top_row: app.files.preview_row,
@@ -474,7 +476,7 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
     };
     app.files.seen = Seen {
         room,
-        rows: height,
+        rows,
         longest: screen.longest,
     };
     let total = preview.total().number();

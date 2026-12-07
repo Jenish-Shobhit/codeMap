@@ -1,4 +1,4 @@
-use std::cell::RefMut;
+use std::cell::{RefCell, RefMut};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -10,6 +10,7 @@ use super::{bold, put, style, Line};
 use crate::git::diff::{Kind, LINK, PLAIN_FILE, PROGRAM, SUBMODULE};
 use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineEndings, LineKind};
 use crate::paint::Paint;
+use crate::scroll::{At, Lines};
 use crate::sideways::Sideways;
 use crate::theme::Theme;
 use crate::util;
@@ -205,6 +206,42 @@ impl Marked<'_> {
     }
 }
 
+pub fn line_height(
+    paint: &mut Paint,
+    path: &str,
+    hunk: &Hunk,
+    at: usize,
+    room: usize,
+    wraps: bool,
+) -> usize {
+    if !wraps || room == 0 {
+        return 1;
+    }
+    paint
+        .text(path, hunk, at)
+        .map_or(1, |text| text::wrap_ranges(text, room).len().max(1))
+}
+
+pub struct Heights<'a> {
+    paint: RefMut<'a, Paint>,
+    room: usize,
+    wraps: bool,
+}
+
+impl<'a> Heights<'a> {
+    pub fn new(paint: &'a RefCell<Paint>, sideways: &Sideways) -> Heights<'a> {
+        Heights {
+            paint: paint.borrow_mut(),
+            room: sideways.room,
+            wraps: sideways.wraps,
+        }
+    }
+
+    pub fn of(&mut self, path: &str, hunk: &Hunk, at: usize) -> usize {
+        line_height(&mut self.paint, path, hunk, at, self.room, self.wraps)
+    }
+}
+
 pub struct Painter<'a> {
     pub t: &'a Theme,
     paint: RefMut<'a, Paint>,
@@ -296,13 +333,8 @@ impl<'a> Painter<'a> {
     }
 
     pub fn height(&mut self, path: &str, hunk: &Hunk, at: usize) -> usize {
-        if !self.wraps {
-            return 1;
-        }
         let room = self.room();
-        self.paint
-            .line(path, hunk, at)
-            .map_or(1, |line| text::wrap_ranges(line.text, room).len().max(1))
+        line_height(&mut self.paint, path, hunk, at, room, self.wraps)
     }
 
     fn rows_of(&mut self, path: &str, hunk: &Hunk, at: usize) -> Vec<TextRow> {
@@ -323,7 +355,14 @@ impl<'a> Painter<'a> {
         }
     }
 
-    pub fn code(&mut self, buf: &mut Buffer, at: Rect, file: Code, mark: RowMark) -> u16 {
+    pub fn code(
+        &mut self,
+        buf: &mut Buffer,
+        at: Rect,
+        file: Code,
+        mark: RowMark,
+        skip: usize,
+    ) -> u16 {
         let Code { path, hunk, line } = file;
         let Some(dl) = hunk.lines.get(line) else {
             return 0;
@@ -341,8 +380,9 @@ impl<'a> Painter<'a> {
         );
         let blank = " ".repeat(first.len());
         let mut used = 0;
-        for (k, row) in rows.iter().enumerate().take(usize::from(at.height)) {
-            let y = at.y + k as u16;
+        let shown = rows.iter().enumerate().skip(skip);
+        for (k, row) in shown.take(usize::from(at.height)) {
+            let y = at.y + used;
             let (numbers, sign) = match k {
                 0 => (first.clone(), look.sign),
                 _ => (blank.clone(), " "),
@@ -594,19 +634,27 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn height(&self, index: usize, painter: &mut Painter) -> usize {
-        match self.at(index) {
+    pub fn lines<'b>(
+        &'b self,
+        mut line_height: impl FnMut(&str, &Hunk, usize) -> usize + 'b,
+    ) -> Lines<impl FnMut(usize) -> usize + 'b> {
+        Lines::new(self.count(), move |index| match self.at(index) {
             Some(Row::Line(f, h, l)) => {
                 let file = &self.files[f];
-                painter.height(&file.path, &file.hunks[h], l)
+                line_height(&file.path, &file.hunks[h], l)
             }
             _ => 1,
-        }
+        })
     }
 
-    pub fn top_in(&self, wanted: usize, room: u16, painter: &mut Painter) -> usize {
-        let room = usize::from(room);
-        pane_top(self.count(), wanted, room, |i| self.height(i, painter))
+    pub fn top_in(&self, wanted: At, room: u16, painter: &mut Painter) -> At {
+        self.lines(|path, hunk, at| painter.height(path, hunk, at))
+            .settle(wanted, usize::from(room))
+    }
+
+    pub fn moved(&self, from: At, by: i64, heights: &mut Heights) -> At {
+        self.lines(|path, hunk, at| heights.of(path, hunk, at))
+            .moved(from, by)
     }
 
     pub fn file_at(&self, index: usize) -> Option<usize> {
@@ -621,18 +669,13 @@ impl<'a> Rows<'a> {
     }
 }
 
-pub fn draw_rows(
-    buf: &mut Buffer,
-    area: Rect,
-    rows: &Rows,
-    top: usize,
-    painter: &mut Painter,
-) -> usize {
+pub fn draw_rows(buf: &mut Buffer, area: Rect, rows: &Rows, top: At, painter: &mut Painter) -> At {
     let t = painter.t;
     let top = rows.top_in(top, area.height, painter);
     let bottom = area.y.saturating_add(area.height);
     let mut y = area.y;
-    let mut row = rows.at(top);
+    let mut row = rows.at(top.line);
+    let mut skip = top.row;
     while let Some(here) = row {
         if y >= bottom {
             break;
@@ -680,7 +723,7 @@ pub fn draw_rows(
                     line: l,
                 };
                 let mark = painter.mark_of(&file.path, file.hunks[h].lines.get(l));
-                painter.code(buf, left, code, mark)
+                painter.code(buf, left, code, mark, std::mem::take(&mut skip))
             }
             Row::Gap(_) => 1,
         };
@@ -707,9 +750,9 @@ pub fn one_file(
     buf: &mut Buffer,
     area: Rect,
     file: &FileDiff,
-    top: usize,
+    top: At,
     painter: &mut Painter,
-) -> usize {
+) -> At {
     draw_rows(
         buf,
         area,
@@ -723,14 +766,14 @@ pub fn commit_files(
     buf: &mut Buffer,
     area: Rect,
     files: &[FileDiff],
-    scroll: usize,
+    scroll: At,
     place: Option<String>,
     painter: &mut Painter,
-) -> usize {
+) -> At {
     let t = painter.t;
     let rows = Rows::new(files, files.len() > 1);
     let scroll = rows.top_in(scroll, below(area, 2).height, painter);
-    let shown = rows.file_at(scroll).unwrap_or(0);
+    let shown = rows.file_at(scroll.line).unwrap_or(0);
     let Some(file) = files.get(shown) else {
         put(
             buf,
@@ -740,9 +783,9 @@ pub fn commit_files(
             style(t.muted, t.body),
             area.width,
         );
-        return 0;
+        return At::START;
     };
-    let hunk = match rows.hunk_at(scroll) {
+    let hunk = match rows.hunk_at(scroll.line) {
         Some((f, h)) if f == shown => h + 1,
         _ => 1,
     };
@@ -792,20 +835,6 @@ pub fn commit_line(
         usize::from(width),
         style(t.text, t.body),
     ))
-}
-
-pub fn pane_top(
-    count: usize,
-    wanted: usize,
-    room: usize,
-    height: impl FnMut(usize) -> usize,
-) -> usize {
-    if room > 0 && wanted.saturating_add(room) <= count {
-        return wanted;
-    }
-    count
-        .checked_sub(1)
-        .map_or(0, |last| wanted.min(keep_in_view(0, last, room, height)))
 }
 
 pub fn keep_in_view(
@@ -926,20 +955,6 @@ rename to new.rs
         assert_eq!(keep_in_view(0, 6, 8, tall), 4);
         assert_eq!(keep_in_view(0, 4, 3, tall), 4, "a row taller than the room");
         assert_eq!(keep_in_view(2, 2, 0, one), 2);
-    }
-
-    #[test]
-    fn a_pane_stops_when_the_last_row_reaches_its_bottom() {
-        let one = |_: usize| 1;
-        assert_eq!(pane_top(5, 3, 10, one), 0, "a short text never scrolls");
-        assert_eq!(pane_top(30, 7, 10, one), 7);
-        assert_eq!(pane_top(30, 25, 10, one), 20);
-        assert_eq!(pane_top(30, usize::MAX, 10, one), 20);
-        assert_eq!(pane_top(0, 4, 10, one), 0, "nothing to show");
-        let tall = |row: usize| if row >= 27 { 4 } else { 1 };
-        assert_eq!(pane_top(30, 99, 10, tall), 28, "two rows of four fit");
-        assert_eq!(pane_top(30, 99, 3, tall), 29, "a row taller than the pane");
-        assert_eq!(pane_top(30, 99, 0, one), 29);
     }
 
     #[test]

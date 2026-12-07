@@ -460,18 +460,18 @@ fn an_opened_commit_chooses_a_file_steps_into_its_diff_and_comes_back() {
     assert_eq!(app.focus(), Focus::Body);
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.history.diff_scroll, 2);
+    assert_eq!(app.history.diff_scroll.line, 2);
     assert_eq!(
         app.history.file, 2,
         "j in the diff scrolls, it does not choose a file"
     );
     key(&mut app, KeyCode::Char(' '));
-    assert!(app.history.diff_scroll > 2);
+    assert!(app.history.diff_scroll.line > 2);
     key(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.history.diff_scroll, 0);
+    assert_eq!(app.history.diff_scroll.line, 0);
     key(&mut app, KeyCode::Char(']'));
     assert_eq!(
-        app.history.diff_scroll, 0,
+        app.history.diff_scroll.line, 0,
         "one hunk: nowhere further to go"
     );
     key(&mut app, KeyCode::Tab);
@@ -1096,7 +1096,12 @@ fn files_preview_scrolls_and_escape_returns_to_the_tree() {
         })
     );
     key(&mut app, KeyCode::Char('G'));
-    assert_eq!(app.files.preview_scroll, 101);
+    let bottom = last_row_of_body(&mut app);
+    assert!(
+        bottom.trim_start().starts_with("102 "),
+        "G ends on the last line: {bottom}"
+    );
+    assert!(app.files.preview_scroll > 9);
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Redraw);
     assert_eq!(app.files.focus, Focus::Rail);
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Quit);
@@ -1964,9 +1969,9 @@ fn customisations_tab_reads_the_whole_file_and_esc_or_backspace_go_back() {
         (KeyCode::Down, "lines 3–"),
         (KeyCode::Char('k'), "lines 2–"),
         (KeyCode::Up, "lines 1–"),
-        (KeyCode::Char('G'), "line 62 of 62"),
+        (KeyCode::Char('G'), "lines 22–62 of 62"),
         (KeyCode::Char('g'), "lines 1–"),
-        (KeyCode::End, "line 62 of 62"),
+        (KeyCode::End, "lines 22–62 of 62"),
         (KeyCode::Home, "lines 1–"),
         (KeyCode::Char(' '), "lines 31–"),
         (KeyCode::PageUp, "lines 1–"),
@@ -8371,13 +8376,13 @@ fn every_moving_key_works_in_the_diff_of_a_line() {
     key(&mut app, KeyCode::Enter);
     let landed = {
         draw(&mut app, W, H);
-        blame_page(&app).diff.as_ref().unwrap().scroll
+        blame_page(&app).diff.as_ref().unwrap().scroll.line
     };
     assert!(landed > 0);
     let scroll = |app: &mut App, code: KeyCode| {
         key(app, code);
         draw(app, W, H);
-        blame_page(app).diff.as_ref().unwrap().scroll
+        blame_page(app).diff.as_ref().unwrap().scroll.line
     };
     let end = scroll(&mut app, KeyCode::Char('G'));
     assert_eq!(
@@ -8399,10 +8404,10 @@ fn every_moving_key_works_in_the_diff_of_a_line() {
     assert_eq!(scroll(&mut app, KeyCode::Char('g')), 0);
     ctrl(&mut app, 'd');
     draw(&mut app, W, H);
-    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 15);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll.line, 15);
     ctrl(&mut app, 'u');
     draw(&mut app, W, H);
-    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 0);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll.line, 0);
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.sideways.columns, 0, "nothing is wider than the diff");
     key(&mut app, KeyCode::Char('w'));
@@ -9947,7 +9952,11 @@ fn files_preview_wraps_documents_and_scrolls_by_rows() {
         "a wrapped page does not scroll sideways"
     );
     key(&mut app, KeyCode::Char('G'));
-    assert_eq!(app.files.preview_scroll, 35);
+    assert_eq!(
+        (app.files.preview_scroll, app.files.preview_row),
+        (0, 0),
+        "the whole document fits, so its end is already at the bottom"
+    );
     key(&mut app, KeyCode::Char('g'));
     assert_eq!((app.files.preview_scroll, app.files.preview_row), (0, 0));
 
@@ -12085,7 +12094,7 @@ fn an_opened_commit_that_only_changes_a_mode_scrolls_nowhere() {
     for scroll in [KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::PageDown] {
         key(&mut app, scroll);
         assert_eq!(pane_rows(&mut app), before);
-        assert_eq!(app.history.diff_scroll, 0);
+        assert_eq!(app.history.diff_scroll.line, 0);
     }
 }
 
@@ -14320,4 +14329,523 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
             }
         }
     }
+}
+
+fn held(app: &mut App, code: KeyCode, with: KeyModifiers) -> Action {
+    let shift = match code {
+        KeyCode::Char(c) if c.is_ascii_uppercase() => KeyModifiers::SHIFT,
+        _ => KeyModifiers::NONE,
+    };
+    keys::handle(app, KeyEvent::new(code, with | shift))
+}
+
+fn typed_so_far(app: &App) -> Option<String> {
+    match app.commit.open {
+        true => Some(format!("{}|{}", app.commit.subject, app.commit.body)),
+        false => app.input.as_ref().map(|input| input.text.clone()),
+    }
+}
+
+#[test]
+fn a_line_being_typed_takes_no_key_held_with_alt_or_ctrl_and_ctrl_u_still_clears_it() {
+    let repo = keys_repo();
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("held-typing-state");
+    let opened_with = |mut app: App, keys: &str| {
+        chars(&mut app, keys);
+        app
+    };
+    let boxes = [
+        (
+            "find a file",
+            opened_with(keys_app(&repo, View::Files), "/"),
+        ),
+        (
+            "find a commit",
+            opened_with(keys_app(&repo, View::History), "/"),
+        ),
+        (
+            "find an entry",
+            opened_with(custom_app(&roots, state.path()), "/"),
+        ),
+        (
+            "a comment",
+            opened_with(keys_app(&repo, View::Changes), "jc"),
+        ),
+        (
+            "a branch name",
+            opened_with(keys_app(&repo, View::Branches), "n"),
+        ),
+        (
+            "the commit box",
+            opened_with(keys_app(&repo, View::Status), "c"),
+        ),
+    ];
+    for (name, mut app) in boxes {
+        chars(&mut app, "ab");
+        let before = typed_so_far(&app);
+        assert!(
+            before.as_deref().is_some_and(|t| t.starts_with("ab")),
+            "{name}: {before:?}"
+        );
+        for with in [
+            KeyModifiers::ALT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::SUPER,
+        ] {
+            for code in [
+                KeyCode::Char('e'),
+                KeyCode::Char('E'),
+                KeyCode::Char('q'),
+                KeyCode::Char(' '),
+                KeyCode::Char('1'),
+                KeyCode::Enter,
+                KeyCode::Backspace,
+                KeyCode::Tab,
+            ] {
+                held(&mut app, code, with);
+                assert_eq!(typed_so_far(&app), before, "{name}: {with:?} {code:?}");
+            }
+        }
+        ctrl(&mut app, 'u');
+        let cleared = typed_so_far(&app).unwrap_or_default();
+        assert!(
+            !cleared.contains("ab"),
+            "{name}: ctrl u clears: {cleared:?}"
+        );
+    }
+}
+
+#[test]
+fn a_question_takes_a_key_held_with_alt_or_ctrl_as_no() {
+    let repo = keys_repo();
+    for with in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
+        let mut app = keys_app(&repo, View::Status);
+        select(&mut app, "notes.txt", false);
+        key(&mut app, KeyCode::Char('x'));
+        assert!(app.confirm.is_some(), "{:?}", app.message);
+        held(&mut app, KeyCode::Char('y'), with);
+        assert!(app.confirm.is_none(), "{with:?}");
+        assert!(repo.root.join("notes.txt").exists(), "{with:?}");
+    }
+}
+
+fn keys_message_open(repo: &KeysRepo) -> App {
+    let mut app = keys_commit_open(repo);
+    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.message_chosen());
+    assert_eq!(app.history.focus, Focus::Body);
+    app
+}
+
+#[test]
+fn the_keys_box_of_a_commit_is_exact_inside_its_message() {
+    let repo = keys_repo();
+    the_box_is_exact("a commit, inside its message", &|| keys_message_open(&repo));
+}
+
+#[test]
+fn the_keys_box_of_a_message_lists_no_hunk_keys_and_no_long_lines() {
+    let repo = keys_repo();
+    for open in [keys_message_open, |repo: &KeysRepo| {
+        let mut app = keys_message_open(repo);
+        key(&mut app, KeyCode::Tab);
+        app
+    }] {
+        let shown = the_keys_box_alone(open(&repo));
+        assert!(
+            shown.contains("into the message, back to the files"),
+            "{shown}"
+        );
+        assert!(shown.contains("scroll the message"), "{shown}");
+        for gone in ["next, previous hunk", "long lines", "wrap long lines"] {
+            assert!(!shown.contains(gone), "{gone}: {shown}");
+        }
+    }
+    let mut on_the_row = keys_commit_open(&repo);
+    key(&mut on_the_row, KeyCode::Char('k'));
+    snapshot("keys_a_commit_message", &the_keys_box_alone(on_the_row));
+}
+
+#[test]
+fn on_the_message_a_file_key_says_no_file_is_selected_and_the_hunk_keys_move_nothing() {
+    let repo = keys_repo();
+    let mut app = keys_message_open(&repo);
+    let before = text(&mut app);
+    for unlisted in ["]", "[", "l", "0", "$", "w"] {
+        chars(&mut app, unlisted);
+        assert_eq!(text(&mut app), before, "{unlisted}");
+        assert_eq!(app.message, None, "{unlisted}");
+    }
+    for file_key in ["e", "E", "b", "o", "L", "A"] {
+        app.message = None;
+        chars(&mut app, file_key);
+        assert_eq!(
+            app.message.as_deref(),
+            Some("no file is selected"),
+            "{file_key}"
+        );
+        assert!(app.message_chosen(), "{file_key}");
+    }
+}
+
+const TALL_WORDS: usize = 600;
+
+fn tall_status(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = app_at(repo.path(), state, View::Status);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    app
+}
+
+fn tall_review(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = app_at(repo.path(), state, View::Changes);
+    key(&mut app, KeyCode::Char('w'));
+    app
+}
+
+fn tall_commit_page(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = app_at(repo.path(), state, View::History);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.open_commit_file().unwrap().path, "tall.txt");
+    app
+}
+
+fn tall_commit(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = tall_commit_page(repo, state);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    app
+}
+
+fn tall_file_history(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = tall_commit_page(repo, state);
+    key(&mut app, KeyCode::Char('L'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_history().show_diff);
+    key(&mut app, KeyCode::Char('w'));
+    app
+}
+
+fn tall_blame_commit(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = tall_commit_page(repo, state);
+    key(&mut app, KeyCode::Char('A'));
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(blame_page(&app).sel, 1, "the tall line");
+    key(&mut app, KeyCode::Enter);
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Char('w'));
+    app
+}
+
+type OpenTall = fn(&TempDir, &TempDir) -> App;
+
+const EVERY_TALL_DIFF: [(&str, OpenTall, &str); 5] = [
+    ("Status", tall_status, "vEND"),
+    ("Review", tall_review, "vEND"),
+    ("an opened commit", tall_commit, "wEND"),
+    ("the history of a file", tall_file_history, "wEND"),
+    ("blame's commit", tall_blame_commit, "wEND"),
+];
+
+fn shows(rows: &[String], text: &str) -> bool {
+    rows.iter().any(|row| row.contains(text))
+}
+
+#[test]
+fn a_line_taller_than_the_pane_reads_to_its_end_in_every_diff() {
+    let repo = repo_with_tall_lines(TALL_WORDS);
+    let state = TempDir::new("tall-state");
+    for (pane, open, last) in EVERY_TALL_DIFF {
+        let mut app = open(&repo, &state);
+        assert!(app.sideways.wraps, "{pane}");
+        let top = pane_rows(&mut app);
+        assert!(shows(&top, "wBEGIN"), "{pane}\n{top:#?}");
+        assert!(
+            !shows(&top, "wEND"),
+            "{pane}: the line goes on below the pane\n{top:#?}"
+        );
+        let mut rows = top.clone();
+        for _ in 0..300 {
+            if shows(&rows, "wEND") {
+                break;
+            }
+            key(&mut app, KeyCode::Char('j'));
+            rows = pane_rows(&mut app);
+        }
+        assert!(
+            shows(&rows, "wEND"),
+            "{pane}: j reads the tall line to its end\n{rows:#?}"
+        );
+
+        key(&mut app, KeyCode::Char('G'));
+        let end = pane_rows(&mut app);
+        assert!(
+            end.last().unwrap().contains(last),
+            "{pane}: G ends with the last row at the bottom\n{end:#?}"
+        );
+        key(&mut app, KeyCode::Char('j'));
+        assert_eq!(pane_rows(&mut app), end, "{pane}: nothing further down");
+        key(&mut app, KeyCode::Char('k'));
+        let up = pane_rows(&mut app);
+        assert_eq!(
+            up[up.len() - 1],
+            end[end.len() - 2],
+            "{pane}: k goes up one row\n{up:#?}"
+        );
+        key(&mut app, KeyCode::Char('g'));
+        assert_eq!(pane_rows(&mut app), top, "{pane}: g goes back to the top");
+    }
+}
+
+#[test]
+fn in_status_and_review_j_shows_the_rest_of_a_tall_line_before_the_next_line() {
+    let repo = repo_with_tall_lines(TALL_WORDS);
+    let state = TempDir::new("tall-cursor-state");
+    for review in [false, true] {
+        let mut app = match review {
+            false => tall_status(&repo, &state),
+            true => tall_review(&repo, &state),
+        };
+        let cursor = |app: &App| match review {
+            false => app.status.scroll,
+            true => app.changes.row,
+        };
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Char('j'));
+        assert_eq!(cursor(&app), 2, "on the tall line");
+        let on_it = pane_rows(&mut app);
+        assert!(shows(&on_it, "wBEGIN"), "{on_it:#?}");
+        assert!(
+            !shows(&on_it, "@@"),
+            "the tall line starts at the top\n{on_it:#?}"
+        );
+        let mut rows = on_it;
+        let mut presses = 0;
+        while cursor(&app) == 2 {
+            assert!(presses < 300, "{rows:#?}");
+            let before = rows;
+            key(&mut app, KeyCode::Char('j'));
+            presses += 1;
+            rows = pane_rows(&mut app);
+            match cursor(&app) {
+                2 => assert_eq!(
+                    rows[rows.len() - 2],
+                    before[before.len() - 1],
+                    "one row further down the tall line\n{rows:#?}"
+                ),
+                _ => assert!(
+                    shows(&before, "wEND"),
+                    "the whole line was shown before the cursor moved on\n{before:#?}"
+                ),
+            }
+        }
+        assert!(presses > 1, "review: {review}");
+        assert_eq!(cursor(&app), 3);
+        assert!(shows(&rows, "vBEGIN"), "{rows:#?}");
+        key(&mut app, KeyCode::Char('k'));
+        assert_eq!(cursor(&app), 2, "k goes back to the tall line");
+        let back = pane_rows(&mut app);
+        assert!(
+            back.last().unwrap().contains("wEND"),
+            "at its end\n{back:#?}"
+        );
+    }
+}
+
+fn repo_with_two_tall_hunks() -> TempDir {
+    let lines: Vec<String> = (1..=60).map(|n| format!("line {n:02}")).collect();
+    let text = |lines: &[String]| lines.join("\n") + "\n";
+    let repo = repo_with(&[("two.txt", text(&lines).as_str())]);
+    let mut changed = lines.clone();
+    changed[4] = tall_words("a", TALL_WORDS);
+    changed[39] = tall_words("b", TALL_WORDS);
+    write(repo.path(), "two.txt", &text(&changed));
+    repo
+}
+
+fn the_heading_is_at_the_top(app: &mut App, pane: &str, first: &str) {
+    let rows = pane_rows(app);
+    let heading = rows
+        .iter()
+        .position(|row| row.contains("@@"))
+        .unwrap_or_else(|| panic!("{pane}: a heading is shown\n{rows:#?}"));
+    assert!(
+        rows[heading + 1].contains(first),
+        "{pane}: {first} under the heading\n{rows:#?}"
+    );
+    let code_above = rows[..heading]
+        .iter()
+        .any(|row| row.contains("line ") || row.contains("BEGIN") || row.contains("a0"));
+    assert!(!code_above, "{pane}: nothing above the heading\n{rows:#?}");
+}
+
+#[test]
+fn the_hunk_keys_put_a_heading_at_the_top_while_lines_wrap() {
+    let repo = repo_with_two_tall_hunks();
+    let state = TempDir::new("two-hunks-state");
+    for (pane, open) in [("Status", tall_status as OpenTall), ("Review", tall_review)] {
+        let mut app = open(&repo, &state);
+        key(&mut app, KeyCode::Char(']'));
+        the_heading_is_at_the_top(&mut app, pane, "line 37");
+        key(&mut app, KeyCode::Char('['));
+        the_heading_is_at_the_top(&mut app, pane, "line 02");
+    }
+    git(repo.path(), &["commit", "-qam", "feat: two tall lines"]);
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char(']'));
+    the_heading_is_at_the_top(&mut app, "an opened commit", "line 37");
+    key(&mut app, KeyCode::Char('['));
+    the_heading_is_at_the_top(&mut app, "an opened commit", "line 02");
+}
+
+fn first_code_row(app: &mut App) -> String {
+    let rows = pane_rows(app);
+    rows.into_iter()
+        .skip(1)
+        .find(|row| !row.trim().is_empty())
+        .unwrap_or_default()
+}
+
+#[test]
+fn w_keeps_the_same_line_at_the_top_of_a_diff() {
+    let (repo, state) = repo_with_a_long_and_a_short_change();
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Tab);
+    for _ in 0..10 {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let row = first_code_row(&mut app);
+    assert!(row.contains("line 10"), "{row}");
+    key(&mut app, KeyCode::Char('w'));
+    let row = first_code_row(&mut app);
+    assert!(row.contains("line 10"), "wrapping keeps the line: {row}");
+    key(&mut app, KeyCode::Char('j'));
+    let row = first_code_row(&mut app);
+    assert!(!row.contains("line "), "the second row of line 10: {row}");
+    key(&mut app, KeyCode::Char('w'));
+    let row = first_code_row(&mut app);
+    assert!(row.contains("line 10"), "unwrapping keeps the line: {row}");
+}
+
+fn pane_rows_at(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    app.message = None;
+    let buf = draw(app, w, h);
+    let body = ui::page_areas(buf.area, app).body;
+    (body.y..body.y + body.height)
+        .map(|y| row_from(&buf, body.x, y))
+        .collect()
+}
+
+#[test]
+fn a_resize_keeps_a_wrapped_diff_full_down_to_its_last_row() {
+    let repo = repo_with_tall_lines(TALL_WORDS);
+    let state = TempDir::new("tall-resize-state");
+    for (pane, open, last) in EVERY_TALL_DIFF {
+        let mut app = open(&repo, &state);
+        key(&mut app, KeyCode::Char('G'));
+        for (w, h) in [(120, 20), (164, 34), (80, 24), (60, 12), (40, 8)] {
+            let rows = pane_rows_at(&mut app, w, h);
+            let full = !rows.last().unwrap().trim().is_empty();
+            assert!(
+                full || shows(&rows, last),
+                "{pane} at {w}x{h}: the pane is full or shows the end\n{rows:#?}"
+            );
+        }
+        let rows = pane_rows_at(&mut app, 164, 34);
+        let bottom = rows.iter().rposition(|row| !row.trim().is_empty());
+        assert!(
+            bottom.is_some_and(|at| rows[at].contains(last)),
+            "{pane}: wider again, the last row is back at the bottom\n{rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_message_line_taller_than_the_pane_reads_to_its_end() {
+    let repo = repo_with_tall_lines(TALL_WORDS);
+    let state = TempDir::new("tall-message-state");
+    let mut app = tall_commit_page(&repo, &state);
+    key(&mut app, KeyCode::Char('k'));
+    assert!(app.message_chosen());
+    key(&mut app, KeyCode::Tab);
+    let top = pane_rows(&mut app);
+    assert!(shows(&top, "mBEGIN"), "{top:#?}");
+    assert!(!shows(&top, "mEND"), "{top:#?}");
+    key(&mut app, KeyCode::Char('j'));
+    let down = pane_rows(&mut app);
+    assert_eq!(
+        down[down.len() - 2],
+        top[top.len() - 1],
+        "j goes down one row\n{down:#?}"
+    );
+    key(&mut app, KeyCode::Char('G'));
+    let end = pane_rows(&mut app);
+    assert!(end.last().unwrap().contains("mEND"), "{end:#?}");
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(pane_rows(&mut app), end, "nothing further down");
+    key(&mut app, KeyCode::Char('k'));
+    let up = pane_rows(&mut app);
+    assert_eq!(up[up.len() - 1], end[end.len() - 2], "{up:#?}");
+    key(&mut app, KeyCode::Char('g'));
+    assert_eq!(pane_rows(&mut app), top);
+}
+
+#[test]
+fn g_in_a_cut_preview_ends_with_the_last_row_read_just_above_the_note() {
+    let line = |n: usize| format!("l{n:05} {}\n", "word ".repeat(18));
+    let big: String = (1..=6000).map(line).collect();
+    let (_repo, _state, mut app) = preview_app(&[("big.txt", &big)], &[], "big.txt");
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('G'));
+    let rows = pane_rows(&mut app);
+    let note = rows
+        .iter()
+        .position(|row| row.contains("the first 512 KB are shown"))
+        .unwrap_or_else(|| panic!("the note is shown\n{rows:#?}"));
+    assert_eq!(note, rows.len() - 1, "the note is the last row\n{rows:#?}");
+    assert!(
+        !rows[note - 1].trim().is_empty(),
+        "the last row read is just above it\n{rows:#?}"
+    );
+    assert!(shows(&rows, "l05"), "{rows:#?}");
+}
+
+#[test]
+fn a_file_in_conflict_with_no_rows_takes_every_moving_key_in_review() {
+    let (repo, state) = merge_stopped();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    assert_eq!(selected_review_path(&app), "both.txt");
+    assert_eq!(app.changes.focus, Focus::Body);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('g'));
+    let before = text(&mut app);
+    assert!(before.contains("their side deleted it"), "{before}");
+    let moving = [
+        KeyCode::Char('G'),
+        KeyCode::PageDown,
+        KeyCode::Char('j'),
+        KeyCode::End,
+        KeyCode::Down,
+        KeyCode::PageUp,
+        KeyCode::Char('k'),
+        KeyCode::Up,
+        KeyCode::Char('g'),
+        KeyCode::Home,
+    ];
+    for pressed in moving {
+        key(&mut app, pressed);
+        assert_eq!(text(&mut app), before, "{pressed:?}");
+    }
+    for held in ['d', 'u'] {
+        ctrl(&mut app, held);
+        assert_eq!(text(&mut app), before, "ctrl {held}");
+    }
+    assert_eq!(selected_review_path(&app), "both.txt");
 }

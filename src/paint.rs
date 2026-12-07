@@ -237,10 +237,7 @@ impl Paint {
         self.hunks.len()
     }
 
-    pub fn line(&mut self, path: &str, hunk: &Hunk, i: usize) -> Option<Line<'_>> {
-        if i >= hunk.lines.len() {
-            return None;
-        }
+    fn painted(&mut self, path: &str, hunk: &Hunk) -> Option<&mut Painted> {
         let key = Key::of(hunk);
         let edge = edge_of(path, hunk);
         let fresh = self.hunks.get(&key).is_none_or(|p| p.edge != edge);
@@ -254,7 +251,21 @@ impl Paint {
             }
             self.lines += hunk.lines.len();
         }
-        self.hunks.get_mut(&key).map(|p| p.line(i))
+        self.hunks.get_mut(&key)
+    }
+
+    pub fn line(&mut self, path: &str, hunk: &Hunk, i: usize) -> Option<Line<'_>> {
+        if i >= hunk.lines.len() {
+            return None;
+        }
+        self.painted(path, hunk).map(|p| p.line(i))
+    }
+
+    pub fn text(&mut self, path: &str, hunk: &Hunk, i: usize) -> Option<&str> {
+        if i >= hunk.lines.len() {
+            return None;
+        }
+        self.painted(path, hunk).map(|p| p.shown[i].as_str())
     }
 }
 
@@ -328,6 +339,18 @@ mod tests {
         assert_eq!(paint.held(), 2);
         paint.forget();
         assert_eq!(paint.held(), 0);
+    }
+
+    #[test]
+    fn the_text_of_a_line_is_the_text_it_is_drawn_with() {
+        let files = diff::parse(STRING_ACROSS_LINES);
+        let hunk = &files[0].hunks[0];
+        let mut paint = Paint::default();
+        let text = paint.text("a.rs", hunk, 3).map(str::to_string);
+        assert_eq!(text.as_deref(), Some("    still inside\";"));
+        let drawn = paint.line("a.rs", hunk, 3).map(|l| l.text.to_string());
+        assert_eq!(drawn, text);
+        assert!(paint.text("a.rs", hunk, 9).is_none());
     }
 
     #[test]

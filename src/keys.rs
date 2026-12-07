@@ -8,6 +8,7 @@ use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
 use crate::sideways::Moved;
+use crate::ui::diff::{Heights, Rows};
 use crate::util;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,10 +24,40 @@ pub enum Action {
     Pin(&'static str),
 }
 
+const HELD: KeyModifiers = KeyModifiers::CONTROL
+    .union(KeyModifiers::ALT)
+    .union(KeyModifiers::SUPER)
+    .union(KeyModifiers::HYPER)
+    .union(KeyModifiers::META);
+
+fn let_through(key: KeyEvent) -> Option<KeyEvent> {
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    if key.modifiers.intersects(HELD) {
+        let listed = crate::ui::help::held_keys()
+            .iter()
+            .any(|held| held.code == key.code && held.modifiers == key.modifiers);
+        return listed.then_some(key);
+    }
+    match key.code {
+        KeyCode::Char(c) if shift => Some(KeyEvent {
+            code: KeyCode::Char(c.to_ascii_uppercase()),
+            ..key
+        }),
+        KeyCode::Char(_) | KeyCode::BackTab => Some(key),
+        _ if shift => None,
+        _ => Some(key),
+    }
+}
+
 pub fn handle(app: &mut App, key: KeyEvent) -> Action {
     if key.kind == KeyEventKind::Release {
         return Action::None;
     }
+    let key = match let_through(key) {
+        Some(key) => key,
+        None if app.confirm.is_some() => key,
+        None => return Action::None,
+    };
     let had_message = app.message.take().is_some();
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         app.outcome = Some(Outcome::Quit);
@@ -430,9 +461,6 @@ fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
         }
         DiffKey::NotSideways => {}
     }
-    let Some(diff) = app.blame.as_mut().and_then(|page| page.diff.as_mut()) else {
-        return Action::None;
-    };
     let rows = match key.code {
         KeyCode::Char(' ') => 30,
         _ => match moved_by(key) {
@@ -440,7 +468,13 @@ fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
             None => return Action::None,
         },
     };
-    diff.scroll = (diff.scroll as i64).saturating_add(rows).max(0) as usize;
+    let Some(diff) = app.blame.as_mut().and_then(|page| page.diff.as_mut()) else {
+        return Action::None;
+    };
+    if let Some(files) = diff.files.as_deref() {
+        let mut heights = Heights::new(&app.paint, &app.sideways);
+        diff.scroll = Rows::new(files, files.len() > 1).moved(diff.scroll, rows, &mut heights);
+    }
     Action::Redraw
 }
 
@@ -763,15 +797,12 @@ fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
         match key.code {
             KeyCode::Char(']') => app.status.next_hunk(1),
             KeyCode::Char('[') => app.status.next_hunk(-1),
-            KeyCode::Char('d') if ctrl => app.status.scroll_by(15),
-            KeyCode::Char('u') if ctrl => app.status.scroll_by(-15),
-            KeyCode::Up | KeyCode::Char('k') => app.status.scroll_by(-1),
-            KeyCode::Down | KeyCode::Char('j') => app.status.scroll_by(1),
-            KeyCode::PageDown => app.status.scroll_by(30),
-            KeyCode::PageUp => app.status.scroll_by(-30),
-            KeyCode::Char('g') | KeyCode::Home => app.status.scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => app.status.scroll_by(i32::MAX / 2),
-            _ => return Action::None,
+            _ => match moved_by(key) {
+                Some(i64::MIN) => app.status.to_the_start(),
+                Some(i64::MAX) => app.status.to_the_end(),
+                Some(rows) => app.status_scroll(rows),
+                None => return Action::None,
+            },
         }
         return Action::Redraw;
     }
@@ -845,8 +876,8 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Down | KeyCode::Char('j') => app.changes_move(1),
         KeyCode::PageDown => app.changes_move(30),
         KeyCode::PageUp => app.changes_move(-30),
-        KeyCode::Char('g') | KeyCode::Home => app.changes.row = 0,
-        KeyCode::Char('G') | KeyCode::End => app.changes_move(i32::MAX / 2),
+        KeyCode::Char('g') | KeyCode::Home => app.changes_to_the_start(),
+        KeyCode::Char('G') | KeyCode::End => app.changes_to_the_end(),
         KeyCode::Char(']') => app.next_hunk(1),
         KeyCode::Char('[') => app.next_hunk(-1),
         KeyCode::Char('}') => app.next_file(1),
@@ -950,22 +981,17 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
             DiffKey::NotSideways => {}
         }
     }
-    let shown = app.shown_history_mut();
-    if shown.show_diff {
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
-                shown.diff_scroll = shown.diff_scroll.saturating_sub(1)
+    if app.shown_history().show_diff {
+        let rows = match key.code {
+            KeyCode::Char(' ') => Some(30),
+            _ => moved_by(key),
+        };
+        match (key.code, rows) {
+            (KeyCode::Backspace | KeyCode::Left | KeyCode::Enter, _) => {
+                app.shown_history_mut().show_diff = false
             }
-            KeyCode::Down | KeyCode::Char('j') => shown.diff_scroll += 1,
-            KeyCode::Char('d') if ctrl => shown.diff_scroll += 15,
-            KeyCode::Char('u') if ctrl => shown.diff_scroll = shown.diff_scroll.saturating_sub(15),
-            KeyCode::PageDown | KeyCode::Char(' ') => shown.diff_scroll += 30,
-            KeyCode::PageUp => shown.diff_scroll = shown.diff_scroll.saturating_sub(30),
-            KeyCode::Char('g') | KeyCode::Home => shown.diff_scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => shown.diff_scroll = i32::MAX as usize,
-            KeyCode::Backspace | KeyCode::Left => shown.show_diff = false,
-            KeyCode::Enter => shown.show_diff = false,
-            _ => return Action::None,
+            (_, Some(rows)) => app.shown_diff_scroll(rows),
+            (_, None) => return Action::None,
         }
         return Action::Redraw;
     }
@@ -1037,4 +1063,63 @@ fn worktrees_move_key(app: &mut App, key: KeyEvent) -> Action {
         _ => return Action::None,
     }
     Action::Redraw
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pressed(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn a_key_held_with_alt_ctrl_or_super_passes_only_when_a_box_lists_it() {
+        let ctrl = |c| pressed(KeyCode::Char(c), KeyModifiers::CONTROL);
+        for listed in [ctrl('c'), ctrl('d'), ctrl('u')] {
+            assert_eq!(let_through(listed), Some(listed));
+        }
+        for held in [KeyModifiers::ALT, KeyModifiers::SUPER, KeyModifiers::META] {
+            for c in ['e', 'o', 'b', 'y', 'j', '?', '1', '/', ' ', 'd'] {
+                assert_eq!(let_through(pressed(KeyCode::Char(c), held)), None, "{c}");
+            }
+            assert_eq!(let_through(pressed(KeyCode::Enter, held)), None);
+        }
+        for c in ['e', 'j', 'h', 'q', 'p'] {
+            assert_eq!(let_through(ctrl(c)), None, "{c}");
+        }
+        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        assert_eq!(let_through(pressed(KeyCode::Char('E'), ctrl_shift)), None);
+        assert_eq!(let_through(pressed(KeyCode::Char('d'), ctrl_shift)), None);
+        let ctrl_alt = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert_eq!(let_through(pressed(KeyCode::Char('d'), ctrl_alt)), None);
+    }
+
+    #[test]
+    fn shift_makes_a_capital_letter_and_its_own_key_of_enter_and_the_arrows() {
+        let shift = KeyModifiers::SHIFT;
+        let capital = pressed(KeyCode::Char('E'), shift);
+        assert_eq!(let_through(capital), Some(capital));
+        let bare = pressed(KeyCode::Char('E'), KeyModifiers::NONE);
+        assert_eq!(let_through(bare), Some(bare));
+        let reported_small = let_through(pressed(KeyCode::Char('e'), shift));
+        assert_eq!(reported_small.map(|k| k.code), Some(KeyCode::Char('E')));
+        let question = pressed(KeyCode::Char('?'), shift);
+        assert_eq!(let_through(question), Some(question));
+        let back_tab = pressed(KeyCode::BackTab, shift);
+        assert_eq!(let_through(back_tab), Some(back_tab));
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Esc,
+            KeyCode::Backspace,
+        ] {
+            assert_eq!(let_through(pressed(code, shift)), None, "{code:?}");
+            let plain = pressed(code, KeyModifiers::NONE);
+            assert_eq!(let_through(plain), Some(plain), "{code:?}");
+        }
+    }
 }

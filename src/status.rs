@@ -8,6 +8,8 @@ use crate::git::progress::{self, Doing};
 use crate::git::tip::Tip;
 use crate::git::write::{self, restores_from_index, takes_hunks};
 use crate::git::{self, FileDiff, FileStatus, GitError, Hunk, LineKind, ADDED_FILE_BYTES};
+use crate::scroll::{At, Lines};
+use crate::ui::diff::Heights;
 use crate::util::{self, parent_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +81,7 @@ pub struct Place {
     path: String,
     hunk: Option<usize>,
     scroll: usize,
+    top: At,
 }
 
 fn changed_lines(hunks: &[Hunk]) -> String {
@@ -171,7 +174,7 @@ pub struct StatusState {
     pub sel: usize,
     pub list_scroll: usize,
     pub scroll: usize,
-    pub top: usize,
+    pub top: At,
     pub focus: Focus,
 }
 
@@ -201,6 +204,7 @@ impl StatusState {
         by_folder_then_path(&mut self.unstaged);
         self.sel = self.sel.min(self.len().saturating_sub(1));
         self.scroll = 0;
+        self.top = At::START;
     }
 
     pub fn len(&self) -> usize {
@@ -272,13 +276,8 @@ impl StatusState {
         if next != self.sel {
             self.sel = next;
             self.scroll = 0;
+            self.top = At::START;
         }
-    }
-
-    pub fn scroll_by(&mut self, delta: i32) {
-        let rows = self.selected().map(|f| diff_rows(f).len()).unwrap_or(0);
-        let last = rows.saturating_sub(1) as i64;
-        self.scroll = (self.scroll as i64 + delta as i64).clamp(0, last) as usize;
     }
 
     pub fn location(&self) -> Option<Location> {
@@ -316,7 +315,22 @@ impl StatusState {
         } else {
             headings.rfind(|row| *row < self.scroll)
         };
-        self.scroll = to.unwrap_or(self.scroll);
+        if let Some(to) = to {
+            self.scroll = to;
+            self.top = At::line(to);
+        }
+    }
+
+    pub fn to_the_start(&mut self) {
+        self.scroll = 0;
+        self.top = At::START;
+    }
+
+    pub fn to_the_end(&mut self) {
+        self.scroll = self
+            .selected()
+            .map_or(0, |f| diff_rows(f).len().saturating_sub(1));
+        self.top = At::END;
     }
 
     pub fn place(&self) -> Place {
@@ -330,6 +344,7 @@ impl StatusState {
                 _ => None,
             },
             scroll: self.scroll,
+            top: self.top,
         }
     }
 
@@ -357,18 +372,21 @@ impl StatusState {
             self.focus = Focus::Rail;
         }
         self.scroll = 0;
+        self.top = At::START;
         let (Some(_), Some(file)) = (same_entry, self.selected()) else {
             return;
         };
         let rows = diff_rows(file);
-        self.scroll = match place.hunk {
+        (self.scroll, self.top) = match place.hunk {
             Some(h) => {
                 let near = h.min(file.hunks.len().saturating_sub(1));
-                rows.iter()
+                let heading = rows
+                    .iter()
                     .position(|row| *row == DiffRow::Hunk(near))
-                    .unwrap_or(0)
+                    .unwrap_or(0);
+                (heading, At::line(heading))
             }
-            None => place.scroll.min(rows.len().saturating_sub(1)),
+            None => (place.scroll.min(rows.len().saturating_sub(1)), place.top),
         };
     }
 
@@ -402,6 +420,22 @@ fn inside_the_submodule(verb: &str, path: &str) -> String {
 }
 
 impl App {
+    pub fn status_scroll(&mut self, by: i64) {
+        let Some(file) = self.status.selected() else {
+            return;
+        };
+        let rows = diff_rows(file);
+        let mut heights = Heights::new(&self.paint, &self.sideways);
+        let mut lines = Lines::new(rows.len(), |i| match rows[i] {
+            DiffRow::Hunk(_) => 1,
+            DiffRow::Line(h, l) => heights.of(&file.path, &file.hunks[h], l),
+        });
+        let room = self.sideways.height;
+        let (top, cursor) = lines.steps(self.status.top, self.status.scroll, by, room);
+        self.status.top = top;
+        self.status.scroll = cursor;
+    }
+
     fn after_write(&mut self, place: &Place, result: Result<String, GitError>) {
         self.reload_status();
         self.status.restore(place);
@@ -685,7 +719,7 @@ mod tests {
     fn one_selection_moves_through_both_lists() {
         let mut s = state(&["a.py"], &["a.py", "b.py"]);
         assert!(s.selected_is_staged());
-        s.scroll_by(4);
+        s.scroll = 4;
         assert_eq!(s.scroll, 4);
         s.move_by(1);
         assert_eq!((s.sel, s.scroll), (1, 0), "a new file starts at its top");
@@ -698,14 +732,12 @@ mod tests {
     }
 
     #[test]
-    fn the_body_scroll_stops_at_the_last_row() {
+    fn the_body_goes_to_its_last_row_and_back_to_its_first() {
         let mut s = state(&["a.py"], &[]);
-        s.scroll_by(i32::MAX / 2);
-        assert_eq!(s.scroll, 10);
-        s.scroll_by(-3);
-        assert_eq!(s.scroll, 7);
-        s.scroll_by(-99);
-        assert_eq!(s.scroll, 0);
+        s.to_the_end();
+        assert_eq!((s.scroll, s.top), (10, At::END));
+        s.to_the_start();
+        assert_eq!((s.scroll, s.top), (0, At::START));
     }
 
     #[test]
@@ -717,7 +749,7 @@ mod tests {
             (at.path.as_str(), at.line, at.dir),
             ("b.py", Some(2), false)
         );
-        s.scroll_by(8);
+        s.scroll = 8;
         assert_eq!(s.location().unwrap().line, Some(12));
         assert_eq!(StatusState::default().location(), None);
     }
@@ -731,13 +763,13 @@ mod tests {
     fn the_list_acts_on_the_file_and_the_diff_on_the_hunk_at_its_top_row() {
         let mut s = state(&["a.py"], &["b.py"]);
         s.focus = Focus::Rail;
-        s.scroll_by(8);
+        s.scroll = 8;
         assert_eq!(s.target(), Some(Target::File));
         let mut s = in_diff(s);
         assert_eq!(s.target(), Some(Target::Hunk(1)));
-        s.scroll_by(-1);
+        s.scroll -= 1;
         assert_eq!(s.target(), Some(Target::Hunk(1)), "its heading");
-        s.scroll_by(-1);
+        s.scroll -= 1;
         assert_eq!(s.target(), Some(Target::Hunk(0)), "the row above");
         assert_eq!(in_diff(StatusState::default()).target(), None);
     }
@@ -790,7 +822,7 @@ mod tests {
         assert_eq!(s.scroll, 7);
         s.next_hunk(1);
         assert_eq!(s.scroll, 7, "the last hunk");
-        s.scroll_by(2);
+        s.scroll += 2;
         s.next_hunk(-1);
         assert_eq!(s.scroll, 7, "first to the heading of this hunk");
         s.next_hunk(-1);
@@ -822,7 +854,7 @@ mod tests {
         let mut s = state(&["x.py"], &["a.py", "b.py", "c.py"]);
         s.focus = Focus::Rail;
         s.move_by(2);
-        s.scroll_by(3);
+        s.scroll = 3;
         let kept = reloaded(s, &["x.py"], &["a.py", "b.py", "c.py"]);
         assert_eq!((at(&kept), kept.scroll), (("b.py", false), 3));
 

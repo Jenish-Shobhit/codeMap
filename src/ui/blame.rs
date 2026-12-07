@@ -16,6 +16,7 @@ use crate::git::blame::{BlameCommit, BlameLine, BlameRead, Blamed, BLAME_BYTES};
 use crate::git::FileDiff;
 use crate::paint::Paint;
 use crate::reading::{Reading, ScreenRow, Window};
+use crate::scroll::At;
 use crate::sideways::Sideways;
 use crate::theme::{self, Theme};
 use crate::util;
@@ -513,7 +514,7 @@ fn diff(buf: &mut Buffer, body: Rect, page: &mut BlamePage, t: &Theme, look: &mu
     if !shown.landed {
         let rows = Rows::new(files, files.len() > 1);
         let room = usize::from(diff::below(area, 2).height);
-        shown.scroll = landing(&rows, files, marked, room, &mut painter);
+        shown.scroll = At::line(landing(&rows, files, marked, room, &mut painter));
         shown.landed = true;
     }
     let place = look.sideways.place();

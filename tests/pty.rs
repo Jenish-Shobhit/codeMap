@@ -7,7 +7,8 @@ use codemap::keys;
 use codemap::open::Browser;
 use codemap::settings::{self, Platform, Settings};
 use common::keys_box::{
-    every_listed_key_does_something, named, rows_of, screen_of, Pressed, Step, KEYS_H, KEYS_W,
+    every_listed_key_does_something, held_with_alt_or_ctrl, named, rows_of, screen_of, Pressed,
+    Step, KEYS_H, KEYS_W,
 };
 use common::pty::*;
 use common::*;
@@ -796,20 +797,20 @@ fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
     press(&mut p, b"\t", "lines 1–");
     press(&mut p, b"j", "lines 2–");
     press(&mut p, b"k", "lines 1–");
-    press(&mut p, b"G", "line 61 of 61");
+    press(&mut p, b"G", "–61 of 61");
     press(&mut p, b"g", "lines 1–");
     press(&mut p, b"w", "not wrapping long lines");
-    press(&mut p, b"G", "line 61 of 61");
+    press(&mut p, b"G", "–61 of 61");
     press(&mut p, b"l", "columns 17–");
-    press(&mut p, b"$", "–304 · line 61 of 61");
+    press(&mut p, b"$", "–304 · lines ");
     press_until_gone(&mut p, b"0", "columns");
     press(&mut p, b"l", "columns 17–");
     press_until_gone(&mut p, b"h", "columns");
-    press_until_gone(&mut p, b"h", "line 61 of 61");
-    press(&mut p, b"\t", "line 61 of 61");
-    press_until_gone(&mut p, b"\x1b", "line 61 of 61");
-    press(&mut p, b"\t", "line 61 of 61");
-    press_until_gone(&mut p, b"\x7f", "line 61 of 61");
+    press_until_gone(&mut p, b"h", "–61 of 61");
+    press(&mut p, b"\t", "–61 of 61");
+    press_until_gone(&mut p, b"\x1b", "–61 of 61");
+    press(&mut p, b"\t", "–61 of 61");
+    press_until_gone(&mut p, b"\x7f", "–61 of 61");
     press(&mut p, b"/", "pick");
     press(&mut p, b"plan", "   6  Plan first.");
     press_until_gone(&mut p, b"\r", "pick");
@@ -2687,5 +2688,346 @@ fn wait_until_gone(p: &Pty, gone: &str) {
             p.screen()
         );
         std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+fn modifier_number(held: KeyModifiers) -> u8 {
+    1 + u8::from(held.contains(KeyModifiers::SHIFT))
+        + 2 * u8::from(held.contains(KeyModifiers::ALT))
+        + 4 * u8::from(held.contains(KeyModifiers::CONTROL))
+}
+
+fn every_way_to_send_a_held_key(key: KeyEvent) -> Vec<Vec<u8>> {
+    let n = modifier_number(key.modifiers);
+    let alt_alone = key.modifiers.difference(KeyModifiers::SHIFT) == KeyModifiers::ALT;
+    let ctrl_alone = key.modifiers == KeyModifiers::CONTROL;
+    let csi_u = |codepoint: u32| format!("\x1b[{codepoint};{n}u").into_bytes();
+    let csi = |code: &str| {
+        format!("\x1b[{code}")
+            .replace('#', &n.to_string())
+            .into_bytes()
+    };
+    let escaped = |bytes: &[u8]| [b"\x1b".as_slice(), bytes].concat();
+    let mut ways = Vec::new();
+    match key.code {
+        KeyCode::Char(c) => {
+            if alt_alone && !matches!(c, '[' | 'O') {
+                ways.push(escaped(c.to_string().as_bytes()));
+            }
+            if ctrl_alone && c.is_ascii_lowercase() && !matches!(c, 'i' | 'm') {
+                ways.push(vec![(c as u8) & 0x1f]);
+            }
+            ways.push(csi_u(c as u32));
+        }
+        KeyCode::Enter | KeyCode::Tab | KeyCode::Backspace => {
+            let (byte, codepoint) = match key.code {
+                KeyCode::Enter => (b'\r', 13),
+                KeyCode::Tab => (b'\t', 9),
+                _ => (0x7f, 127),
+            };
+            if alt_alone {
+                ways.push(escaped(&[byte]));
+            }
+            ways.push(csi_u(codepoint));
+        }
+        KeyCode::Esc => ways.push(csi_u(27)),
+        KeyCode::BackTab => ways.push(format!("\x1b[9;{}u", n | 1).into_bytes()),
+        KeyCode::Up => ways.push(csi("1;#A")),
+        KeyCode::Down => ways.push(csi("1;#B")),
+        KeyCode::Right => ways.push(csi("1;#C")),
+        KeyCode::Left => ways.push(csi("1;#D")),
+        KeyCode::Home => ways.push(csi("1;#H")),
+        KeyCode::End => ways.push(csi("1;#F")),
+        KeyCode::PageUp => ways.push(csi("5;#~")),
+        KeyCode::PageDown => ways.push(csi("6;#~")),
+        other => panic!("no way to send {other:?} held"),
+    }
+    ways
+}
+
+fn held_keys_change_nothing_in_the_real_popup(
+    name: &str,
+    view: View,
+    route: Route,
+    world: &KeysWorld,
+) {
+    let as_it_was = world.as_it_is();
+    let mut app = world.app(view);
+    let first = screen_of(&mut app);
+    let mut reach = Reach {
+        app: &mut app,
+        route: Vec::new(),
+    };
+    route(&mut reach);
+    let opening = Opening {
+        first,
+        route: reach.route,
+    };
+    let held = held_with_alt_or_ctrl(&codemap::ui::help::keys_here(&app));
+    let shown = screen_of(&mut app);
+    keys::handle(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+    );
+    let with_the_box = screen_of(&mut app);
+    world.put_back(as_it_was);
+    let mut popup = Popup::open(name, world, view, &opening);
+    for key in &held {
+        for bytes in every_way_to_send_a_held_key(*key) {
+            popup.pty.send(&bytes);
+        }
+    }
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box, once every held key was sent");
+    popup.pty.send(ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY);
+    popup.comes_to(&shown, "the page as it was before the held keys");
+    assert_eq!(world.ran(), 0, "{name}: a held key ran a program");
+}
+
+#[test]
+fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
+    the_clock_set_to_the_real_time();
+    let world = keys_world();
+    for (name, view) in [
+        ("files, held keys", View::Files),
+        ("status, held keys", View::Status),
+        ("review, held keys", View::Changes),
+        ("history, held keys", View::History),
+        ("branches, held keys", View::Branches),
+        ("worktrees, held keys", View::Worktrees),
+    ] {
+        held_keys_change_nothing_in_the_real_popup(name, view, nowhere, &world);
+    }
+    let custom = custom_keys_world();
+    let name = "customisations, held keys";
+    held_keys_change_nothing_in_the_real_popup(name, View::Custom, nowhere, &custom);
+}
+
+#[test]
+fn a_lone_escape_then_a_key_both_act_but_escape_and_a_key_in_one_write_are_one_held_key() {
+    the_clock_set_to_the_real_time();
+    let world = keys_world();
+    let mut app = world.app(View::Files);
+    let tree = screen_of(&mut app);
+    let pressed = |app: &mut App, code: KeyCode| {
+        keys::handle(app, KeyEvent::new(code, KeyModifiers::NONE));
+        screen_of(app)
+    };
+    let with_the_box = pressed(&mut app, KeyCode::Char('?'));
+    pressed(&mut app, KeyCode::Esc);
+    let moved = pressed(&mut app, KeyCode::Char('k'));
+    assert_ne!(moved, tree);
+    let opening = Opening {
+        first: tree.clone(),
+        route: Vec::new(),
+    };
+    let mut popup = Popup::open("escape and a key", &world, View::Files, &opening);
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box");
+    popup.pty.send(b"\x1bq");
+    popup.pty.send(ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY);
+    popup.comes_to(
+        &tree,
+        "the box and the tree as they were: escape and q in one write are alt q",
+    );
+    popup.pty.send(b"?");
+    popup.comes_to(&with_the_box, "the keys box again");
+    popup.pty.send(b"\x1b");
+    popup.comes_to(&tree, "the box closed by an escape sent alone");
+    popup.pty.send(b"k");
+    popup.comes_to(&moved, "k moving up once the escape had acted");
+    assert_eq!(world.ran(), 0);
+}
+
+fn inside_the_message_of_the_second_commit(r: &mut Reach) {
+    to_the_message_of_the_second_commit(r);
+    r.code(KeyCode::Enter);
+}
+
+#[test]
+fn inside_the_message_of_a_real_commit_every_key_its_box_lists_works() {
+    let name = "a commit, inside its message";
+    let route = inside_the_message_of_the_second_commit;
+    every_listed_key_works_in_the_real_popup(name, View::History, route, keys_world);
+}
+
+const REAL_SIZES: [(u16, u16); 4] = [(164, 34), (80, 24), (60, 12), (40, 8)];
+const REAL_TALL_WORDS: usize = 800;
+
+fn popup_at(root: &std::path::Path, view: &str, cols: u16, rows: u16) -> (Pty, TempDir) {
+    let state = TempDir::new("pty-tall-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let p = spawn(
+        &[&root_s, "--view", view],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        cols,
+        rows,
+    );
+    (p, state)
+}
+
+fn screen_where(p: &Pty, watch: &mut Watch, what: &str, holds: impl Fn(&str) -> bool) -> String {
+    let deadline = std::time::Instant::now() + NEVER;
+    loop {
+        let screen = watch.text(p);
+        if holds(&screen) {
+            return screen;
+        }
+        assert!(std::time::Instant::now() < deadline, "{what}\n{screen}");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn is_a_tall_word(word: &str, mark: char) -> bool {
+    word.strip_prefix(mark).is_some_and(|rest| {
+        rest == "BEGIN"
+            || rest == "END"
+            || (rest.len() == 3 && rest.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+fn rows_of_tall_words(screen: &str, mark: char) -> Vec<String> {
+    screen
+        .split('\n')
+        .map(|row| {
+            let words: Vec<&str> = row
+                .split_whitespace()
+                .filter(|word| is_a_tall_word(word, mark))
+                .collect();
+            words.join(" ")
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+fn a_whole_frame(rows: &[String], mark: char) -> bool {
+    let words: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.split(' '))
+        .filter_map(|word| word.strip_prefix(mark))
+        .collect();
+    let numbers: Vec<u32> = words.iter().filter_map(|word| word.parse().ok()).collect();
+    let begins_first = words.iter().skip(1).all(|word| *word != "BEGIN");
+    let ends_last = words.iter().rev().skip(1).all(|word| *word != "END");
+    begins_first && ends_last && numbers.windows(2).all(|pair| pair[1] == pair[0] + 1)
+}
+
+fn one_row_down(before: &str, now: &str) -> bool {
+    let (before, now) = (
+        rows_of_tall_words(before, 'v'),
+        rows_of_tall_words(now, 'v'),
+    );
+    a_whole_frame(&now, 'v') && before.len() > 1 && before.get(1) == now.first()
+}
+
+fn one_row_up(before: &str, now: &str) -> bool {
+    let (before, now) = (
+        rows_of_tall_words(before, 'v'),
+        rows_of_tall_words(now, 'v'),
+    );
+    a_whole_frame(&now, 'v') && !before.is_empty() && now.get(1) == before.first()
+}
+
+struct RowByRow<'a> {
+    key: &'a [u8],
+    moved: fn(&str, &str) -> bool,
+    until: &'a str,
+}
+
+fn read_the_tall_line_row_by_row(p: &mut Pty, watch: &mut Watch, walk: RowByRow) {
+    let mut screen = watch.text(p);
+    let mut presses = 0;
+    while !screen.contains(walk.until) {
+        let before = screen;
+        p.send(walk.key);
+        presses += 1;
+        assert!(presses < 2000, "{}\n{before}", walk.until);
+        let what = format!("each press moves one row, up to {}", walk.until);
+        screen = screen_where(p, watch, &what, |now| {
+            now.contains(walk.until) || (walk.moved)(&before, now)
+        });
+    }
+}
+
+#[test]
+fn a_tall_line_in_the_real_status_reads_to_its_end_at_every_size() {
+    let repo = repo_with_tall_lines(REAL_TALL_WORDS);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "status", cols, rows);
+        wait_for_all(&p, &["tall.txt"]);
+        p.send(b"\t");
+        press(&mut p, b"w", "wrapping long");
+        press(&mut p, b"G", "vEND");
+        press_until_gone(&mut p, b"k", "vEND");
+        press(&mut p, b"G", "vEND");
+        let mut watch = Watch::new(cols, rows);
+        let up = RowByRow {
+            key: b"k",
+            moved: one_row_up,
+            until: "wEND",
+        };
+        read_the_tall_line_row_by_row(&mut p, &mut watch, up);
+        p.send(b"j");
+        let what = format!("{cols}x{rows}: j from the end of one tall line to the next");
+        screen_where(&p, &mut watch, &what, |now| {
+            highest_word(now, 'w').is_none() && now.contains("vBEGIN")
+        });
+        let down = RowByRow {
+            key: b"j",
+            moved: one_row_down,
+            until: "vEND",
+        };
+        read_the_tall_line_row_by_row(&mut p, &mut watch, down);
+        press(&mut p, b"g", "@@ lines");
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn a_real_commit_reads_a_tall_line_and_a_tall_message_to_their_ends_at_every_size() {
+    let repo = repo_with_tall_lines(REAL_TALL_WORDS);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "history", cols, rows);
+        wait_for_all(&p, &["initial"]);
+        press(&mut p, b"\r", "Test ·");
+        p.send(b"\t");
+        wait_for_all(&p, &["@@ lines"]);
+        press(&mut p, b"w", "wrapping long");
+        press(&mut p, b"G", "wEND");
+        press_until_gone(&mut p, b"k", "wEND");
+        press(&mut p, b"G", "wEND");
+        press(&mut p, b"g", "@@ lines");
+        p.send(b"\tk\r");
+        press(&mut p, b"G", "mEND");
+        press_until_gone(&mut p, b"k", "mEND");
+        press(&mut p, b"G", "mEND");
+        press_until_gone(&mut p, b"g", "mEND");
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn g_in_the_real_preview_of_a_cut_file_ends_just_above_its_note_at_every_size() {
+    let line = |n: usize| format!("l{n:05} {}\n", "word ".repeat(18));
+    let big: String = (1..=6000).map(line).collect();
+    let repo = repo_with(&[("big.txt", &big)]);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "files", cols, rows);
+        wait_for_all(&p, &["big.txt"]);
+        p.send(b"\t");
+        wait_for_all(&p, &["l00001"]);
+        p.send(b"G");
+        let mut watch = Watch::new(cols, rows);
+        let what = format!("{cols}x{rows}: the note on the last row, the last row read above it");
+        screen_where(&p, &mut watch, &what, |screen| {
+            let shown: Vec<&str> = screen.split('\n').collect();
+            let Some((last, above)) = shown.split_last() else {
+                return false;
+            };
+            last.contains("512 KB are shown")
+                && above.last().is_some_and(|row| row.contains("word"))
+        });
+        quits_with_q(p);
     }
 }

@@ -12,13 +12,14 @@ pub const KEYS_H: u16 = 30;
 const STEPS_OF_A_WALK: usize = 800;
 const STEPS_BEFORE_STARTING_AGAIN: usize = 40;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WhereKeysGo {
     view: View,
     page: View,
     pane: ui::help::Pane,
     file_history: bool,
     commit_open: bool,
+    message: bool,
     blame_diff: bool,
     help: bool,
     asking: bool,
@@ -34,12 +35,23 @@ pub fn where_keys_go(app: &App) -> WhereKeysGo {
         pane: ui::help::pane(app),
         file_history: app.file_history.is_some(),
         commit_open: app.commit_is_open(),
+        message: app.message_chosen(),
         blame_diff: app.blame.as_ref().is_some_and(|page| page.diff.is_some()),
         help: app.show_help,
         asking: app.confirm.is_some(),
         committing: app.commit.open,
         typing: app.input.is_some(),
         closing: app.outcome.is_some(),
+    }
+}
+
+impl WhereKeysGo {
+    fn next_door_to(&self, other: &WhereKeysGo) -> bool {
+        let row_apart = WhereKeysGo {
+            message: other.message,
+            ..*self
+        };
+        self != other && row_apart == *other
     }
 }
 
@@ -124,9 +136,10 @@ fn tab_or_scope_shown(app: &App) -> Option<KeyEvent> {
 
 pub fn named(keys: &[KeyEvent]) -> Vec<String> {
     keys.iter()
-        .map(|k| match k.modifiers.contains(KeyModifiers::CONTROL) {
-            true => format!("ctrl {:?}", k.code),
-            false => format!("{:?}", k.code),
+        .map(|k| match k.modifiers.difference(KeyModifiers::SHIFT) {
+            KeyModifiers::NONE => format!("{:?}", k.code),
+            KeyModifiers::CONTROL => format!("ctrl {:?}", k.code),
+            held => format!("{held:?} {:?}", k.code),
         })
         .collect()
 }
@@ -136,6 +149,7 @@ struct Presses<'a> {
     app: App,
     start: WhereKeysGo,
     pending: Vec<KeyEvent>,
+    doors: Vec<KeyEvent>,
     steps: Vec<Step>,
 }
 
@@ -146,11 +160,36 @@ impl Presses<'_> {
         if pressed.acted {
             self.pending.retain(|k| *k != key);
         }
-        let moved = where_keys_go(&self.app) != self.start;
+        let now = where_keys_go(&self.app);
+        if self.start.next_door_to(&now) && !self.doors.contains(&key) {
+            self.doors.push(key);
+        }
+        let moved = now != self.start;
         if moved {
             self.come_back();
         }
         (pressed, moved)
+    }
+
+    fn press_from_next_door(&mut self, key: KeyEvent) {
+        for door in self.doors.clone() {
+            let went = press_and_see(&mut self.app, door);
+            self.steps.push(Step::Pressed(went));
+            if !self.start.next_door_to(&where_keys_go(&self.app)) {
+                self.come_back();
+                continue;
+            }
+            let pressed = press_and_see(&mut self.app, key);
+            self.steps.push(Step::Pressed(pressed.clone()));
+            let home = where_keys_go(&self.app) == self.start;
+            if !home {
+                self.come_back();
+            }
+            if pressed.acted && home {
+                self.pending.retain(|k| *k != key);
+                return;
+            }
+        }
     }
 
     fn come_back(&mut self) {
@@ -203,6 +242,7 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
         app,
         start,
         pending: pending.clone(),
+        doors: Vec::new(),
         steps: vec![Step::Opened],
     };
     let mut stirring = Vec::new();
@@ -222,6 +262,9 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
         if presses.pending.len() == before {
             break;
         }
+    }
+    for key in presses.pending.clone() {
+        presses.press_from_next_door(key);
     }
     for key in presses.pending.clone() {
         presses.open_again();
@@ -281,6 +324,43 @@ pub fn every_key() -> Vec<KeyEvent> {
     every
 }
 
+pub fn listed_held(key: &KeyEvent) -> bool {
+    ui::help::held_keys()
+        .iter()
+        .any(|held| held.code == key.code && held.modifiers == key.modifiers)
+}
+
+pub fn held_with_alt_or_ctrl(keys: &[KeyEvent]) -> Vec<KeyEvent> {
+    let mut held: Vec<KeyEvent> = Vec::new();
+    for key in keys.iter().filter(|k| !ui::help::is_held(k)) {
+        for with in [KeyModifiers::ALT, KeyModifiers::CONTROL] {
+            let pressed = KeyEvent::new(key.code, key.modifiers | with);
+            if !listed_held(&pressed) && !held.contains(&pressed) {
+                held.push(pressed);
+            }
+        }
+    }
+    held
+}
+
+pub fn shifted_keys_of_their_own() -> Vec<KeyEvent> {
+    [
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Backspace,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+    ]
+    .map(|code| KeyEvent::new(code, KeyModifiers::SHIFT))
+    .to_vec()
+}
+
 fn as_listed(pressed: KeyEvent) -> KeyEvent {
     let code = match pressed.code {
         KeyCode::BackTab => KeyCode::Tab,
@@ -306,6 +386,17 @@ pub fn keys_the_box_does_not_list_do_nothing(name: &str, open: &dyn Fn() -> App)
         if listed_as(&listed, pressed) {
             continue;
         }
+        if press_and_see(&mut app, pressed).acted {
+            acted.push(pressed);
+            app = open();
+        }
+    }
+    let mut plain = every_key();
+    plain.extend(listed.iter().copied());
+    for pressed in held_with_alt_or_ctrl(&plain)
+        .into_iter()
+        .chain(shifted_keys_of_their_own())
+    {
         if press_and_see(&mut app, pressed).acted {
             acted.push(pressed);
             app = open();

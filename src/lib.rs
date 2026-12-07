@@ -18,6 +18,7 @@ pub mod own_app;
 pub mod paint;
 pub mod reading;
 pub mod run;
+pub mod scroll;
 pub mod settings;
 pub mod sideways;
 pub mod status;

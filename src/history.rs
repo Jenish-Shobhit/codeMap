@@ -1,6 +1,9 @@
 use crate::app::{App, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT};
 use crate::git::{self, branch, graph, Commit, FileCommit, FileDiff};
 use crate::open;
+use crate::scroll::At;
+use crate::ui::commit_page::message_lines;
+use crate::ui::diff::{Heights, Rows};
 use crate::util;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -474,21 +477,47 @@ impl App {
         if to != at {
             self.history.on_message = above > 0 && to == 0;
             self.history.file = to.saturating_sub(above);
-            self.history.diff_scroll = 0;
+            self.history.diff_scroll = At::START;
         }
     }
 
     pub fn commit_diff_scroll(&mut self, delta: i64) {
-        let rows = match self.message_chosen() {
-            true => self
-                .selected_commit()
-                .map_or(0, |c| c.message_lines().count()),
-            false => self.open_commit_file().map(diff_row_count).unwrap_or(0),
+        let from = self.history.diff_scroll;
+        let to = match self.message_chosen() {
+            true => {
+                let Some(commit) = self.selected_commit() else {
+                    return;
+                };
+                let lines: Vec<&str> = commit.message_lines().collect();
+                let to = message_lines(&lines, self.sideways.room).moved(from, delta);
+                to
+            }
+            false => {
+                let Some(file) = self.open_commit_file() else {
+                    return;
+                };
+                let mut heights = Heights::new(&self.paint, &self.sideways);
+                Rows::new(std::slice::from_ref(file), false).moved(from, delta, &mut heights)
+            }
         };
-        let last = rows.saturating_sub(1) as i64;
-        self.history.diff_scroll = (self.history.diff_scroll as i64)
-            .saturating_add(delta)
-            .clamp(0, last) as usize;
+        self.history.diff_scroll = to;
+    }
+
+    pub fn shown_diff_scroll(&mut self, by: i64) {
+        let to = {
+            let shown = self.shown_history();
+            let sha = shown.commits.get(shown.sel).map(|c| c.sha.as_str());
+            let Some((_, files)) = shown
+                .detail
+                .as_ref()
+                .filter(|(of, _)| Some(of.as_str()) == sha)
+            else {
+                return;
+            };
+            let mut heights = Heights::new(&self.paint, &self.sideways);
+            Rows::new(files, files.len() > 1).moved(shown.diff_scroll, by, &mut heights)
+        };
+        self.shown_history_mut().diff_scroll = to;
     }
 
     pub fn commit_hunk(&mut self, forward: bool) {
@@ -497,12 +526,12 @@ impl App {
         };
         let at = self.history.diff_scroll;
         let to = if forward {
-            starts.iter().find(|&&s| s > at)
+            starts.iter().find(|&&s| At::line(s) > at)
         } else {
-            starts.iter().rev().find(|&&s| s < at)
+            starts.iter().rev().find(|&&s| At::line(s) < at)
         };
         if let Some(&row) = to {
-            self.history.diff_scroll = row;
+            self.history.diff_scroll = At::line(row);
         }
     }
 

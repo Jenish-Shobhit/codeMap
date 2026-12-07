@@ -10,6 +10,7 @@ use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
 use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
+use crate::scroll::Lines;
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
 use crate::theme::Theme;
 use crate::util::{self, parent_dir};
@@ -287,13 +288,16 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         area.width,
     );
     let room = usize::from(area.height);
-    let top = diff::keep_in_view(app.status.top, cursor, room, |i| match rows[i] {
+    let mut lines = Lines::new(rows.len(), |i| match rows[i] {
         DiffRow::Hunk(_) => 1,
         DiffRow::Line(h, l) => painter.height(&file.path, &file.hunks[h], l),
     });
+    let settled = lines.settle(app.status.top, room);
+    let top = lines.keep_line_in_view(settled, cursor, room);
     let bottom = area.y.saturating_add(area.height);
     let mut y = area.y;
-    for (i, row) in rows.iter().enumerate().skip(top) {
+    let mut skip = top.row;
+    for (i, row) in rows.iter().enumerate().skip(top.line) {
         if y >= bottom {
             break;
         }
@@ -319,7 +323,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
                     cursor: is_cursor,
                     selected: false,
                 };
-                let used = painter.code(buf, left, code, mark);
+                let used = painter.code(buf, left, code, mark, std::mem::take(&mut skip));
                 if conflict.is_some() && is_conflict_mark(&file.hunks[h].lines[l].text) {
                     let marked = Rect::new(area.x, y, area.width, used);
                     tint(buf, marked, painter.gutter(), t.conflict);
@@ -332,6 +336,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     let (room, longest) = (painter.room(), painter.longest);
     drop(painter);
     app.sideways.seen(room, longest);
+    app.sideways.height = usize::from(area.height);
     app.status.top = top;
 }
 

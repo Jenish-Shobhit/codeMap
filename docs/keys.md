@@ -153,6 +153,13 @@ the sections it shares with other pages: [every page](#every-page),
 that page, and a plain key it does not list does nothing there; a test
 presses every key of every box to keep it so.
 
+A key held with `ctrl`, `alt` or another modifier does only what a box lists
+for it: `ctrl c`, `ctrl d` and `ctrl u`. Any other, such as `alt e` or
+`ctrl j`, does nothing, on a page and in a line you type. `shift` with a
+letter gives the capital letter; `shift tab` works as `tab`. Many terminals
+send `alt e` as `esc` and `e` in one go: codeMap reads that as `alt e`, and an
+`esc` pressed on its own as `esc`.
+
 ### Every page
 
 | Key | Action |
@@ -198,10 +205,12 @@ Customisations popup `1` to `4` pick the scope.
 | `g` or `Home` | to the first row |
 | `G` or `End` | to the last row |
 
-They work in every list and every diff. In the Files preview and a file read
-in Customisations a long line that wraps takes several rows, and these keys
-move by rows, not by lines. In blame they move the selected line, however many
-rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
+They work in every list and every diff. In the Files preview, a file read in
+Customisations, every diff and a commit's message a long line that wraps takes
+several rows, and these keys move by rows, not by lines. In the diffs of
+Status and Review, `j` first shows the rest of a line taller than the pane,
+then moves to the next line. In blame they move the selected line, however
+many rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
 and 20 for `PgDn` and `PgUp`.
 
 ### On the selected file
@@ -386,6 +395,11 @@ keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 | `y` | copy the commit's full sha |
 | `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
+
+On the message row, `enter` goes into the message and `space` scrolls it;
+the message always wraps, so `]` `[` and the long-lines keys do nothing there,
+and the `?` box leaves them out. `e` `E` `b` `o` `L` `A` say that no file is
+selected.
 
 ### History of a file
 
