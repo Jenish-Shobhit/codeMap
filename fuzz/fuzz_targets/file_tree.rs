@@ -19,11 +19,13 @@ fn check_rows(tree: &Tree, listed: &[String]) {
         .collect();
     let rows = tree.rows(&open);
     assert!(tree.rows(&BTreeSet::new()).len() <= rows.len());
-    assert_eq!(rows.iter().filter(|row| !row.dir).count(), tree.len());
+    let unread = tree.unread_folders_under("");
+    assert_eq!(rows.iter().filter(|row| !row.dir).count(), tree.len() + unread);
     for row in &rows {
         let _ = row.kind();
         if row.dir {
             assert!(tree.has_dir(&row.path), "{row:?}");
+            assert!(tree.unread_folders_under(&row.path) <= unread);
             let _ = tree.count_under(&row.path);
         } else {
             assert!(tree.has_file(&row.path), "{row:?}");
@@ -39,7 +41,9 @@ fn check_rows(tree: &Tree, listed: &[String]) {
 
 fn entry_for(listed: Listed, at: usize) -> (String, Entry) {
     let path = match listed {
-        Listed::Submodule(path, commit) => return (path, Entry::Submodule(commit)),
+        Listed::Submodule(path, Some(commit)) => return (path, Entry::Submodule(commit)),
+        Listed::Submodule(path, None) => return (path, Entry::Repository),
+        Listed::Unreadable(path) => return (path, Entry::Unreadable("no permission".into())),
         Listed::Path(path) => path,
     };
     let link = |leads| {
@@ -61,9 +65,21 @@ fn entry_for(listed: Listed, at: usize) -> (String, Entry) {
     (path, entry)
 }
 
+fn check_warnings(data: &[u8]) -> Vec<Listed> {
+    let unreadable = git::parse_unreadable(data);
+    for listed in &unreadable {
+        let path = listed.path();
+        assert!(matches!(listed, Listed::Unreadable(_)), "{listed:?}");
+        assert!(!path.is_empty() && !path.contains('\n'), "{listed:?}");
+        assert!(!path.ends_with('/'), "{listed:?}");
+    }
+    unreadable
+}
+
 fn check_index_output(data: &[u8]) {
     let staged = git::parse_staged(data);
     let untracked = git::parse_untracked(data);
+    let unreadable = check_warnings(data);
     for listed in staged.iter().chain(&untracked) {
         assert!(!listed.path().is_empty(), "{listed:?}");
         assert!(!listed.path().contains('\0'), "{listed:?}");
@@ -71,16 +87,24 @@ fn check_index_output(data: &[u8]) {
             assert!(commit.bytes().all(|b| b.is_ascii_hexdigit()), "{commit:?}");
         }
     }
-    let entries: Vec<(String, Entry)> = staged
+    let mut entries: Vec<(String, Entry)> = staged
         .into_iter()
         .chain(untracked)
         .enumerate()
         .map(|(at, listed)| entry_for(listed, at))
         .collect();
+    let taken: BTreeSet<String> = entries.iter().map(|(path, _)| path.clone()).collect();
+    let mut unread: BTreeSet<String> = BTreeSet::new();
+    for listed in unreadable {
+        let path = listed.path().to_string();
+        if !taken.contains(&path) && unread.insert(path) {
+            entries.push(entry_for(listed, 0));
+        }
+    }
     let paths: Vec<String> = entries.iter().map(|(path, _)| path.clone()).collect();
     let unique: BTreeSet<&String> = paths.iter().collect();
     let tree = Tree::of(entries);
-    assert_eq!(tree.len(), unique.len());
+    assert_eq!(tree.len() + tree.unread_folders_under(""), unique.len());
     check_rows(&tree, &paths);
 }
 

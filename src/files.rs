@@ -47,10 +47,35 @@ pub enum Entry {
     #[default]
     File,
     Link(Link),
-    Submodule(Option<String>),
+    Submodule(String),
+    Repository,
+    Unreadable(String),
     Pipe,
     Socket,
     Device,
+}
+
+fn why_unread(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "no permission".to_string(),
+        _ => {
+            let said = e.to_string();
+            let words = said.split(" (os error").next().unwrap_or(&said);
+            util::plain_line(&words.to_lowercase())
+        }
+    }
+}
+
+pub fn folder_that_cannot_be_read(path: &Path) -> Option<String> {
+    let about = std::fs::symlink_metadata(path).ok()?;
+    if !about.is_dir() {
+        return None;
+    }
+    std::fs::read_dir(path).err().map(|e| why_unread(&e))
+}
+
+pub fn cannot_be_read(why: &str) -> String {
+    format!("cannot be read ({why})")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,9 +132,16 @@ impl Entry {
     pub fn is_a_folder(&self) -> bool {
         match self {
             Entry::Link(link) => link.leads == Leads::Folder,
-            Entry::Submodule(_) => true,
+            Entry::Submodule(_) | Entry::Repository | Entry::Unreadable(_) => true,
             Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => false,
         }
+    }
+
+    pub fn is_shown_without_reading(&self) -> bool {
+        matches!(
+            self,
+            Entry::Submodule(_) | Entry::Repository | Entry::Unreadable(_)
+        )
     }
 
     pub fn noun(&self) -> Option<&'static str> {
@@ -117,7 +149,11 @@ impl Entry {
             Entry::Pipe => Some("a pipe"),
             Entry::Socket => Some("a socket"),
             Entry::Device => Some("a device"),
-            Entry::File | Entry::Link(_) | Entry::Submodule(_) => None,
+            Entry::File
+            | Entry::Link(_)
+            | Entry::Submodule(_)
+            | Entry::Repository
+            | Entry::Unreadable(_) => None,
         }
     }
 
@@ -127,6 +163,8 @@ impl Entry {
             Entry::Link(link) if link.leads == Leads::Nothing => Some("→ nothing".into()),
             Entry::Link(link) => Some(format!("→ {}", util::plain_line(&link.target))),
             Entry::Submodule(_) => Some("submodule".into()),
+            Entry::Repository => Some("repository".into()),
+            Entry::Unreadable(why) => Some(cannot_be_read(why)),
             Entry::Pipe => Some("pipe".into()),
             Entry::Socket => Some("socket".into()),
             Entry::Device => Some("device".into()),
@@ -142,10 +180,20 @@ impl Entry {
             })
         )
     }
+
+    pub fn warns(&self) -> bool {
+        self.points_at_nothing() || matches!(self, Entry::Unreadable(_))
+    }
 }
 
 pub fn refusal(path: &Path, verb: &str) -> Option<String> {
     let name = util::plain_line(&path.file_name()?.to_string_lossy());
+    if let Some(why) = folder_that_cannot_be_read(path) {
+        return Some(format!(
+            "{name} {} · nothing to {verb}",
+            cannot_be_read(&why)
+        ));
+    }
     let entry = Entry::at(path)?;
     if entry.points_at_nothing() {
         return Some(format!("{name} points at nothing"));
@@ -229,6 +277,7 @@ pub struct Tree {
     files: Vec<String>,
     children: BTreeMap<String, Children>,
     not_plain_files: HashMap<String, Entry>,
+    unread_folders: BTreeSet<String>,
 }
 
 impl Tree {
@@ -240,8 +289,12 @@ impl Tree {
         listed.sort_by(|a, b| a.0.cmp(&b.0));
         listed.dedup_by(|a, b| a.0 == b.0);
         let mut not_plain_files = HashMap::new();
+        let mut unread_folders = BTreeSet::new();
         let mut files = Vec::with_capacity(listed.len());
         for (path, entry) in listed {
+            if let Entry::Unreadable(_) = entry {
+                unread_folders.insert(path.clone());
+            }
             if entry != Entry::File {
                 not_plain_files.insert(path.clone(), entry);
             }
@@ -249,7 +302,15 @@ impl Tree {
         }
         let mut tree = Tree::folders_of(files);
         tree.not_plain_files = not_plain_files;
+        tree.unread_folders = unread_folders;
         tree
+    }
+
+    pub fn unread_folders_under(&self, dir: &str) -> usize {
+        self.unread_folders
+            .iter()
+            .filter(|folder| in_dir(folder, dir))
+            .count()
     }
 
     pub fn entry(&self, path: &str) -> Entry {
@@ -280,11 +341,12 @@ impl Tree {
             files,
             children,
             not_plain_files: HashMap::new(),
+            unread_folders: BTreeSet::new(),
         }
     }
 
     pub fn len(&self) -> usize {
-        self.files.len()
+        self.files.len() - self.unread_folders.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -302,7 +364,8 @@ impl Tree {
     }
 
     pub fn count_under(&self, dir: &str) -> usize {
-        self.files.iter().filter(|f| in_dir(f, dir)).count()
+        let listed = self.files.iter().filter(|f| in_dir(f, dir)).count();
+        listed - self.unread_folders_under(dir)
     }
 
     pub fn rows(&self, open: &BTreeSet<String>) -> Vec<Row> {
@@ -363,10 +426,7 @@ impl Tree {
 pub fn listing(root: &Path, tracked: bool) -> Vec<(String, Entry)> {
     let listed = match tracked {
         true => git::list_files(root).unwrap_or_default(),
-        false => git::walk_files(root, MAX_FILES + 1)
-            .into_iter()
-            .map(Listed::Path)
-            .collect(),
+        false => git::walk(root, MAX_FILES + 1),
     };
     let mut on_disk = OnDisk::read(root, &listed);
     let mut entries: Vec<(String, Entry)> = listed
@@ -415,6 +475,10 @@ impl OnDisk {
 
     fn entry_of(&mut self, root: &Path, listed: Listed) -> Option<(String, Entry)> {
         let full = root.join(listed.path());
+        if let Listed::Unreadable(path) = listed {
+            self.kinds.remove(&path);
+            return folder_that_cannot_be_read(&full).map(|why| (path, Entry::Unreadable(why)));
+        }
         let is = match self.kinds.remove(listed.path()) {
             Some(is) => is,
             None => match std::fs::symlink_metadata(&full) {
@@ -424,7 +488,8 @@ impl OnDisk {
             },
         };
         match listed {
-            Listed::Submodule(path, at) if is.is_dir() => Some((path, Entry::Submodule(at))),
+            Listed::Submodule(path, Some(at)) if is.is_dir() => Some((path, Entry::Submodule(at))),
+            Listed::Submodule(path, None) if is.is_dir() => Some((path, Entry::Repository)),
             listed => Some((listed.path().to_string(), Entry::of(&full, is)?)),
         }
     }
@@ -696,7 +761,12 @@ fn what_to_read(root: &Path, rel: &str) -> Result<PathBuf, Entry> {
             Leads::Folder | Leads::Nothing => Err(Entry::Link(link)),
         },
         Some(entry @ (Entry::Pipe | Entry::Socket | Entry::Device)) => Err(entry),
-        Some(Entry::File | Entry::Submodule(_)) | None => Ok(full),
+        Some(entry) if entry.is_shown_without_reading() => Err(entry),
+        Some(_) => Ok(full),
+        None => match folder_that_cannot_be_read(&full) {
+            Some(why) => Err(Entry::Unreadable(why)),
+            None => Ok(full),
+        },
     }
 }
 
@@ -842,7 +912,9 @@ impl App {
     }
 
     pub fn file_diff(&self, path: &str) -> Option<&FileDiff> {
-        self.diffs.iter().find(|d| d.path == path)
+        self.diffs
+            .iter()
+            .find(|d| d.path == path || d.path.strip_suffix('/') == Some(path))
     }
 
     pub fn changed_under(&self, dir: &str) -> Vec<&FileDiff> {
@@ -948,7 +1020,14 @@ impl App {
         let Some(row) = self.selected_file_row() else {
             return;
         };
-        if !row.dir {
+        if let Entry::Unreadable(why) = &row.entry {
+            let name = row.path.rsplit('/').next().unwrap_or(&row.path);
+            let said = cannot_be_read(why);
+            self.message = Some(format!(
+                "{} {said} · nothing to open",
+                util::plain_line(name)
+            ));
+        } else if !row.dir {
             self.files.focus = Focus::Body;
         } else if self.files.open.insert(row.path) {
             self.files.user_chose = true;
@@ -1016,7 +1095,9 @@ impl App {
             return;
         }
         let shown = match row.entry {
-            Entry::Submodule(at) => Preview::not_shown(&row.path, Entry::Submodule(at), modified),
+            entry if entry.is_shown_without_reading() => {
+                Preview::not_shown(&row.path, entry, modified)
+            }
             _ => preview(&self.root, &row.path),
         };
         if shown.waits_for_its_count() {
@@ -1742,10 +1823,7 @@ mod tests {
             ("src/main.rs".into(), Entry::File),
             ("shared".into(), link("../shared", Leads::Folder)),
             ("old".into(), link("gone", Leads::Nothing)),
-            (
-                "vendor/lib".into(),
-                Entry::Submodule(Some("1a2b".repeat(10))),
-            ),
+            ("vendor/lib".into(), Entry::Submodule("1a2b".repeat(10))),
             ("run/fifo".into(), Entry::Pipe),
             ("run/sock".into(), Entry::Socket),
         ]);

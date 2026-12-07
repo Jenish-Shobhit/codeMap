@@ -809,3 +809,21 @@ pub fn repo_with_submodules_in_each_state() -> TempDir {
     write(&inside("untracked"), "new.txt", "new\n");
     repo
 }
+
+pub struct NoPermission(PathBuf);
+
+impl NoPermission {
+    pub fn on(folder: &Path) -> Option<NoPermission> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let guard = NoPermission(folder.to_path_buf());
+        std::fs::read_dir(folder).is_err().then_some(guard)
+    }
+}
+
+impl Drop for NoPermission {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}

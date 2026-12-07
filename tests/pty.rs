@@ -2530,3 +2530,49 @@ fn a_link_that_became_a_file_is_one_row_and_x_then_y_brings_the_link_back() {
     assert_eq!(git(root, &["status", "--porcelain=v1"]), "");
     quits_with_q(p);
 }
+
+#[test]
+fn files_lists_a_folder_it_cannot_read_and_every_key_says_so() {
+    let repo = repo_with(&[("a.txt", "alpha words\n")]);
+    let root = repo.path();
+    write(root, "locked/hidden.txt", "hidden\n");
+    write(root, "zz.txt", "after the locked folder\n");
+    let Some(guard) = NoPermission::on(&root.join("locked")) else {
+        return;
+    };
+    let state = TempDir::new("pty-unread-state");
+    let bin = TempDir::new("pty-unread-bin");
+    let (opener, opened) = recording_opener(bin.path());
+    let (editor, edited) = recording_editor(bin.path());
+    let state_s = state.path().display().to_string();
+    let opener_s = opener.display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            (codemap::open::OPENER_ENV, &opener_s),
+            ("CODEMAP_BROWSER", "/nonexistent/browser"),
+            ("EDITOR", &editor),
+        ],
+        160,
+        20,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " files · 2",
+            "locked cannot be read (no permission)",
+            "zz.txt",
+        ],
+    );
+    find_in_files(&mut p, "locked", "folder · cannot be read (no permission)");
+    let refused = "locked cannot be read (no permission) · nothing to";
+    press(&mut p, b"\r", &format!("{refused} edit"));
+    press(&mut p, b"l", &format!("{refused} open"));
+    press(&mut p, b"o", &format!("{refused} open"));
+    press(&mut p, b"e", &format!("{refused} edit"));
+    assert!(!edited.exists() && !opened.exists());
+    quits_with_q(p);
+    drop(guard);
+}

@@ -11,7 +11,7 @@ use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::binary::Binary;
 use crate::files::{
-    ancestors, human_size, Body, Entry, FileKind, Leads, Measures, Preview, Row, Seen,
+    self, ancestors, human_size, Body, Entry, FileKind, Leads, Measures, Preview, Row, Seen,
     PREVIEW_BYTES,
 };
 use crate::git::{FileDiff, FileStatus};
@@ -118,13 +118,18 @@ fn in_the_scope(noun: &str) -> String {
 fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
     let t = app.theme;
     let total = app.files.tree.count_under(&row.path);
+    let unread = match app.files.tree.unread_folders_under(&row.path) {
+        0 => String::new(),
+        1 => " · 1 folder cannot be read".to_string(),
+        n => format!(" · {n} folders cannot be read"),
+    };
     Line::new()
         .push(
             format!("{}/", parts::shown_name(&row.path)),
             bold(style(t.text, t.body)),
         )
         .push(
-            format!("   {}", util::plural(total, "file", "files")),
+            format!("   {}{unread}", util::plural(total, "file", "files")),
             style(t.muted, t.body),
         )
         .draw(buf, body.x, body.y, body.width);
@@ -241,17 +246,21 @@ fn not_shown(entry: &Entry, room: usize) -> String {
             };
             (what, parts::shown_name(&link.target))
         }
-        Entry::Submodule(Some(at)) => (
+        Entry::Submodule(at) => (
             "submodule",
             format!("at {}", at.get(..SHORT_COMMIT).unwrap_or(at)),
         ),
-        Entry::Submodule(None) => ("submodule", "not added yet".to_string()),
+        Entry::Repository => ("a repository of its own", "not tracked here".to_string()),
+        Entry::Unreadable(why) => ("folder", files::cannot_be_read(why)),
         Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => (
             entry.noun().unwrap_or("not a file"),
             "nothing to show".to_string(),
         ),
     };
     const BETWEEN: &str = " · ";
+    if !matches!(entry, Entry::Link(_)) {
+        return util::truncate(&format!("{what}{BETWEEN}{said}"), room);
+    }
     let left = room.saturating_sub(util::width(what) + util::width(BETWEEN));
     format!("{what}{BETWEEN}{}", util::truncate_left(&said, left))
 }
@@ -582,7 +591,7 @@ fn label(app: &App, row: &Row, filtering: bool, room: usize) -> String {
 }
 
 fn entry_mark_color(t: &Theme, entry: &Entry) -> Color {
-    match entry.points_at_nothing() {
+    match entry.warns() {
         true => t.modified,
         false => t.muted,
     }

@@ -13124,3 +13124,71 @@ fn a_commit_that_changed_kinds_counts_each_path_once() {
         assert_eq!(shown.matches(row).count(), 1, "{row}\n{shown}");
     }
 }
+
+#[test]
+fn files_lists_a_folder_it_cannot_read_and_a_repository_of_its_own() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    for file in ["locked/hidden.txt", "deep/er/hidden.txt", "open/b.txt"] {
+        write(root, file, "x\n");
+    }
+    write(root, "nested/n.txt", "n\n");
+    git(&root.join("nested"), &["init", "-q"]);
+    let Some(locked) = NoPermission::on(&root.join("locked")) else {
+        return;
+    };
+    let Some(deep) = NoPermission::on(&root.join("deep/er")) else {
+        return;
+    };
+    let state = TempDir::new("unread-state");
+    let mut app = app_at(root, &state, View::Files);
+    let rows = rail_rows_at(&mut app, W, H);
+    for row in [
+        "files · 3",
+        "  locked cannot be read (no permission)",
+        "  nested repository",
+        "▸ deep/",
+    ] {
+        assert!(rows.iter().any(|r| r.contains(row)), "{row}: {rows:#?}");
+    }
+    let t = app.theme;
+    let warned = cell_at(&mut app, "cannot be read (no").map(|c| c.0);
+    assert_eq!(warned, Some(t.modified));
+    app.select_path("locked");
+    assert!(body_header(&mut app).starts_with("locked"));
+    let note = body_note(&mut app);
+    assert!(
+        note.contains("folder · cannot be read (no permission)"),
+        "{note}"
+    );
+    assert_eq!(key(&mut app, KeyCode::Enter), Action::Redraw);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("locked cannot be read (no permission) · nothing to edit")
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.files.focus, Focus::Rail);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("locked cannot be read (no permission) · nothing to open")
+    );
+    app.select_path("nested");
+    let note = body_note(&mut app);
+    assert!(
+        note.contains("a repository of its own · not tracked here"),
+        "{note}"
+    );
+    app.select_path("deep");
+    let header = body_header(&mut app);
+    assert!(
+        header.starts_with("deep/   0 files · 1 folder cannot be read"),
+        "{header}"
+    );
+    app.files.filter = Some("lock".into());
+    let found = rail_rows_at(&mut app, W, H);
+    assert!(
+        found.iter().any(|r| r.contains("locked cannot be read")),
+        "{found:#?}"
+    );
+    drop((locked, deep));
+}
