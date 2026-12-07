@@ -16228,3 +16228,214 @@ fn the_keys_box_taller_than_the_popup_is_read_to_its_end_with_the_moving_keys() 
         );
     }
 }
+
+const SAME_NAMES: [&str; 5] = [
+    "same.txt",
+    "deep/a/b/c/same.txt",
+    "src/app.rs",
+    "src/keys.rs",
+    "deep/a/b/c/other.rs",
+];
+
+fn same_names_in_two_folders() -> (TempDir, TempDir) {
+    let files: Vec<(&str, &str)> = SAME_NAMES.iter().map(|p| (*p, "one\ntwo\n")).collect();
+    let repo = repo_with(&files);
+    let p = repo.path();
+    commits_as_test(p);
+    for path in SAME_NAMES {
+        write(p, path, "one\nTWO\nthree\n");
+    }
+    git(p, &["add", "same.txt", "deep/a/b/c/same.txt", "src/app.rs"]);
+    write(p, "deep/a/b/c/new.txt", "new\n");
+    (repo, TempDir::new("same-names-state"))
+}
+
+fn says_its_place_and_its_hidden_rows(app: &mut App, w: u16, h: u16) {
+    let drawn = the_selected_file_is_drawn_under_its_headings(app, w, h);
+    let (rows, at) = status_list_at(app, w, h);
+    let shown = rows.join("\n");
+    let row = rows[at].trim_end();
+    let path = app.status.selected().unwrap().path.clone();
+    let said = row.split_whitespace().nth(1).unwrap();
+    if !drawn.folder {
+        let kept = said.strip_prefix('…').unwrap_or(said);
+        assert!(path.ends_with(kept), "{path} at {w}x{h}\n{shown}");
+        assert_eq!(said.contains('/'), path.contains('/'), "{w}x{h}\n{shown}");
+    }
+    let rail = ui::page_areas(ratatui::layout::Rect::new(0, 0, w, h), app).rail;
+    let room_for_the_group = rail.width >= 30;
+    if !drawn.title && app.status.selected_conflict().is_none() && room_for_the_group {
+        let group = match app.status.selected_is_staged() {
+            true => "  staged",
+            false => "  not staged",
+        };
+        assert!(row.contains(group), "{path} at {w}x{h}\n{shown}");
+    }
+    let marked_above = drawn.more_above || row.ends_with('↑') || row.ends_with("↑↓");
+    let marked_below = drawn.more_below || row.ends_with('↓');
+    assert_eq!(marked_above, drawn.hidden_above, "{w}x{h}\n{shown}");
+    assert_eq!(marked_below, drawn.hidden_below, "{w}x{h}\n{shown}");
+}
+
+#[test]
+fn a_status_list_of_one_or_two_rows_says_the_folder_the_group_and_the_rows_hidden_in_the_file_row()
+{
+    let (repo, state) = same_names_in_two_folders();
+    let mut app = work_app(repo.path(), &state);
+    for w in [120, 80, 60, 40] {
+        for h in 6..=12 {
+            key(&mut app, KeyCode::Char('g'));
+            for _ in 0..app.status.len() {
+                says_its_place_and_its_hidden_rows(&mut app, w, h);
+                key(&mut app, KeyCode::Char('j'));
+            }
+        }
+    }
+    select(&mut app, "deep/a/b/c/same.txt", true);
+    let (rows, at) = status_list_at(&mut app, 120, 7);
+    assert_eq!(rows[at], "M deep/a/b/c/same.txt   +2 −1  staged  ↑↓");
+    let (rows, at) = status_list_at(&mut app, 80, 7);
+    assert_eq!(rows[at], "M …/c/same.txt   staged  ↑↓");
+    let (rows, at) = status_list_at(&mut app, 120, 8);
+    assert_eq!(rows[at - 1], "staged · 3            +6 −3        ↑ more");
+    assert_eq!(rows[at], "M deep/a/b/c/same.txt  +2 −1  ████████  ↓");
+    select(&mut app, "same.txt", true);
+    let (rows, at) = status_list_at(&mut app, 120, 7);
+    assert_eq!(rows[at], "M same.txt              +2 −1  staged  ↑↓");
+    select(&mut app, "src/keys.rs", false);
+    let (rows, at) = status_list_at(&mut app, 40, 7);
+    assert_eq!(rows[at], "M src/keys.rs     +2 −1  not staged  ↑");
+}
+
+fn conflicts_under_the_same_name() -> (TempDir, TempDir) {
+    let repo = repo_with(&[
+        ("au.txt", "base\n"),
+        ("deep/a/b/c/au.txt", "base\n"),
+        ("z.txt", "z\n"),
+    ]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "other"]);
+    write(p, "au.txt", "theirs\n");
+    write(p, "deep/a/b/c/au.txt", "theirs\n");
+    git(p, &["commit", "-q", "-am", "theirs"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "au.txt", "ours\n");
+    write(p, "deep/a/b/c/au.txt", "ours\n");
+    git(p, &["commit", "-q", "-am", "ours"]);
+    let merged = git_output(p, &["merge", "-q", "other"]);
+    assert!(!merged.status.success(), "the merge stops on both files");
+    write(p, "z.txt", "changed\n");
+    (repo, TempDir::new("conflicts-same-name-state"))
+}
+
+#[test]
+fn a_file_in_conflict_alone_in_its_list_names_its_folder_and_the_rows_hidden() {
+    let (repo, state) = conflicts_under_the_same_name();
+    let mut app = work_app(repo.path(), &state);
+    assert_eq!(app.status.conflicts.len(), 2);
+    for w in [120, 80, 60, 40] {
+        for h in 6..=12 {
+            key(&mut app, KeyCode::Char('g'));
+            for _ in 0..app.status.len() {
+                says_its_place_and_its_hidden_rows(&mut app, w, h);
+                key(&mut app, KeyCode::Char('j'));
+            }
+        }
+    }
+    key(&mut app, KeyCode::Char('g'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.status.selected().unwrap().path, "deep/a/b/c/au.txt");
+    let (rows, at) = status_list_at(&mut app, 120, 8);
+    assert!(rows[at].starts_with("U deep/a/b/c/au.txt "), "{rows:#?}");
+    assert!(rows[at].ends_with("both changed  ↑↓"), "{rows:#?}");
+    let (rows, at) = status_list_at(&mut app, 120, 9);
+    assert_eq!(rows[at - 1], "in conflict · 2                    ↑ more");
+    assert!(rows[at].starts_with("U deep/a/b/c/au.txt "), "{rows:#?}");
+    assert!(rows[at].ends_with("both changed  ↓"), "{rows:#?}");
+}
+
+fn seventeen_files_in_conflict() -> (TempDir, TempDir) {
+    let names: Vec<String> = (0..17).map(|n| format!("c{n:02}.txt")).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "base\n")).collect();
+    files.push(("clean.txt", "one\n"));
+    let repo = repo_with(&files);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "other"]);
+    for name in &names {
+        write(p, name, "theirs\n");
+    }
+    git(p, &["commit", "-q", "-am", "theirs"]);
+    git(p, &["checkout", "-q", "main"]);
+    for name in &names {
+        write(p, name, "ours\n");
+    }
+    git(p, &["commit", "-q", "-am", "ours"]);
+    let merged = git_output(p, &["merge", "-q", "other"]);
+    assert!(!merged.status.success(), "the merge stops");
+    write(p, "clean.txt", "two\n");
+    (repo, TempDir::new("seventeen-state"))
+}
+
+#[test]
+fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
+    let (repo, state) = seventeen_files_in_conflict();
+    let mut app = work_app(repo.path(), &state);
+    assert_eq!(app.status.conflicts.len(), 17);
+    let steps = [
+        (120, "17 in conflict · 0 staged · 1 not staged"),
+        (80, "17 conflict · 0 · 1 not"),
+        (76, "17 conflict · 0 · 1 not"),
+        (60, "17 in conflict · 0 staged · 1 not staged"),
+        (40, "17 conflict · 0 staged · 1 not"),
+    ];
+    for (w, said) in steps {
+        let rows = rail_rows_at(&mut app, w, 24);
+        assert!(
+            rows.iter().any(|r| r.trim() == said),
+            "{said:?} at {w}\n{}",
+            rows.join("\n")
+        );
+    }
+    let t = dracula();
+    let row = " 17 conflict · 0 · 1 not";
+    for (number, color) in [("17", t.conflict), ("0 ·", t.add), ("1 not", t.modified)] {
+        assert_eq!(fg_in_row(&mut app, 80, 24, row, number), color);
+    }
+}
+
+fn one_pane(app: &App, w: u16) -> bool {
+    let areas = ui::page_areas(ratatui::layout::Rect::new(0, 0, w, 24), app);
+    areas.rail.width == 0 || areas.body.width == 0
+}
+
+#[test]
+fn two_panes_show_side_by_side_from_76_columns_on_every_page() {
+    assert_eq!(ui::TWO_PANES_FROM, 76);
+    let repo = repo_with(&[("a.txt", "one\n"), ("src/b.rs", "fn b() {}\n")]);
+    write(repo.path(), "a.txt", "one\ntwo\n");
+    let state = TempDir::new("two-panes-state");
+    let pages = [
+        View::Files,
+        View::Custom,
+        View::Status,
+        View::Changes,
+        View::History,
+        View::Branches,
+        View::Worktrees,
+    ];
+    for view in pages {
+        let mut app = app_at(repo.path(), &state, view);
+        for w in [40, 60, 70, 75] {
+            draw(&mut app, w, 24);
+            assert!(one_pane(&app, w), "{view:?} at {w}");
+            assert!(app.narrow, "{view:?} at {w}");
+        }
+        for w in [76, 80, 120] {
+            draw(&mut app, w, 24);
+            assert!(!one_pane(&app, w), "{view:?} at {w}");
+            assert!(!app.narrow, "{view:?} at {w}");
+        }
+    }
+}
