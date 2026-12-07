@@ -252,7 +252,10 @@ fn only_this_process_keeps_a_copy(scratch: &Path) {
     };
     assert_eq!(names(scratch), ["index-copies"]);
     let folder = scratch.join("index-copies");
-    let mode = std::fs::symlink_metadata(&folder).unwrap().permissions().mode();
+    let mode = std::fs::symlink_metadata(&folder)
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o700, "only you can open the folder");
     let ours = std::process::id();
     let kept = names(&folder);
@@ -399,7 +402,12 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
     };
     assert_eq!(
         names(&scratch),
-        ["index-copies", being_read.as_str(), "index.status", "notes.txt"]
+        [
+            "index-copies",
+            being_read.as_str(),
+            "index.status",
+            "notes.txt"
+        ]
     );
     assert_eq!(
         names(&copies),
@@ -1245,7 +1253,12 @@ impl Reader {
     fn reads_as_git_does(&self) -> Status {
         let status = self.status();
         let root = &self.info.root;
-        assert_eq!(status_lines(&status), plain_status(root), "{}", root.display());
+        assert_eq!(
+            status_lines(&status),
+            plain_status(root),
+            "{}",
+            root.display()
+        );
         let mut since_head: Vec<String> = git::diff_head(&self.info, &self.scratch)
             .unwrap()
             .into_iter()
@@ -1283,7 +1296,12 @@ fn files_under(folder: &Path) -> Vec<(String, u64, u64, i64, i64)> {
                 folders.push(entry.path());
                 continue;
             }
-            let rel = entry.path().strip_prefix(folder).unwrap().display().to_string();
+            let rel = entry
+                .path()
+                .strip_prefix(folder)
+                .unwrap()
+                .display()
+                .to_string();
             found.push((
                 rel,
                 about.ino(),
@@ -1347,8 +1365,7 @@ fn copied_with_one_change() -> TempDir {
 }
 
 #[test]
-fn a_second_read_of_an_unchanged_repository_uses_the_copy_git_refreshed_and_leaves_it_as_it_was()
-{
+fn a_second_read_of_an_unchanged_repository_uses_the_copy_git_refreshed_and_leaves_it_as_it_was() {
     let repo = copied_with_one_change();
     let p = repo.path();
     let reader = Reader::of(p);

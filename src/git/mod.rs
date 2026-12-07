@@ -498,7 +498,9 @@ fn remove_copies_of_ended_processes(scratch: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let copy = name.to_str().map(|name| name.strip_suffix(LOCK).unwrap_or(name));
+        let copy = name
+            .to_str()
+            .map(|name| name.strip_suffix(LOCK).unwrap_or(name));
         let owner = copy.and_then(process_of_copy);
         if owner.is_some_and(|process| !is_running(process)) {
             let _ = std::fs::remove_file(entry.path());
@@ -601,7 +603,6 @@ struct Kept {
     folder: PathBuf,
     copy: String,
     source: String,
-    left: Option<on_disk::Seen>,
 }
 
 impl Kept {
@@ -620,20 +621,15 @@ impl Kept {
             folder: folder.to_path_buf(),
             copy: format!("index.kept.{process}.{serial}"),
             source: format!("index.source.{process}.{serial}"),
-            left: None,
         };
         kept.remove();
-        let made = copy_with_its_time(theirs, &kept.source_path()).and_then(|copied| {
-            match copied {
+        let made =
+            copy_with_its_time(theirs, &kept.source_path()).and_then(|copied| match copied {
                 true => copy_with_its_time(&kept.source_path(), &kept.copy_path()),
                 false => Ok(false),
-            }
-        });
+            });
         match made {
-            Ok(true) => Ok(Some(Kept {
-                left: on_disk::seen(folder, &kept.copy),
-                ..kept
-            })),
+            Ok(true) => Ok(Some(kept)),
             Ok(false) => {
                 kept.remove();
                 Ok(None)
@@ -646,14 +642,9 @@ impl Kept {
     }
 
     fn is_current(&self, theirs: &Path) -> bool {
-        self.left.is_some()
-            && on_disk::seen(&self.folder, &self.copy) == self.left
-            && same_bytes(theirs, &self.source_path())
-    }
-
-    fn as_git_left_it(&mut self) {
-        let _ = std::fs::remove_file(lock_of(&self.copy_path()));
-        self.left = on_disk::seen(&self.folder, &self.copy);
+        let copy_is_a_file =
+            std::fs::symlink_metadata(self.copy_path()).is_ok_and(|about| about.is_file());
+        copy_is_a_file && same_bytes(theirs, &self.source_path())
     }
 
     fn remove(&self) {
@@ -664,8 +655,8 @@ impl Kept {
 
 #[derive(Default)]
 struct Slot {
-    busy: bool,
-    kept: Option<Kept>,
+    readers: usize,
+    kept: Option<Arc<Kept>>,
 }
 
 #[derive(Default)]
@@ -679,47 +670,82 @@ type ShelfKey = (PathBuf, PathBuf);
 static SHELVES: Mutex<BTreeMap<ShelfKey, Arc<Shelf>>> = Mutex::new(BTreeMap::new());
 
 thread_local! {
-    static HOLDS_A_TURN: Cell<bool> = const { Cell::new(false) };
+    static HOLDS_A_SHARE: Cell<bool> = const { Cell::new(false) };
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-struct Turn {
+struct Share {
     shelf: Arc<Shelf>,
-    kept: Option<Kept>,
+    kept: Arc<Kept>,
 }
 
-impl Turn {
-    fn take(key: ShelfKey) -> Option<Turn> {
-        if HOLDS_A_TURN.get() {
-            return None;
-        }
-        let shelf = Arc::clone(locked(&SHELVES).entry(key).or_default());
-        let mut slot = locked(&shelf.slot);
-        while slot.busy {
-            slot = shelf
+impl Shelf {
+    fn share(
+        self: &Arc<Self>,
+        folder: &Path,
+        theirs: &Path,
+        info: &RepoInfo,
+    ) -> Result<Option<Share>, CopyFailed> {
+        let mut slot = locked(&self.slot);
+        loop {
+            let current = slot.kept.as_ref().filter(|kept| kept.is_current(theirs));
+            if let Some(kept) = current.cloned() {
+                if slot.readers == 0 {
+                    let _ = std::fs::remove_file(lock_of(&kept.copy_path()));
+                }
+                return Ok(Some(self.shared(&mut slot, kept)));
+            }
+            if slot.readers == 0 {
+                break;
+            }
+            slot = self
                 .freed
                 .wait(slot)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        slot.busy = true;
-        let kept = slot.kept.take();
-        drop(slot);
-        HOLDS_A_TURN.set(true);
-        Some(Turn { shelf, kept })
+        if let Some(old) = slot.kept.take() {
+            old.remove();
+        }
+        if may_be_split(info) {
+            return Ok(None);
+        }
+        let Some(kept) = Kept::made(folder, theirs)? else {
+            return Ok(None);
+        };
+        let kept = Arc::new(kept);
+        slot.kept = Some(Arc::clone(&kept));
+        Ok(Some(self.shared(&mut slot, kept)))
+    }
+
+    fn shared(self: &Arc<Self>, slot: &mut Slot, kept: Arc<Kept>) -> Share {
+        slot.readers += 1;
+        HOLDS_A_SHARE.set(true);
+        Share {
+            shelf: Arc::clone(self),
+            kept,
+        }
     }
 }
 
-impl Drop for Turn {
+fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Share>, CopyFailed> {
+    if HOLDS_A_SHARE.get() {
+        return Ok(None);
+    }
+    let key = (folder.to_path_buf(), theirs.to_path_buf());
+    let shelf = Arc::clone(locked(&SHELVES).entry(key).or_default());
+    shelf.share(folder, theirs, info)
+}
+
+impl Drop for Share {
     fn drop(&mut self) {
         let mut slot = locked(&self.shelf.slot);
-        slot.kept = self.kept.take();
-        slot.busy = false;
+        slot.readers = slot.readers.saturating_sub(1);
         drop(slot);
-        self.shelf.freed.notify_one();
-        let _ = HOLDS_A_TURN.try_with(|holds| holds.set(false));
+        self.shelf.freed.notify_all();
+        let _ = HOLDS_A_SHARE.try_with(|holds| holds.set(false));
     }
 }
 
@@ -727,7 +753,7 @@ pub fn forget_kept_index_copies() {
     let shelves: Vec<Arc<Shelf>> = locked(&SHELVES).values().cloned().collect();
     for shelf in shelves {
         let mut slot = locked(&shelf.slot);
-        if slot.busy {
+        if slot.readers > 0 {
             continue;
         }
         if let Some(kept) = slot.kept.take() {
@@ -750,7 +776,7 @@ const EVERY_STAT_FIELD: [&str; 6] = [
 struct IndexCopy<'a> {
     info: &'a RepoInfo,
     path: PathBuf,
-    turn: Option<Turn>,
+    share: Option<Share>,
 }
 
 const OWN_FILE_MODE: u32 = 0o600;
@@ -826,36 +852,13 @@ impl<'a> IndexCopy<'a> {
         remove_copies_of_ended_processes(scratch);
         remove_copies_of_ended_processes(&folder);
         let theirs = info.git_dir.join("index");
-        let Some(mut turn) = Turn::take((folder.clone(), theirs.clone())) else {
-            return Self::thrown_away_after(info, &folder, kind, scratch, None);
-        };
-        if let Some(kept) = turn.kept.take() {
-            if kept.is_current(&theirs) {
-                turn.kept = Some(kept);
-                return Ok(Self::kept(info, turn));
-            }
-            kept.remove();
-        }
-        if may_be_split(info) {
-            return Self::thrown_away_after(info, &folder, kind, scratch, Some(turn));
-        }
-        turn.kept = Kept::made(&folder, &theirs).map_err(|failed| failed.said(scratch))?;
-        match turn.kept.is_some() {
-            true => Ok(Self::kept(info, turn)),
-            false => Self::thrown_away_after(info, &folder, kind, scratch, Some(turn)),
-        }
-    }
-
-    fn kept(info: &'a RepoInfo, turn: Turn) -> Self {
-        let path = turn
-            .kept
-            .as_ref()
-            .map(Kept::copy_path)
-            .unwrap_or_default();
-        IndexCopy {
-            info,
-            path,
-            turn: Some(turn),
+        match share_of(&folder, &theirs, info).map_err(|failed| failed.said(scratch))? {
+            Some(share) => Ok(IndexCopy {
+                info,
+                path: share.kept.copy_path(),
+                share: Some(share),
+            }),
+            None => Self::thrown_away_after(info, &folder, kind, scratch),
         }
     }
 
@@ -864,14 +867,13 @@ impl<'a> IndexCopy<'a> {
         folder: &Path,
         kind: &str,
         scratch: &Path,
-        turn: Option<Turn>,
     ) -> Result<Self, GitError> {
         let serial = INDEX_COPIES.fetch_add(1, Ordering::Relaxed);
         let name = format!("index.{kind}.{}.{serial}", std::process::id());
         let copy = IndexCopy {
             info,
             path: folder.join(name),
-            turn,
+            share: None,
         };
         remove_with_its_lock(&copy.path);
         copy_with_its_time(&info.git_dir.join("index"), &copy.path)
@@ -879,18 +881,10 @@ impl<'a> IndexCopy<'a> {
         Ok(copy)
     }
 
-    fn kept_copy(&mut self) -> Option<&mut Kept> {
-        self.turn.as_mut().and_then(|turn| turn.kept.as_mut())
-    }
-
-    fn is_kept(&self) -> bool {
-        self.turn.as_ref().is_some_and(|turn| turn.kept.is_some())
-    }
-
     fn git(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let mut cmd = git_cmd(&self.info.root);
         cmd.env("GIT_INDEX_FILE", &self.path).args(FOR_EVERY_COPY);
-        if self.is_kept() {
+        if self.share.is_some() {
             cmd.args(EVERY_STAT_FIELD);
         }
         cmd.args(args);
@@ -974,9 +968,8 @@ impl<'a> IndexCopy<'a> {
 
 impl Drop for IndexCopy<'_> {
     fn drop(&mut self) {
-        match self.kept_copy() {
-            Some(kept) => kept.as_git_left_it(),
-            None => remove_with_its_lock(&self.path),
+        if self.share.is_none() {
+            remove_with_its_lock(&self.path);
         }
     }
 }
@@ -1406,13 +1399,18 @@ mod tests {
                 .unwrap();
             path
         };
-        let long: Vec<u8> = (0..3 * COPYING_CHUNK + 7).map(|n| (n % 251) as u8).collect();
+        let long: Vec<u8> = (0..3 * COPYING_CHUNK + 7)
+            .map(|n| (n % 251) as u8)
+            .collect();
         let mut late_change = long.clone();
         late_change[2 * COPYING_CHUNK + 3] ^= 1;
         let theirs = at("theirs", &long);
         assert!(same_bytes(&theirs, &at("same", &long)));
         assert!(!same_bytes(&theirs, &at("late-change", &late_change)));
-        assert!(!same_bytes(&theirs, &at("shorter", &long[..long.len() - 1])));
+        assert!(!same_bytes(
+            &theirs,
+            &at("shorter", &long[..long.len() - 1])
+        ));
         assert!(!same_bytes(&theirs, &scratch.0.join("missing")));
         assert!(!same_bytes(&scratch.0.join("missing"), &theirs));
         assert!(!same_bytes(&theirs, &scratch.0));
@@ -1427,7 +1425,10 @@ mod tests {
         assert_eq!(made, scratch.0.join("deeper").join(COPIES_FOLDER));
         assert_eq!(mode_of(&made), OWN_FOLDER_MODE);
         std::fs::set_permissions(&made, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(mode_of(&private_folder(&scratch.0.join("deeper")).unwrap()), OWN_FOLDER_MODE);
+        assert_eq!(
+            mode_of(&private_folder(&scratch.0.join("deeper")).unwrap()),
+            OWN_FOLDER_MODE
+        );
         let elsewhere = scratch.0.join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, scratch.0.join(COPIES_FOLDER)).unwrap();
@@ -1437,28 +1438,81 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_thread_that_holds_a_turn_is_given_no_second_one_and_others_wait_for_it() {
-        let scratch = Scratch::new("turns");
-        let key = (scratch.0.clone(), scratch.0.join("index"));
-        let first = Turn::take(key.clone()).unwrap();
-        assert!(Turn::take(key.clone()).is_none());
-        assert!(Turn::take((scratch.0.clone(), scratch.0.join("other"))).is_none());
+    fn a_git_folder(scratch: &Scratch, index: &[u8]) -> RepoInfo {
+        let git_dir = scratch.0.join("git");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        std::fs::write(git_dir.join("index"), index).unwrap();
+        RepoInfo {
+            root: scratch.0.clone(),
+            git_dir: git_dir.clone(),
+            common_dir: git_dir,
+            head: None,
+            branch: None,
+            bare: false,
+        }
+    }
+
+    fn shared_in_another_thread(
+        info: &RepoInfo,
+        folder: &Path,
+    ) -> (
+        std::sync::mpsc::Receiver<PathBuf>,
+        std::thread::JoinHandle<()>,
+    ) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let waiting = {
-            let key = key.clone();
-            std::thread::spawn(move || {
-                let second = Turn::take(key);
-                let _ = tx.send(second.is_some());
-            })
-        };
-        assert!(rx
-            .recv_timeout(std::time::Duration::from_millis(200))
-            .is_err());
+        let (info, folder) = (info.clone(), folder.to_path_buf());
+        let reading = std::thread::spawn(move || {
+            let theirs = info.git_dir.join("index");
+            let share = share_of(&folder, &theirs, &info).unwrap().unwrap();
+            let _ = tx.send(share.kept.copy_path());
+        });
+        (rx, reading)
+    }
+
+    #[test]
+    fn readers_share_a_current_copy_and_a_changed_index_waits_until_they_are_done() {
+        let scratch = Scratch::new("shares");
+        let info = a_git_folder(&scratch, b"DIRC one");
+        let folder = private_folder(&scratch.0).unwrap();
+        let theirs = info.git_dir.join("index");
+        let first = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
+        let old_copy = first.kept.copy_path();
+        assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
+        let (said, reading) = shared_in_another_thread(&info, &folder);
+        let at_once = said.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(at_once, Ok(old_copy.clone()));
+        reading.join().unwrap();
+        std::fs::write(&theirs, b"DIRC two").unwrap();
+        let (said, reading) = shared_in_another_thread(&info, &folder);
+        let too_soon = said.recv_timeout(std::time::Duration::from_millis(200));
+        assert!(too_soon.is_err());
+        assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
         drop(first);
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
-        waiting.join().unwrap();
-        assert!(Turn::take(key).is_some());
+        let new_copy = said
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
+        reading.join().unwrap();
+        assert_ne!(new_copy, old_copy);
+        assert_eq!(std::fs::read(&new_copy).unwrap(), b"DIRC two");
+        assert!(!old_copy.exists());
+    }
+
+    #[test]
+    fn no_copy_is_kept_of_a_missing_index_or_beside_a_shared_index() {
+        let scratch = Scratch::new("not-kept");
+        let info = a_git_folder(&scratch, b"DIRC");
+        let folder = private_folder(&scratch.0).unwrap();
+        let theirs = info.git_dir.join("index");
+        let shared_index = info.git_dir.join("sharedindex.0123");
+        std::fs::write(&shared_index, b"").unwrap();
+        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
+        std::fs::remove_file(&shared_index).unwrap();
+        std::fs::remove_file(&theirs).unwrap();
+        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        std::fs::write(&theirs, b"DIRC").unwrap();
+        assert!(share_of(&folder, &theirs, &info).unwrap().is_some());
     }
 
     #[test]
