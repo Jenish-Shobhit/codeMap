@@ -9,6 +9,7 @@ use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
 use crate::git::write::takes_hunks;
+use crate::git::tip::Track;
 use crate::git::{FileDiff, FileStatus};
 use crate::scroll::Lines;
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
@@ -683,7 +684,31 @@ fn file_line(
     }
 }
 
-fn conflict_line(entry: &InConflict, name_room: usize, mark: Mark, t: &Theme) -> Line<'static> {
+const CONFLICT_LETTER: &str = "U ";
+const BEFORE_THE_WORDS: &str = " ";
+
+fn name_and_its_words(name: &str, words: &str, name_room: usize, width: usize) -> Vec<String> {
+    let room = width.saturating_sub(util::width(CONFLICT_LETTER));
+    let name_column = name_room.max(util::width(name));
+    let with_words = name_column + util::width(BEFORE_THE_WORDS) + util::width(words);
+    match (with_words <= room, util::width(name) <= room) {
+        (true, _) => vec![
+            util::pad(name, name_column),
+            BEFORE_THE_WORDS.to_string(),
+            words.to_string(),
+        ],
+        (false, true) => vec![name.to_string()],
+        (false, false) => vec![util::truncate(name, room)],
+    }
+}
+
+fn conflict_line(
+    entry: &InConflict,
+    name_room: usize,
+    width: usize,
+    mark: Mark,
+    t: &Theme,
+) -> Line<'static> {
     let bg = if mark.selected { t.active_row } else { t.rail };
     let name = parts::shown_name(util::file_name(entry.path()));
     let name_style = if mark.selected && mark.focused {
@@ -691,12 +716,15 @@ fn conflict_line(entry: &InConflict, name_room: usize, mark: Mark, t: &Theme) ->
     } else {
         style(t.text, bg)
     };
-    Line::new()
+    let looks = [name_style, style(t.text, bg), style(t.text2, bg)];
+    let shown = name_and_its_words(&name, entry.conflict.words(), name_room, width);
+    let line = Line::new()
         .bg(bg)
-        .push("U ", style(t.conflict, bg))
-        .push(util::pad(&name, name_room), name_style)
-        .push(" ", style(t.text, bg))
-        .push(entry.conflict.words(), style(t.text2, bg))
+        .push(CONFLICT_LETTER, style(t.conflict, bg));
+    shown
+        .into_iter()
+        .zip(looks)
+        .fold(line, |line, (text, look)| line.push(text, look))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1012,7 +1040,7 @@ fn shares<const KINDS: usize>(counts: [usize; KINDS], cells: usize) -> [usize; K
     out
 }
 
-fn branch_line(app: &App, t: &Theme) -> Line<'static> {
+fn branch_line(app: &App, width: usize, t: &Theme) -> Line<'static> {
     let bg = t.rail;
     let branch = app.repo.as_ref().and_then(|r| r.branch.as_deref());
     let rebased = app.status.doing.as_ref().and_then(|d| d.rebased_branch());
@@ -1028,25 +1056,59 @@ fn branch_line(app: &App, t: &Theme) -> Line<'static> {
             .push(text, look)
             .push("  detached, on no branch", style(t.muted, bg));
     };
-    let (text, look) = parts::chip(branch, t.accent, t);
-    let line = Line::new().push(text, look).push("  ", style(t.text, bg));
-    match &app.status.tip.upstream {
-        Some(up) if up.gone => line.push(
-            format!("{} · gone", parts::shown(&up.name)),
-            style(t.modified, bg),
-        ),
-        Some(up) if up.ahead == 0 && up.behind == 0 => line
-            .push("in step", style(t.muted, bg))
-            .push("  ", style(t.text, bg))
-            .push(parts::shown(&up.name), style(t.muted, bg)),
-        Some(up) => line
-            .push(format!("↑{}", up.ahead), style(t.add, bg))
-            .push(" ", style(t.text, bg))
-            .push(format!("↓{}", up.behind), style(t.del, bg))
-            .push("  ", style(t.text, bg))
-            .push(parts::shown(&up.name), style(t.muted, bg)),
-        None => line.push("no upstream", style(t.muted, bg)),
-    }
+    let chip = parts::chip(branch, t.accent, t);
+    let gap = (BESIDE_THE_BRANCH.to_string(), style(t.text, bg));
+    let with_the_chip = |beside: Vec<Span>| match beside.is_empty() {
+        true => vec![chip.clone()],
+        false => [vec![chip.clone(), gap.clone()], beside].concat(),
+    };
+    let fitted = beside_the_branch_longest_first(app.status.tip.upstream.as_ref(), t)
+        .into_iter()
+        .map(with_the_chip)
+        .find(|spans| parts::spans_width(spans) <= width)
+        .unwrap_or_else(|| vec![chip_cut_to(branch, width, t)]);
+    Line::new().extend(fitted)
+}
+
+const BESIDE_THE_BRANCH: &str = "  ";
+
+fn chip_cut_to(branch: &str, width: usize, t: &Theme) -> Span {
+    let room = width.saturating_sub(parts::chip_width(""));
+    parts::chip(
+        &util::truncate_middle(&parts::shown(branch), room),
+        t.accent,
+        t,
+    )
+}
+
+fn beside_the_branch_longest_first(upstream: Option<&Track>, t: &Theme) -> Vec<Vec<Span>> {
+    let bg = t.rail;
+    let muted = |text: String| (text, style(t.muted, bg));
+    let mut longest_first = match upstream {
+        Some(up) if up.gone => vec![
+            vec![(
+                format!("{} · gone", parts::shown(&up.name)),
+                style(t.modified, bg),
+            )],
+            vec![("gone".to_string(), style(t.modified, bg))],
+        ],
+        Some(up) => {
+            let how_far = match up.ahead == 0 && up.behind == 0 {
+                true => vec![muted("in step".to_string())],
+                false => vec![
+                    (format!("↑{}", up.ahead), style(t.add, bg)),
+                    (" ".to_string(), style(t.text, bg)),
+                    (format!("↓{}", up.behind), style(t.del, bg)),
+                ],
+            };
+            let gap = (BESIDE_THE_BRANCH.to_string(), style(t.text, bg));
+            let named = [how_far.clone(), vec![gap, muted(parts::shown(&up.name))]].concat();
+            vec![named, how_far]
+        }
+        None => vec![vec![muted("no upstream".to_string())]],
+    };
+    longest_first.push(Vec::new());
+    longest_first
 }
 
 fn last_line(app: &App, width: usize, t: &Theme) -> Option<Line<'static>> {
@@ -1105,13 +1167,11 @@ const BETWEEN: &str = " · ";
 enum Wording {
     Full,
     NewInShort,
-    Short,
-    Numbers,
 }
 
 struct Count {
     n: usize,
-    words: [&'static str; 3],
+    words: [&'static str; 2],
     color: Color,
 }
 
@@ -1120,64 +1180,65 @@ impl Count {
         let words = match wording {
             Wording::Full => self.words[0],
             Wording::NewInShort => self.words[1],
-            Wording::Short => self.words[2],
-            Wording::Numbers => return self.n.to_string(),
         };
         format!("{} {words}", self.n)
     }
 }
 
-fn counts_in(counts: &[Count], wordings: &[Wording], t: &Theme) -> Vec<Span> {
+fn counts_in(counts: &[&Count], wording: Wording, t: &Theme) -> Vec<Span> {
     let mut spans = Vec::new();
-    for (k, (count, wording)) in counts.iter().zip(wordings).enumerate() {
+    for (k, count) in counts.iter().enumerate() {
         if k > 0 {
             spans.push((BETWEEN.to_string(), style(t.muted, t.rail)));
         }
-        spans.push((count.said(*wording), style(count.color, t.rail)));
+        spans.push((count.said(wording), style(count.color, t.rail)));
     }
     spans
 }
 
-fn wordings_longest_first(counts: &[Count]) -> Vec<Vec<Wording>> {
-    let every = |wording: Wording| vec![wording; counts.len()];
+fn kept_longest_first(counts: &[Count]) -> Vec<(Vec<&Count>, Wording)> {
+    let every: Vec<&Count> = counts.iter().collect();
     let mut steps = vec![
-        every(Wording::Full),
-        every(Wording::NewInShort),
-        every(Wording::Short),
+        (every.clone(), Wording::Full),
+        (every.clone(), Wording::NewInShort),
     ];
     let from_the_right = (0..counts.len()).rev();
     let zeros_first = from_the_right
         .clone()
         .filter(|&k| counts[k].n == 0)
         .chain(from_the_right.filter(|&k| counts[k].n > 0));
-    let mut step = every(Wording::Short);
-    for k in zeros_first {
-        step[k] = Wording::Numbers;
-        steps.push(step.clone());
+    let mut given_up = Vec::new();
+    for k in zeros_first.take(counts.len().saturating_sub(1)) {
+        given_up.push(k);
+        let kept = (0..counts.len())
+            .filter(|at| !given_up.contains(at))
+            .map(|at| &counts[at])
+            .collect();
+        steps.push((kept, Wording::NewInShort));
     }
     steps
 }
 
-fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
+fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Option<Line<'static>> {
     let [in_conflict, staged, _, new] = changed_counts(status);
     let conflict = Count {
         n: in_conflict,
-        words: ["in conflict", "in conflict", "conflict"],
+        words: ["in conflict"; 2],
         color: t.conflict,
     };
     let staged = Count {
         n: staged,
-        words: ["staged"; 3],
+        words: ["staged"; 2],
         color: t.add,
     };
     let not_staged = Count {
         n: status.unstaged.len(),
-        words: ["not staged", "not staged", "not"],
+        words: ["not staged"; 2],
         color: t.modified,
     };
     let new = Count {
         n: new,
-        words: ["of them new", "new", "new"],
+        words: ["of them new", "new"],
         color: t.renamed,
     };
     let counts: Vec<Count> = [conflict, staged, not_staged, new]
@@ -1186,13 +1247,11 @@ fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
         .filter(|(k, count)| count.n > 0 || matches!(k, 1 | 2))
         .map(|(_, count)| count)
         .collect();
-    let numbers = vec![Wording::Numbers; counts.len()];
-    let spans = wordings_longest_first(&counts)
+    kept_longest_first(&counts)
         .iter()
-        .map(|wordings| counts_in(&counts, wordings, t))
+        .map(|(kept, wording)| counts_in(kept, *wording, t))
         .find(|spans| parts::spans_width(spans) <= width)
-        .unwrap_or_else(|| parts::clip(counts_in(&counts, &numbers, t), width));
-    Line::new().extend(spans)
+        .map(|spans| Line::new().extend(spans))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1212,7 +1271,7 @@ fn top_lines(app: &App, width: usize, height: usize, t: &Theme) -> Vec<Option<Li
     let room = height.saturating_sub(usize::from(a_file_shown));
     let changed = !app.status.is_empty();
     let rows = [
-        (TopRow::Branch, Some(branch_line(app, t))),
+        (TopRow::Branch, Some(branch_line(app, width, t))),
         (TopRow::Progress, progress_line(&app.status, width, t)),
         (TopRow::LastCommit, last_line(app, width, t)),
         (
@@ -1221,7 +1280,9 @@ fn top_lines(app: &App, width: usize, height: usize, t: &Theme) -> Vec<Option<Li
         ),
         (
             TopRow::Counts,
-            changed.then(|| counts_line(&app.status, width, t)),
+            changed
+                .then(|| counts_line(&app.status, width, t))
+                .flatten(),
         ),
     ];
     let mut shown: Vec<(TopRow, Option<Line<'static>>)> = rows
@@ -1302,7 +1363,7 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
                 };
                 match app.status.conflicts.get(i) {
                     Some(entry) if unseen.any() => conflict_alone(entry, unseen, mark, &around),
-                    Some(entry) => conflict_line(entry, conflict_names, mark, &t),
+                    Some(entry) => conflict_line(entry, conflict_names, width, mark, &t),
                     None if unseen.any() => {
                         file_alone(files[i], app.status.group_of(i), unseen, mark, &around)
                     }
@@ -1645,50 +1706,81 @@ mod tests {
     fn counts_at(state: &StatusState, width: usize) -> String {
         let t = Theme::from_config_text("");
         counts_line(state, width, &t)
-            .spans
-            .iter()
-            .map(|(text, _)| text.as_str())
-            .collect()
+            .map(|line| line.spans.iter().map(|(text, _)| text.as_str()).collect())
+            .unwrap_or_default()
     }
 
     #[test]
-    fn the_count_line_keeps_its_words_wherever_they_fit_and_drops_a_zero_count_s_words_first() {
+    fn the_count_line_says_whole_facts_and_gives_up_a_zero_first_then_the_rightmost() {
         let state = with_conflicts(17, &[], &["f.txt"]);
         let steps = [
+            (60, "17 in conflict · 0 staged · 1 not staged"),
             (40, "17 in conflict · 0 staged · 1 not staged"),
-            (39, "17 conflict · 0 staged · 1 not"),
-            (30, "17 conflict · 0 staged · 1 not"),
-            (29, "17 conflict · 0 · 1 not"),
-            (27, "17 conflict · 0 · 1 not"),
-            (22, "17 conflict · 0 · 1"),
-            (18, "17 · 0 · 1"),
-            (10, "17 · 0 · 1"),
-            (6, "17 · 0"),
+            (39, "17 in conflict · 1 not staged"),
+            (29, "17 in conflict · 1 not staged"),
+            (28, "17 in conflict"),
+            (14, "17 in conflict"),
+            (13, ""),
+            (0, ""),
         ];
         for (width, said) in steps {
             assert_eq!(counts_at(&state, width), said, "at {width}");
         }
-        let state = with_conflicts(0, &["a.txt", "b.txt"], &["c.txt"]);
-        assert_eq!(counts_at(&state, 22), "2 staged · 1 not");
-        assert_eq!(counts_at(&state, 12), "2 staged · 1");
-        assert_eq!(counts_at(&state, 11), "2 · 1");
+        let state = with_conflicts(0, &["a.txt", "b.txt"], &["c.txt", "d.txt"]);
+        assert_eq!(counts_at(&state, 30), "2 staged · 2 not staged");
+        assert_eq!(counts_at(&state, 22), "2 staged");
+        let mut state = with_conflicts(0, &["a.txt"], &["c.txt"]);
+        state.unstaged[0].status = FileStatus::Untracked;
+        assert_eq!(counts_at(&state, 40), "1 staged · 1 not staged · 1 of them new");
+        assert_eq!(counts_at(&state, 32), "1 staged · 1 not staged · 1 new");
+        assert_eq!(counts_at(&state, 25), "1 staged · 1 not staged");
     }
 
     #[test]
-    fn bare_numbers_are_told_apart_by_their_colours() {
+    fn every_count_keeps_its_word_and_its_colour_at_any_width() {
         let t = Theme::from_config_text("");
-        let state = with_conflicts(17, &["a.txt"], &["f.txt"]);
-        let line = counts_line(&state, 10, &t);
-        let numbers: Vec<(&str, Color)> = line
-            .spans
-            .iter()
-            .filter(|(text, _)| text != BETWEEN)
-            .map(|(text, look)| (text.as_str(), look.fg.unwrap()))
-            .collect();
-        assert_eq!(
-            numbers,
-            [("17", t.conflict), ("1", t.add), ("1", t.modified)]
-        );
+        let mut state = with_conflicts(17, &["a.txt"], &["f.txt", "g.txt"]);
+        state.unstaged[1].status = FileStatus::Untracked;
+        let words = ["in conflict", "not staged", "staged", "new"];
+        let colors = [t.conflict, t.modified, t.add, t.renamed];
+        for width in 0..80 {
+            let Some(line) = counts_line(&state, width, &t) else {
+                continue;
+            };
+            assert!(parts::spans_width(&line.spans) <= width, "at {width}");
+            for (text, look) in line.spans.iter().filter(|(text, _)| text != BETWEEN) {
+                let (number, said) = text.split_once(' ').expect("a number and its words");
+                assert!(number.parse::<usize>().is_ok(), "{text:?} at {width}");
+                let at = words.iter().position(|w| said.ends_with(w));
+                let at = at.unwrap_or_else(|| panic!("{text:?} at {width}"));
+                assert_eq!(look.fg, Some(colors[at]), "{text:?} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_in_conflict_is_written_whole_and_its_words_give_way_whole() {
+        let at = |name: &str, width: usize| {
+            name_and_its_words(name, "both changed", 10, width)
+                .concat()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(at("uu.txt", 30), "uu.txt     both changed");
+        assert_eq!(at("new·line.txt", 30), "new·line.txt both changed");
+        assert_eq!(at("name with space.txt", 30), "name with space.txt");
+        assert_eq!(at("name with space.txt", 21), "name with space.txt");
+        assert_eq!(at("name with space.txt", 12), "name with…");
+        for width in 0..40 {
+            for name in ["uu.txt", "name with space.txt", "日本語のファイル名.txt"] {
+                let shown = name_and_its_words(name, "deleted by them", 8, width).concat();
+                let room = width.saturating_sub(CONFLICT_LETTER.len());
+                assert!(util::width(&shown) <= room, "{name:?} at {width}: {shown:?}");
+                let words_whole = shown.ends_with("deleted by them");
+                let without_words = !shown.contains("deleted") && !shown.contains("by them");
+                assert!(words_whole || without_words, "{name:?} at {width}: {shown:?}");
+            }
+        }
     }
 
     #[test]

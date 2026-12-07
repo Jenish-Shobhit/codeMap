@@ -1075,9 +1075,9 @@ mod tests {
         };
         let said = [
             "rebasing onto main · 25 of 50 · 1 file in conflict",
-            "rebasing · 25 of 50 · 1 conflict",
-            "rebasing 25/50 · 1 conflict",
-            "rebasing · 1 conflict",
+            "rebasing · 25 of 50 · 1 in conflict",
+            "rebasing 25/50 · 1 in conflict",
+            "rebasing · 1 in conflict",
             "rebasing 25/50",
             "rebasing",
         ];

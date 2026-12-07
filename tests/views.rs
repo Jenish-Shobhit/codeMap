@@ -14212,12 +14212,12 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
     let (repo, state) = merge_stopped();
     let mut app = work_app(repo.path(), &state);
     let whole = "2 in conflict · 1 staged · 0 not staged";
-    let short = "2 conflict · 1 staged · 0 not";
+    let short = "2 in conflict · 1 staged";
     let merging = "merging other · 2 files in conflict";
     let steps = [
         (W, whole, merging),
         (100, short, "merging · 2 files in conflict"),
-        (80, "2 conflict · 1 staged · 0", "merging · 2 in conflict"),
+        (80, short, "merging · 2 in conflict"),
         (NARROW_W, whole, merging),
         (40, short, merging),
     ];
@@ -14228,8 +14228,8 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
         assert!(has(progress), "{progress:?} at {w}\n{}", rows.join("\n"));
     }
     let t = dracula();
-    for (number, color) in [("2", t.conflict), ("1", t.add), ("0", t.modified)] {
-        let row = " 2 conflict · 1 staged · 0";
+    for (number, color) in [("2 in", t.conflict), ("1 staged", t.add)] {
+        let row = " 2 in conflict · 1 staged";
         assert_eq!(fg_in_row(&mut app, 80, 30, row, number), color);
     }
 }
@@ -14274,7 +14274,7 @@ fn a_rebase_gives_up_its_base_then_the_middle_of_the_branch_and_keeps_the_number
         progress_at(&mut app, 100),
         "rebasing · 1 of 1 · 1 in conflict"
     );
-    assert_eq!(progress_at(&mut app, 76), "rebasing 1/1 · 1 conflict");
+    assert_eq!(progress_at(&mut app, 76), "rebasing 1/1 · 1 in conflict");
     for w in [40, 120] {
         assert_eq!(
             progress_at(&mut app, w),
@@ -16406,10 +16406,10 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
     assert_eq!(app.status.conflicts.len(), 17);
     let steps = [
         (120, "17 in conflict · 0 staged · 1 not staged"),
-        (80, "17 conflict · 0 · 1 not"),
-        (76, "17 conflict · 0 · 1 not"),
+        (80, "17 in conflict · 1 not staged"),
+        (76, "17 in conflict · 1 not staged"),
         (60, "17 in conflict · 0 staged · 1 not staged"),
-        (40, "17 conflict · 0 staged · 1 not"),
+        (40, "17 in conflict · 1 not staged"),
     ];
     for (w, said) in steps {
         let rows = rail_rows_at(&mut app, w, 24);
@@ -16420,8 +16420,8 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
         );
     }
     let t = dracula();
-    let row = " 17 conflict · 0 · 1 not";
-    for (number, color) in [("17", t.conflict), ("0 ·", t.add), ("1 not", t.modified)] {
+    let row = " 17 in conflict · 1 not staged";
+    for (number, color) in [("17", t.conflict), ("1 not", t.modified)] {
         assert_eq!(fg_in_row(&mut app, 80, 24, row, number), color);
     }
 }
