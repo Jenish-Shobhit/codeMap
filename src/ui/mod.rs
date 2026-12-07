@@ -33,7 +33,7 @@ pub struct Areas {
 
 pub fn areas(area: Rect, view: View) -> Areas {
     let w = area.width;
-    let rail_w = if w < 70 || view == View::Blame {
+    let rail_w = if w < TWO_PANES_FROM || view == View::Blame {
         0
     } else if view == View::History {
         ((w as u32 * 60 / 100) as u16).clamp(40, w.saturating_sub(30))
@@ -47,7 +47,7 @@ pub fn areas(area: Rect, view: View) -> Areas {
     areas_with_rail(area, rail_w)
 }
 
-pub const TWO_PANES_FROM: u16 = 70;
+pub const TWO_PANES_FROM: u16 = 76;
 
 pub fn page_areas(area: Rect, app: &App) -> Areas {
     if area.width < TWO_PANES_FROM {
