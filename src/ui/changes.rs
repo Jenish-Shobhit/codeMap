@@ -279,6 +279,38 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     app.changes.scroll = top;
 }
 
+const BESIDE_THE_TITLE: usize = 2;
+const FEWEST_NOUN_CELLS: usize = 5;
+const BETWEEN: &str = " · ";
+
+fn what_is_compared(noun: &str, files: usize, width: usize) -> String {
+    let count = util::plural(files, "file", "files");
+    let whole = format!("{noun}{BETWEEN}{count}");
+    if util::width(&whole) <= width {
+        return whole;
+    }
+    let noun_room = width.saturating_sub(util::width(BETWEEN) + util::width(&count));
+    match noun_room >= FEWEST_NOUN_CELLS {
+        true => format!("{}{BETWEEN}{count}", util::truncate_middle(noun, noun_room)),
+        false => util::truncate(&count, width),
+    }
+}
+
+fn reviewed_in(done: usize, total: usize, room: usize) -> Option<String> {
+    if total == 0 {
+        return None;
+    }
+    let hunks = util::plural(total, "hunk", "hunks");
+    [
+        format!("reviewed {done} of {hunks}"),
+        format!("{done} of {hunks}"),
+        format!("{done} of {total}"),
+        format!("{done}/{total}"),
+    ]
+    .into_iter()
+    .find(|said| util::width(said) <= room)
+}
+
 fn title(said: String, right: Vec<Span>, width: usize, t: &Theme) -> Line<'static> {
     let left = vec![(said, bold(style(t.muted, t.rail)))];
     Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
@@ -535,16 +567,6 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         .collect();
     let done: usize = counts.iter().map(|c| c.0).sum();
     let total: usize = counts.iter().map(|c| c.1).sum();
-    let reviewed = match total {
-        0 => Vec::new(),
-        _ => vec![(
-            format!(
-                "reviewed {done} of {}",
-                util::plural(total, "hunk", "hunks")
-            ),
-            style(t.muted, t.rail),
-        )],
-    };
     let in_conflict = app.status.conflicts.len();
     let by_path: HashMap<&str, &InConflict> = app
         .status
@@ -558,10 +580,11 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         .map(|f| (f, by_path.get(f.path.as_str()).copied()))
         .collect();
     let words_width = words_of_conflicts_without_a_change(&listed);
-    let said = format!(
-        "{noun} · {}",
-        util::plural(app.diffs.len(), "file", "files")
-    );
+    let said = what_is_compared(&noun, app.diffs.len(), width);
+    let room = width.saturating_sub(util::width(&said) + BESIDE_THE_TITLE);
+    let reviewed = reviewed_in(done, total, room)
+        .map(|said| vec![(said, style(t.muted, t.rail))])
+        .unwrap_or_default();
     r.line(title(said, reviewed, width, &t));
     if total > 0 {
         r.line(progress(done, total, width, &t));
