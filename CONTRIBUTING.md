@@ -83,10 +83,14 @@ way, so no key opens an editor, a browser, GitHub or the file manager, or
 touches your clipboard.
 
 The test of every key in the box rehearses each pane in-process first
-(`tests/common/keys_box.rs`): it presses the listed keys in the box's order,
-tries the ones that did nothing again after keys that did something, opens
-the pane again when a key leaves it, and keeps the screen before and after
-each key. The pseudo-terminal test then puts the repository back as it was
+(`tests/common/keys_box.rs`): it presses the listed keys in a fixed order of
+their own, never the order the box lists them in, so moving a line in the box
+changes no key it presses. It tries the ones that did nothing again after keys
+that did something, opens the pane again when a key leaves it, and keeps the
+screen before and after each key. For any key still left, it walks the
+pane's own keys and, at every screen the walk changes, tries each key still
+left there, so the walk needs only to reach a screen where a key acts, not to
+pick that key at that moment. The pseudo-terminal test then puts the repository back as it was
 before the rehearsal, at the same paths, and sends the same keys in the same
 order to the real binary. It sends a key only once the real screen is the
 screen the rehearsal pressed it on, and then waits for the screen the
