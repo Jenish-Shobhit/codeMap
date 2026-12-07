@@ -827,3 +827,31 @@ impl Drop for NoPermission {
         let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
     }
 }
+
+pub struct StoppedMerge {
+    pub tmp: TempDir,
+    pub main: PathBuf,
+    pub linked: PathBuf,
+}
+
+pub fn a_merge_stopped_in_a_linked_worktree() -> StoppedMerge {
+    let tmp = TempDir::new("worktree-merge");
+    let main = tmp.path().join("main");
+    let linked = tmp.path().join("linked");
+    std::fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    commits_as_test(&main);
+    commit_file(&main, "f.txt", "base\n", "base");
+    git(&main, &["switch", "-q", "-c", "other"]);
+    commit_file(&main, "f.txt", "theirs\n", "theirs");
+    git(&main, &["switch", "-q", "main"]);
+    commit_file(&main, "f.txt", "ours\n", "ours");
+    let place = linked.to_str().unwrap().to_string();
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "linkedb", &place, "main"],
+    );
+    let merged = git_output(&linked, &["merge", "other"]);
+    assert!(!merged.status.success(), "the merge stops on f.txt");
+    StoppedMerge { tmp, main, linked }
+}

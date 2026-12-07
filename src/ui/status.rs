@@ -8,6 +8,7 @@ use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
+use crate::git::progress;
 use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
@@ -519,16 +520,8 @@ fn last_line(app: &App, width: usize, t: &Theme) -> Option<Line<'static>> {
 }
 
 fn progress_line(status: &StatusState, t: &Theme) -> Option<Line<'static>> {
-    let in_conflict = match status.conflicts.len() {
-        0 => None,
-        n => Some(util::plural(n, "file in conflict", "files in conflict")),
-    };
-    let doing = status.doing.as_ref().map(|d| parts::shown(&d.words()));
-    let said = match (doing, in_conflict) {
-        (Some(doing), Some(files)) => format!("{doing} · {files}"),
-        (doing, files) => doing.or(files)?,
-    };
-    Some(Line::new().push(said, style(t.conflict, t.rail)))
+    let said = progress::under_way(status.doing.as_ref(), status.conflicts.len())?;
+    Some(Line::new().push(parts::shown(&said), style(t.conflict, t.rail)))
 }
 
 fn changed_counts(status: &StatusState) -> [usize; 4] {

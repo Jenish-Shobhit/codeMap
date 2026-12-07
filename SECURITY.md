@@ -205,7 +205,12 @@ the step counts), at most 8 KiB each, and the first line of `MERGE_MSG`
 within its first 64 KiB; `BISECT_LOG` is only looked for. It keeps only
 commit names, a branch name with hidden characters dropped and numbers, and
 shows a commit as a branch name or a short commit name (fuzz target
-`conflicts`). A file in conflict is checked for conflict marks in its first
+`conflicts`). Worktrees reads the same files from each worktree's own git
+folder, and Branches reads them again when a key could start a switch, merge
+or delete. When the commit box opens during a merge, `MERGE_MODE` is read by
+the same rules and the commit names in `MERGE_HEAD`, only if every line is
+one, go to `git merge-base --independent` to tell whether git will make a
+merge commit. A file in conflict is checked for conflict marks in its first
 4 MiB.
 
 What changed in a submodule comes from git alone: the submodule paths from

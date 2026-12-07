@@ -283,11 +283,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A merge commit's page says what it merged into what and that its diff is
   against the first parent: `merge of feature into 1a2b3c4 · diff against the
   first parent` (#102).
+- Worktrees counts the files in conflict in each worktree, first and in the
+  conflict colour, and says what is under way there, `merging other · 1 file
+  in conflict`; a worktree is `clean` only when nothing at all is going on
+  (#95).
+- Branches says what is under way beside the current branch, or beside the
+  branch being rebased, in the words Status uses. While a merge, rebase,
+  cherry-pick, revert or `git am` is under way, `enter`, `n` and `m` say at
+  once why git would refuse them, and `D` does the same for the branch being
+  rebased. The commit box says it commits a merge only when git will make one
+  (#95).
+- A refusal on Branches keeps git's lines apart, as Status does, instead of
+  joining them with `·`. A message too long for its rows keeps its first
+  lines and the last line that says what to do, and `… 3 lines more` counts
+  lines, not rows. The commit box shows the last line a hook printed and
+  counts the lines before it, those past the 2,000 it keeps included, the
+  same at every width (#96).
 
 ### Security
 
 - The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
 - `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
+- `x` refuses to discard a change when a folder now stands where the file was, or when a folder above it has become a link or a file, and says why. Before, putting the file back removed that folder with everything in it.
 
 ## [0.2.0] - 2026-12-04
 

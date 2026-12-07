@@ -450,7 +450,7 @@ fn merging(root: &Path) -> bool {
     run(root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
 }
 
-fn conflicted(root: &Path) -> usize {
+pub fn conflicted(root: &Path) -> usize {
     run(root, &["diff", "--name-only", "--diff-filter=U", "-z"])
         .map(|out| out.split('\0').filter(|path| !path.is_empty()).count())
         .unwrap_or(0)

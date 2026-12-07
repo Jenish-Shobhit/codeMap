@@ -105,7 +105,9 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
         &commit.problem.join("\n"),
         inner_width(area, COMMIT_WIDTH),
         PROBLEM_ROWS,
-        parts::Keep::Last,
+        parts::Keep::Last {
+            dropped_before: commit.dropped,
+        },
     );
     let around_body = 7 + problem.len();
     let fits = (area.height as usize).saturating_sub(around_body + 4);

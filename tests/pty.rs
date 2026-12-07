@@ -813,14 +813,14 @@ fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
     press(&mut p, b"/", "pick");
     press(&mut p, b"plan", "   6  Plan first.");
     press_until_gone(&mut p, b"\r", "pick");
-    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    wait_for_all(&p, &["   6  Plan first."]);
     press(&mut p, b"/", "pick");
     press(&mut p, b"\x1b[200~CLAUDE\x1b[201~", "   3  First rule.");
     press_until_gone(&mut p, b"\x1b", "pick");
     press(&mut p, b"/", "pick");
     press(&mut p, b"zzz", "no entry matches");
     press_until_gone(&mut p, b"\x1b", "no entry matches");
-    assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
+    wait_for_all(&p, &["   6  Plan first."]);
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
 }
@@ -2575,4 +2575,65 @@ fn files_lists_a_folder_it_cannot_read_and_every_key_says_so() {
     assert!(!edited.exists() && !opened.exists());
     quits_with_q(p);
     drop(guard);
+}
+
+#[test]
+fn the_real_worktrees_tab_says_a_linked_worktree_is_in_the_middle_of_a_merge() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("pty-worktrees-merge-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.main.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "worktrees"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        140,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " worktrees · 2",
+            "      main   clean",
+            "      linkedb   merging other · 1 file in conflict",
+        ],
+    );
+    press(&mut p, b"j", "in conflict · 1");
+    let screen = wait_for_all(&p, &["U f.txt", "both changed"]);
+    assert!(!screen.contains("nothing to commit"), "{screen}");
+    press(&mut p, b"\r", "every tab now shows ");
+    press(&mut p, b"1", "merging other · 1 file in conflict");
+    quits_with_q(p);
+}
+
+#[test]
+fn the_real_branches_tab_says_a_merge_is_under_way_and_refuses_a_switch_in_plain_words() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("pty-branches-merge-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.linked.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "branches"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        140,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " local · 3",
+            "linkedb   current branch · merging other · 1 file in conflict",
+            "1 in conflict",
+        ],
+    );
+    press(&mut p, b"j", "main   checked out in");
+    press(&mut p, b"j", "1 commit not on main");
+    let refused = "a merge is in progress: finish it in Status, or stop it in a terminal";
+    press(&mut p, b"\r", refused);
+    let screen = p.screen();
+    assert!(!screen.contains("fatal"), "{screen}");
+    quits_with_q(p);
+    assert_eq!(
+        git(&repo.linked, &["branch", "--show-current"]).trim(),
+        "linkedb"
+    );
 }

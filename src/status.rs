@@ -533,6 +533,7 @@ impl App {
             .as_ref()
             .filter(|d| d.finished_by_a_commit())
         {
+            Some(Doing::Merging { .. }) if !self.commit.makes_a_merge => "commit".to_string(),
             Some(doing) => format!("commit the {}", doing.noun()),
             None => "commit".to_string(),
         };
@@ -565,6 +566,8 @@ impl App {
                 self.commit.subject = subject;
             }
         }
+        self.commit.makes_a_merge = matches!(doing, Some(Doing::Merging { .. }))
+            && progress::commits_a_merge(&self.root, &repo.git_dir);
         self.commit.open();
     }
 

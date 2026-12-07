@@ -239,8 +239,57 @@ pub fn proposed_subject(git_dir: &Path) -> Option<String> {
     subject_of(&text_of(&git_dir.join("MERGE_MSG"), MESSAGE_BYTES)?)
 }
 
+pub fn merge_parents(heads: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = heads.split_terminator('\n').collect();
+    lines
+        .iter()
+        .all(|line| is_object_id(line))
+        .then(|| lines.into_iter().take(MOST_HEADS).collect())
+}
+
+pub fn commits_a_merge(root: &Path, git_dir: &Path) -> bool {
+    let read = |name: &str| text_of(&git_dir.join(name), STATE_FILE_BYTES);
+    let Some(heads) = read("MERGE_HEAD") else {
+        return false;
+    };
+    let Some(parents) = merge_parents(&heads).filter(|parents| !parents.is_empty()) else {
+        return false;
+    };
+    if read("MERGE_MODE").as_deref() == Some("no-ff") {
+        return true;
+    }
+    let mut args = vec!["merge-base", "--independent", "HEAD"];
+    args.extend(parents);
+    run(root, &args).is_ok_and(|kept| kept.lines().count() > 1)
+}
+
 fn joined(names: &[String]) -> String {
     names.join(", ")
+}
+
+fn both_or_either(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} · {second}")),
+        (first, second) => first.or(second),
+    }
+}
+
+pub fn under_way(doing: Option<&Doing>, in_conflict: usize) -> Option<String> {
+    let files = (in_conflict > 0)
+        .then(|| util::plural(in_conflict, "file in conflict", "files in conflict"));
+    both_or_either(doing.map(Doing::words), files)
+}
+
+pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec<String> {
+    let count = (in_conflict > 0).then(|| format!("{in_conflict} in conflict"));
+    let verb = doing.map(|d| d.verb().to_string());
+    let brief = both_or_either(verb.clone(), count.clone());
+    let mut said: Vec<String> = [under_way(doing, in_conflict), brief, count.or(verb)]
+        .into_iter()
+        .flatten()
+        .collect();
+    said.dedup();
+    said
 }
 
 impl Doing {
@@ -270,6 +319,17 @@ impl Doing {
             Doing::Reverting { commit: Some(c) } => format!("reverting {c}"),
             Doing::Reverting { commit: None } => "reverting".to_string(),
             Doing::Bisecting => "bisecting".to_string(),
+        }
+    }
+
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Doing::Merging { .. } => "merging",
+            Doing::Rebasing { .. } => "rebasing",
+            Doing::Applying { .. } => "applying patches",
+            Doing::CherryPicking { .. } => "cherry-picking",
+            Doing::Reverting { .. } => "reverting",
+            Doing::Bisecting => "bisecting",
         }
     }
 
@@ -456,6 +516,44 @@ mod tests {
     }
 
     #[test]
+    fn what_is_under_way_is_said_in_full_then_shorter_for_a_narrow_row() {
+        let merging = Doing::Merging {
+            with: vec!["other".into()],
+        };
+        assert_eq!(
+            under_way(Some(&merging), 2).as_deref(),
+            Some("merging other · 2 files in conflict")
+        );
+        assert_eq!(
+            under_way_longest_first(Some(&merging), 1),
+            [
+                "merging other · 1 file in conflict",
+                "merging · 1 in conflict",
+                "1 in conflict"
+            ]
+        );
+        let rebasing = Doing::Rebasing {
+            branch: some("topic"),
+            onto: some("main"),
+            step: Some(Step { at: 1, of: 2 }),
+        };
+        assert_eq!(
+            under_way_longest_first(Some(&rebasing), 0),
+            ["rebasing topic onto main · 1 of 2", "rebasing"]
+        );
+        assert_eq!(
+            under_way_longest_first(Some(&Doing::Bisecting), 0),
+            ["bisecting"]
+        );
+        assert_eq!(
+            under_way_longest_first(None, 3),
+            ["3 files in conflict", "3 in conflict"]
+        );
+        assert!(under_way_longest_first(None, 0).is_empty());
+        assert_eq!(under_way(None, 0), None);
+    }
+
+    #[test]
     fn the_proposed_subject_is_the_first_line_that_is_not_a_comment() {
         assert_eq!(
             subject_of("\n# Conflicts:\n#\tf.txt\n  Merge branch 'other'  \n\nbody\n").as_deref(),
@@ -468,5 +566,17 @@ mod tests {
         assert_eq!(subject_of(&"x".repeat(500)).map(|s| s.len()), Some(120));
         assert_eq!(subject_of("# only\n#comments\n\n"), None);
         assert_eq!(subject_of("\u{1b}\u{7}"), None);
+    }
+
+    #[test]
+    fn the_parents_of_a_merge_are_read_as_git_reads_them() {
+        assert_eq!(merge_parents(""), Some(vec![]));
+        assert_eq!(merge_parents(&format!("{A}\n")), Some(vec![A]));
+        assert_eq!(merge_parents(&format!("{A}\n{B}")), Some(vec![A, B]));
+        assert_eq!(merge_parents(&format!("{A} extra\n")), None);
+        assert_eq!(merge_parents(&format!("{A}\n\n")), None);
+        assert_eq!(merge_parents("\u{ff}not an id\n"), None);
+        let many = format!("{A}\n").repeat(20);
+        assert_eq!(merge_parents(&many).map(|p| p.len()), Some(MOST_HEADS));
     }
 }

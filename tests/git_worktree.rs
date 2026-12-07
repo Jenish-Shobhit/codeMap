@@ -449,3 +449,44 @@ fn a_lock_reason_and_a_folder_name_come_as_git_keeps_them_not_quoted() {
     let odd_one = at(&checkouts, &odd);
     assert_eq!(odd_one.branch.as_deref(), Some("odd"));
 }
+
+#[test]
+fn a_worktree_in_the_middle_of_a_merge_counts_its_conflicts_and_says_what_is_under_way() {
+    use codemap::git::conflict::Conflict;
+    use codemap::git::progress::Doing;
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("worktree-merge-state");
+    for from in [&repo.main, &repo.linked] {
+        let checkouts = read(from, &state);
+        let main = uncommitted(at(&checkouts, &repo.main));
+        assert!(main.is_clean(), "the merge is not in the main worktree");
+        assert_eq!(main.doing, None);
+        let linked = uncommitted(at(&checkouts, &repo.linked));
+        assert!(!linked.is_clean());
+        let conflicts: Vec<(&str, Conflict)> = linked
+            .conflicts
+            .iter()
+            .map(|c| (c.path.as_str(), c.conflict))
+            .collect();
+        assert_eq!(conflicts, [("f.txt", Conflict::BothChanged)]);
+        assert_eq!(
+            linked.doing,
+            Some(Doing::Merging {
+                with: vec!["other".into()]
+            })
+        );
+        assert_eq!(
+            linked.under_way().as_deref(),
+            Some("merging other · 1 file in conflict")
+        );
+        assert!(linked.staged.is_empty() && linked.unstaged.is_empty());
+    }
+    write(&repo.linked, "f.txt", "both\n");
+    git(&repo.linked, &["add", "f.txt"]);
+    let checkouts = read(&repo.main, &state);
+    let resolved = uncommitted(at(&checkouts, &repo.linked));
+    assert!(resolved.conflicts.is_empty());
+    assert!(!resolved.is_clean(), "resolved but not committed");
+    assert_eq!(resolved.under_way().as_deref(), Some("merging other"));
+    assert_eq!(shown(&resolved.staged), ["M f.txt +1 -1"]);
+}

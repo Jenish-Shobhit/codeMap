@@ -1,5 +1,4 @@
 use crate::app::{App, Location, Msg};
-use crate::branches::told;
 use crate::files::colours_of;
 use crate::git::blame::{self, BlameCommit, BlameLine, BlameRead, Blamed};
 use crate::git::{self, FileDiff};
@@ -360,7 +359,9 @@ impl App {
             }
             Err(e) => {
                 page.diff = None;
-                self.message = Some(format!("could not read that commit · {}", told(&e)));
+                self.message = Some(util::kept_apart(&format!(
+                    "could not read that commit\n{e}"
+                )));
             }
         }
     }
