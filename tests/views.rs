@@ -13251,3 +13251,41 @@ fn a_carriage_return_inside_a_line_is_one_muted_cell_in_a_diff_the_preview_and_b
     assert_eq!(returns_drawn(&mut app), [t.muted]);
 }
 
+#[test]
+fn a_replaced_commit_carries_a_quiet_note_and_no_branch() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a.txt", "two\n");
+    git(p, &["commit", "-q", "-a", "-m", "to be replaced"]);
+    let replaced = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    git(p, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    write(p, "a.txt", "other\n");
+    git(p, &["commit", "-q", "-a", "-m", "the replacement"]);
+    let replacement = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    git(p, &["checkout", "-q", "main"]);
+    git(p, &["replace", &replaced, &replacement]);
+    let state = TempDir::new("replaced-state");
+    let mut app = app_at(p, &state, View::History);
+    let t = app.theme;
+    let buf = draw(&mut app, W, H);
+    let areas = ui::page_areas(buf.area, &app);
+    let (y, row) = row_of_commit(&buf, areas.rail.width, &replaced[..7]);
+    assert!(row.contains("replaced with git replace"), "{row}");
+    let chips = chip_runs(&buf, areas.rail.width, y, t.on_accent);
+    assert_eq!(chips, [(t.branch, " main ".to_string())]);
+    let note = (0..areas.rail.width)
+        .find(|&x| buf[(x, y)].symbol() == "w" && row_from(&buf, x, y).starts_with("with git"))
+        .map(|x| buf[(x, y)].fg);
+    assert_eq!(note, Some(t.muted));
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.sha == replaced)
+        .unwrap();
+    app.history.sel = at;
+    key(&mut app, KeyCode::Enter);
+    let shown = text(&mut app);
+    assert!(shown.contains("replaced with git replace"), "{shown}");
+}

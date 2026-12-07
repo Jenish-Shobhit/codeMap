@@ -107,8 +107,15 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(commit.short().len(), 7);
         let _ = commit.is_head();
         let _ = commit.labels();
-        let _ = commit.chips();
-        let _ = commit.history_ends_here();
+        let chips = commit.chips();
+        assert!(chips.len() <= commit.refs.len());
+        let notes = commit.notes();
+        for note in &notes {
+            assert!(!note.is_empty() && !note.starts_with("refs/"), "{note:?}");
+            assert!(*note != "HEAD" && !note.starts_with("tag: "), "{note:?}");
+            assert!(!note.starts_with("HEAD -> "), "{note:?}");
+        }
+        assert_eq!(commit.history_ends_here(), notes.contains(&"grafted"));
         let message: Vec<&str> = commit.message_lines().collect();
         assert_eq!(message[0], commit.subject);
         assert_eq!(message.len() > 1, commit.has_body());

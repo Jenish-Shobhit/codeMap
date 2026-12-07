@@ -46,6 +46,16 @@ impl Commit {
         self.refs.iter().any(|r| r == SHALLOW_END)
     }
 
+    pub fn notes(&self) -> Vec<&str> {
+        let mut notes: Vec<&str> = Vec::new();
+        for note in self.refs.iter().filter(|r| is_a_note(r)) {
+            if !notes.contains(&note.as_str()) {
+                notes.push(note);
+            }
+        }
+        notes
+    }
+
     pub fn has_body(&self) -> bool {
         !self.body.is_empty()
     }
@@ -83,7 +93,16 @@ impl Commit {
     }
 }
 
-const SHALLOW_END: &str = "grafted";
+pub const SHALLOW_END: &str = "grafted";
+pub const REPLACED: &str = "replaced";
+
+fn is_a_note(decoration: &str) -> bool {
+    let a_ref = decoration == "HEAD"
+        || decoration.starts_with("HEAD -> ")
+        || decoration.starts_with("tag: ")
+        || decoration.starts_with("refs/");
+    !a_ref && !decoration.is_empty()
+}
 
 fn label_of(decoration: &str) -> Option<Label> {
     let (current, name) = match decoration.strip_prefix("HEAD -> ") {
@@ -97,7 +116,7 @@ fn label_of(decoration: &str) -> Option<Label> {
             current,
         })
     };
-    if name == "HEAD" || name == SHALLOW_END || name.is_empty() {
+    if name == "HEAD" || is_a_note(name) {
         return None;
     }
     if let Some(tag) = name.strip_prefix("tag: ") {
@@ -112,10 +131,7 @@ fn label_of(decoration: &str) -> Option<Label> {
         }
         return label(remote, RefKind::Remote);
     }
-    match name.strip_prefix("refs/") {
-        Some(other) => label(other, RefKind::Other),
-        None => label(name, RefKind::Local),
-    }
+    label(name.strip_prefix("refs/")?, RefKind::Other)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -996,6 +1012,38 @@ mod tests {
                 (false, vec!["main".to_string()]),
             ]
         );
+    }
+
+    #[test]
+    fn a_decoration_that_is_no_ref_is_a_note_and_never_a_branch() {
+        let record = |sha: char, refs: &str| {
+            let sha = sha.to_string().repeat(40);
+            [sha.as_str(), "", refs, "Ada", "1789000000", "s", "", "\n"].join("\0")
+        };
+        let out = [
+            record('1', "replaced"),
+            record('2', "refs/heads/replaced, replaced, refs/stash"),
+            record('3', "grafted, replaced, something new, replaced"),
+            record('4', "HEAD -> refs/heads/main, tag: refs/tags/v1"),
+        ]
+        .concat();
+        let commits = parse_log(&out);
+        let read: Vec<(Vec<String>, Vec<&str>)> =
+            commits.iter().map(|c| (c.labels(), c.notes())).collect();
+        assert_eq!(
+            read,
+            [
+                (vec![], vec!["replaced"]),
+                (
+                    vec!["replaced".to_string(), "stash".to_string()],
+                    vec!["replaced"]
+                ),
+                (vec![], vec!["grafted", "replaced", "something new"]),
+                (vec!["main".to_string(), "tag: v1".to_string()], vec![]),
+            ]
+        );
+        let kinds: Vec<RefKind> = commits[1].chips().iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [RefKind::Local, RefKind::Other]);
     }
 
     #[test]
