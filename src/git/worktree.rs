@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::branch::{self, short_sha, Upstream};
+use super::conflict::{InConflict, Unmerged};
 use super::graph::{self, is_object_id, Commit, LOG_FORMAT};
+use super::progress::{self, Doing};
 use super::{discover, run, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,10 +28,19 @@ impl Change {
     }
 }
 
+fn unmerged(entry: &InConflict) -> Unmerged {
+    Unmerged {
+        path: entry.path().to_string(),
+        conflict: entry.conflict,
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Uncommitted {
+    pub conflicts: Vec<Unmerged>,
     pub staged: Vec<Change>,
     pub unstaged: Vec<Change>,
+    pub doing: Option<Doing>,
 }
 
 impl Uncommitted {
@@ -37,8 +48,16 @@ impl Uncommitted {
         self.staged.iter().chain(&self.unstaged)
     }
 
+    pub fn has_changes(&self) -> bool {
+        !self.staged.is_empty() || !self.unstaged.is_empty()
+    }
+
     pub fn is_clean(&self) -> bool {
-        self.staged.is_empty() && self.unstaged.is_empty()
+        self.conflicts.is_empty() && !self.has_changes() && self.doing.is_none()
+    }
+
+    pub fn under_way(&self) -> Option<String> {
+        progress::under_way(self.doing.as_ref(), self.conflicts.len())
     }
 
     pub fn files(&self) -> usize {
@@ -101,8 +120,10 @@ fn changes_in(folder: &Path, scratch: Scratch) -> Changes {
     };
     match status(&info, &scratch(&info)) {
         Ok(read) => Changes::Read(Uncommitted {
+            conflicts: read.conflicts.iter().map(unmerged).collect(),
             staged: read.staged.iter().map(Change::of).collect(),
             unstaged: read.unstaged.iter().map(Change::of).collect(),
+            doing: read.doing,
         }),
         Err(e) => Changes::Unreadable(e.0),
     }
@@ -213,6 +234,7 @@ mod tests {
         let partly_staged = Uncommitted {
             staged: vec![change("a.py", 1, 2), change("b.py", 3, 0)],
             unstaged: vec![change("a.py", 2, 0), change("c.py", 0, 4)],
+            ..Uncommitted::default()
         };
         assert_eq!(
             (
@@ -226,6 +248,47 @@ mod tests {
         let clean = Uncommitted::default();
         assert!(clean.is_clean());
         assert_eq!((clean.files(), clean.adds(), clean.dels()), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_file_in_conflict_or_a_merge_under_way_is_not_clean() {
+        use crate::git::conflict::Conflict;
+        let in_conflict = Uncommitted {
+            conflicts: vec![Unmerged {
+                path: "f.txt".into(),
+                conflict: Conflict::BothChanged,
+            }],
+            doing: Some(Doing::Merging {
+                with: vec!["other".into()],
+            }),
+            ..Uncommitted::default()
+        };
+        assert!(!in_conflict.is_clean() && !in_conflict.has_changes());
+        assert_eq!(
+            in_conflict.files(),
+            0,
+            "files counts what is not in conflict"
+        );
+        assert_eq!(
+            in_conflict.under_way().as_deref(),
+            Some("merging other · 1 file in conflict")
+        );
+        let resolved = Uncommitted {
+            conflicts: Vec::new(),
+            ..in_conflict.clone()
+        };
+        assert!(!resolved.is_clean(), "a merge not yet committed");
+        assert_eq!(resolved.under_way().as_deref(), Some("merging other"));
+        let left_alone = Uncommitted {
+            doing: None,
+            ..in_conflict
+        };
+        assert!(!left_alone.is_clean());
+        assert_eq!(
+            left_alone.under_way().as_deref(),
+            Some("1 file in conflict")
+        );
+        assert_eq!(Uncommitted::default().under_way(), None);
     }
 
     #[test]

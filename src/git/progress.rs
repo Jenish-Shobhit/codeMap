@@ -243,6 +243,31 @@ fn joined(names: &[String]) -> String {
     names.join(", ")
 }
 
+fn both_or_either(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} · {second}")),
+        (first, second) => first.or(second),
+    }
+}
+
+pub fn under_way(doing: Option<&Doing>, in_conflict: usize) -> Option<String> {
+    let files = (in_conflict > 0)
+        .then(|| util::plural(in_conflict, "file in conflict", "files in conflict"));
+    both_or_either(doing.map(Doing::words), files)
+}
+
+pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec<String> {
+    let count = (in_conflict > 0).then(|| format!("{in_conflict} in conflict"));
+    let verb = doing.map(|d| d.verb().to_string());
+    let brief = both_or_either(verb.clone(), count.clone());
+    let mut said: Vec<String> = [under_way(doing, in_conflict), brief, count.or(verb)]
+        .into_iter()
+        .flatten()
+        .collect();
+    said.dedup();
+    said
+}
+
 impl Doing {
     pub fn words(&self) -> String {
         match self {
@@ -270,6 +295,17 @@ impl Doing {
             Doing::Reverting { commit: Some(c) } => format!("reverting {c}"),
             Doing::Reverting { commit: None } => "reverting".to_string(),
             Doing::Bisecting => "bisecting".to_string(),
+        }
+    }
+
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Doing::Merging { .. } => "merging",
+            Doing::Rebasing { .. } => "rebasing",
+            Doing::Applying { .. } => "applying patches",
+            Doing::CherryPicking { .. } => "cherry-picking",
+            Doing::Reverting { .. } => "reverting",
+            Doing::Bisecting => "bisecting",
         }
     }
 
@@ -453,6 +489,44 @@ mod tests {
         );
         assert_eq!(Doing::Bisecting.words(), "bisecting");
         assert!(Doing::Merging { with: Vec::new() }.finished_by_a_commit());
+    }
+
+    #[test]
+    fn what_is_under_way_is_said_in_full_then_shorter_for_a_narrow_row() {
+        let merging = Doing::Merging {
+            with: vec!["other".into()],
+        };
+        assert_eq!(
+            under_way(Some(&merging), 2).as_deref(),
+            Some("merging other · 2 files in conflict")
+        );
+        assert_eq!(
+            under_way_longest_first(Some(&merging), 1),
+            [
+                "merging other · 1 file in conflict",
+                "merging · 1 in conflict",
+                "1 in conflict"
+            ]
+        );
+        let rebasing = Doing::Rebasing {
+            branch: some("topic"),
+            onto: some("main"),
+            step: Some(Step { at: 1, of: 2 }),
+        };
+        assert_eq!(
+            under_way_longest_first(Some(&rebasing), 0),
+            ["rebasing topic onto main · 1 of 2", "rebasing"]
+        );
+        assert_eq!(
+            under_way_longest_first(Some(&Doing::Bisecting), 0),
+            ["bisecting"]
+        );
+        assert_eq!(
+            under_way_longest_first(None, 3),
+            ["3 files in conflict", "3 in conflict"]
+        );
+        assert!(under_way_longest_first(None, 0).is_empty());
+        assert_eq!(under_way(None, 0), None);
     }
 
     #[test]
