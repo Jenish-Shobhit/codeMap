@@ -85,17 +85,17 @@ fn dot(agent: &Agent, t: &Theme) -> (&'static str, Color) {
 fn path_line(
     checkout: &Checkout,
     shown: bool,
-    selected: bool,
+    chosen: parts::Chosen,
     width: usize,
     t: &Theme,
     home: Option<&std::path::Path>,
 ) -> Line<'static> {
-    let bg = if selected { t.active_row } else { t.rail };
-    let path = if selected {
-        bold(style(t.text, bg))
+    let bg = if chosen.is_selected() {
+        t.active_row
     } else {
-        style(t.text, bg)
+        t.rail
     };
+    let path = chosen.name_look(style(t.text, bg));
     let mark = if shown { "● " } else { "  " };
     let room = width.saturating_sub(util::width(mark));
     Line::new().bg(bg).push(mark, style(t.add, bg)).push(
@@ -401,7 +401,8 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
     for (i, entry) in listed.take(window.shown) {
         let selected = i == state.sel;
         let shown = app.shows(&entry.checkout);
-        rail.line(path_line(&entry.checkout, shown, selected, width, &t, home));
+        let chosen = parts::Chosen::of(selected, !app.in_the_details());
+        rail.line(path_line(&entry.checkout, shown, chosen, width, &t, home));
         rail.line(detail_line(state, entry, shown, selected, width, &t));
     }
     if window.below {

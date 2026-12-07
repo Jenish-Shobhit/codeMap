@@ -51,6 +51,34 @@ pub fn longest_that_fits(said: &[String], room: usize) -> Option<&String> {
     said.iter().find(|words| util::width(words) <= room)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    Not,
+    WithTheKeys,
+    BesideTheKeys,
+}
+
+impl Chosen {
+    pub fn of(selected: bool, list_has_the_keys: bool) -> Chosen {
+        match (selected, list_has_the_keys) {
+            (false, _) => Chosen::Not,
+            (true, true) => Chosen::WithTheKeys,
+            (true, false) => Chosen::BesideTheKeys,
+        }
+    }
+
+    pub fn is_selected(self) -> bool {
+        self != Chosen::Not
+    }
+
+    pub fn name_look(self, look: Style) -> Style {
+        match self {
+            Chosen::WithTheKeys => bold(look),
+            Chosen::Not | Chosen::BesideTheKeys => look,
+        }
+    }
+}
+
 pub const MORE_ABOVE: &str = "↑ more";
 pub const MORE_BELOW: &str = "↓ more";
 pub const BESIDE_THE_MARK: usize = 2;
@@ -760,6 +788,18 @@ fn pieces(word: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chosen_name_is_bold_only_while_its_list_has_the_keys() {
+        use ratatui::style::Modifier;
+        let plain = Style::default();
+        let bold_in = |chosen: Chosen| chosen.name_look(plain).add_modifier == Modifier::BOLD;
+        assert!(bold_in(Chosen::of(true, true)));
+        assert!(!bold_in(Chosen::of(true, false)));
+        assert!(!bold_in(Chosen::of(false, true)));
+        assert!(Chosen::of(true, false).is_selected());
+        assert!(!Chosen::of(false, false).is_selected());
+    }
 
     const REFUSED: &str = "error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n";
 

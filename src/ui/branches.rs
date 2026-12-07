@@ -344,18 +344,18 @@ fn branch_line(
     row: Row,
     at: &Columns,
     width: usize,
-    selected: bool,
+    chosen: parts::Chosen,
     under_way: &[String],
     t: &Theme,
 ) -> Line<'static> {
-    let bg = if selected { t.active_row } else { t.rail };
+    let bg = if chosen.is_selected() {
+        t.active_row
+    } else {
+        t.rail
+    };
     let plain = style(t.muted, bg);
     let gap = || (" ".repeat(GAP), plain);
-    let name = if selected {
-        bold(style(t.text, bg))
-    } else {
-        style(t.text, bg)
-    };
+    let name = chosen.name_look(style(t.text, bg));
     let widths: Vec<usize> = under_way.iter().map(|words| util::width(words)).collect();
     let own_name = util::width(&parts::shown(&branch.name));
     let way = fitted(*at, own_name, &widths, width);
@@ -476,9 +476,8 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         let bg = if selected { t.active_row } else { t.rail };
         let row = row_of(state, branch, bg, now, &t);
         let under_way = said_on_the_row(app, branch);
-        rail.line(branch_line(
-            branch, row, &at, width, selected, &under_way, &t,
-        ));
+        let chosen = parts::Chosen::of(selected, !app.in_the_details());
+        rail.line(branch_line(branch, row, &at, width, chosen, &under_way, &t));
     }
     if window.below {
         rail.line(parts::more_below_line(width, &t, t.rail));
