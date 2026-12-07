@@ -123,6 +123,41 @@ impl Highlighter {
     }
 }
 
+pub fn with_returns_marked(text: &str, spans: Vec<Span>) -> Vec<Span> {
+    let mark = crate::util::CARRIAGE_RETURN;
+    let mut marks = text
+        .match_indices(mark)
+        .map(|(at, _)| Span {
+            start: at,
+            end: at + mark.len(),
+            kind: Kind::Marker,
+        })
+        .peekable();
+    if marks.peek().is_none() {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        let mut start = span.start;
+        while let Some(m) = marks.next_if(|m| m.start < span.end) {
+            if start < m.start {
+                out.push(Span {
+                    start,
+                    end: m.start,
+                    kind: span.kind,
+                });
+            }
+            out.push(m);
+            start = start.max(m.end);
+        }
+        if start < span.end {
+            out.push(Span { start, ..span });
+        }
+    }
+    out.extend(marks);
+    out
+}
+
 pub fn highlight<S: AsRef<str>>(lang: Lang, lines: impl IntoIterator<Item = S>) -> Vec<Vec<Span>> {
     let mut highlighter = Highlighter::new(lang);
     lines

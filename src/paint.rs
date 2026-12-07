@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crate::git::diff::gains_a_carriage_return;
 use crate::git::{Hunk, LineKind};
-use crate::syntax::{Highlighter, Kind, Lang, Span};
+use crate::syntax::{self, Highlighter, Kind, Lang, Span};
 use crate::ui::text::columns;
 use crate::util;
 use crate::words;
@@ -65,7 +65,7 @@ impl Side {
     }
 }
 
-pub const CARRIAGE_RETURN: &str = "␍";
+pub use crate::util::CARRIAGE_RETURN;
 
 struct Painted {
     edge: u64,
@@ -96,7 +96,8 @@ fn without_mark(shown: &str, ending: Option<usize>) -> &str {
     &shown[..ending.unwrap_or(shown.len())]
 }
 
-fn with_mark(mut spans: Vec<Span>, ending: Option<usize>) -> Vec<Span> {
+fn with_mark(shown: &str, spans: Vec<Span>, ending: Option<usize>) -> Vec<Span> {
+    let mut spans = syntax::with_returns_marked(without_mark(shown, ending), spans);
     if let Some(start) = ending {
         spans.push(Span {
             start,
@@ -115,7 +116,7 @@ impl Painted {
         let mut shown: Vec<String> = hunk
             .lines
             .iter()
-            .map(|l| util::sanitize_line(&l.text))
+            .map(|l| util::file_text_line(&l.text))
             .collect();
         let mut ending = vec![None; kinds.len()];
         for (removed, added) in words::pairs(&kinds) {
@@ -154,7 +155,7 @@ impl Painted {
         };
         let takes = side.takes;
         let Some(highlighter) = side.highlighter.as_mut() else {
-            self.spans[i] = Some(with_mark(Vec::new(), self.ending[i]));
+            self.spans[i] = Some(with_mark(&self.shown[i], Vec::new(), self.ending[i]));
             return;
         };
         while side.fed <= i {
@@ -167,11 +168,11 @@ impl Painted {
             let spans = highlighter.line(without_mark(&self.shown[at], self.ending[at]));
             let keeps = takes != LineKind::Del || kind == LineKind::Del;
             if keeps && self.spans[at].is_none() {
-                self.spans[at] = Some(with_mark(spans, self.ending[at]));
+                self.spans[at] = Some(with_mark(&self.shown[at], spans, self.ending[at]));
             }
         }
         if self.spans[i].is_none() {
-            self.spans[i] = Some(with_mark(Vec::new(), self.ending[i]));
+            self.spans[i] = Some(with_mark(&self.shown[i], Vec::new(), self.ending[i]));
         }
     }
 

@@ -11,6 +11,7 @@ use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::paint::Paint;
 use crate::sideways::Sideways;
+use crate::syntax::Kind;
 use crate::theme::Theme;
 use crate::util;
 use std::cell::RefCell;
@@ -336,7 +337,7 @@ pub fn body_preview(
 ) -> Vec<Line<'static>> {
     let mut rows: Vec<BodyRow> = Vec::new();
     for (line, paragraph) in body.lines().enumerate() {
-        let wrapped = parts::wrap(&parts::shown(paragraph), width);
+        let wrapped = parts::wrap(&parts::shown_text(paragraph), width);
         let last = wrapped.len().saturating_sub(1);
         rows.extend(wrapped.into_iter().enumerate().map(|(i, text)| BodyRow {
             line,
@@ -356,7 +357,13 @@ pub fn body_preview(
         .map_or(0, |row| row.line + usize::from(row.ends_its_line));
     let mut out: Vec<Line> = rows
         .into_iter()
-        .map(|row| Line::new().push(row.text, style(t.text, bg)))
+        .map(|row| {
+            Line::new().extend(parts::returns_muted(
+                &row.text,
+                style(t.text, bg),
+                style(t.syntax_style(Kind::Marker).fg.unwrap_or(t.muted), bg),
+            ))
+        })
         .collect();
     if cut {
         let hidden = body.lines().count().saturating_sub(whole_lines);

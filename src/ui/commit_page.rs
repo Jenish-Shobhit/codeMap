@@ -155,7 +155,11 @@ fn message(
     message_title(c, look, t, t.body).draw(buf, body.x, body.y, body.width);
     let area = diff::below(body, 2);
     let width = usize::from(area.width);
-    let rows_of = |line: &str| text::rows(&parts::shown(line), &[], width, Fit::Wrap);
+    let rows_of = |line: &str| {
+        let shown = parts::shown_text(line);
+        let marks = crate::syntax::with_returns_marked(&shown, Vec::new());
+        text::rows(&shown, &marks, width, Fit::Wrap)
+    };
     let lines: Vec<&str> = c.message_lines().collect();
     let room = usize::from(area.height);
     let top = diff::pane_top(lines.len(), wanted, room, |i| rows_of(lines[i]).len());

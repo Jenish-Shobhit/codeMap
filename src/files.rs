@@ -645,7 +645,7 @@ impl Preview {
 
 fn shown(line: &str) -> Cow<'_, str> {
     match line.chars().any(char::is_control) {
-        true => Cow::Owned(util::sanitize_line(line)),
+        true => Cow::Owned(util::file_text_line(line)),
         false => Cow::Borrowed(line),
     }
 }
@@ -701,10 +701,19 @@ impl Measures {
 
 pub fn colours_of(rel: &str, lines: &[String]) -> Vec<Vec<Span>> {
     let first = lines.first().map_or("", String::as_str);
-    let Some(lang) = Lang::detect(rel, first) else {
-        return Vec::new();
+    let mut colours = match Lang::detect(rel, first) {
+        Some(lang) => syntax::highlight(lang, lines.iter().map(|line| shown(line))),
+        None => Vec::new(),
     };
-    syntax::highlight(lang, lines.iter().map(|line| shown(line)))
+    if !lines.iter().any(|line| line.contains('\r')) {
+        return colours;
+    }
+    colours.resize(lines.len(), Vec::new());
+    lines
+        .iter()
+        .zip(colours)
+        .map(|(line, spans)| syntax::with_returns_marked(&shown(line), spans))
+        .collect()
 }
 
 fn without_a_cut_character(bytes: &[u8]) -> &[u8] {

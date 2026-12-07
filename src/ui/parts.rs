@@ -15,6 +15,23 @@ pub fn shown(outside_text: &str) -> String {
     util::plain_line(&util::sanitize_line(outside_text))
 }
 
+pub fn shown_text(file_text: &str) -> String {
+    util::plain_line(&util::file_text_line(file_text))
+}
+
+pub fn returns_muted(text: &str, look: Style, muted: Style) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for (k, piece) in text.split(util::CARRIAGE_RETURN).enumerate() {
+        if k > 0 {
+            spans.push((util::CARRIAGE_RETURN.to_string(), muted));
+        }
+        if !piece.is_empty() {
+            spans.push((piece.to_string(), look));
+        }
+    }
+    spans
+}
+
 pub fn shown_name(file_name: &str) -> String {
     util::plain_line(file_name)
 }

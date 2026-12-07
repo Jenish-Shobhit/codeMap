@@ -13192,3 +13192,62 @@ fn files_lists_a_folder_it_cannot_read_and_a_repository_of_its_own() {
     );
     drop((locked, deep));
 }
+
+fn returns_drawn(app: &mut App) -> Vec<Color> {
+    let buf = draw(app, W, H);
+    (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|at| buf[*at].symbol() == "␍")
+        .map(|at| buf[at].fg)
+        .collect()
+}
+
+#[test]
+fn a_carriage_return_inside_a_line_is_one_muted_cell_in_a_diff_the_preview_and_blame() {
+    let repo = repo_with(&[
+        ("lonecr.txt", "alpha beta\nsecond\n"),
+        ("cronly.txt", "x\n"),
+    ]);
+    let p = repo.path();
+    write(p, "lonecr.txt", "alpha\rbeta\nsecond\n");
+    write(p, "cronly.txt", "one\rtwo\rthree\r");
+    let state = TempDir::new("returns-state");
+    let mut app = app_at(p, &state, View::Status);
+    let t = app.theme;
+    select(&mut app, "lonecr.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter().any(|r| r.ends_with("+ alpha␍beta")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.ends_with("− alpha beta")),
+        "{rows:#?}"
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted]);
+    select(&mut app, "cronly.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter().any(|r| r.ends_with("+ one␍two␍three")),
+        "{rows:#?}"
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted, t.muted]);
+
+    let mut files = app_at(p, &state, View::Files);
+    files.select_path("cronly.txt");
+    assert!(body_header(&mut files).starts_with("cronly.txt   14 B · 1 line"));
+    let shown = text(&mut files);
+    assert!(shown.contains("1 + one␍two␍three"), "{shown}");
+    assert_eq!(returns_drawn(&mut files), [t.muted, t.muted]);
+
+    select(&mut app, "lonecr.txt", false);
+    assert_eq!(key(&mut app, KeyCode::Char('A')), Action::Redraw);
+    assert_eq!(app.page(), View::Blame);
+    assert!(
+        text(&mut app).contains("1 › alpha␍beta"),
+        "{}",
+        text(&mut app)
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted]);
+}
+
