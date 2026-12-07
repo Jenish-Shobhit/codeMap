@@ -855,3 +855,33 @@ pub fn a_merge_stopped_in_a_linked_worktree() -> StoppedMerge {
     assert!(!merged.status.success(), "the merge stops on f.txt");
     StoppedMerge { tmp, main, linked }
 }
+
+pub fn tall_words(mark: &str, count: usize) -> String {
+    let words: Vec<String> = (0..count).map(|n| format!("{mark}{n:03}")).collect();
+    format!("{mark}-BEGIN {} {mark}-END", words.join(" "))
+}
+
+pub const TALL_SUBJECT: &str = "feat: one tall line";
+
+pub fn repo_with_tall_lines(words: usize) -> TempDir {
+    let repo = repo_with(&[("tall.txt", "first\n")]);
+    let p = repo.path();
+    let committed = format!("first\n{}\n", tall_words("w", words));
+    write(p, "tall.txt", &committed);
+    commit_with_a_long_message(p, &["-a"], TALL_SUBJECT, &tall_words("m", words));
+    write(
+        p,
+        "tall.txt",
+        &format!("{committed}{}\n", tall_words("v", words)),
+    );
+    repo
+}
+
+pub fn highest_word(screen: &str, mark: char) -> Option<u32> {
+    screen
+        .split_whitespace()
+        .filter_map(|word| word.strip_prefix(mark))
+        .filter(|digits| digits.len() == 3)
+        .filter_map(|digits| digits.parse().ok())
+        .max()
+}

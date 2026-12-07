@@ -70,7 +70,7 @@ impl<F: FnMut(usize) -> usize> Lines<F> {
     pub fn moved(&mut self, from: At, by: i64) -> At {
         match by {
             i64::MIN => return At::START,
-            i64::MAX => return self.last_row(),
+            i64::MAX => return At::END,
             _ => {}
         }
         if self.count == 0 {
@@ -257,7 +257,8 @@ mod tests {
         assert_eq!(text.moved(at(1, 3), -99), At::START);
         assert_eq!(text.moved(At::START, 99), at(3, 0));
         assert_eq!(text.moved(at(2, 0), i64::MIN), At::START);
-        assert_eq!(text.moved(At::START, i64::MAX), at(3, 0));
+        assert_eq!(text.moved(At::START, i64::MAX), At::END);
+        assert_eq!(text.within(At::END), at(3, 0));
         assert_eq!(text.moved(At::END, -1), at(2, 0));
     }
 
