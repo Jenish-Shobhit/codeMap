@@ -3031,3 +3031,30 @@ fn g_in_the_real_preview_of_a_cut_file_ends_just_above_its_note_at_every_size() 
         quits_with_q(p);
     }
 }
+
+#[test]
+fn the_real_x_checks_the_path_again_when_y_answers() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    write(root, "d/x.txt", "junk\n");
+    let outside = TempDir::new("pty-beside");
+    write(outside.path(), "x.txt", "precious\n");
+    write(outside.path(), "other.txt", "keep\n");
+    let (mut p, _state) = popup_at(root, "status", 120, 30);
+    wait_for_all(&p, &["d/x.txt", "untracked"]);
+    press(&mut p, b"x", "delete the untracked file d/x.txt?");
+    std::fs::remove_dir_all(root.join("d")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("d")).unwrap();
+    press(
+        &mut p,
+        b"y",
+        "d is a link now · codeMap will not delete through it",
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("x.txt")).unwrap(),
+        "precious\n"
+    );
+    assert_eq!(tree_bytes(outside.path()).len(), 2);
+    assert_eq!(status_without_refreshing(root), "?? d\n");
+    quits_with_q(p);
+}
