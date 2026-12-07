@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::FileType;
 use std::ops::Range;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
@@ -82,8 +83,7 @@ impl Link {
 }
 
 impl Entry {
-    fn of(path: &Path, about: &std::fs::Metadata) -> Option<Entry> {
-        let is = about.file_type();
+    fn of(path: &Path, is: FileType) -> Option<Entry> {
         if is.is_file() {
             Some(Entry::File)
         } else if is.is_symlink() {
@@ -101,7 +101,7 @@ impl Entry {
 
     pub fn at(path: &Path) -> Option<Entry> {
         let about = std::fs::symlink_metadata(path).ok()?;
-        Entry::of(path, &about)
+        Entry::of(path, about.file_type())
     }
 
     pub fn is_a_folder(&self) -> bool {
@@ -361,80 +361,98 @@ impl Tree {
 }
 
 pub fn listing(root: &Path, tracked: bool) -> Vec<(String, Entry)> {
-    let mut listed = match tracked {
+    let listed = match tracked {
         true => git::list_files(root).unwrap_or_default(),
         false => git::walk_files(root, MAX_FILES + 1)
             .into_iter()
             .map(Listed::Path)
             .collect(),
     };
-    if tracked {
-        listed.extend(
-            unlisted_pipes_sockets_and_devices(root, &listed)
-                .into_iter()
-                .map(Listed::Path),
-        );
-    }
-    listed
+    let mut on_disk = OnDisk::read(root, &listed);
+    let mut entries: Vec<(String, Entry)> = listed
         .into_iter()
-        .filter_map(|l| entry_of(root, l))
-        .collect()
-}
-
-fn entry_of(root: &Path, listed: Listed) -> Option<(String, Entry)> {
-    let full = root.join(listed.path());
-    let about = match std::fs::symlink_metadata(&full) {
-        Ok(about) => about,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => return Some((listed.path().to_string(), Entry::File)),
-    };
-    match listed {
-        Listed::Submodule(path, at) if about.is_dir() => Some((path, Entry::Submodule(at))),
-        listed => Some((listed.path().to_string(), Entry::of(&full, &about)?)),
-    }
-}
-
-fn is_a_pipe_socket_or_device(is: std::fs::FileType) -> bool {
-    is.is_fifo() || is.is_socket() || is.is_block_device() || is.is_char_device()
-}
-
-fn unlisted_pipes_sockets_and_devices(root: &Path, listed: &[Listed]) -> Vec<String> {
-    let known: HashSet<&str> = listed.iter().map(Listed::path).collect();
-    let mut folders: BTreeSet<&str> = BTreeSet::from([""]);
-    for path in &known {
-        let mut folder = util::parent_dir(path);
-        while !folder.is_empty() && folders.insert(folder) {
-            folder = util::parent_dir(folder);
-        }
-    }
-    let mut found = Vec::new();
-    for folder in folders {
-        let Ok(inside) = std::fs::read_dir(root.join(folder)) else {
-            continue;
-        };
-        for item in inside.flatten() {
-            if !item.file_type().is_ok_and(is_a_pipe_socket_or_device) {
-                continue;
-            }
-            let name = item.file_name().to_string_lossy().into_owned();
-            let path = match folder {
-                "" => name,
-                folder => format!("{folder}/{name}"),
-            };
-            if !known.contains(path.as_str()) {
-                found.push(path);
-            }
-        }
-    }
-    if found.is_empty() {
-        return found;
-    }
-    let ignored: HashSet<String> = git::ignored(root, &found)
-        .unwrap_or_default()
-        .into_iter()
+        .filter_map(|listed| on_disk.entry_of(root, listed))
         .collect();
-    found.retain(|path| !ignored.contains(path));
-    found
+    if tracked {
+        entries.extend(on_disk.pipes_sockets_and_devices_git_does_not_ignore(root));
+    }
+    entries
+}
+
+struct OnDisk {
+    kinds: HashMap<String, FileType>,
+}
+
+impl OnDisk {
+    fn read(root: &Path, listed: &[Listed]) -> OnDisk {
+        let mut folders: BTreeSet<&str> = BTreeSet::from([""]);
+        for path in listed.iter().map(Listed::path) {
+            let mut folder = util::parent_dir(path);
+            while !folder.is_empty() && folders.insert(folder) {
+                folder = util::parent_dir(folder);
+            }
+        }
+        let mut kinds = HashMap::with_capacity(listed.len());
+        for folder in folders {
+            let Ok(inside) = std::fs::read_dir(root.join(folder)) else {
+                continue;
+            };
+            for item in inside.flatten() {
+                let Ok(is) = item.file_type() else {
+                    continue;
+                };
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                let path = match folder {
+                    "" => name.into_owned(),
+                    folder => format!("{folder}/{name}"),
+                };
+                kinds.insert(path, is);
+            }
+        }
+        OnDisk { kinds }
+    }
+
+    fn entry_of(&mut self, root: &Path, listed: Listed) -> Option<(String, Entry)> {
+        let full = root.join(listed.path());
+        let is = match self.kinds.remove(listed.path()) {
+            Some(is) => is,
+            None => match std::fs::symlink_metadata(&full) {
+                Ok(about) => about.file_type(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(_) => return Some((listed.path().to_string(), Entry::File)),
+            },
+        };
+        match listed {
+            Listed::Submodule(path, at) if is.is_dir() => Some((path, Entry::Submodule(at))),
+            listed => Some((listed.path().to_string(), Entry::of(&full, is)?)),
+        }
+    }
+
+    fn pipes_sockets_and_devices_git_does_not_ignore(self, root: &Path) -> Vec<(String, Entry)> {
+        let found: Vec<(String, Entry)> = self
+            .kinds
+            .into_iter()
+            .filter(|(_, is)| is_a_pipe_socket_or_device(*is))
+            .filter_map(|(path, is)| Some((path.clone(), Entry::of(&root.join(&path), is)?)))
+            .collect();
+        if found.is_empty() {
+            return found;
+        }
+        let paths: Vec<String> = found.iter().map(|(path, _)| path.clone()).collect();
+        let ignored: HashSet<String> = git::ignored(root, &paths)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        found
+            .into_iter()
+            .filter(|(path, _)| !ignored.contains(path))
+            .collect()
+    }
+}
+
+fn is_a_pipe_socket_or_device(is: FileType) -> bool {
+    is.is_fifo() || is.is_socket() || is.is_block_device() || is.is_char_device()
 }
 
 pub fn in_dir(file: &str, dir: &str) -> bool {
