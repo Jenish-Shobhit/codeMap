@@ -432,6 +432,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `space`, `x`, and on Branches `enter`, `m` and `D`, leave alone a file or a
   branch whose name holds bytes that are not text, and any whose name reads
   the same, and say to use git for it.
+- `x` on a file reads its row again before it asks, so the question counts the
+  lines that are there at that moment, and says
+  `a.py changed since the list was read · nothing asked` when the row is no
+  longer in the list.
 
 ### Security
 
@@ -440,6 +444,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `x` refuses to discard a change when a folder now stands where the file was, or when a folder above it has become a link or a file, and says why. Before, putting the file back removed that folder with everything in it.
 - `x` deletes an untracked file only while every folder above it is still a real folder, checked when it asks and again as it deletes. Before, if a folder above the file had become a link, the file the link led to was deleted, which could be a file outside the repository.
 - `x` and `space` leave alone two paths in the index that are one file on the disk, as `README` and `readme` are where the disk does not tell case apart, and say so. Before, discarding the changes to one overwrote the other's uncommitted text.
+- A file or a branch whose name holds bytes that are not text is shown with
+  `�` in their place, so two different names could read the same on the
+  screen, and `space`, `x`, `enter`, `m` or `D` on one row could act on the
+  other name. These keys now leave such a name alone, with any name that
+  reads the same, and say to use git for it.
 
 ## [0.2.0] - 2026-12-04
 

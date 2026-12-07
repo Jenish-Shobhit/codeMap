@@ -164,6 +164,27 @@ pub fn reach(root: &Path, parts: &[&str]) -> Result<Reached, Blocked> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    entry: (u64, u64),
+    mode: u32,
+    size: u64,
+    written: (i64, i64),
+    changed: (i64, i64),
+}
+
+pub fn seen(root: &Path, rel: &str) -> Option<Seen> {
+    use std::os::unix::fs::MetadataExt;
+    let about = std::fs::symlink_metadata(root.join(rel)).ok()?;
+    Some(Seen {
+        entry: (about.dev(), about.ino()),
+        mode: about.mode(),
+        size: about.size(),
+        written: (about.mtime(), about.mtime_nsec()),
+        changed: (about.ctime(), about.ctime_nsec()),
+    })
+}
+
 pub fn same_entry(a: &Path, b: &Path) -> bool {
     let entry = |path: &Path| {
         std::fs::symlink_metadata(path)

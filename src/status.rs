@@ -4,6 +4,7 @@ use crate::commit::EMPTY_SUBJECT;
 use crate::contents;
 use crate::git::conflict::{self, InConflict};
 use crate::git::diff::{Kind, KindChange};
+use crate::git::on_disk;
 use crate::git::progress::{self, Doing};
 use crate::git::tip::Tip;
 use crate::git::write::{self, restores_from_index, takes_hunks};
@@ -181,6 +182,7 @@ pub struct StatusState {
     pub scroll: usize,
     pub top: At,
     pub focus: Focus,
+    pub(crate) seen_when_asked: Option<Option<on_disk::Seen>>,
 }
 
 impl StatusState {
@@ -519,54 +521,122 @@ impl App {
         self.after_write(&place, result.map(|()| done));
     }
 
-    pub fn ask_discard(&mut self) {
-        let (Some(file), Some(target)) = (self.status.selected().cloned(), self.status.target())
-        else {
-            return;
+    fn unstaged_row_now(&self, path: &str) -> Result<Option<FileDiff>, GitError> {
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
+            return Ok(None);
         };
-        if let Some(entry) = self.status.selected_conflict() {
+        let scratch = self.store.shadow(&repo).dir;
+        let now = git::status(&repo, &scratch)?;
+        Ok(now.unstaged.into_iter().find(|file| file.path == path))
+    }
+
+    fn row_read_again(&mut self, listed: &FileDiff) -> Option<FileDiff> {
+        let place = self.status.place();
+        self.status.seen_when_asked = Some(on_disk::seen(&self.root, &listed.path));
+        self.reload_status();
+        self.status.restore(&place);
+        let now = self.status.place();
+        let same_row = now.group == place.group && now.path == place.path;
+        let row = self.status.selected().filter(|_| same_row).cloned();
+        if row.is_none() {
             self.message = Some(format!(
+                "{} changed since the list was read · nothing asked",
+                listed.path
+            ));
+        }
+        row
+    }
+
+    fn still_as_asked(&mut self, asked: &Discard) -> Result<(), GitError> {
+        let Discard::File(file) = asked else {
+            return Ok(());
+        };
+        let then = self.status.seen_when_asked.take();
+        let stops_at = match file.status {
+            FileStatus::Untracked => write::delete_stops_at(&self.root, &file.path),
+            _ => write::restore_stops_at(&self.root, file),
+        };
+        if let Some(why) = stops_at {
+            return Err(GitError(why));
+        }
+        let same_on_disk = then == Some(on_disk::seen(&self.root, &file.path));
+        if same_on_disk && self.unstaged_row_now(&file.path)?.as_ref() == Some(file) {
+            return Ok(());
+        }
+        let kept = match file.status {
+            FileStatus::Untracked => "nothing deleted",
+            _ => "nothing discarded",
+        };
+        Err(GitError(format!(
+            "{} changed since the question was asked · {kept}",
+            file.path
+        )))
+    }
+
+    fn discard_stops_at(&self, file: &FileDiff, target: Target) -> Option<String> {
+        if let Some(entry) = self.status.selected_conflict() {
+            return Some(format!(
                 "{} is in conflict: resolve it first, or stop the {} in a terminal",
                 entry.path(),
                 self.status.noun()
             ));
-            return;
         }
         if self.status.selected_is_staged() {
-            self.message =
-                Some("x discards only what is not staged · space unstages this first".into());
-            return;
+            return Some("x discards only what is not staged · space unstages this first".into());
         }
         if file.submodule.is_some() {
-            self.message = Some(inside_the_submodule("discard", &file.path));
-            return;
+            return Some(inside_the_submodule("discard", &file.path));
         }
-        let stops_at = match target {
-            Target::Hunk(_) => write::discard_hunk_stops_at(&self.root, &file),
+        match target {
+            Target::Hunk(_) => write::discard_hunk_stops_at(&self.root, file),
             Target::File if file.status == FileStatus::Untracked => {
                 write::delete_stops_at(&self.root, &file.path)
             }
-            Target::File if restores_from_index(&file) => {
-                write::restore_stops_at(&self.root, &file)
-            }
+            Target::File if restores_from_index(file) => write::restore_stops_at(&self.root, file),
             Target::File => Some(format!(
                 "{} is new to the index · there is nothing to restore it from",
                 file.path
             )),
+        }
+    }
+
+    fn stopped_before_asking(&mut self, file: &FileDiff, target: Target) -> bool {
+        let why = self.discard_stops_at(file, target);
+        let stopped = why.is_some();
+        if stopped {
+            self.message = why;
+        }
+        stopped
+    }
+
+    pub fn ask_discard(&mut self) {
+        let (Some(listed), Some(target)) = (self.status.selected().cloned(), self.status.target())
+        else {
+            return;
         };
-        if let Some(why) = stops_at {
-            self.message = Some(why);
+        self.status.seen_when_asked = None;
+        if self.stopped_before_asking(&listed, target) {
             return;
         }
         let asked = match target {
-            Target::Hunk(h) => Discard::Hunk(file, h),
-            Target::File => Discard::File(file),
+            Target::Hunk(h) => Discard::Hunk(listed, h),
+            Target::File => {
+                let Some(row) = self.row_read_again(&listed) else {
+                    return;
+                };
+                if self.stopped_before_asking(&row, target) {
+                    return;
+                }
+                Discard::File(row)
+            }
         };
         self.confirm = Some(Ask::Discard(asked));
     }
 
     pub(crate) fn discard(&mut self, asked: &Discard) {
-        let result = asked.run(&self.root);
+        let result = self
+            .still_as_asked(asked)
+            .and_then(|()| asked.run(&self.root));
         let place = self.status.place();
         self.after_write(&place, result.map(|()| asked.done()));
         self.reload_review();

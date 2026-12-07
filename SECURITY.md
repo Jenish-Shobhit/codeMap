@@ -62,6 +62,9 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   on the subject runs `git commit`, which also finishes a stopped merge,
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
+  read again when `x` asks, so the question counts what is there then, and
+  again when `y` answers, when a file that changed since the question is
+  left as it is (`a_file_that_changed_since_the_question_is_not_discarded`);
   never a folder, and a link, not its target; every folder above it must
   still be a real folder, checked when `x` asks and again as it deletes,
   where each folder is opened without following a link and only that one
