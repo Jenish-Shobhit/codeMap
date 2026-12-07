@@ -490,3 +490,30 @@ fn a_worktree_in_the_middle_of_a_merge_counts_its_conflicts_and_says_what_is_und
     assert_eq!(resolved.under_way().as_deref(), Some("merging other"));
     assert_eq!(shown(&resolved.staged), ["M f.txt +1 -1"]);
 }
+
+#[test]
+fn a_worktree_whose_folder_name_holds_a_line_break_is_read_like_any_other() {
+    let repo = worktrees_repo();
+    let state = TempDir::new("worktree-line-break-state");
+    let odd = repo.main.parent().unwrap().join("two\nlines");
+    git(
+        &repo.main,
+        &["worktree", "add", "-q", "-b", "nlb", odd.to_str().unwrap()],
+    );
+    write(&odd, "added.txt", "one\n");
+    let checkouts = read(&repo.main, &state);
+    let odd_one = at(&checkouts, &odd);
+    assert!(!odd_one.is_missing(), "{:?}", odd_one.changes);
+    assert_eq!(shown(&uncommitted(odd_one).unstaged), ["? added.txt +1 -0"]);
+    let found = git::discover(&odd).expect("the folder is a worktree");
+    assert_eq!(found.root, odd);
+    assert_eq!(found.branch.as_deref(), Some("nlb"));
+    let branches = git::branch::local(&repo.main).unwrap();
+    let nlb = branches
+        .iter()
+        .find(|branch| branch.name == "nlb")
+        .expect("nlb is listed");
+    assert_eq!(nlb.elsewhere.as_deref(), Some(odd.as_path()));
+    assert!(nlb.time > 0, "the fields after the folder are read too");
+    assert!(branches.iter().any(|branch| branch.name == "main"));
+}

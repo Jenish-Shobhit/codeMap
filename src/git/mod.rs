@@ -109,27 +109,30 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
     if !dir.is_dir() {
         return Err(Some(GitError(format!("{} does not exist", dir.display()))));
     }
-    let out = match run(
-        &dir,
-        &[
-            "rev-parse",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ],
-    ) {
-        Ok(out) => out,
+    let root = match one_path(&dir, "--show-toplevel") {
+        Ok(root) => root,
         Err(err) if err.0.contains("not a git repository") => return Err(None),
         Err(err) => return bare(&dir).ok_or(Some(err)),
     };
-    let mut lines = out.lines();
-    let root = PathBuf::from(lines.next().unwrap_or_default());
-    let git_dir = PathBuf::from(lines.next().unwrap_or_default());
-    let common = lines.next().unwrap_or_default();
-    if root.as_os_str().is_empty() {
+    if root.is_empty() {
         return Err(None);
     }
-    Ok(found(root, git_dir, absolute(&dir, common), false))
+    let git_dir = one_path(&dir, "--absolute-git-dir").map_err(Some)?;
+    let common = one_path(&dir, "--git-common-dir").map_err(Some)?;
+    Ok(found(
+        PathBuf::from(root),
+        PathBuf::from(git_dir),
+        absolute(&dir, &common),
+        false,
+    ))
+}
+
+fn path_said(said: &str) -> &str {
+    said.strip_suffix('\n').unwrap_or(said)
+}
+
+fn one_path(dir: &Path, asked: &str) -> Result<String, GitError> {
+    run(dir, &["rev-parse", asked]).map(|said| path_said(&said).to_string())
 }
 
 fn absolute(dir: &Path, common: &str) -> PathBuf {
@@ -139,22 +142,16 @@ fn absolute(dir: &Path, common: &str) -> PathBuf {
 }
 
 fn bare(dir: &Path) -> Option<RepoInfo> {
-    let out = run(
-        dir,
-        &[
-            "rev-parse",
-            "--is-bare-repository",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ],
-    )
-    .ok()?;
-    let mut lines = out.lines();
-    if lines.next()? != "true" {
+    let is_bare = one_path(dir, "--is-bare-repository").ok()?;
+    if is_bare != "true" {
         return None;
     }
-    let git_dir = PathBuf::from(lines.next().filter(|dir| !dir.is_empty())?);
-    let common_dir = absolute(dir, lines.next().unwrap_or_default());
+    let git_dir = PathBuf::from(
+        one_path(dir, "--absolute-git-dir")
+            .ok()
+            .filter(|d| !d.is_empty())?,
+    );
+    let common_dir = absolute(dir, &one_path(dir, "--git-common-dir").ok()?);
     let root = git_dir.canonicalize().unwrap_or_else(|_| git_dir.clone());
     Some(found(root, git_dir, common_dir, true))
 }
@@ -919,5 +916,14 @@ mod tests {
         assert!(is_running(std::process::id()));
         assert!(!is_running(0));
         assert!(!is_running(u32::MAX));
+    }
+
+    #[test]
+    fn a_path_git_prints_keeps_every_line_break_but_the_one_git_adds() {
+        assert_eq!(path_said("/a/repo\n"), "/a/repo");
+        assert_eq!(path_said("/a/two\nlines\n"), "/a/two\nlines");
+        assert_eq!(path_said("/a/ends in a break\n\n"), "/a/ends in a break\n");
+        assert_eq!(path_said("/a/no break"), "/a/no break");
+        assert_eq!(path_said(""), "");
     }
 }
