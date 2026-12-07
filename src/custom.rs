@@ -522,12 +522,19 @@ fn field<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
+fn opens_no_paragraph(line: &str) -> bool {
+    line.is_empty() || line.starts_with('#') || line.starts_with("<!--")
+}
+
 fn first_paragraph(text: &str, skip: usize) -> Option<String> {
-    text.lines()
+    let lines: Vec<&str> = text
+        .lines()
         .skip(skip)
         .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("<!--"))
-        .map(|l| clip(l, DESC_CHARS))
+        .skip_while(|line| opens_no_paragraph(line))
+        .take_while(|line| !opens_no_paragraph(line))
+        .collect();
+    (!lines.is_empty()).then(|| clip(&lines.join(" "), DESC_CHARS))
 }
 
 fn headings(text: &str, skip: usize) -> Vec<String> {
@@ -687,6 +694,7 @@ fn skills(r: &Reader, dir: &Path, where_: &str) -> Vec<Item> {
     let kind = format!("skill · {where_}");
     r.entries(&dir.join("skills"))
         .into_iter()
+        .filter(|d| !file_name(d).starts_with('.'))
         .filter_map(|d| {
             if let Some(item) = link_to_nothing(&d, &kind, file_name(&d)) {
                 return Some(item);
@@ -2879,5 +2887,47 @@ mod tests {
             said.starts_with("this link points at nothing · lost-for"),
             "{said:?}"
         );
+    }
+
+    #[test]
+    fn a_summary_is_the_first_paragraph_and_a_dot_folder_is_not_a_skill() {
+        let f = Fixture::new("paragraph");
+        f.write(
+            "home/.claude/skills/tidy/SKILL.md",
+            "# Tidy\n\nKeeps the tree tidy by moving\nloose files into folders.\n\nMore later.\n",
+        );
+        f.write(
+            "home/.claude/skills/.trash/SKILL.md",
+            "---\ndescription: thrown away\n---\n",
+        );
+        f.write("home/.claude/skills/.trash/old/SKILL.md", "Old.\n");
+        std::fs::create_dir_all(f.0.join("home/.claude/skills/.hidden")).unwrap();
+        std::fs::create_dir_all(f.0.join("home/.claude/skills/unfinished")).unwrap();
+        f.write(
+            "home/.claude/CLAUDE.md",
+            "---\nx: y\n---\n# Rules\n<!-- a note -->\nFirst line\n  second line.\n\nNext.\n",
+        );
+        let groups = scan(Scope::Global, &f.roots());
+        let skills: Vec<(&str, Option<&str>)> = named(&groups, "Skills")
+            .items
+            .iter()
+            .map(|i| (i.name.as_str(), i.desc.as_deref()))
+            .collect();
+        assert_eq!(
+            skills,
+            [
+                (
+                    "tidy",
+                    Some("Keeps the tree tidy by moving loose files into folders.")
+                ),
+                ("unfinished", Some("this skill folder has no SKILL.md")),
+            ]
+        );
+        let rules = &named(&groups, "Instructions").items[0];
+        assert_eq!(rules.desc.as_deref(), Some("First line second line."));
+        let long = format!("{}\n{}\n", "word ".repeat(50), "more ".repeat(50));
+        let summary = first_paragraph(&long, 0).unwrap();
+        assert!(summary.ends_with('…'), "{summary}");
+        assert_eq!(summary.chars().count(), DESC_CHARS);
     }
 }

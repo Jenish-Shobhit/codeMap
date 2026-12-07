@@ -267,6 +267,10 @@ pub fn path_end(path: &str, max: usize) -> Option<String> {
         .find(|cut| width(cut) <= max)
 }
 
+pub fn path_within(path: &str, max: usize) -> String {
+    path_end(path, max).unwrap_or_else(|| truncate_left(path, max))
+}
+
 pub fn pad(s: &str, w: usize) -> String {
     let t = truncate(s, w);
     let used = width(&t);

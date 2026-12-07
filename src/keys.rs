@@ -49,7 +49,97 @@ fn let_through(key: KeyEvent) -> Option<KeyEvent> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Place {
+    Page(View),
+    FileHistory(String),
+    Blame(String),
+    Commit(String),
+}
+
+const MOST_HELD_MOVES: usize = 1000;
+
+#[derive(Debug, Default)]
+pub struct HeldMoves {
+    at: Option<Place>,
+    keys: Vec<KeyEvent>,
+}
+
+impl HeldMoves {
+    fn hold(&mut self, at: Place, key: KeyEvent) {
+        self.forget_unless_at(&at);
+        if moved_by(key).is_some_and(|rows| rows == i64::MIN || rows == i64::MAX) {
+            self.keys.clear();
+        }
+        if self.keys.len() < MOST_HELD_MOVES {
+            self.keys.push(key);
+        }
+        self.at = Some(at);
+    }
+
+    fn forget_unless_at(&mut self, place: &Place) {
+        if self.at.as_ref().is_some_and(|at| at != place) {
+            *self = HeldMoves::default();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+}
+
+fn place(app: &App) -> Place {
+    if let Some(blame) = &app.blame {
+        return Place::Blame(blame.path.clone());
+    }
+    if let Some(file) = &app.file_history {
+        return Place::FileHistory(file.path.clone());
+    }
+    match app.selected_commit() {
+        Some(commit) if app.commit_is_open() => Place::Commit(commit.sha.clone()),
+        _ => Place::Page(app.page()),
+    }
+}
+
+fn still_reading(app: &App) -> bool {
+    let unknown = !app.repo_known;
+    match app.page() {
+        View::Files => !app.files.loaded,
+        View::Custom => !app.custom.loaded,
+        View::Status => unknown || !app.status.loaded,
+        View::Changes => unknown || !app.diffs_loaded,
+        View::History if app.commit_is_open() => {
+            app.history.focus == Focus::Rail && app.open_commit_files().is_none()
+        }
+        View::History => !app.shown_history_loaded(),
+        View::Branches => unknown || !app.branches.loaded,
+        View::Worktrees => !app.worktrees.loaded,
+        View::Blame => app.blame.as_ref().is_some_and(|page| page.read.is_none()),
+    }
+}
+
+pub fn caught_up(app: &mut App) -> bool {
+    if app.held.is_empty() {
+        return false;
+    }
+    app.held.forget_unless_at(&place(app));
+    if app.held.is_empty() || still_reading(app) {
+        return false;
+    }
+    let held = std::mem::take(&mut app.held);
+    for key in held.keys {
+        page_key(app, app.page(), key);
+    }
+    true
+}
+
 pub fn handle(app: &mut App, key: KeyEvent) -> Action {
+    let done = handle_now(app, key);
+    app.held.forget_unless_at(&place(app));
+    done
+}
+
+fn handle_now(app: &mut App, key: KeyEvent) -> Action {
     if key.kind == KeyEventKind::Release {
         return Action::None;
     }
@@ -76,6 +166,10 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
         return help_key(app, key);
     }
     let key = as_on_a_page(key);
+    if moved_by(key).is_some() && still_reading(app) {
+        app.held.hold(place(app), key);
+        return Action::Redraw;
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let page = app.page();
     match key.code {
@@ -247,7 +341,16 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
         }
         _ => {}
     }
-    let r = match page {
+    let r = page_key(app, page, key);
+    if r == Action::None && had_message {
+        Action::Redraw
+    } else {
+        r
+    }
+}
+
+fn page_key(app: &mut App, page: View, key: KeyEvent) -> Action {
+    match page {
         View::Files => files_key(app, key),
         View::Custom => custom_key(app, key),
         View::Status => status_key(app, key),
@@ -256,11 +359,6 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
         View::Branches => branches_key(app, key),
         View::Worktrees => worktrees_key(app, key),
         View::Blame => blame_key(app, key),
-    };
-    if r == Action::None && had_message {
-        Action::Redraw
-    } else {
-        r
     }
 }
 

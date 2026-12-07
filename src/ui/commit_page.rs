@@ -9,7 +9,7 @@ use super::parts;
 use super::text::{self, Fit};
 use super::{bold, put, style, Areas, Line};
 use crate::app::{App, Focus};
-use crate::git::{Commit, FileDiff};
+use crate::git::{graph, Commit, FileDiff};
 use crate::scroll::{At, Lines};
 use crate::theme::Theme;
 use crate::util;
@@ -127,11 +127,12 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
         diff::hunk_of(hunk, file.hunks.len(), &t),
         &t,
     );
-    let head = diff::spread(
-        history::diff_head(file, &t, look).spans,
+    let head = diff::spread_with_the_kind(
+        history::diff_head(file, &t, look),
+        file,
         right,
         usize::from(body.width),
-        style(t.text, t.body),
+        &t,
     );
     Line::new()
         .extend(head)
@@ -207,14 +208,17 @@ fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {
     }
 }
 
+fn short(sha: &str) -> String {
+    sha.get(..SHORT_SHA).unwrap_or(sha).to_string()
+}
+
 fn named(sha: &str, known: &[Commit]) -> String {
-    let short = || sha.get(..SHORT_SHA).unwrap_or(sha).to_string();
     let Some(commit) = known.iter().find(|k| k.sha == sha) else {
-        return short();
+        return short(sha);
     };
     match parts::in_chip_order(&commit.chips()).first() {
         Some(label) => parts::shown(&label.name),
-        None => short(),
+        None => short(sha),
     }
 }
 
@@ -226,14 +230,28 @@ fn listed(names: &[String]) -> String {
     }
 }
 
-pub fn merge_line(commit: &Commit, known: &[Commit]) -> Option<[String; 2]> {
+fn merged_and_into(commit: &Commit, known: &[Commit]) -> Option<(Vec<String>, Option<String>)> {
     let parents = commit.distinct_parents();
-    let (first, merged) = parents.split_first()?;
+    let (_, merged) = parents.split_first()?;
     if merged.is_empty() {
         return None;
     }
-    let merged: Vec<String> = merged.iter().map(|sha| named(sha, known)).collect();
-    let what = format!("merge of {} into {}", listed(&merged), named(first, known));
+    let names_the_parents = |said: &graph::MergeSubject| {
+        said.merged.len() == parents.len() || said.merged.len() == merged.len()
+    };
+    match graph::merge_subject(&commit.subject).filter(names_the_parents) {
+        Some(said) => Some((
+            said.merged.iter().map(|name| parts::shown(name)).collect(),
+            said.into.map(|into| parts::shown(&into)),
+        )),
+        None => Some((merged.iter().map(|sha| named(sha, known)).collect(), None)),
+    }
+}
+
+pub fn merge_line(commit: &Commit, known: &[Commit]) -> Option<[String; 2]> {
+    let (merged, into) = merged_and_into(commit, known)?;
+    let into = into.map(|into| format!(" into {into}")).unwrap_or_default();
+    let what = format!("merge of {}{into}", listed(&merged));
     Some([what, "diff against the first parent".to_string()])
 }
 
@@ -277,7 +295,9 @@ fn summary(
         util::ago_in_words(commit.time, now),
     ];
     for line in parts::joined_lines(&who, history::FACTS_BETWEEN, w) {
-        lines.push(Line::new().push(line, style(t.muted, bg)));
+        for row in parts::wrap(&line, w) {
+            lines.push(Line::new().push(row, style(t.muted, bg)));
+        }
     }
     if commit.has_body() {
         let file_rows = files.map_or(1, |f| f.len().clamp(1, FILE_ROWS_KEPT));
@@ -300,19 +320,18 @@ fn summary(
         lines.push(Line::new().push("no files changed", style(t.muted, bg)));
         return lines;
     }
+    let counts = history::counts_column(files, COUNTS_WIDTH, t);
     let columns = FileColumns {
-        name: w
-            .saturating_sub(2 + COUNTS_WIDTH + BAR_CELLS + AFTER_BAR)
-            .max(8),
-        counts: COUNTS_WIDTH,
+        name: w.saturating_sub(2 + counts + BAR_CELLS + AFTER_BAR).max(8),
+        counts,
     };
-    lines.push(history::files_head(files, columns.name, t, bg));
-    let room = h.saturating_sub(lines.len()).max(1);
-    let file = chosen.file;
-    let start = if file >= room { file + 1 - room } else { 0 };
+    let room = h.saturating_sub(lines.len() + 1).max(1);
+    let window = parts::window(files.len(), room, 1, chosen.file, 0);
+    lines.push(files_head_marked(files, &columns, window.above, w, t, bg));
     let largest = history::largest_change(files);
-    for (i, f) in files.iter().enumerate().skip(start).take(room) {
-        let picked = i == file && !chosen.message;
+    let shown = files.iter().enumerate().skip(window.top).take(window.shown);
+    for (i, f) in shown {
+        let picked = i == chosen.file && !chosen.message;
         let row_bg = if picked { t.active_row } else { bg };
         lines.push(history::file_row(
             f,
@@ -323,7 +342,37 @@ fn summary(
             picked && chosen.focus == Focus::Rail,
         ));
     }
+    if window.below {
+        lines.push(parts::more_below_line(w, t, bg));
+    }
     lines
+}
+
+fn files_head_marked(
+    files: &[FileDiff],
+    columns: &FileColumns,
+    more_above: bool,
+    width: usize,
+    t: &Theme,
+    bg: Color,
+) -> Line<'static> {
+    let head = history::files_head(files, columns.name, t, bg);
+    if !more_above {
+        return head;
+    }
+    let mark = util::width(parts::MORE_ABOVE) + parts::BESIDE_THE_MARK;
+    let (title, counts) = history::files_head_parts(files, t, bg);
+    let between = (" ".to_string(), style(t.muted, bg));
+    let longest_first = [
+        head.spans,
+        [vec![title.clone(), between], counts].concat(),
+        vec![title],
+    ];
+    let fitting = longest_first
+        .into_iter()
+        .find(|left| parts::spans_width(left) + mark <= width)
+        .unwrap_or_default();
+    Line::new().extend(parts::with_mark(fitting, parts::MORE_ABOVE, width, t, bg))
 }
 
 fn message_row(commit: &Commit, chosen: &Chosen, t: &Theme, bg: Color) -> Line<'static> {

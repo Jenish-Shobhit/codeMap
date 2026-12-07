@@ -3197,3 +3197,53 @@ fn status_and_review_read_a_repository_whose_git_folder_cannot_be_written() {
     assert!(!screen.contains("Permission denied"), "{screen}");
     quits_with_q(p);
 }
+
+fn git_that_waits_for(gate: &std::path::Path, stubs: &std::path::Path) {
+    let script = format!(
+        "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.01; done\nexec '{}' \"$@\"\n",
+        gate.display(),
+        the_real_git().display()
+    );
+    executable(&stubs.join("git"), &script);
+}
+
+#[test]
+fn moves_pressed_while_the_real_history_reads_apply_once_it_has_read() {
+    let repo = repo_with(&[("file-0.txt", "0\n")]);
+    for n in 1..=6 {
+        let file = format!("file-{n}.txt");
+        commit_file(repo.path(), &file, "work\n", &format!("commit {n}"));
+    }
+    let stubs = TempDir::new("pty-gated-git");
+    let gate = stubs.path().join("open");
+    git_that_waits_for(&gate, stubs.path());
+    let state = TempDir::new("pty-gated-state");
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "history"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
+        120,
+        16,
+    );
+    let reading = wait_for_all(&p, &["reading history…"]);
+    assert!(!reading.contains("0 commits"), "{reading}");
+    p.send(b"jj\rj");
+    press(&mut p, b"?", "close, even while typing");
+    press_until_gone(&mut p, b"\x1b", "close, even while typing");
+    std::fs::write(&gate, "").unwrap();
+    let screen = wait_for_all(&p, &["history · 7 commits", "A file-3.txt"]);
+    for not_chosen in ["file-6.txt", "file-4.txt", "file-2.txt"] {
+        assert!(!screen.contains(not_chosen), "{not_chosen}\n{screen}");
+    }
+    assert!(
+        screen.contains("commit 1"),
+        "enter opened nothing\n{screen}"
+    );
+    quits_with_q(p);
+}

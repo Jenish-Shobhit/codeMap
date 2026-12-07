@@ -176,17 +176,29 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         .max()
         .unwrap_or(0);
     let room = body.height.saturating_sub(3) as usize;
-    for (i, d) in changed.iter().take(room).enumerate() {
+    let listed = match changed.len() <= room {
+        true => changed.len(),
+        false => room.saturating_sub(1),
+    };
+    if listed < changed.len() && room > 0 {
+        put(
+            buf,
+            body.x,
+            body.y + 3 + listed as u16,
+            &format!("and {} more", changed.len() - listed),
+            style(t.muted, t.body),
+            body.width,
+        );
+    }
+    for (i, d) in changed.iter().take(listed).enumerate() {
         let counts = parts::counts(d.adds(), d.dels(), &t, t.body);
+        let path = util::path_within(&inside(d), name_w.saturating_sub(1));
         Line::new()
             .push(
                 format!("{} ", d.status.letter()),
                 style(status_color(&t, d.status), t.body),
             )
-            .push(
-                parts::name_column(&inside(d), name_w),
-                style(t.text, t.body),
-            )
+            .push(util::pad(&path, name_w), style(t.text, t.body))
             .extend(parts::fill_to(counts, counts_w, style(t.text, t.body)))
             .extend(parts::bar(
                 d.adds(),
@@ -627,17 +639,19 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
         format!("files · {}", app.files.tree.len())
     };
     let list_h = (area.height as usize).saturating_sub(1);
-    if app.files.sel < app.files.scroll {
-        app.files.scroll = app.files.sel;
-    } else if list_h > 0 && app.files.sel >= app.files.scroll + list_h {
-        app.files.scroll = app.files.sel + 1 - list_h;
-    }
+    let (shown, folders) = rows_in_view(rows, list_h, app.files.sel, app.files.scroll, filtering);
+    app.files.scroll = shown.top;
     let changed_dirs: BTreeSet<&str> = app.diffs.iter().flat_map(|d| ancestors(&d.path)).collect();
     let focused = app.files.focus == Focus::Rail;
     let name_w = (area.width as usize).saturating_sub(4);
+    let width = name_w + 2;
     let mut r = Rail::new(buf, area, t);
-    r.section(&title);
-    for (i, row) in rows.iter().enumerate().skip(app.files.scroll).take(list_h) {
+    let title_marked = shown.above && folders.is_none();
+    r.line(parts::title_line(&title, title_marked, width, &t));
+    if let Some(folders) = folders {
+        r.line(folders_line(&folders, width, &t));
+    }
+    for (i, row) in rows.iter().enumerate().skip(shown.top).take(shown.shown) {
         let selected = i == app.files.sel;
         let bg = if selected { t.active_row } else { t.rail };
         let label = label(app, row, filtering, name_w);
@@ -664,6 +678,48 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
                 .push(format!(" {mark}"), style(mark_color, bg)),
         );
     }
+    if shown.below {
+        r.line(parts::more_below_line(width, &t, t.rail));
+    }
+}
+
+const FEWEST_ROWS_UNDER_THE_FOLDERS: usize = 2;
+
+fn folders_above(rows: &[Row], top: usize) -> Option<String> {
+    let row = rows.get(top).filter(|row| row.depth > 0)?;
+    let (folders, _) = row.path.rsplit_once('/')?;
+    Some(format!("{folders}/"))
+}
+
+fn rows_in_view(
+    rows: &[Row],
+    room: usize,
+    chosen: usize,
+    top: usize,
+    filtering: bool,
+) -> (parts::Window, Option<String>) {
+    let fit = |room| parts::window(rows.len(), room, 1, chosen, top);
+    let whole = fit(room);
+    let pinned_folders = |shown: &parts::Window| {
+        shown
+            .above
+            .then(|| folders_above(rows, shown.top))
+            .flatten()
+            .filter(|_| !filtering)
+    };
+    if room <= FEWEST_ROWS_UNDER_THE_FOLDERS || pinned_folders(&whole).is_none() {
+        return (whole, None);
+    }
+    let under_the_folders = fit(room - 1);
+    let folders = pinned_folders(&under_the_folders);
+    (under_the_folders, folders)
+}
+
+fn folders_line(folders: &str, width: usize, t: &Theme) -> Line<'static> {
+    let room = width.saturating_sub(util::width(parts::MORE_ABOVE) + parts::BESIDE_THE_MARK);
+    let shown = util::path_within(&parts::shown_name(folders), room);
+    let left = vec![(shown, style(t.folder, t.rail))];
+    Line::new().extend(parts::with_mark(left, parts::MORE_ABOVE, width, t, t.rail))
 }
 
 #[cfg(test)]

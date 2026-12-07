@@ -402,6 +402,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1 not` at 80 columns; before, it fell to `17 · 0 · 1` there (#112).
 - Two panes show side by side from 76 columns; from 70 to 75 one pane reads
   better, with History's subjects and the details of a worktree whole (#112).
+- A merge commit's header says `into` only when its subject does, and takes
+  the names from a subject in git's own words. Before, an octopus merge read
+  `merge of b2, b3 and b4 into b1` though it was made on another branch
+  (#113).
+- A change of kind, a hunk's range and a count are shown whole or not at all:
+  Review gives up `(100644 → 120000)` before `now a link`, a hunk's header
+  drops its range before cutting a number, and a path is cut at a folder,
+  `…/tests/pty.rs`. A file's history says the kind words too, `now a link`
+  (#113).
+- Customisations sums up a file by its first paragraph, not its first line,
+  so the summary no longer stops mid-sentence, and a folder in `skills/`
+  whose name starts with a dot, such as `.trash`, is not listed as a skill
+  (#113).
+- Moving keys pressed while a list is still being read act in order once it
+  has been read, on History, a file's history, blame, an opened commit's
+  files, Status, Review, Files, Customisations, Branches and Worktrees.
+  Before, `j` pressed ten times on a large history was lost. A key that acts
+  is still not kept, and History no longer says `0 commits` while it reads
+  (#113).
+- The Files tree and an opened commit's files mark rows hidden above and
+  below with `↑ more` and `↓ more`. When the tree opens deep inside a folder,
+  a row under its title names the folders above the top row, `deep/a/b/c/`
+  (#113).
+- A folder's changed files in Files, the folder a branch is checked out in,
+  and a commit's author in History are cut at a folder or wrapped between
+  words, never inside a name, and a folder with more changed files than rows
+  says `and 3 more` (#113).
 
 ### Security
 
