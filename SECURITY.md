@@ -132,8 +132,8 @@ judges the file it reaches, wherever that is, inside the repository or not:
   `y` opens; any other key or a paste is no.
 - A missing file, a broken link, a pipe, a socket or a device opens nothing
   and says why (`fifo is a pipe · nothing to open`). `e`, `E`, `b` and
-  `enter` in Files refuse a broken link, a pipe, a socket or a device the
-  same way.
+  `enter` in Files refuse a broken link, a pipe, a socket, a device or a
+  folder that cannot be read the same way.
 
 Tests: `names_and_kinds_decide_whether_o_asks`,
 `a_link_is_followed_and_the_rule_judges_the_file_it_points_to`,
@@ -173,8 +173,12 @@ built from `origin`, or a pull request address from `gh` that starts with
 codeMap reads a file for display only if the path, links followed, is a
 regular file; it opens it without blocking, checks it again once open, and
 never reads a pipe, device, socket or folder (`src/contents.rs`). The Files
-tree lists links, submodules, pipes, sockets and devices by name, from git's
-index and one listing of each folder, and opens none of them. The Files
+tree lists links, submodules, repositories of their own, pipes, sockets and
+devices by name, from git's index and one listing of each folder, and opens
+none of them. A folder that cannot be read is listed from git's warning that
+it could not open it, or from the failed listing when the folder is not a
+repository; codeMap checks that it is a folder it cannot list and reads
+nothing in it. The Files
 preview reads through a link only to a regular file inside the folder it
 shows; for a link to a file outside it, to a folder or to nothing it names
 the target and reads nothing. It shows at most 512 KiB of a file and counts

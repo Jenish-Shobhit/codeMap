@@ -264,6 +264,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Discard it and bring the link back? Its text will be lost.` and then says
   `l2f is a link again`; before, it asked only about "the deletion", or said
   the path was new to the index (#94).
+- Files lists a folder it cannot read, marked `cannot be read (no
+  permission)`, and `enter`, `l`, `e` and `o` on it say so; before, it was
+  left out of the tree. The counts leave it out. A folder with a repository of
+  its own that is not tracked is marked `repository` and says `a repository of
+  its own · not tracked here`, as Status does; before, it was called a
+  submodule, `not added yet` (#101).
 
 ### Security
 

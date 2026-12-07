@@ -67,15 +67,22 @@ break or another hidden character in a name shows as `·`.
 
 Links, submodules, pipes and sockets are in the tree too, each with a muted
 mark after its name: `→ target` for a link, `→ nothing` in the warning colour
-for a link that points at nothing, and `submodule`, `pipe`, `socket` or
-`device`. A link to a folder is one row that does not open. The preview shows
+for a link that points at nothing, and `submodule`, `repository`, `pipe`,
+`socket` or `device`. A submodule is a folder git tracks as a commit; a
+repository is a folder with its own repository that this one does not track
+(Status shows it as `? nested/`), and its preview says `a repository of its
+own · not tracked here`. A folder codeMap cannot read is listed where its
+name sorts, marked `cannot be read (no permission)` in the warning colour, and
+says so in the preview and on `enter`, `l`, `e` and `o`; the counts leave it
+out, and a folder that holds one says `1 folder cannot be read` after its
+count. A link to a folder is one row that does not open. The preview shows
 the file a link leads to when that file is inside the worktree; otherwise it
 says what the link is and where it points (`link to a file outside this
 folder · /etc/hosts`, `link to a folder · lib`, `this link points at nothing
 · old.txt`) and reads nothing. A submodule says the commit it is at
 (`submodule · at 1a2b3c4`), and a pipe, socket or device says what it is.
-`e`, `o` and `b` on a link to nothing, a pipe, a socket or a device say why
-they do nothing. In a deep tree the indent stops growing, so every name keeps
+`e`, `o` and `b` on a link to nothing, a pipe, a socket, a device or a
+folder that cannot be read say why they do nothing. In a deep tree the indent stops growing, so every name keeps
 at least 12 columns.
 
 The preview shows code, configuration and Markdown in colours from the same
