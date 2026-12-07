@@ -356,6 +356,19 @@ impl Pty {
         }
     }
 
+    pub fn wait_for_written(&self, bytes: &str, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.text().contains(bytes) {
+                return true;
+            }
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.out.lock().unwrap().len()
     }
