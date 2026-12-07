@@ -16840,3 +16840,37 @@ fn the_keys_box(screen: &str) -> String {
         .collect::<Vec<String>>()
         .join("\n")
 }
+
+#[test]
+fn a_branch_whose_name_is_not_text_is_refused_before_any_question() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    git(repo.path(), &["branch", "b\u{fffd}"]);
+    branch_named_in_bytes(repo.path(), b"b\xff");
+    let before = git(repo.path(), &["for-each-ref", "--format=%(objectname)"]);
+    let state = TempDir::new("branches-not-text-state");
+    let mut app = loaded(git_options(repo.path(), &state, View::Branches, no_gh()));
+    let refusal =
+        "b\u{fffd} is not the exact name (it holds bytes that are not text) · use git for it";
+    key(&mut app, KeyCode::Up);
+    for row in 1..=2 {
+        for pressed in [KeyCode::Enter, KeyCode::Char('m'), KeyCode::Char('D')] {
+            app.message = None;
+            key(&mut app, pressed);
+            assert!(app.confirm.is_none(), "row {row} {pressed:?} asked");
+            assert_eq!(
+                app.message.as_deref(),
+                Some(refusal),
+                "row {row} {pressed:?}"
+            );
+        }
+        key(&mut app, KeyCode::Up);
+    }
+    assert_eq!(
+        git(repo.path(), &["for-each-ref", "--format=%(objectname)"]),
+        before
+    );
+    assert_eq!(
+        git(repo.path(), &["branch", "--show-current"]).trim(),
+        "main"
+    );
+}

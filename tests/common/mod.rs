@@ -80,6 +80,26 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+pub fn branch_named_in_bytes(repo: &Path, name: &[u8]) {
+    use std::os::unix::ffi::OsStrExt;
+    let tip = git(repo, &["rev-parse", "HEAD"]);
+    let refname = [b"refs/heads/".as_slice(), name].concat();
+    let made = git_command(repo, &["update-ref"])
+        .arg(std::ffi::OsStr::from_bytes(&refname))
+        .arg(tip.trim())
+        .output()
+        .expect("git runs");
+    if made.status.success() {
+        return;
+    }
+    let mut packed = b"# pack-refs with: peeled fully-peeled \n".to_vec();
+    packed.extend(tip.trim().as_bytes());
+    packed.push(b' ');
+    packed.extend(refname);
+    packed.push(b'\n');
+    std::fs::write(repo.join(".git").join("packed-refs"), packed).unwrap();
+}
+
 pub fn write(dir: &Path, rel: &str, content: &str) {
     let p = dir.join(rel);
     if let Some(parent) = p.parent() {

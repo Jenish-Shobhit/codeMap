@@ -1477,3 +1477,117 @@ fn a_commit_a_hook_refuses_without_a_word_comes_back_with_no_words_of_codemaps_o
         std::fs::remove_file(p.join(".git/hooks").join(silent_hook)).unwrap();
     }
 }
+
+const READS_THE_SAME: &str = "n\u{fffd}.txt";
+
+fn everything_git_sees(repo: &Path) -> Vec<u8> {
+    git_output(
+        repo,
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    )
+    .stdout
+}
+
+fn two_names_that_read_the_same() -> TempDir {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = repo_with(&[("a.txt", "a\n"), (READS_THE_SAME, "original\n")]);
+    let blob = git(repo.path(), &["hash-object", "-w", "--", "a.txt"]);
+    let entry = [b"100644,".as_slice(), blob.trim().as_bytes(), b",n\xff.txt"].concat();
+    let added = git_command(repo.path(), &["update-index", "--add", "--cacheinfo"])
+        .arg(std::ffi::OsStr::from_bytes(&entry))
+        .output()
+        .unwrap();
+    assert!(added.status.success(), "{added:?}");
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "a name that is not text"],
+    );
+    write(repo.path(), READS_THE_SAME, "my edits\n");
+    repo
+}
+
+fn refused_for_its_name(done: Result<(), git::GitError>, what: &str) {
+    let why = done.expect_err(what).0;
+    assert!(why.contains("is not the exact name"), "{what}: {why}");
+    assert!(why.contains("use git for it"), "{what}: {why}");
+}
+
+#[test]
+fn no_write_acts_on_a_row_whose_name_reads_the_same_as_another() {
+    let repo = two_names_that_read_the_same();
+    let root = repo.path();
+    let before = everything_git_sees(root);
+    let rows = status_of(root).unstaged;
+    let same: Vec<&FileDiff> = rows.iter().filter(|f| f.path == READS_THE_SAME).collect();
+    assert_eq!(same.len(), 2, "{:?}", shown(&rows));
+    for row in same {
+        let what = format!("{} {}", row.status.letter(), row.path);
+        assert!(write::restore_stops_at(root, row).is_some(), "{what}");
+        assert!(write::stage_stops_at(root, row).is_some(), "{what}");
+        refused_for_its_name(write::discard_file(root, row), &what);
+        refused_for_its_name(write::stage_file(root, row), &what);
+        refused_for_its_name(write::resolve_file(root, row), &what);
+        if takes_hunks(row) {
+            refused_for_its_name(write::stage_hunk(root, row, 0), &what);
+            refused_for_its_name(write::discard_hunk(root, row, 0), &what);
+        }
+    }
+    assert_eq!(text(on_disk(root, READS_THE_SAME)), "my edits\n");
+    assert_eq!(everything_git_sees(root), before);
+}
+
+#[test]
+fn no_unstaging_acts_on_a_row_whose_name_reads_the_same_as_another() {
+    let repo = two_names_that_read_the_same();
+    let root = repo.path();
+    git(root, &["add", "-A"]);
+    let before = everything_git_sees(root);
+    let rows = status_of(root).staged;
+    let same: Vec<&FileDiff> = rows.iter().filter(|f| f.path == READS_THE_SAME).collect();
+    assert_eq!(same.len(), 2, "{:?}", shown(&rows));
+    for row in same {
+        let what = format!("{} {}", row.status.letter(), row.path);
+        assert!(write::unstage_stops_at(root, row).is_some(), "{what}");
+        refused_for_its_name(write::unstage_file(root, row), &what);
+        if takes_hunks(row) {
+            refused_for_its_name(write::unstage_hunk(root, row, 0), &what);
+        }
+    }
+    assert_eq!(everything_git_sees(root), before);
+}
+
+#[test]
+fn a_name_that_holds_the_mark_itself_is_acted_on_as_any_other() {
+    let repo = repo_with(&[("a.txt", "a\n"), (READS_THE_SAME, "original\n")]);
+    let root = repo.path();
+    write(root, READS_THE_SAME, "my edits\n");
+    let row = unstaged(root, READS_THE_SAME);
+    write::stage_file(root, &row).unwrap();
+    assert_eq!(text(in_index(root, READS_THE_SAME)), "my edits\n");
+    write::unstage_file(root, &staged(root, READS_THE_SAME)).unwrap();
+    write::discard_file(root, &unstaged(root, READS_THE_SAME)).unwrap();
+    assert_eq!(text(on_disk(root, READS_THE_SAME)), "original\n");
+    write(root, "u\u{fffd}.txt", "new\n");
+    write::delete_untracked(root, "u\u{fffd}.txt").unwrap();
+    assert!(!root.join("u\u{fffd}.txt").exists());
+}
+
+#[test]
+fn an_untracked_file_whose_name_is_not_text_is_not_deleted_for_another() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    let not_text = root.join(std::ffi::OsStr::from_bytes(b"u\xff.txt"));
+    if std::fs::write(&not_text, "not text\n").is_err() {
+        return;
+    }
+    write(root, "u\u{fffd}.txt", "reads the same\n");
+    let before = everything_git_sees(root);
+    let why = write::delete_untracked(root, "u\u{fffd}.txt")
+        .unwrap_err()
+        .0;
+    assert!(why.contains("is not the exact name"), "{why}");
+    assert!(write::delete_stops_at(root, "u\u{fffd}.txt").is_some());
+    assert!(not_text.exists() && root.join("u\u{fffd}.txt").exists());
+    assert_eq!(everything_git_sees(root), before);
+}

@@ -320,7 +320,11 @@ rather than the file it leads to; every folder above it must still be a real
 folder, both when `x` asks and when `y` answers, or nothing is deleted: `d is a
 link now · codeMap will not delete through it`. Where two paths in the index
 reach one file on this disk, as `README` and `readme` do on a disk that does
-not tell case apart, `x` and `space` leave both alone and say so. It leaves
+not tell case apart, `x` and `space` leave both alone and say so. A file
+whose name holds bytes that are not text shows `�` in their place, and
+`space` and `x` leave it alone, with any file whose name reads the same:
+`n�.txt is not the exact name (it holds bytes that are not text) · use
+git for it`. It leaves
 staged changes alone: unstage them first. On a `T` row it puts
 back what the index holds and says what the folder holds now: `l2f is a file
 now. Discard it and bring the link back? Its text will be lost.`, then `l2f is

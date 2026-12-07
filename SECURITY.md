@@ -69,7 +69,11 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   (`deleting_an_untracked_file_never_follows_a_link_above_it`); a path that became a link or a
   file gets back what the index holds, a link as a link. `x` and `space`
   refuse a path that another path in the index reaches on this disk, as
-  `README` and `readme` do on a disk that does not tell case apart. `x` is refused on a file in
+  `README` and `readme` do on a disk that does not tell case apart. A name
+  that holds bytes that are not text is shown with `�` in their place;
+  `space` and `x` act on no such file, nor on a file whose name reads the
+  same, and say to use git
+  (`no_write_acts_on_a_row_whose_name_reads_the_same_as_another`). `x` is refused on a file in
   conflict. On a submodule `space` stages only the commit it is on now, and
   only when that commit changed; `x` is refused.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent
@@ -77,6 +81,9 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   runs `git merge --no-edit`; `D` asks, counting the commits that would
   become unreachable, then runs `git branch -D`, and is refused for the
   current branch, one checked out elsewhere, or one that moved since.
+  `enter`, `m` and `D` act on no branch whose name holds bytes that are not
+  text, nor on one whose name reads the same
+  (`a_branch_whose_name_reads_the_same_as_another_is_not_switched_merged_or_deleted`).
 
 Only a plain `y` answers yes; any other key or a paste is no
 (`only_y_discards`). A key held with `ctrl`, `alt` or another modifier does

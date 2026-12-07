@@ -862,3 +862,52 @@ fn reading_the_branches_writes_nothing_into_the_repository() {
     branch::merge(p, "main").unwrap_err();
     assert!(before == everything(p), "looking changed the repository");
 }
+
+const BRANCH_THAT_READS_THE_SAME: &str = "b\u{fffd}";
+
+fn every_ref(root: &Path) -> Vec<u8> {
+    git_output(root, &["for-each-ref", "--format=%(refname) %(objectname)"]).stdout
+}
+
+#[test]
+fn a_branch_whose_name_reads_the_same_as_another_is_not_switched_merged_or_deleted() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    let home = current(root);
+    git(root, &["switch", "-q", "-c", BRANCH_THAT_READS_THE_SAME]);
+    commit_file(root, "b.txt", "b\n", "only here");
+    git(root, &["switch", "-q", &home]);
+    branch_named_in_bytes(root, b"b\xff");
+    let listed = branch::list(root).unwrap().local;
+    let same = listed
+        .iter()
+        .filter(|b| b.name == BRANCH_THAT_READS_THE_SAME)
+        .count();
+    assert_eq!(same, 2, "{listed:?}");
+    let before = (every_ref(root), tip(root, "HEAD"), current(root));
+    for refused in [
+        branch::switch(root, BRANCH_THAT_READS_THE_SAME).map(|()| "switched".to_string()),
+        branch::merge(root, BRANCH_THAT_READS_THE_SAME).map(|merged| format!("{merged:?}")),
+        branch::deletion(root, BRANCH_THAT_READS_THE_SAME, None).map(|asked| format!("{asked:?}")),
+    ] {
+        let why = refused.unwrap_err().0;
+        assert!(why.contains("is not the exact name"), "{why}");
+    }
+    assert_eq!((every_ref(root), tip(root, "HEAD"), current(root)), before);
+}
+
+#[test]
+fn a_branch_whose_name_holds_the_mark_itself_is_switched_to_and_deleted() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    let home = current(root);
+    git(root, &["branch", BRANCH_THAT_READS_THE_SAME]);
+    branch::switch(root, BRANCH_THAT_READS_THE_SAME).unwrap();
+    assert_eq!(current(root), BRANCH_THAT_READS_THE_SAME);
+    branch::switch(root, &home).unwrap();
+    let asked = branch::deletion(root, BRANCH_THAT_READS_THE_SAME, None).unwrap();
+    branch::delete(root, &asked, None).unwrap();
+    assert!(!names(root).contains(&BRANCH_THAT_READS_THE_SAME.to_string()));
+}

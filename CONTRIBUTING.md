@@ -193,8 +193,9 @@ the colouring of any file in the Files preview (`syntax`, which checks
 that every colour fits its line in every language), the kind and picture size
 of a file that is not text (`picture`), how the preview cuts and wraps a
 long line (`layout`), the words a diff marks as changed between a removed and
-an added line (`words`), and the branch, upstream and last commit read for
-the Status tab (`tip`). It is a crate of its own,
+an added line (`words`), the branch, upstream and last commit read for
+the Status tab (`tip`), and which of the names git lists a write key may act
+on (`names`). It is a crate of its own,
 outside the root package, and needs a
 nightly compiler. CI pins the same nightly and cargo-fuzz version (the
 `fuzz` job in `.github/workflows/ci.yml`):

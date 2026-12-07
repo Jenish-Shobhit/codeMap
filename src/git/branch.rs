@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::graph::{self, Commit, LOG_FORMAT};
 use super::worktree::Change;
 use super::write::{as_typed, said};
-use super::{run, FileStatus, GitError};
+use super::{git_cmd, names, run, run_cmd, FileStatus, GitError};
 use crate::util;
 
 const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)%00%(authordate:unix)%00%(authorname)%00";
@@ -413,6 +413,28 @@ fn acted_on(name: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+const LOCAL_NAMES: &str = "--format=%(refname:lstrip=2)%00";
+
+fn exact_branch(root: &Path, name: &str) -> Result<(), GitError> {
+    if !names::may_stand_for_another(name) {
+        return Ok(());
+    }
+    let mut cmd = git_cmd(root);
+    cmd.args(["for-each-ref", LOCAL_NAMES, LOCAL]);
+    let listed: Vec<u8> = run_cmd(cmd)?
+        .into_iter()
+        .filter(|byte| *byte != b'\n')
+        .collect();
+    match names::another_reads_the_same(&listed, name) {
+        true => Err(GitError(names::not_exact(name))),
+        false => Ok(()),
+    }
+}
+
+pub fn exact_name_stops_at(root: &Path, name: &str) -> Option<String> {
+    exact_branch(root, name).err().map(|refused| refused.0)
+}
+
 fn typed(root: &Path, args: &[&str]) -> Result<(), GitError> {
     let output = as_typed(root)
         .args(args)
@@ -423,6 +445,7 @@ fn typed(root: &Path, args: &[&str]) -> Result<(), GitError> {
 
 pub fn switch(root: &Path, name: &str) -> Result<(), GitError> {
     acted_on(name)?;
+    exact_branch(root, name)?;
     typed(root, &["switch", "--no-guess", "--", name])
 }
 
@@ -472,6 +495,7 @@ fn names_only_the_branch(root: &Path, branch: &Branch) -> Result<(), GitError> {
 
 pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
     acted_on(name)?;
+    exact_branch(root, name)?;
     let branch = find(root, name)?;
     if branch.current {
         return Err(GitError(format!(
@@ -506,6 +530,7 @@ pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
 
 pub fn deletion(root: &Path, name: &str, home: Option<&Path>) -> Result<Deletion, GitError> {
     acted_on(name)?;
+    exact_branch(root, name)?;
     let branch = find(root, name)?;
     if branch.current {
         return Err(GitError(format!(

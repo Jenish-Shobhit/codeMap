@@ -377,6 +377,9 @@ impl App {
         if self.stopped_by(self.switch_refusal()) {
             return;
         }
+        if self.stopped_by(branch::exact_name_stops_at(&self.root, &name)) {
+            return;
+        }
         if self.agent_is_working() {
             self.confirm = Some(Ask::Switch { branch: name });
         } else {
@@ -434,6 +437,9 @@ impl App {
             return;
         }
         if self.stopped_by(self.merge_refusal()) {
+            return;
+        }
+        if self.stopped_by(branch::exact_name_stops_at(&self.root, &name)) {
             return;
         }
         self.confirm = Some(Ask::Merge {
