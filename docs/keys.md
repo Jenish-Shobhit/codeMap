@@ -164,7 +164,7 @@ send `alt e` as `esc` and `e` in one go: codeMap reads that as `alt e`, and an
 
 | Key | Action |
 | --- | --- |
-| `?` | show the keys of this page; `j` `k` scroll the box when it is taller than the popup, `?` `q` `esc` `enter` close it |
+| `?` | show the keys of this page; `j` `k`, `ctrl d` `ctrl u`, `PgDn` `PgUp` and `g` `G` scroll the box when it is taller than the popup, `?` `q` `esc` `enter` close it |
 | `q` | close |
 | `esc` | step back, see below; with nothing to step back from, close |
 | `ctrl c` | close, even while you type |
@@ -477,7 +477,8 @@ A worktree whose folder is missing has nothing to open: `e`, `E` and `o` say so
 on the last row.
 
 A question goes ahead only on a plain `y`; any other key, and any pasted text,
-answers no.
+answers no. In a small popup the answer line may read `y deletes · other keys
+keep`, or take two rows; it means the same.
 
 ## The editor, the browser and copying
 
