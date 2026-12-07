@@ -433,3 +433,19 @@ fn the_summaries_and_the_status_tab_can_read_one_worktree_at_once() {
     assert_eq!(scratch_copies(&state), Vec::<String>::new());
     assert_eq!(before, untouched(&repo));
 }
+
+#[test]
+fn a_lock_reason_and_a_folder_name_come_as_git_keeps_them_not_quoted() {
+    let repo = worktrees_repo();
+    let state = TempDir::new("worktree-unquoted-state");
+    let reason = "on a USB stick \u{1b}[31mred\nnext \"q\"";
+    let docs = repo.docs.to_str().unwrap();
+    git(&repo.main, &["worktree", "lock", "--reason", reason, docs]);
+    let odd = repo.main.parent().unwrap().join("odd\nname");
+    let odd_s = odd.to_str().unwrap();
+    git(&repo.main, &["worktree", "add", "-q", "-b", "odd", odd_s]);
+    let checkouts = read(&repo.main, &state);
+    assert_eq!(at(&checkouts, &repo.docs).locked.as_deref(), Some(reason));
+    let odd_one = at(&checkouts, &odd);
+    assert_eq!(odd_one.branch.as_deref(), Some("odd"));
+}

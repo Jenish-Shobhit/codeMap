@@ -89,6 +89,12 @@ directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
   a line, so a commit message cannot be taken for a field or for another
   commit (`a_file_log_record_starts_only_at_a_nul_that_begins_a_line`,
   `a_message_with_a_nul_byte_stays_one_commit`).
+- The worktree list is read with NUL between fields (`git worktree list
+  --porcelain -z`, git 2.36 or newer; older git falls back to lines), so a
+  folder name or a lock reason with a line break stays one field, and the
+  reason shows as git keeps it with hidden characters as `·`
+  (`a_lock_reason_and_a_folder_name_come_as_git_keeps_them_not_quoted`,
+  fuzz target `worktrees`).
 - A branch name is refused when it starts with `-`
   (`a_name_that_starts_with_a_dash_is_never_passed_to_git`), and a new one
   when `git check-ref-format --branch` rejects it; otherwise it goes after

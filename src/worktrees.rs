@@ -204,7 +204,7 @@ fn read_again(found: usize) -> String {
 }
 
 pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
-    util::sanitize_line(&util::tilde(path, home))
+    util::plain_line(&util::tilde(path, home))
 }
 
 fn named(path: &Path, home: Option<&Path>) -> String {
@@ -555,5 +555,13 @@ mod tests {
         assert_eq!(read_again(0), "read 0 worktrees again");
         assert_eq!(read_again(1), "read 1 worktree again");
         assert_eq!(read_again(2), "read 2 worktrees again");
+    }
+
+    #[test]
+    fn a_path_shows_a_line_break_or_a_tab_in_its_name_as_a_dot() {
+        let odd = Path::new("/code/odd\nname\there");
+        assert_eq!(shown_path(odd, None), "/code/odd·name·here");
+        let home = Path::new("/code");
+        assert_eq!(shown_path(odd, Some(home)), "~/odd·name·here");
     }
 }

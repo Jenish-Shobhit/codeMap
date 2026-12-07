@@ -240,6 +240,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the warning colour; the right side says `this link points at nothing ·
   <target>` or `this skill folder has no SKILL.md`. Before, they were left
   out without a word (#87).
+- Worktrees shows a lock reason as written, `on a USB stick ·[31mred`,
+  instead of git's quoted `"on a USB stick \033[31mred"`: the list is read
+  with NUL between fields, so a line break in a reason or a folder name no
+  longer splits it, and shows as `·` (#87).
 
 ### Security
 

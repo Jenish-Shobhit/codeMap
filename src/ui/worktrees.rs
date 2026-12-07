@@ -329,7 +329,7 @@ fn said_by_git(label: &str, why: &Option<String>, t: &Theme) -> Option<Line<'sta
     let said = if why.is_empty() {
         "yes".to_string()
     } else {
-        parts::shown(why)
+        util::plain_line(why)
     };
     Some(labelled(label, t).push(said, style(t.modified, t.body)))
 }

@@ -12862,3 +12862,27 @@ fn customisations_list_a_link_to_nothing_and_a_skill_folder_without_its_file_in_
     key(&mut app, KeyCode::Char('e'));
     assert_eq!(app.message.as_deref(), Some("gone.md points at nothing"));
 }
+
+#[test]
+fn a_lock_reason_shows_as_git_kept_it_with_hidden_characters_as_dots() {
+    let repo = worktrees_repo();
+    let pinned = repo.pinned.to_str().unwrap().to_string();
+    let reason = "on a USB stick \u{1b}[31mred\nnext \"q\"";
+    git(&repo.main, &["worktree", "unlock", &pinned]);
+    git(
+        &repo.main,
+        &["worktree", "lock", "--reason", reason, &pinned],
+    );
+    let state = TempDir::new("worktrees-reason-state");
+    let mut app = loaded(Options {
+        context: None,
+        ..git_options(&repo.main, &state, View::Worktrees, no_gh())
+    });
+    select_worktree(&mut app, &repo.pinned);
+    let t = text(&mut app);
+    assert!(
+        t.contains("locked        on a USB stick ·[31mred·next \"q\""),
+        "{t}"
+    );
+    assert!(!t.contains("\\033") && !t.contains("\"on a"), "{t}");
+}
