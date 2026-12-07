@@ -92,9 +92,11 @@ fn keys_first_paint_and_escape() {
     p.send(b"\x1b");
     let status = p.wait_exit(NEVER).expect("Esc closes the popup");
     assert!(status.success());
-    let out = p.text();
-    assert!(out.contains("\x1b[?1049l"), "left the alternate screen");
-    assert!(out.contains("\x1b[?25h"), "cursor shown again");
+    assert!(
+        p.wait_for_written("\x1b[?1049l", NEVER),
+        "left the alternate screen"
+    );
+    assert!(p.wait_for_written("\x1b[?25h", NEVER), "cursor shown again");
 
     let first_byte = p
         .first_byte
@@ -322,7 +324,7 @@ fn status_tab_stages_a_file_and_commits_it() {
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
-        p.text().contains("\x1b[?2004l"),
+        p.wait_for_written("\x1b[?2004l", NEVER),
         "paste marking is off again"
     );
 }
@@ -403,7 +405,7 @@ fn branches_tab_creates_a_branch_switches_back_and_deletes_it() {
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
-        p.text().contains("\x1b[?2004l"),
+        p.wait_for_written("\x1b[?2004l", NEVER),
         "paste marking is off again"
     );
     assert_eq!(
