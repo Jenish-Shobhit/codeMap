@@ -8,7 +8,6 @@ use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
-use crate::git::progress;
 use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
@@ -713,9 +712,11 @@ fn last_line(app: &App, width: usize, t: &Theme) -> Option<Line<'static>> {
     Some(Line::new().extend(diff::spread(left, right, width, style(t.text, bg))))
 }
 
-fn progress_line(status: &StatusState, t: &Theme) -> Option<Line<'static>> {
-    let said = progress::under_way(status.doing.as_ref(), status.conflicts.len())?;
-    Some(Line::new().push(parts::shown(&said), style(t.conflict, t.rail)))
+fn progress_line(status: &StatusState, width: usize, t: &Theme) -> Option<Line<'static>> {
+    let said = parts::under_way_longest_first(status.doing.as_ref(), status.conflicts.len());
+    let fits = parts::longest_that_fits(&said, width).cloned();
+    let said = fits.or_else(|| said.last().map(|words| util::truncate(words, width)))?;
+    Some(Line::new().push(said, style(t.conflict, t.rail)))
 }
 
 fn changed_counts(status: &StatusState) -> [usize; 4] {
@@ -744,28 +745,85 @@ fn share_bar(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
     line
 }
 
-fn counts_line(status: &StatusState, t: &Theme) -> Line<'static> {
+const BETWEEN: &str = " · ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    Full,
+    NewInShort,
+    Short,
+    Numbers,
+}
+
+struct Count {
+    n: usize,
+    words: [&'static str; 3],
+    color: Color,
+}
+
+impl Count {
+    fn said(&self, wording: Wording) -> String {
+        let words = match wording {
+            Wording::Full => self.words[0],
+            Wording::NewInShort => self.words[1],
+            Wording::Short => self.words[2],
+            Wording::Numbers => return self.n.to_string(),
+        };
+        format!("{} {words}", self.n)
+    }
+}
+
+fn counts_in(counts: &[Count], wording: Wording, t: &Theme) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for (k, count) in counts.iter().enumerate() {
+        if k > 0 {
+            spans.push((BETWEEN.to_string(), style(t.muted, t.rail)));
+        }
+        spans.push((count.said(wording), style(count.color, t.rail)));
+    }
+    spans
+}
+
+fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
     let [in_conflict, staged, _, new] = changed_counts(status);
-    let bg = t.rail;
-    let mut line = Line::new();
-    if in_conflict > 0 {
-        line = line
-            .push(format!("{in_conflict} in conflict"), style(t.conflict, bg))
-            .push(" · ", style(t.muted, bg));
-    }
-    line = line
-        .push(format!("{staged} staged"), style(t.add, bg))
-        .push(" · ", style(t.muted, bg))
-        .push(
-            format!("{} not staged", status.unstaged.len()),
-            style(t.modified, bg),
-        );
-    if new > 0 {
-        line = line
-            .push(" · ", style(t.muted, bg))
-            .push(format!("{new} of them new"), style(t.renamed, bg));
-    }
-    line
+    let conflict = Count {
+        n: in_conflict,
+        words: ["in conflict", "in conflict", "conflict"],
+        color: t.conflict,
+    };
+    let staged = Count {
+        n: staged,
+        words: ["staged"; 3],
+        color: t.add,
+    };
+    let not_staged = Count {
+        n: status.unstaged.len(),
+        words: ["not staged", "not staged", "not"],
+        color: t.modified,
+    };
+    let new = Count {
+        n: new,
+        words: ["of them new", "new", "new"],
+        color: t.renamed,
+    };
+    let counts: Vec<Count> = [conflict, staged, not_staged, new]
+        .into_iter()
+        .enumerate()
+        .filter(|(k, count)| count.n > 0 || matches!(k, 1 | 2))
+        .map(|(_, count)| count)
+        .collect();
+    let wordings = [
+        Wording::Full,
+        Wording::NewInShort,
+        Wording::Short,
+        Wording::Numbers,
+    ];
+    let spans = wordings
+        .into_iter()
+        .map(|wording| counts_in(&counts, wording, t))
+        .find(|spans| parts::spans_width(spans) <= width)
+        .unwrap_or_else(|| parts::clip(counts_in(&counts, Wording::Numbers, t), width));
+    Line::new().extend(spans)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -782,7 +840,7 @@ fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line
     let changed = !app.status.is_empty();
     let rows = [
         (KeptFor::TheBranch, Some(branch_line(app, t))),
-        (KeptFor::TheProgress, progress_line(&app.status, t)),
+        (KeptFor::TheProgress, progress_line(&app.status, width, t)),
         (KeptFor::TheLastCommit, last_line(app, width, t)),
         (
             KeptFor::TheBar,
@@ -790,7 +848,7 @@ fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line
         ),
         (
             KeptFor::TheCounts,
-            changed.then(|| counts_line(&app.status, t)),
+            changed.then(|| counts_line(&app.status, width, t)),
         ),
     ];
     let mut shown: Vec<(KeptFor, Option<Line<'static>>)> = rows
