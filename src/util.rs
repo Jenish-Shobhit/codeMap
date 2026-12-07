@@ -217,6 +217,45 @@ pub fn truncate_left(s: &str, max: usize) -> String {
     begun_with_ellipsis(s, start, max)
 }
 
+fn tail_within(s: &str, room: usize) -> &str {
+    let mut start = s.len();
+    let mut used = 0;
+    for (at, c) in s.char_indices().rev() {
+        let w = char_width(c);
+        if used + w > room {
+            break;
+        }
+        start = at;
+        used += w;
+    }
+    let mut tail = &s[start..];
+    while width(tail) > room {
+        let first = tail.chars().next().map_or(tail.len(), char::len_utf8);
+        tail = &tail[first..];
+    }
+    tail
+}
+
+pub fn truncate_middle(s: &str, max: usize) -> String {
+    if width(s) <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let tail = tail_within(s, (max - 1) / 2);
+    let before_tail = &s[..s.len() - tail.len()];
+    let mut head = String::new();
+    for c in before_tail.chars() {
+        head.push(c);
+        if width(&format!("{head}…{tail}")) > max {
+            head.pop();
+            break;
+        }
+    }
+    format!("{head}…{tail}")
+}
+
 pub fn path_end(path: &str, max: usize) -> Option<String> {
     if width(path) <= max {
         return Some(path.to_string());
@@ -551,15 +590,32 @@ mod tests {
             for max in 0..=width(s) + 2 {
                 let cut = truncate(s, max);
                 let left = truncate_left(s, max);
+                let middle = truncate_middle(s, max);
                 let padded = pad(s, max);
                 assert!(width(&cut) <= max, "truncate({s:?}, {max}) = {cut:?}");
                 assert!(
                     width(&left) <= max,
                     "truncate_left({s:?}, {max}) = {left:?}"
                 );
+                assert!(
+                    width(&middle) <= max,
+                    "truncate_middle({s:?}, {max}) = {middle:?}"
+                );
                 assert_eq!(width(&padded), max, "pad({s:?}, {max}) = {padded:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_name_cut_in_its_middle_keeps_its_start_and_its_end() {
+        let branch = "feature/a-rather-long-branch-name";
+        assert_eq!(truncate_middle(branch, 40), branch);
+        assert_eq!(truncate_middle(branch, 15), "feature…ch-name");
+        assert_eq!(truncate_middle(branch, 16), "feature/…ch-name");
+        assert_eq!(truncate_middle(branch, 3), "f…e");
+        assert_eq!(truncate_middle(branch, 1), "…");
+        assert_eq!(truncate_middle(branch, 0), "");
+        assert_eq!(truncate_middle("日本語のブランチ", 9), "日本…ンチ");
     }
 
     #[test]

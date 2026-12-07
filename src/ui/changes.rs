@@ -1,11 +1,16 @@
+use std::collections::HashMap;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
-use super::status::{by_folder, conflict_chip, top_showing, ListRow};
+use super::status::{
+    by_folder, conflict_chip, fitted_top_row, folder_line, more_below, visible, Slot, TopLeft,
+    TopRight,
+};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::conflict::InConflict;
@@ -19,8 +24,6 @@ const MOST_A_NAME_ASKS_THE_COLUMNS_FOR: usize = 24;
 const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
-const MORE_ABOVE: &str = "↑ more";
-const MORE_BELOW: &str = "↓ more";
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app);
@@ -79,17 +82,30 @@ pub(super) fn notice(app: &App) -> Option<(String, Color)> {
 }
 
 fn reviewed_of(done: usize, total: usize, t: &Theme) -> Vec<Span> {
-    if total == 0 {
-        return Vec::new();
+    match total {
+        0 => Vec::new(),
+        _ => vec![(
+            format!("✓ {done} of {total} reviewed"),
+            style(reviewed_color(done, total, t), t.body),
+        )],
     }
-    let color = match done == total {
+}
+
+fn reviewed_short(done: usize, total: usize, t: &Theme) -> Vec<Span> {
+    match total {
+        0 => Vec::new(),
+        _ => vec![(
+            format!("✓ {done}/{total}"),
+            style(reviewed_color(done, total, t), t.body),
+        )],
+    }
+}
+
+fn reviewed_color(done: usize, total: usize, t: &Theme) -> Color {
+    match done == total {
         true => t.add,
         false => t.muted,
-    };
-    vec![(
-        format!("✓ {done} of {total} reviewed"),
-        style(color, t.body),
-    )]
+    }
 }
 
 fn heading(file: &FileDiff, conflict: Option<(&InConflict, bool)>, t: &Theme) -> Vec<Span> {
@@ -161,17 +177,17 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         return;
     };
     app.sideways.follow(&format!("review {}", f.path));
-    let at_the_right =
-        diff::facts_at_the_right(app.sideways.place(), reviewed_of(done, total, &t), &t);
-    let room_left = usize::from(body.width).saturating_sub(parts::spans_width(&at_the_right) + 1);
     let conflict = app.status.conflict_of(&f.path);
-    let words = parts::spans_width(&heading(f, conflict.map(|c| (c, true)), &t)) <= room_left;
-    let top_line = diff::spread(
-        heading(f, conflict.map(|c| (c, words)), &t),
-        at_the_right,
-        usize::from(body.width),
-        style(t.text, t.body),
-    );
+    let left = TopLeft {
+        with_words: heading(f, conflict.map(|c| (c, true)), &t),
+        with_chip: heading(f, conflict.map(|c| (c, false)), &t),
+    };
+    let right = TopRight {
+        place: app.sideways.place(),
+        long: reviewed_of(done, total, &t),
+        short: reviewed_short(done, total, &t),
+    };
+    let top_line = fitted_top_row(f, left, right, usize::from(body.width), &t);
     Line::new()
         .extend(top_line)
         .draw(buf, body.x, body.y, body.width);
@@ -188,6 +204,17 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
             &said,
             style(t.modified, t.body),
             body.width,
+        );
+        return;
+    }
+    if let Some(entry) = conflict.filter(|_| f.hunks.is_empty()) {
+        let said = entry.about();
+        super::said(
+            buf,
+            diff::below(body, 2),
+            "",
+            &said,
+            style(t.conflict, t.body),
         );
         return;
     }
@@ -268,6 +295,38 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     app.changes.scroll = top;
 }
 
+const BESIDE_THE_TITLE: usize = 2;
+const FEWEST_NOUN_CELLS: usize = 5;
+const BETWEEN: &str = " · ";
+
+fn what_is_compared(noun: &str, files: usize, width: usize) -> String {
+    let count = util::plural(files, "file", "files");
+    let whole = format!("{noun}{BETWEEN}{count}");
+    if util::width(&whole) <= width {
+        return whole;
+    }
+    let noun_room = width.saturating_sub(util::width(BETWEEN) + util::width(&count));
+    match noun_room >= FEWEST_NOUN_CELLS {
+        true => format!("{}{BETWEEN}{count}", util::truncate_middle(noun, noun_room)),
+        false => util::truncate(&count, width),
+    }
+}
+
+fn reviewed_in(done: usize, total: usize, room: usize) -> Option<String> {
+    if total == 0 {
+        return None;
+    }
+    let hunks = util::plural(total, "hunk", "hunks");
+    [
+        format!("reviewed {done} of {hunks}"),
+        format!("{done} of {hunks}"),
+        format!("{done} of {total}"),
+        format!("{done}/{total}"),
+    ]
+    .into_iter()
+    .find(|said| util::width(said) <= room)
+}
+
 fn title(said: String, right: Vec<Span>, width: usize, t: &Theme) -> Line<'static> {
     let left = vec![(said, bold(style(t.muted, t.rail)))];
     Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
@@ -323,7 +382,8 @@ fn progress(done: usize, total: usize, width: usize, t: &Theme) -> Line<'static>
 struct FileRow<'a> {
     file: &'a FileDiff,
     selected: bool,
-    in_conflict: bool,
+    conflict: Option<&'a InConflict>,
+    words_width: usize,
     done: usize,
     total: usize,
 }
@@ -409,28 +469,71 @@ fn widest(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> Widest {
     }
 }
 
+fn without_a_change(file: &FileDiff) -> bool {
+    file.hunks.is_empty() && !file.binary
+}
+
+fn words_of_conflicts_without_a_change(rows: &[(&FileDiff, Option<&InConflict>)]) -> usize {
+    rows.iter()
+        .filter(|(file, _)| without_a_change(file))
+        .filter_map(|(_, conflict)| conflict.map(|entry| util::width(entry.conflict.words())))
+        .max()
+        .unwrap_or(0)
+}
+
+struct Words<'a> {
+    said: &'a str,
+    widest: usize,
+    look: Style,
+}
+
+fn name_and_words(name: &str, name_look: Style, words: Words, columns: Columns) -> Vec<Span> {
+    let after_letter = columns.name + columns.counts + columns.gap + columns.reviewed;
+    let name_wants = util::width(name) + 1;
+    let name_column = columns.name.min(
+        after_letter
+            .saturating_sub(words.widest + 1)
+            .max(name_wants),
+    );
+    let name = util::truncate_left(name, name_column.saturating_sub(1));
+    let words_room = after_letter - name_column;
+    vec![
+        (util::pad(&name, name_column), name_look),
+        (util::truncate(words.said, words_room), words.look),
+    ]
+}
+
 fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
-        in_conflict,
+        conflict,
+        words_width,
         done,
         total,
     } = row;
-    let (letter, letter_color) = match in_conflict {
-        true => ('U', t.conflict),
-        false => (file.status.letter(), status_color(t, file.status)),
+    let (letter, letter_color) = match conflict {
+        Some(_) => ('U', t.conflict),
+        None => (file.status.letter(), status_color(t, file.status)),
     };
     let bg = if selected { t.active_row } else { t.rail };
-    let name = util::truncate_left(&name_of(file), columns.name_room());
     let name_look = match selected {
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let mut line = Line::new()
+    let line = Line::new()
         .bg(bg)
-        .push(format!("{letter} "), style(letter_color, bg))
-        .push(util::pad(&name, columns.name), name_look);
+        .push(format!("{letter} "), style(letter_color, bg));
+    if let Some(entry) = conflict.filter(|_| without_a_change(file)) {
+        let words = Words {
+            said: entry.conflict.words(),
+            widest: words_width,
+            look: style(t.text2, bg),
+        };
+        return line.extend(name_and_words(&name_of(file), name_look, words, columns));
+    }
+    let name = util::truncate_left(&name_of(file), columns.name_room());
+    let mut line = line.push(util::pad(&name, columns.name), name_look);
     if columns.counts > 0 {
         let counts = counts_of(file, t, bg);
         let pad = columns.counts.saturating_sub(parts::spans_width(&counts));
@@ -454,110 +557,6 @@ fn foot(app: &App) -> Option<String> {
         return Some(note.clone());
     }
     (!app.scope_info.rail.is_empty()).then(|| app.scope_info.rail.clone())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Window {
-    top: usize,
-    end: usize,
-    above: bool,
-    below: bool,
-}
-
-fn window(rows: &[ListRow], selected: usize, top: usize, height: usize) -> Window {
-    let n = rows.len();
-    let plain = |top: usize| Window {
-        top,
-        end: (top + height).min(n),
-        above: false,
-        below: false,
-    };
-    if n <= height {
-        return plain(0);
-    }
-    if height < 3 {
-        return plain(top_showing(rows, selected, top, height).min(n));
-    }
-    let top = top_showing(rows, selected, top, height - 2);
-    let last_top = match rows[n - height] {
-        ListRow::File(_) => n - height + 1,
-        _ => n - height,
-    };
-    if top >= last_top {
-        return Window {
-            top: last_top,
-            end: n,
-            above: true,
-            below: false,
-        };
-    }
-    let named_above = usize::from(top > 0 && matches!(rows[top], ListRow::File(_)));
-    Window {
-        top,
-        end: top + height - 1 - named_above,
-        above: top > 0,
-        below: true,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Slot<'a> {
-    Folder { name: &'a str, more_above: bool },
-    File(usize),
-    MoreBelow,
-}
-
-fn folder_of(row: &ListRow) -> Option<&str> {
-    match row {
-        ListRow::Folder(name) => Some(name),
-        _ => None,
-    }
-}
-
-fn visible(rows: &[ListRow], selected: usize, top: usize, height: usize) -> (usize, Vec<Slot<'_>>) {
-    let w = window(rows, selected, top, height);
-    let shown = &rows[w.top..w.end];
-    let mut slots = Vec::with_capacity(height);
-    if w.above && matches!(shown.first(), Some(ListRow::File(_))) {
-        let name = rows[..w.top].iter().rev().find_map(folder_of).unwrap_or("");
-        slots.push(Slot::Folder {
-            name,
-            more_above: true,
-        });
-    }
-    for (k, row) in shown.iter().enumerate() {
-        match row {
-            ListRow::Folder(name) => slots.push(Slot::Folder {
-                name,
-                more_above: w.above && k == 0,
-            }),
-            ListRow::File(i) => slots.push(Slot::File(*i)),
-            ListRow::Title(_) | ListRow::Gap => {}
-        }
-    }
-    if w.below {
-        slots.push(Slot::MoreBelow);
-    }
-    (w.top, slots)
-}
-
-fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let left = vec![(parts::shown_name(name), style(t.muted, t.rail))];
-    let right = match more_above {
-        true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
-        false => Vec::new(),
-    };
-    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
-}
-
-fn more_below(width: usize, t: &Theme) -> Line<'static> {
-    let right = vec![(MORE_BELOW.to_string(), style(t.text2, t.rail))];
-    Line::new().extend(diff::spread(
-        Vec::new(),
-        right,
-        width,
-        style(t.text, t.rail),
-    ))
 }
 
 fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
@@ -584,25 +583,24 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         .collect();
     let done: usize = counts.iter().map(|c| c.0).sum();
     let total: usize = counts.iter().map(|c| c.1).sum();
-    let reviewed = match total {
-        0 => Vec::new(),
-        _ => vec![(
-            format!(
-                "reviewed {done} of {}",
-                util::plural(total, "hunk", "hunks")
-            ),
-            style(t.muted, t.rail),
-        )],
-    };
-    let in_conflict = app
+    let in_conflict = app.status.conflicts.len();
+    let by_path: HashMap<&str, &InConflict> = app
+        .status
+        .conflicts
+        .iter()
+        .map(|entry| (entry.path(), entry))
+        .collect();
+    let listed: Vec<(&FileDiff, Option<&InConflict>)> = app
         .diffs
         .iter()
-        .filter(|f| app.status.conflict_of(&f.path).is_some())
-        .count();
-    let said = format!(
-        "{noun} · {}",
-        util::plural(app.diffs.len(), "file", "files")
-    );
+        .map(|f| (f, by_path.get(f.path.as_str()).copied()))
+        .collect();
+    let words_width = words_of_conflicts_without_a_change(&listed);
+    let said = what_is_compared(&noun, app.diffs.len(), width);
+    let room = width.saturating_sub(util::width(&said) + BESIDE_THE_TITLE);
+    let reviewed = reviewed_in(done, total, room)
+        .map(|said| vec![(said, style(t.muted, t.rail))])
+        .unwrap_or_default();
     r.line(title(said, reviewed, width, &t));
     if total > 0 {
         r.line(progress(done, total, width, &t));
@@ -623,16 +621,19 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
             Slot::Folder { name, more_above } => folder_line(name, more_above, width, &t),
             Slot::File(i) => {
                 let (done, total) = counts[i];
+                let (file, conflict) = listed[i];
                 let row = FileRow {
-                    file: &app.diffs[i],
+                    file,
                     selected: i == app.changes.file,
-                    in_conflict: app.status.conflict_of(&app.diffs[i].path).is_some(),
+                    conflict,
+                    words_width,
                     done,
                     total,
                 };
                 file_line(row, columns, &t)
             }
             Slot::MoreBelow => more_below(width, &t),
+            Slot::Title { .. } | Slot::Gap => continue,
         };
         r.line(line);
     }
@@ -660,6 +661,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::status::ListRow;
     use super::*;
 
     fn file(path: &str) -> FileDiff {
@@ -694,6 +696,8 @@ mod tests {
                 Slot::Folder { name, .. } => name.to_string(),
                 Slot::File(i) => i.to_string(),
                 Slot::MoreBelow => "↓".into(),
+                Slot::Title { title, .. } => title.to_string(),
+                Slot::Gap => String::new(),
             })
             .collect()
     }
@@ -794,13 +798,21 @@ mod tests {
             told(&slots)
         };
         assert_eq!(step(0), ["./", "0", "1", "2", "↓"]);
-        assert_eq!(step(3), ["./ ↑", "1", "2", "3", "↓"], "the folder above");
+        assert_eq!(
+            step(3),
+            ["./ ↑", "2", "3", "src/", "↓"],
+            "the folder above, and a row of context below"
+        );
         assert_eq!(step(5), ["./ ↑", "3", "src/", "4", "5"], "the end");
         assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "stays");
         assert_eq!(step(0), ["./", "0", "1", "2", "↓"], "back to the top");
         assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "a jump");
-        assert_eq!(step(2), ["./ ↑", "2", "3", "src/", "↓"]);
-        assert_eq!(step(1), ["./ ↑", "1", "2", "3", "↓"]);
+        assert_eq!(
+            step(2),
+            ["./ ↑", "1", "2", "3", "↓"],
+            "a row of context above"
+        );
+        assert_eq!(step(1), ["./", "0", "1", "2", "↓"]);
     }
 
     #[test]

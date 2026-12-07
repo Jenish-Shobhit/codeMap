@@ -8,7 +8,6 @@ use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
-use crate::git::progress;
 use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
@@ -115,6 +114,109 @@ fn without_hunks(file: &FileDiff) -> String {
     .to_string()
 }
 
+const BESIDE_THE_FACTS: usize = 2;
+const FEWEST_PATH_CELLS: usize = 8;
+const FEWEST_KIND_CELLS: usize = 8;
+
+fn beside(left: &[Span], right: &[Span]) -> usize {
+    let gap = match right.is_empty() {
+        true => 0,
+        false => BESIDE_THE_FACTS,
+    };
+    parts::spans_width(left) + gap + parts::spans_width(right)
+}
+
+fn fits_beside(left: &[Span], right: &[Span], width: usize) -> bool {
+    beside(left, right) <= width
+}
+
+fn kind_cut_to_fit(left: &[Span], right: &[Span], kind: &str, width: usize) -> Option<Vec<Span>> {
+    if fits_beside(left, right, width) {
+        return Some(left.to_vec());
+    }
+    let at = left.iter().rposition(|(text, _)| text == kind)?;
+    let over = beside(left, right) - width;
+    let room = util::width(kind).checked_sub(over)?;
+    if room < FEWEST_KIND_CELLS {
+        return None;
+    }
+    let mut cut = left.to_vec();
+    cut[at].0 = util::truncate(kind, room);
+    Some(cut)
+}
+
+fn path_cut_first(mut spans: Vec<Span>, width: usize) -> Vec<Span> {
+    let Some(path) = spans.first().map(|(path, _)| path.clone()) else {
+        return spans;
+    };
+    let others = parts::spans_width(&spans) - util::width(&path);
+    let room = width.saturating_sub(others);
+    if room < FEWEST_PATH_CELLS {
+        return parts::clip(spans, width);
+    }
+    spans[0].0 = util::path_end(&path, room).unwrap_or_else(|| util::truncate_left(&path, room));
+    spans
+}
+
+fn name_and_counts(file: &FileDiff, t: &Theme) -> Vec<Span> {
+    let mut spans = vec![(parts::shown_name(&file.path), bold(style(t.text, t.body)))];
+    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    if !counts.is_empty() {
+        spans.push(("   ".into(), style(t.text, t.body)));
+        spans.extend(counts);
+    }
+    spans
+}
+
+pub(super) struct TopLeft {
+    pub(super) with_words: Vec<Span>,
+    pub(super) with_chip: Vec<Span>,
+}
+
+pub(super) struct TopRight {
+    pub(super) place: Option<String>,
+    pub(super) long: Vec<Span>,
+    pub(super) short: Vec<Span>,
+}
+
+pub(super) fn fitted_top_row(
+    file: &FileDiff,
+    left: TopLeft,
+    right: TopRight,
+    width: usize,
+    t: &Theme,
+) -> Vec<Span> {
+    let no_chip = diff::path_and_counts(file, t, bold(style(t.text, t.body)));
+    let kind = diff::kind_spans(file, t)
+        .pop()
+        .map(|(said, _)| said)
+        .unwrap_or_default();
+    let place = || right.place.clone();
+    let facts = |last: &[Span]| diff::facts_at_the_right(place(), last.to_vec(), t);
+    let whole = [
+        (&left.with_words, facts(&right.long)),
+        (&left.with_words, facts(&right.short)),
+        (&left.with_chip, facts(&right.short)),
+        (&no_chip, facts(&right.short)),
+    ];
+    let look = style(t.text, t.body);
+    for (left, right) in whole {
+        if fits_beside(left, &right, width) {
+            return diff::spread(left.clone(), right, width, look);
+        }
+    }
+    for right in [facts(&right.short), facts(&[]), Vec::new()] {
+        if let Some(left) = kind_cut_to_fit(&no_chip, &right, &kind, width) {
+            return diff::spread(left, right, width, look);
+        }
+    }
+    let bare = name_and_counts(file, t);
+    match fits_beside(&bare, &[], width) {
+        true => diff::spread(bare, Vec::new(), width, look),
+        false => path_cut_first(bare, width),
+    }
+}
+
 fn tint(buf: &mut Buffer, at: Rect, from: usize, color: Color) {
     let right = at.x.saturating_add(at.width);
     for y in at.y..at.y.saturating_add(at.height) {
@@ -140,27 +242,22 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         true => file.hunks.len(),
         false => 0,
     };
-    let at_the_right = diff::facts_at_the_right(
-        app.sideways.place(),
-        diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t),
-        &t,
-    );
-    let width = usize::from(body.width);
-    let room_left = width.saturating_sub(parts::spans_width(&at_the_right) + 1);
-    let mut shown = Shown {
+    let hunk = diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t);
+    let shown = |words: bool| Shown {
         group,
         conflict,
-        words: true,
+        words,
     };
-    if parts::spans_width(&heading(file, shown, &t)) > room_left {
-        shown.words = false;
-    }
-    let top_line = diff::spread(
-        heading(file, shown, &t),
-        at_the_right,
-        usize::from(body.width),
-        style(t.text, t.body),
-    );
+    let left = TopLeft {
+        with_words: heading(file, shown(true), &t),
+        with_chip: heading(file, shown(false), &t),
+    };
+    let right = TopRight {
+        place: app.sideways.place(),
+        long: hunk.clone(),
+        short: hunk,
+    };
+    let top_line = fitted_top_row(file, left, right, usize::from(body.width), &t);
     Line::new()
         .extend(top_line)
         .draw(buf, body.x, body.y, body.width);
@@ -303,21 +400,222 @@ fn list_rows(status: &StatusState) -> Vec<ListRow> {
     rows
 }
 
-pub(super) fn top_showing(rows: &[ListRow], selected: usize, top: usize, height: usize) -> usize {
-    let Some(at) = rows.iter().position(|r| *r == ListRow::File(selected)) else {
-        return 0;
-    };
-    let lowest_top = (at + 1).saturating_sub(height);
-    if at < top {
-        let headings = rows[..at]
-            .iter()
-            .rev()
-            .take_while(|r| matches!(r, ListRow::Title(_) | ListRow::Folder(_)))
-            .count();
-        (at - headings).max(lowest_top)
-    } else {
-        top.max(lowest_top)
+const MORE_ABOVE: &str = "↑ more";
+const MORE_BELOW: &str = "↓ more";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slot<'a> {
+    Title { title: &'a str, more_above: bool },
+    Folder { name: &'a str, more_above: bool },
+    File(usize),
+    Gap,
+    MoreBelow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Window {
+    top: usize,
+    end: usize,
+    pinned: Vec<usize>,
+    below: bool,
+}
+
+impl Window {
+    fn shows(&self, at: usize) -> bool {
+        self.top <= at && at < self.end
     }
+
+    fn hides_rows_above(&self) -> bool {
+        (0..self.top).any(|row| !self.pinned.contains(&row))
+    }
+}
+
+fn is_title(row: &ListRow) -> bool {
+    matches!(row, ListRow::Title(_))
+}
+
+fn is_folder(row: &ListRow) -> bool {
+    matches!(row, ListRow::Folder(_))
+}
+
+fn headings_over(rows: &[ListRow], top: usize) -> Vec<usize> {
+    let above = &rows[..top];
+    let title = || above.iter().rposition(is_title);
+    match rows.get(top) {
+        Some(ListRow::File(_)) => title()
+            .into_iter()
+            .chain(above.iter().rposition(is_folder))
+            .collect(),
+        Some(ListRow::Folder(_)) => title().into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn laid_out(rows: &[ListRow], top: usize, height: usize) -> Window {
+    let mut pinned = headings_over(rows, top);
+    pinned.truncate(height.saturating_sub(1));
+    let room = height.saturating_sub(pinned.len()).max(1);
+    let (end, below) = match rows.len() - top {
+        left if left <= room => (rows.len(), false),
+        _ if room >= 2 => (top + room - 1, true),
+        _ => (top + room, false),
+    };
+    Window {
+        top,
+        end,
+        pinned,
+        below,
+    }
+}
+
+fn with_context(rows: &[ListRow], window: &Window, at: usize) -> bool {
+    let after = at + 1 >= rows.len() || at + 1 < window.end;
+    let before = at == 0 || at > window.top || window.pinned.contains(&(at - 1));
+    window.shows(at) && after && before
+}
+
+fn last_top(rows: &[ListRow], height: usize) -> usize {
+    let n = rows.len();
+    (n.saturating_sub(height)..n)
+        .find(|&top| rows[top] != ListRow::Gap && laid_out(rows, top, height).end == n)
+        .unwrap_or(n - 1)
+}
+
+fn following(rows: &[ListRow], at: usize, top: usize, height: usize, last: usize) -> usize {
+    let good = |top: usize| with_context(rows, &laid_out(rows, top, height), at);
+    if good(top) {
+        return top;
+    }
+    let shows = |top: usize| laid_out(rows, top, height).shows(at);
+    let tops = (at.saturating_sub(height)..=at.min(last)).filter(|&top| rows[top] != ListRow::Gap);
+    let closest = |fits: &dyn Fn(usize) -> bool| {
+        tops.clone()
+            .filter(|&candidate| fits(candidate))
+            .min_by_key(|&candidate| candidate.abs_diff(top))
+    };
+    closest(&good)
+        .or_else(|| closest(&shows))
+        .unwrap_or(at.min(last))
+}
+
+fn slot(row: &ListRow) -> Slot<'_> {
+    match row {
+        ListRow::Title(title) => Slot::Title {
+            title,
+            more_above: false,
+        },
+        ListRow::Folder(name) => Slot::Folder {
+            name,
+            more_above: false,
+        },
+        ListRow::File(i) => Slot::File(*i),
+        ListRow::Gap => Slot::Gap,
+    }
+}
+
+fn mark_more_above(slots: &mut [Slot]) {
+    let headings = slots
+        .iter()
+        .take_while(|s| matches!(s, Slot::Title { .. } | Slot::Folder { .. }))
+        .count();
+    if let Some(Slot::Title { more_above, .. } | Slot::Folder { more_above, .. }) =
+        headings.checked_sub(1).map(|last| &mut slots[last])
+    {
+        *more_above = true;
+    }
+}
+
+fn slots_of<'a>(rows: &'a [ListRow], window: &Window) -> Vec<Slot<'a>> {
+    let shown = window.pinned.iter().copied().chain(window.top..window.end);
+    let mut slots: Vec<Slot> = shown.map(|row| slot(&rows[row])).collect();
+    if window.hides_rows_above() {
+        mark_more_above(&mut slots);
+    }
+    if window.below {
+        slots.push(Slot::MoreBelow);
+    }
+    slots
+}
+
+pub(super) fn visible(
+    rows: &[ListRow],
+    selected: usize,
+    top: usize,
+    height: usize,
+) -> (usize, Vec<Slot<'_>>) {
+    let n = rows.len();
+    if height == 0 || n == 0 {
+        return (top, Vec::new());
+    }
+    if n <= height {
+        return (0, slots_of(rows, &laid_out(rows, 0, height)));
+    }
+    let last = last_top(rows, height);
+    let mut kept = top.min(last);
+    if rows[kept] == ListRow::Gap {
+        kept += 1;
+    }
+    let at = rows.iter().position(|r| *r == ListRow::File(selected));
+    let top = match at {
+        Some(at) => following(rows, at, kept, height, last),
+        None => kept,
+    };
+    let no_file_above = !rows[..top].iter().any(|r| matches!(r, ListRow::File(_)));
+    let fits_from_the_top = at.is_some_and(|at| with_context(rows, &laid_out(rows, 0, height), at));
+    let top = match no_file_above && fits_from_the_top {
+        true => 0,
+        false => top,
+    };
+    let window = laid_out(rows, top, height);
+    let from_the_top = laid_out(rows, 0, height);
+    match window.hides_rows_above() || from_the_top.end != window.end {
+        true => (window.top, slots_of(rows, &window)),
+        false => (0, slots_of(rows, &from_the_top)),
+    }
+}
+
+const BESIDE_THE_MARK: usize = 2;
+
+pub(super) fn folder_heading(name: &str, room: usize) -> String {
+    let name = parts::shown_name(name);
+    util::path_end(&name, room).unwrap_or_else(|| util::truncate_left(&name, room))
+}
+
+pub(super) fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
+    let right = match more_above {
+        true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
+        false => Vec::new(),
+    };
+    let room = match more_above {
+        true => width.saturating_sub(util::width(MORE_ABOVE) + BESIDE_THE_MARK),
+        false => width,
+    };
+    let left = vec![(folder_heading(name, room), style(t.muted, t.rail))];
+    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
+}
+
+pub(super) fn more_below(width: usize, t: &Theme) -> Line<'static> {
+    let right = vec![(MORE_BELOW.to_string(), style(t.text2, t.rail))];
+    Line::new().extend(diff::spread(
+        Vec::new(),
+        right,
+        width,
+        style(t.text, t.rail),
+    ))
+}
+
+fn with_more_above(
+    line: Line<'static>,
+    more_above: bool,
+    width: usize,
+    t: &Theme,
+) -> Line<'static> {
+    if !more_above {
+        return line;
+    }
+    let right = vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))];
+    let left = line.spans;
+    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
 }
 
 struct Columns {
@@ -519,9 +817,11 @@ fn last_line(app: &App, width: usize, t: &Theme) -> Option<Line<'static>> {
     Some(Line::new().extend(diff::spread(left, right, width, style(t.text, bg))))
 }
 
-fn progress_line(status: &StatusState, t: &Theme) -> Option<Line<'static>> {
-    let said = progress::under_way(status.doing.as_ref(), status.conflicts.len())?;
-    Some(Line::new().push(parts::shown(&said), style(t.conflict, t.rail)))
+fn progress_line(status: &StatusState, width: usize, t: &Theme) -> Option<Line<'static>> {
+    let said = parts::under_way_longest_first(status.doing.as_ref(), status.conflicts.len());
+    let fits = parts::longest_that_fits(&said, width).cloned();
+    let said = fits.or_else(|| said.last().map(|words| util::truncate(words, width)))?;
+    Some(Line::new().push(said, style(t.conflict, t.rail)))
 }
 
 fn changed_counts(status: &StatusState) -> [usize; 4] {
@@ -550,39 +850,129 @@ fn share_bar(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
     line
 }
 
-fn counts_line(status: &StatusState, t: &Theme) -> Line<'static> {
-    let [in_conflict, staged, _, new] = changed_counts(status);
-    let bg = t.rail;
-    let mut line = Line::new();
-    if in_conflict > 0 {
-        line = line
-            .push(format!("{in_conflict} in conflict"), style(t.conflict, bg))
-            .push(" · ", style(t.muted, bg));
-    }
-    line = line
-        .push(format!("{staged} staged"), style(t.add, bg))
-        .push(" · ", style(t.muted, bg))
-        .push(
-            format!("{} not staged", status.unstaged.len()),
-            style(t.modified, bg),
-        );
-    if new > 0 {
-        line = line
-            .push(" · ", style(t.muted, bg))
-            .push(format!("{new} of them new"), style(t.renamed, bg));
-    }
-    line
+const BETWEEN: &str = " · ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    Full,
+    NewInShort,
+    Short,
+    Numbers,
 }
 
-fn top_lines(app: &App, width: usize, t: &Theme) -> Vec<Line<'static>> {
-    let mut lines = vec![branch_line(app, t)];
-    lines.extend(progress_line(&app.status, t));
-    lines.extend(last_line(app, width, t));
-    if !app.status.is_empty() {
-        lines.push(share_bar(&app.status, width, t));
-        lines.push(counts_line(&app.status, t));
+struct Count {
+    n: usize,
+    words: [&'static str; 3],
+    color: Color,
+}
+
+impl Count {
+    fn said(&self, wording: Wording) -> String {
+        let words = match wording {
+            Wording::Full => self.words[0],
+            Wording::NewInShort => self.words[1],
+            Wording::Short => self.words[2],
+            Wording::Numbers => return self.n.to_string(),
+        };
+        format!("{} {words}", self.n)
     }
-    lines
+}
+
+fn counts_in(counts: &[Count], wording: Wording, t: &Theme) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for (k, count) in counts.iter().enumerate() {
+        if k > 0 {
+            spans.push((BETWEEN.to_string(), style(t.muted, t.rail)));
+        }
+        spans.push((count.said(wording), style(count.color, t.rail)));
+    }
+    spans
+}
+
+fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
+    let [in_conflict, staged, _, new] = changed_counts(status);
+    let conflict = Count {
+        n: in_conflict,
+        words: ["in conflict", "in conflict", "conflict"],
+        color: t.conflict,
+    };
+    let staged = Count {
+        n: staged,
+        words: ["staged"; 3],
+        color: t.add,
+    };
+    let not_staged = Count {
+        n: status.unstaged.len(),
+        words: ["not staged", "not staged", "not"],
+        color: t.modified,
+    };
+    let new = Count {
+        n: new,
+        words: ["of them new", "new", "new"],
+        color: t.renamed,
+    };
+    let counts: Vec<Count> = [conflict, staged, not_staged, new]
+        .into_iter()
+        .enumerate()
+        .filter(|(k, count)| count.n > 0 || matches!(k, 1 | 2))
+        .map(|(_, count)| count)
+        .collect();
+    let wordings = [
+        Wording::Full,
+        Wording::NewInShort,
+        Wording::Short,
+        Wording::Numbers,
+    ];
+    let spans = wordings
+        .into_iter()
+        .map(|wording| counts_in(&counts, wording, t))
+        .find(|spans| parts::spans_width(spans) <= width)
+        .unwrap_or_else(|| parts::clip(counts_in(&counts, Wording::Numbers, t), width));
+    Line::new().extend(spans)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TopRow {
+    Gap,
+    Bar,
+    LastCommit,
+    Branch,
+    Counts,
+    Progress,
+}
+
+fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line<'static>>> {
+    let changed = !app.status.is_empty();
+    let rows = [
+        (TopRow::Branch, Some(branch_line(app, t))),
+        (TopRow::Progress, progress_line(&app.status, width, t)),
+        (TopRow::LastCommit, last_line(app, width, t)),
+        (
+            TopRow::Bar,
+            changed.then(|| share_bar(&app.status, width, t)),
+        ),
+        (
+            TopRow::Counts,
+            changed.then(|| counts_line(&app.status, width, t)),
+        ),
+    ];
+    let mut shown: Vec<(TopRow, Option<Line<'static>>)> = rows
+        .into_iter()
+        .filter_map(|(kept, line)| line.map(|line| (kept, Some(line))))
+        .chain([(TopRow::Gap, None)])
+        .collect();
+    while shown.len() > room {
+        let Some(first_to_go) = shown
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (kept, _))| *kept)
+            .map(|(at, _)| at)
+        else {
+            break;
+        };
+        shown.remove(first_to_go);
+    }
+    shown.into_iter().map(|(_, line)| line).collect()
 }
 
 fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
@@ -592,13 +982,18 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
     let width = usize::from(area.width.saturating_sub(1));
     let mut rail = Rail::new(buf, area, t);
-    for line in top_lines(app, width, &t) {
-        rail.line(line);
+    let the_file_row = usize::from(app.status.selected().is_some());
+    let room_above = usize::from(area.height).saturating_sub(the_file_row);
+    for line in top_lines(app, width, room_above, &t) {
+        match line {
+            Some(line) => rail.line(line),
+            None => rail.blank(),
+        }
     }
-    rail.blank();
     let rows = list_rows(&app.status);
     let height = usize::from(rail.room());
-    app.status.list_scroll = top_showing(&rows, app.status.sel, app.status.list_scroll, height);
+    let (top, slots) = visible(&rows, app.status.sel, app.status.list_scroll, height);
+    app.status.list_scroll = top;
     let focused = app.status.focus == Focus::Rail;
     let files: Vec<&FileDiff> = app.status.files().collect();
     let changed = || app.status.staged.iter().chain(&app.status.unstaged);
@@ -606,30 +1001,38 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let columns = Columns::fit(width, widest);
     let largest = changed().map(|f| f.adds() + f.dels()).max().unwrap_or(0);
     let conflict_names = conflict_name_room(&app.status.conflicts, width, &columns);
-    for row in rows.iter().skip(app.status.list_scroll).take(height) {
-        match row {
-            ListRow::Title(title) => {
+    for slot in slots {
+        let line = match slot {
+            Slot::Title { title, more_above } => {
                 let group = match title.starts_with(STAGED) {
                     true => &app.status.staged,
                     false => &app.status.unstaged,
                 };
-                rail.line(title_line(title, group, &columns, &t))
+                with_more_above(
+                    title_line(title, group, &columns, &t),
+                    more_above,
+                    width,
+                    &t,
+                )
             }
-            ListRow::Folder(folder) => {
-                rail.line(Line::new().push(parts::shown_name(folder), style(t.muted, t.rail)))
-            }
-            ListRow::File(i) => {
+            Slot::Folder { name, more_above } => folder_line(name, more_above, width, &t),
+            Slot::File(i) => {
                 let mark = Mark {
-                    selected: *i == app.status.sel,
+                    selected: i == app.status.sel,
                     focused,
                 };
-                match app.status.conflicts.get(*i) {
-                    Some(entry) => rail.line(conflict_line(entry, conflict_names, mark, &t)),
-                    None => rail.line(file_line(files[*i], &columns, largest, mark, &t)),
+                match app.status.conflicts.get(i) {
+                    Some(entry) => conflict_line(entry, conflict_names, mark, &t),
+                    None => file_line(files[i], &columns, largest, mark, &t),
                 }
             }
-            ListRow::Gap => rail.blank(),
-        }
+            Slot::Gap => {
+                rail.blank();
+                continue;
+            }
+            Slot::MoreBelow => more_below(width, &t),
+        };
+        rail.line(line);
     }
 }
 
@@ -705,18 +1108,215 @@ mod tests {
     #[test]
     fn the_list_scrolls_to_keep_the_selection_and_its_headings_in_view() {
         let rows = list_rows(&status(&["a.rs", "b.rs"], &["src/c.rs", "src/d.rs"]));
-        assert_eq!(top_showing(&rows, 0, 0, 4), 0);
-        assert_eq!(top_showing(&rows, 3, 0, 4), 5, "down to the last file");
-        assert_eq!(top_showing(&rows, 2, 5, 4), 5, "already in view");
-        assert_eq!(top_showing(&rows, 2, 8, 4), 5, "up, with title and folder");
-        assert_eq!(top_showing(&rows, 2, 8, 2), 6, "no room for the title");
+        let shown = |selected: usize, top: usize, height: usize| {
+            let (top, slots) = visible(&rows, selected, top, height);
+            (top, told(&slots))
+        };
+        assert_eq!(shown(0, 0, 4), (0, words(&["staged · 2", "./", "0", "↓"])));
         assert_eq!(
-            top_showing(&rows, 1, 5, 4),
-            3,
-            "up to a file without headings"
+            shown(3, 0, 4),
+            (5, words(&["not staged · 2", "src/ ↑", "2", "3"])),
+            "down to the last file"
         );
-        assert_eq!(top_showing(&rows, 0, 5, 4), 0);
-        assert_eq!(top_showing(&rows, 9, 3, 4), 0, "nothing selected");
+        assert_eq!(
+            shown(2, 5, 4).1,
+            words(&["not staged · 2", "src/ ↑", "2", "3"]),
+            "already in view"
+        );
+        assert_eq!(
+            shown(2, 8, 2).1,
+            words(&["not staged · 2 ↑", "2"]),
+            "no room for the folder"
+        );
+        assert_eq!(shown(2, 8, 1).1, words(&["2"]), "nor for the title");
+        assert_eq!(
+            shown(1, 5, 4).1,
+            words(&["staged · 2", "./ ↑", "1", "↓"]),
+            "up to a file in the first group"
+        );
+        assert_eq!(shown(0, 5, 4), (0, words(&["staged · 2", "./", "0", "↓"])));
+        assert_eq!(shown(9, 3, 4).0, 3, "nothing selected");
+    }
+
+    fn told(slots: &[Slot]) -> Vec<String> {
+        slots
+            .iter()
+            .map(|slot| match *slot {
+                Slot::Title { title, more_above }
+                | Slot::Folder {
+                    name: title,
+                    more_above,
+                } => match more_above {
+                    true => format!("{title} ↑"),
+                    false => title.to_string(),
+                },
+                Slot::File(i) => i.to_string(),
+                Slot::Gap => String::new(),
+                Slot::MoreBelow => "↓".into(),
+            })
+            .collect()
+    }
+
+    fn words(said: &[&str]) -> Vec<String> {
+        said.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn two_groups() -> Vec<ListRow> {
+        list_rows(&status(
+            &["a.rs", "src/b.rs", "src/c.rs", "src/d.rs"],
+            &["e.rs", "src/f.rs"],
+        ))
+    }
+
+    #[test]
+    fn the_list_goes_back_to_its_top_when_only_titles_would_be_hidden_above() {
+        let unstaged: Vec<String> = (0..12).map(|n| format!("a/f{n:02}.rs")).collect();
+        let unstaged: Vec<&str> = unstaged.iter().map(String::as_str).collect();
+        let rows = list_rows(&status(&[], &unstaged));
+        let (top, slots) = visible(&rows, 0, 2, 9);
+        assert_eq!(top, 0);
+        assert!(told(&slots).iter().all(|said| !said.ends_with('↑')));
+        let (top, slots) = visible(&rows, 6, 6, 9);
+        assert_eq!(top, 6);
+        assert!(told(&slots).iter().any(|said| said.ends_with('↑')));
+    }
+
+    #[test]
+    fn the_title_and_the_folder_of_the_top_file_stay_in_view_and_hidden_rows_are_marked() {
+        let rows = two_groups();
+        let mut top = 0;
+        let mut step = |selected: usize| {
+            let (moved, slots) = visible(&rows, selected, top, 6);
+            top = moved;
+            told(&slots)
+        };
+        assert_eq!(step(0), words(&["staged · 4", "./", "0", "src/", "1", "↓"]));
+        assert_eq!(
+            step(1),
+            words(&["staged · 4", "src/ ↑", "1", "2", "3", "↓"]),
+            "one row of context below the selection"
+        );
+        assert_eq!(
+            step(2),
+            words(&["staged · 4", "src/ ↑", "1", "2", "3", "↓"])
+        );
+        assert_eq!(
+            step(3),
+            words(&["staged · 4", "src/ ↑", "2", "3", "", "↓"]),
+            "the title and the folder of the top file are pinned"
+        );
+        assert_eq!(
+            step(4),
+            words(&["not staged · 2", "./ ↑", "4", "src/", "5"]),
+            "into the next group"
+        );
+        assert_eq!(
+            step(5),
+            words(&["not staged · 2", "./ ↑", "4", "src/", "5"])
+        );
+        assert_eq!(
+            step(2),
+            words(&["staged · 4", "src/ ↑", "1", "2", "3", "↓"]),
+            "back up, with a row of context above"
+        );
+        assert_eq!(step(0), words(&["staged · 4", "./", "0", "src/", "1", "↓"]));
+        assert_eq!(top, 0);
+    }
+
+    #[test]
+    fn a_short_list_gives_up_the_folder_first_then_the_title_never_the_file() {
+        let rows = two_groups();
+        let at = |height: usize| told(&visible(&rows, 5, 0, height).1);
+        assert_eq!(at(5), words(&["not staged · 2", "./ ↑", "4", "src/", "5"]));
+        assert_eq!(at(3), words(&["not staged · 2", "src/ ↑", "5"]));
+        assert_eq!(at(2), words(&["not staged · 2 ↑", "5"]));
+        assert_eq!(at(1), words(&["5"]));
+        assert_eq!(at(0), Vec::<String>::new());
+    }
+
+    fn heads_of(rows: &[ListRow], file: usize) -> (Option<&str>, Option<&str>) {
+        let at = rows.iter().position(|r| *r == ListRow::File(file)).unwrap();
+        let title = rows[..at].iter().rev().find_map(|r| match r {
+            ListRow::Title(title) => Some(title.as_str()),
+            _ => None,
+        });
+        let folder = rows[..at].iter().rev().find_map(|r| match r {
+            ListRow::Folder(name) => Some(name.as_str()),
+            _ => None,
+        });
+        (title, folder)
+    }
+
+    fn heads_above(slots: &[Slot], at: usize) -> (Option<String>, Option<String>) {
+        let title = slots[..at].iter().rev().find_map(|s| match s {
+            Slot::Title { title, .. } => Some(title.to_string()),
+            _ => None,
+        });
+        let folder = slots[..at].iter().rev().find_map(|s| match s {
+            Slot::Folder { name, .. } => Some(name.to_string()),
+            _ => None,
+        });
+        (title, folder)
+    }
+
+    #[test]
+    fn any_selected_file_is_shown_under_its_group_and_folder_at_any_height() {
+        let lists: [(&[&str], &[&str]); 4] = [
+            (
+                &["a.rs", "src/b.rs", "src/c.rs", "src/d.rs"],
+                &["e.rs", "src/f.rs"],
+            ),
+            (&[], &["x/1", "x/2", "x/3", "x/4", "x/5", "y/6", "y/7"]),
+            (&["only.rs"], &[]),
+            (
+                &["a/b/c/d.rs", "a/b/e.rs", "a-b/f.rs", "z.rs"],
+                &["z.rs", "a/z.rs"],
+            ),
+        ];
+        for (staged, unstaged) in lists {
+            let state = status(staged, unstaged);
+            let rows = list_rows(&state);
+            let files = staged.len() + unstaged.len();
+            for height in 0..rows.len() + 2 {
+                for selected in 0..files {
+                    for before in 0..rows.len() + 2 {
+                        let (top, slots) = visible(&rows, selected, before, height);
+                        let says = told(&slots);
+                        assert!(slots.len() <= height, "{says:?} {height}");
+                        if height == 0 {
+                            continue;
+                        }
+                        let at = slots.iter().position(|s| *s == Slot::File(selected));
+                        let at = at.unwrap_or_else(|| panic!("{says:?} {height}"));
+                        let shown: Vec<usize> = slots
+                            .iter()
+                            .filter_map(|s| match s {
+                                Slot::File(i) => Some(*i),
+                                _ => None,
+                            })
+                            .collect();
+                        assert!(shown.windows(2).all(|w| w[1] == w[0] + 1), "{says:?}");
+                        let below = slots.iter().position(|s| *s == Slot::MoreBelow);
+                        assert!(below.is_none_or(|b| b + 1 == slots.len()), "{says:?}");
+                        let (title, folder) = heads_of(&rows, selected);
+                        let (shown_title, shown_folder) = heads_above(&slots, at);
+                        if height >= 2 {
+                            assert_eq!(shown_title.as_deref(), title, "{says:?} {height}");
+                        }
+                        if height >= 3 {
+                            assert_eq!(shown_folder.as_deref(), folder, "{says:?} {height}");
+                        }
+                        if height >= 4 {
+                            let hidden = slots.len() - usize::from(below.is_some()) < rows.len();
+                            let marked = says.iter().any(|s| s.ends_with('↑')) || below.is_some();
+                            assert_eq!(hidden, marked, "{says:?} {height}");
+                        }
+                        let again = visible(&rows, selected, top, height);
+                        assert_eq!(again, (top, slots), "steady at {height}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -192,7 +192,9 @@ deleted) and its last commit with its age; a detached `HEAD` and a repository
 with no commits yet say so. Then one bar splits what changed into files in
 conflict (orange), staged (green), not staged (yellow) and new files
 (blue-green), and a line counts them: `3 staged · 3 not staged · 1 of them
-new`. A clean tree has no bar. A bare repository has no working folder, and
+new`. When the list is narrow the line shortens and keeps every number whole:
+`3 staged · 3 not staged · 1 new`, then `3 staged · 3 not · 1 new`, then
+`3 · 3 · 1` in the same colours. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
@@ -204,6 +206,14 @@ against the largest change in the lists. A file that is partly staged is in
 both lists, each time with its own diff. `j` and `k` move through both lists,
 `tab` or `l` steps into the selected file's diff and `esc` comes back. `2` to
 `5` switch to Review, History, Branches and Worktrees.
+
+When the lists are taller than the pane, they follow the selected file and
+keep a row of room above and below it. The first rows always name the group
+and the folder of the top file, as in `not staged · 3` and `src/`; `↑ more`
+at their right says there are rows above, and `↓ more` on the last row that
+there are rows below. A long folder keeps its end, `…/d38/d39/`. In a very
+short pane the folder goes first, then the group's title, and the selected
+file always stays.
 
 `space` stages the selected file, or unstages it when it is in the staged
 list. In the diff, `]` and `[` move between hunks, the heading of the hunk
@@ -218,7 +228,10 @@ Every diff in the Git popup looks the same: in Status, Review, an opened
 commit, the history of a file and blame. The top line names the file and the
 lines it adds and removes; in Status a chip says `staged`, `not staged`,
 `untracked` or `in conflict · both changed`, and the right end says `hunk 2 of 4` (in Review, `✓ 1 of 4
-reviewed`). Each hunk starts with a heading in blue-green: the function git
+reviewed`). When the pane is narrow, the file's name and its counts stay:
+`✓ 1 of 4 reviewed` becomes `✓ 1/4`, the chip loses its words and then goes,
+long words about what changed are cut, then `hunk 2 of 4` or `✓ 1/4` goes,
+then the place in a long line, and only then is the name cut at its start. Each hunk starts with a heading in blue-green: the function git
 names for it and the lines it covers, as in `@@ fn render · 120–148`, or
 `@@ lines 1–12` when git names none. Each line has two muted numbers, its line
 in the old file and in the new one, then `−` or `+`, then the code in the
@@ -291,6 +304,11 @@ files in conflict`, `rebasing feat/graph onto main · 2 of 5`,
 `cherry-picking 1a2b3c4`, `reverting 1a2b3c4` or `bisecting`. codeMap reads
 this from the worktree's own git folder, so each worktree of a repository
 shows its own. During a rebase the branch row names the branch being rebased.
+When the row is narrow, a rebase gives up `onto main` first, then the
+branch name is cut in its middle and then left out, and only then do the
+words beside the count of files shorten, to `2 in conflict` and `2 conflict`;
+then the step reads `2/5`, and last only the count stays. No number is ever
+cut. Worktrees and Branches shorten what is under way in the same steps.
 
 Files in conflict get their own list, **in conflict**, above **staged**. Each
 is marked `U` and says what happened to it: both changed, both added, both
@@ -314,8 +332,9 @@ your draft is empty; a merge commit gets both parents. A rebase goes on in a
 terminal with `git rebase --continue`, and `c` says so. codeMap never
 aborts, continues or skips for you.
 
-Review marks the same files with `U` and their state, counts them under its
-bar, and does not mark their hunks reviewed.
+Review lists the same files with `U` and their state, also a file that does
+not differ from `HEAD`, counts them under its bar as Status does, and does not
+mark them reviewed until they are resolved.
 
 ## Review
 
@@ -324,12 +343,15 @@ bar, and does not mark their hunks reviewed.
 The agent's last turn, file by file and hunk by hunk, on the `review` tab.
 The list starts with the agents in this worktree and what each changed. Under
 them, `this turn · 3 files` says what counts, `reviewed 2 of 8 hunks` how far
-you are, and a bar fills with green as you go. Each file ends with how many of
+you are, and a bar fills with green as you go. What counts and the number of
+files stay whole; in a narrow popup the hunks reviewed give way first, to
+`2 of 8 hunks`, `2 of 8`, `2/8`, then nothing. Each file ends with how many of
 its hunks you reviewed, `✓ 3/3` in green once all are. The files are listed
 folder by folder, as in Status, and every key that moves between files goes
 down and up the list in that order. When there are more files than rows, the
 list follows the selected file: its top row names the folder, `↑ more` says
-there are files above and `↓ more` that there are files below. In a narrow
+there are files above and `↓ more` that there are files below. A long folder
+keeps its end, `…/d38/d39/`. In a narrow
 popup names of up to 24 letters keep their room: the reviewed hunks give way
 first, then the counts. A longer name takes no more than that, so at full size
 every file keeps its counts and reviewed hunks; a name too long for the room

@@ -280,16 +280,66 @@ pub fn under_way(doing: Option<&Doing>, in_conflict: usize) -> Option<String> {
     both_or_either(doing.map(Doing::words), files)
 }
 
+const FEWEST_NAME_CELLS: usize = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    InFull,
+    WithoutOnto,
+    NameCutTo(usize),
+    WithoutName,
+    StepInShort,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Files {
+    InFull,
+    InConflict,
+    Conflict,
+}
+
+fn files_said(in_conflict: usize, files: Files) -> Option<String> {
+    match (in_conflict, files) {
+        (0, _) => None,
+        (n, Files::InFull) => Some(util::plural(n, "file in conflict", "files in conflict")),
+        (n, Files::InConflict) => Some(format!("{n} in conflict")),
+        (n, Files::Conflict) => Some(format!("{n} conflict")),
+    }
+}
+
+fn name_cuts(doing: Option<&Doing>) -> Vec<Said> {
+    let widest = doing
+        .and_then(Doing::name)
+        .map_or(0, |name| util::width(&name));
+    (FEWEST_NAME_CELLS..widest)
+        .rev()
+        .map(Said::NameCutTo)
+        .collect()
+}
+
 pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec<String> {
-    let count = (in_conflict > 0).then(|| format!("{in_conflict} in conflict"));
-    let verb = doing.map(|d| d.verb().to_string());
-    let brief = both_or_either(verb.clone(), count.clone());
-    let mut said: Vec<String> = [under_way(doing, in_conflict), brief, count.or(verb)]
+    let said = |how: Said, files: Files| {
+        both_or_either(doing.map(|d| d.said(how)), files_said(in_conflict, files))
+    };
+    let named = [Said::InFull, Said::WithoutOnto]
         .into_iter()
-        .flatten()
-        .collect();
-    said.dedup();
-    said
+        .chain(name_cuts(doing))
+        .chain([Said::WithoutName])
+        .map(|how| said(how, Files::InFull));
+    let shorter = [
+        said(Said::WithoutName, Files::InConflict),
+        said(Said::WithoutName, Files::Conflict),
+        said(Said::StepInShort, Files::Conflict),
+    ];
+    let count = files_said(in_conflict, Files::InConflict);
+    let last = count.or_else(|| doing.map(|d| d.verb().to_string()));
+    let mut kept: Vec<String> = Vec::new();
+    for words in named.chain(shorter).chain([last]).flatten() {
+        if !kept.contains(&words) {
+            kept.push(words);
+        }
+    }
+    kept
 }
 
 impl Doing {
@@ -319,6 +369,41 @@ impl Doing {
             Doing::Reverting { commit: Some(c) } => format!("reverting {c}"),
             Doing::Reverting { commit: None } => "reverting".to_string(),
             Doing::Bisecting => "bisecting".to_string(),
+        }
+    }
+
+    fn name(&self) -> Option<String> {
+        match self {
+            Doing::Merging { with } if !with.is_empty() => Some(joined(with)),
+            Doing::Rebasing { branch, .. } => branch.clone(),
+            Doing::CherryPicking { commit } | Doing::Reverting { commit } => commit.clone(),
+            _ => None,
+        }
+    }
+
+    fn step(&self) -> Option<Step> {
+        match self {
+            Doing::Rebasing { step, .. } | Doing::Applying { step } => *step,
+            _ => None,
+        }
+    }
+
+    fn said(&self, how: Said) -> String {
+        let step = match (self.step(), how) {
+            (None, _) => String::new(),
+            (Some(step), Said::StepInShort) => format!(" {}/{}", step.at, step.of),
+            (Some(step), _) => format!(" · {} of {}", step.at, step.of),
+        };
+        let name = match (self.name(), how) {
+            (Some(name), Said::WithoutOnto) => format!(" {name}"),
+            (Some(name), Said::NameCutTo(cells)) => {
+                format!(" {}", util::truncate_middle(&name, cells))
+            }
+            _ => String::new(),
+        };
+        match how {
+            Said::InFull => self.words(),
+            _ => format!("{}{name}{step}", self.verb()),
         }
     }
 
@@ -528,7 +613,9 @@ mod tests {
             under_way_longest_first(Some(&merging), 1),
             [
                 "merging other · 1 file in conflict",
+                "merging · 1 file in conflict",
                 "merging · 1 in conflict",
+                "merging · 1 conflict",
                 "1 in conflict"
             ]
         );
@@ -539,7 +626,13 @@ mod tests {
         };
         assert_eq!(
             under_way_longest_first(Some(&rebasing), 0),
-            ["rebasing topic onto main · 1 of 2", "rebasing"]
+            [
+                "rebasing topic onto main · 1 of 2",
+                "rebasing topic · 1 of 2",
+                "rebasing · 1 of 2",
+                "rebasing 1/2",
+                "rebasing"
+            ]
         );
         assert_eq!(
             under_way_longest_first(Some(&Doing::Bisecting), 0),
@@ -547,10 +640,42 @@ mod tests {
         );
         assert_eq!(
             under_way_longest_first(None, 3),
-            ["3 files in conflict", "3 in conflict"]
+            ["3 files in conflict", "3 in conflict", "3 conflict"]
         );
         assert!(under_way_longest_first(None, 0).is_empty());
         assert_eq!(under_way(None, 0), None);
+    }
+
+    #[test]
+    fn a_rebase_gives_up_its_base_then_the_middle_of_its_branch_and_keeps_the_numbers() {
+        let rebasing = Doing::Rebasing {
+            branch: some("feature/a-long-branch"),
+            onto: some("main"),
+            step: Some(Step { at: 25, of: 50 }),
+        };
+        let said = under_way_longest_first(Some(&rebasing), 1);
+        assert_eq!(
+            said[..3],
+            [
+                "rebasing feature/a-long-branch onto main · 25 of 50 · 1 file in conflict",
+                "rebasing feature/a-long-branch · 25 of 50 · 1 file in conflict",
+                "rebasing feature/a-…ng-branch · 25 of 50 · 1 file in conflict",
+            ]
+        );
+        assert!(said.contains(&"rebasing fe…ch · 25 of 50 · 1 file in conflict".to_string()));
+        assert!(!said.iter().any(|words| words.contains("rebasing f…h")));
+        assert_eq!(
+            said[said.len() - 5..],
+            [
+                "rebasing · 25 of 50 · 1 file in conflict",
+                "rebasing · 25 of 50 · 1 in conflict",
+                "rebasing · 25 of 50 · 1 conflict",
+                "rebasing 25/50 · 1 conflict",
+                "1 in conflict",
+            ]
+        );
+        let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
+        assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
     }
 
     #[test]

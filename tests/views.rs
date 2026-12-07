@@ -12347,7 +12347,15 @@ fn a_stopped_rebase_names_the_branch_and_leaves_going_on_to_a_terminal() {
         .find(|l| l.contains("HEAD detached"))
         .unwrap_or_default();
     assert!(branch_row.contains(" feat/graph "), "{t}");
-    assert!(t.contains("rebasing feat/graph onto main · 1 of 1"), "{t}");
+    assert!(
+        t.contains("rebasing feat/graph · 1 of 1 · 1 file in conflict"),
+        "{t}"
+    );
+    let wide = ui::buffer_text(&draw(&mut app, 66, 24));
+    assert!(
+        wide.contains("rebasing feat/graph onto main · 1 of 1 · 1 file in conflict"),
+        "{wide}"
+    );
     key(&mut app, KeyCode::Char('c'));
     let going_on = "rebasing: go on with git rebase --continue in a terminal";
     assert_eq!(app.message.take().as_deref(), Some(going_on));
@@ -12409,26 +12417,29 @@ fn review_marks_a_file_in_conflict_and_keeps_it_from_being_marked_reviewed() {
     let (repo, state) = merge_stopped();
     let mut app = app_at(repo.path(), &state, View::Changes);
     let t = text(&mut app);
-    for shown in [
-        "U f.txt",
-        "1 file in conflict",
-        "in conflict · both changed",
-        "A h.txt",
-    ] {
+    for shown in ["U both.txt", "U f.txt", "2 files in conflict", "A h.txt"] {
         assert!(t.contains(shown), "{shown:?}\n{t}");
     }
     let conflict = dracula().conflict;
     assert_eq!(cell_at(&mut app, "U f.txt").map(|c| c.0), Some(conflict));
     assert_eq!(
-        cell_at(&mut app, "1 file in conflict").map(|c| c.0),
+        cell_at(&mut app, "2 files in conflict").map(|c| c.0),
         Some(conflict)
     );
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(
         app.message.take().as_deref(),
+        Some("both.txt is in conflict: resolve it first, then review it")
+    );
+    key(&mut app, KeyCode::Char('}'));
+    assert!(text(&mut app).contains("in conflict · both changed"));
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        app.message.take().as_deref(),
         Some("f.txt is in conflict: resolve it first, then review it")
     );
-    assert_eq!(app.reviewed_count(0), (0, 1));
+    let f = app.diffs.iter().position(|d| d.path == "f.txt").unwrap();
+    assert_eq!(app.reviewed_count(f), (0, 1));
 }
 
 #[test]
@@ -13594,17 +13605,20 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
         "{t}"
     );
     let row = row_with(&t, "● linkedb");
-    assert!(row.contains("no upstream  1 in conflict"), "{t}");
+    assert!(row.contains("no upstream  merging · 1 conflict"), "{t}");
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
         Some(theme.conflict)
     );
-    assert_eq!(colour_at(&mut app, "1 in conflict"), Some(theme.conflict));
+    assert_eq!(
+        colour_at(&mut app, "merging · 1 conflict"),
+        Some(theme.conflict)
+    );
     for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
         let frame = text_at(&mut app, w, h);
         let row = row_with(&frame, "● linkedb");
-        assert!(row.contains("in conflict"), "{w}x{h}\n{frame}");
+        assert!(row.contains(" conflict"), "{w}x{h}\n{frame}");
         for row in frame.lines() {
             assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
         }
@@ -13612,7 +13626,7 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
     key(&mut app, KeyCode::Tab);
     let beside = text_at(&mut app, 60, 12);
     assert!(
-        row_with(&beside, "linkedb   current branch").contains("merging · 1 in conflict"),
+        row_with(&beside, "linkedb   current branch").contains("merging · 1 file in conflict"),
         "{beside}"
     );
     let below = text_at(&mut app, 40, 8);
@@ -13822,5 +13836,488 @@ fn the_commit_box_counts_the_lines_before_the_last_the_same_at_every_width() {
             rows[at + 1].contains("the hook said no"),
             "{w}x{h}\n{frame}"
         );
+    }
+}
+
+fn status_list_at(app: &mut App, w: u16, h: u16) -> (Vec<String>, usize) {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    let active = app.theme.active_row;
+    let rows: Vec<String> = (rail.y..rail.y + rail.height)
+        .map(|y| rail_text_row(&buf, rail, y))
+        .collect();
+    let selected = (rail.y..rail.y + rail.height)
+        .position(|y| buf[(rail.x + 2, y)].bg == active)
+        .unwrap_or_else(|| panic!("no file is drawn selected at {w}x{h}\n{}", rows.join("\n")));
+    (rows, selected)
+}
+
+fn without_marks(row: &str) -> String {
+    row.replace("↑ more", "").trim().to_string()
+}
+
+fn names_the_file(row: &str, name: &str) -> bool {
+    row.split_whitespace().nth(1) == Some(name)
+}
+
+fn group_title_of(app: &App) -> &'static str {
+    match (
+        app.status.selected_conflict().is_some(),
+        app.status.selected_is_staged(),
+    ) {
+        (true, _) => "in conflict · ",
+        (false, true) => "staged · ",
+        (false, false) => "not staged · ",
+    }
+}
+
+fn folder_of(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/"),
+        None => "./".to_string(),
+    }
+}
+
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+struct Drawn {
+    title: bool,
+    folder: bool,
+    more_above: bool,
+    more_below: bool,
+    hidden_above: bool,
+    hidden_below: bool,
+}
+
+fn the_selected_file_is_drawn_under_its_headings(app: &mut App, w: u16, h: u16) -> Drawn {
+    let (rows, at) = status_list_at(app, w, h);
+    let shown = rows.join("\n");
+    let path = app.status.selected().unwrap().path.clone();
+    assert!(names_the_file(&rows[at], name_of(&path)), "{path}\n{shown}");
+    let above = &rows[..at];
+    let title = above
+        .iter()
+        .rposition(|r| r.trim_start().starts_with(group_title_of(app)));
+    let folder = above
+        .iter()
+        .rposition(|r| without_marks(r) == folder_of(&path));
+    if let (Some(title), Some(folder)) = (title, folder) {
+        assert!(title < folder, "{path}\n{shown}");
+        for between in &rows[folder + 1..at] {
+            assert!(!without_marks(between).ends_with('/'), "{path}\n{shown}");
+        }
+    }
+    let first = app.status.files().next().unwrap().path.clone();
+    let last = app.status.files().last().unwrap().path.clone();
+    let drawn = |path: &str| rows.iter().any(|r| names_the_file(r, name_of(path)));
+    let titled = |title: &str| rows.iter().any(|r| r.trim_start().starts_with(title));
+    let first_title = match app.status.conflicts.is_empty() {
+        true => "staged · ",
+        false => "in conflict · ",
+    };
+    let first_folder = rows.iter().any(|r| without_marks(r) == folder_of(&first));
+    let all_above = drawn(&first) && titled(first_title) && first_folder;
+    let all_below = match app.status.unstaged.is_empty() {
+        true => titled("not staged · "),
+        false => drawn(&last),
+    };
+    let more_above = rows.iter().any(|r| r.contains("↑ more"));
+    let more_below = rows.iter().any(|r| r.trim() == "↓ more");
+    assert!(!more_above || !all_above, "{path}\n{shown}");
+    assert!(!more_below || !all_below, "{path}\n{shown}");
+    Drawn {
+        title: title.is_some(),
+        folder: folder.is_some(),
+        more_above,
+        more_below,
+        hidden_above: !all_above,
+        hidden_below: !all_below,
+    }
+}
+
+fn the_list_follows_with_room_around_the_selection(app: &mut App, w: u16, h: u16) {
+    let drawn = the_selected_file_is_drawn_under_its_headings(app, w, h);
+    assert!(drawn.title && drawn.folder, "at {w}x{h}");
+    assert_eq!(drawn.more_above, drawn.hidden_above, "at {w}x{h}");
+    assert_eq!(drawn.more_below, drawn.hidden_below, "at {w}x{h}");
+    let (rows, at) = status_list_at(app, w, h);
+    if let Some(more) = rows.iter().position(|r| r.trim() == "↓ more") {
+        assert!(at + 1 < more, "no room below\n{}", rows.join("\n"));
+    }
+}
+
+fn three_folders_changed() -> (TempDir, TempDir) {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for folder in ["a", "b", "c"] {
+        for n in 0..6 {
+            files.push((format!("{folder}/{folder}{n}.txt"), "one\n".to_string()));
+        }
+    }
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let repo = repo_with(&listed);
+    let p = repo.path();
+    commits_as_test(p);
+    for (path, _) in &files {
+        write(p, path, "one\ntwo\n");
+    }
+    write(p, "new0.txt", "new\n");
+    write(p, "new1.txt", "new\n");
+    git(p, &["add", "a"]);
+    (repo, TempDir::new("three-folders-state"))
+}
+
+#[test]
+fn status_keeps_the_group_title_and_the_folder_of_the_top_file_in_view_while_it_scrolls() {
+    let (repo, state) = three_folders_changed();
+    let mut app = work_app(repo.path(), &state);
+    let (w, h) = (100, 16);
+    let files = app.status.len();
+    key(&mut app, KeyCode::Char('g'));
+    for _ in 0..files {
+        the_list_follows_with_room_around_the_selection(&mut app, w, h);
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let at_the_end = the_selected_file_is_drawn_under_its_headings(&mut app, w, h);
+    assert!(at_the_end.more_above && !at_the_end.more_below);
+    for _ in 0..files {
+        the_list_follows_with_room_around_the_selection(&mut app, w, h);
+        key(&mut app, KeyCode::Char('k'));
+    }
+    let at_the_top = the_selected_file_is_drawn_under_its_headings(&mut app, w, h);
+    assert!(!at_the_top.more_above && at_the_top.more_below);
+    let control = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let moves = [
+        KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
+        control('d'),
+        control('d'),
+        control('u'),
+        KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Home, KeyModifiers::NONE),
+    ];
+    for pressed in moves {
+        keys::handle(&mut app, pressed);
+        the_list_follows_with_room_around_the_selection(&mut app, w, h);
+    }
+}
+
+#[test]
+fn status_keeps_its_headings_after_a_write_reads_the_list_again() {
+    let (repo, state) = three_folders_changed();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let (w, h) = (100, 16);
+    select(&mut app, "b/b3.txt", false);
+    the_list_follows_with_room_around_the_selection(&mut app, w, h);
+    key(&mut app, KeyCode::Char(' '));
+    assert!(git(p, &["diff", "--cached", "--name-only"]).contains("b/b3.txt"));
+    the_list_follows_with_room_around_the_selection(&mut app, w, h);
+
+    select(&mut app, "new1.txt", false);
+    key(&mut app, KeyCode::Char('x'));
+    key(&mut app, KeyCode::Char('y'));
+    assert!(!p.join("new1.txt").exists());
+    the_list_follows_with_room_around_the_selection(&mut app, w, h);
+
+    key(&mut app, KeyCode::Char('G'));
+    type_commit(&mut app, "test: commit what is staged");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.commit.open, "{:?}", app.message);
+    assert!(app.status.staged.is_empty());
+    the_list_follows_with_room_around_the_selection(&mut app, w, h);
+    key(&mut app, KeyCode::Char('g'));
+    the_list_follows_with_room_around_the_selection(&mut app, w, h);
+}
+
+#[test]
+fn a_short_status_list_gives_up_the_folder_then_the_title_and_never_the_file() {
+    let (repo, state) = three_folders_changed();
+    let mut app = work_app(repo.path(), &state);
+    let sizes = (8..=16)
+        .map(|h| (100, h))
+        .chain([(NARROW_W, 12), (40, 8), (40, 10), (60, 9)]);
+    for (w, h) in sizes {
+        key(&mut app, KeyCode::Char('g'));
+        for _ in 0..app.status.len() {
+            let drawn = the_selected_file_is_drawn_under_its_headings(&mut app, w, h);
+            assert!(
+                !drawn.folder || drawn.title,
+                "the title went first at {w}x{h}"
+            );
+            key(&mut app, KeyCode::Char('j'));
+        }
+    }
+    key(&mut app, KeyCode::Char('G'));
+    let drawn = the_selected_file_is_drawn_under_its_headings(&mut app, NARROW_W, 12);
+    assert!(drawn.title && drawn.more_above);
+}
+
+fn kept_rows(rows: &[String]) -> [bool; 5] {
+    let any = |found: &dyn Fn(&str) -> bool| rows.iter().any(|r| found(r));
+    [
+        any(&|r| r.contains("merging other")),
+        any(&|r| r.contains("in conflict · 1 staged")),
+        any(&|r| r.contains("no upstream")),
+        any(&|r| r.trim_start().starts_with("last ")),
+        any(&|r| !r.trim().is_empty() && r.trim().chars().all(|c| c == '█')),
+    ]
+}
+
+#[test]
+fn the_top_of_status_gives_way_row_by_row_and_keeps_the_selected_file() {
+    let (repo, state) = merge_stopped();
+    let mut app = work_app(repo.path(), &state);
+    let mut seen_all = false;
+    for h in 8..=18 {
+        let rows = rail_rows_at(&mut app, W, h);
+        let kept = kept_rows(&rows);
+        for (higher, lower) in (0..kept.len()).zip(1..kept.len()) {
+            assert!(
+                kept[higher] || !kept[lower],
+                "row {lower} stayed over row {higher} at height {h}\n{}",
+                rows.join("\n")
+            );
+        }
+        seen_all |= kept.iter().all(|k| *k);
+        the_selected_file_is_drawn_under_its_headings(&mut app, W, h);
+    }
+    assert!(seen_all);
+}
+
+fn fg_in_row(app: &mut App, w: u16, h: u16, row_text: &str, shown: &str) -> Color {
+    let buf = draw(app, w, h);
+    let frame = ui::buffer_text(&buf);
+    let (y, line) = frame
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(row_text))
+        .unwrap_or_else(|| panic!("{row_text:?} at {w}x{h}\n{frame}"));
+    let start = line.find(row_text).unwrap() + row_text.find(shown).unwrap();
+    let x = line[..start].chars().count() as u16;
+    buf[(x, y as u16)].fg
+}
+
+#[test]
+fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_whole() {
+    let (repo, state) = merge_stopped();
+    let mut app = work_app(repo.path(), &state);
+    let whole = "2 in conflict · 1 staged · 0 not staged";
+    let short = "2 conflict · 1 staged · 0 not";
+    let merging = "merging other · 2 files in conflict";
+    let steps = [
+        (W, whole, merging),
+        (100, short, "merging · 2 files in conflict"),
+        (70, "2 · 1 · 0", "merging · 2 in conflict"),
+        (NARROW_W, whole, merging),
+        (40, short, merging),
+    ];
+    for (w, counts, progress) in steps {
+        let rows = rail_rows_at(&mut app, w, 30);
+        let has = |said: &str| rows.iter().any(|r| r.trim() == said);
+        assert!(has(counts), "{counts:?} at {w}\n{}", rows.join("\n"));
+        assert!(has(progress), "{progress:?} at {w}\n{}", rows.join("\n"));
+    }
+    let t = dracula();
+    for (number, color) in [("2", t.conflict), ("1", t.add), ("0", t.modified)] {
+        assert_eq!(fg_in_row(&mut app, 70, 30, " 2 · 1 · 0", number), color);
+    }
+}
+
+fn rebase_stopped_on(branch: &str) -> (TempDir, TempDir) {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", branch]);
+    write(p, "f.txt", "a\nFEAT\nc\n");
+    git(p, &["commit", "-q", "-am", "feat"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.txt", "a\nMAIN\nc\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    git(p, &["checkout", "-q", branch]);
+    assert!(!git_output(p, &["rebase", "main"]).status.success());
+    (repo, TempDir::new("long-rebase-state"))
+}
+
+#[test]
+fn a_rebase_gives_up_its_base_then_the_middle_of_the_branch_and_keeps_the_numbers() {
+    let branch = "feature/a-rather-long-branch-name-for-the-rebase-that-goes-on";
+    let (repo, state) = rebase_stopped_on(branch);
+    let mut app = work_app(repo.path(), &state);
+    let progress_at = |app: &mut App, w: u16| {
+        rail_rows_at(app, w, 30)
+            .into_iter()
+            .find(|r| r.trim_start().starts_with("rebasing"))
+            .map(|r| r.trim().to_string())
+            .unwrap_or_else(|| panic!("no progress row at {w}"))
+    };
+    for w in [66, W, 180] {
+        let said = progress_at(&mut app, w);
+        let (doing, rest) = said.split_once(" · 1 of 1").expect("the step is whole");
+        assert_eq!(rest, " · 1 file in conflict", "{said}");
+        let name = doing.strip_prefix("rebasing ").expect(&said);
+        let (start, end) = name.split_once('…').expect(&said);
+        assert!(branch.starts_with(start) && branch.ends_with(end), "{said}");
+        assert!(!said.contains("onto"), "{said}");
+    }
+    assert_eq!(
+        progress_at(&mut app, 100),
+        "rebasing · 1 of 1 · 1 in conflict"
+    );
+    assert_eq!(progress_at(&mut app, 70), "rebasing 1/1 · 1 conflict");
+    for w in [40, 120] {
+        assert_eq!(
+            progress_at(&mut app, w),
+            "rebasing · 1 of 1 · 1 file in conflict"
+        );
+    }
+}
+
+#[test]
+fn a_long_folder_keeps_its_end_in_status_and_review() {
+    let deep: String = (0..40).map(|n| format!("d{n:02}/")).collect();
+    let file = format!("{deep}deep.txt");
+    let repo = repo_with(&[(file.as_str(), "one\n"), ("top.txt", "one\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, &file, "one\ntwo\n");
+    write(p, "top.txt", "one\ntwo\n");
+    let state = TempDir::new("deep-folder-state");
+    for view in [View::Status, View::Changes] {
+        let mut app = app_at(p, &state, view);
+        app.changes.focus = Focus::Rail;
+        for w in [W, 100, 70, NARROW_W, 40] {
+            let rows = rail_rows_at(&mut app, w, 30);
+            let heading = rows
+                .iter()
+                .map(|r| without_marks(r))
+                .find(|r| r.ends_with("d39/"))
+                .unwrap_or_else(|| panic!("{view:?} at {w}\n{}", rows.join("\n")));
+            assert!(heading.starts_with("…/d"), "{view:?} at {w}: {heading}");
+            assert!(heading.ends_with("/d38/d39/"), "{view:?} at {w}: {heading}");
+        }
+    }
+}
+
+#[test]
+fn review_lists_a_file_in_conflict_with_no_change_and_counts_as_status_does() {
+    let (repo, state) = merge_stopped();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    assert_eq!(app.status.conflicts.len(), 2);
+    let rows = rail_rows_at(&mut app, W, H);
+    let shown = rows.join("\n");
+    assert!(shown.contains("2 files in conflict"), "{shown}");
+    let both = rows.iter().find(|r| r.contains("both.txt")).expect(&shown);
+    assert!(both.trim_start().starts_with("U both.txt"), "{shown}");
+    assert!(both.ends_with("deleted by them"), "{shown}");
+    assert_eq!(
+        fg_in_row(&mut app, W, H, "U both.txt", "U"),
+        dracula().conflict
+    );
+    assert_eq!(selected_review_path(&app), "both.txt");
+    let body = text(&mut app);
+    assert!(body.contains("their side deleted it"), "{body}");
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.changes.focus, Focus::Rail);
+    let mut walked = vec![selected_review_path(&app)];
+    for pressed in ['j', 'j', 'k', 'k'] {
+        key(&mut app, KeyCode::Char(pressed));
+        walked.push(selected_review_path(&app));
+    }
+    assert_eq!(
+        walked,
+        ["both.txt", "f.txt", "h.txt", "f.txt", "both.txt"].map(String::from)
+    );
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("both.txt is in conflict: resolve it first, then review it")
+    );
+    key(&mut app, KeyCode::Char('1'));
+    let status = rail_rows_at(&mut app, W, H).join("\n");
+    assert!(status.contains("2 in conflict · 1 staged"), "{status}");
+}
+
+fn review_title_row(rows: &[String], said: &str) -> String {
+    rows.iter()
+        .find(|r| r.trim_start().starts_with(said))
+        .map(|r| r.trim().to_string())
+        .unwrap_or_else(|| panic!("{said:?} is not whole\n{}", rows.join("\n")))
+}
+
+#[test]
+fn review_keeps_what_it_compares_and_the_number_of_files_whole_and_the_progress_gives_way() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let widths: Vec<u16> = (70..=160).step_by(10).chain([164]).collect();
+    for files in [1usize, 30, 1000] {
+        let listed: Vec<codemap::git::FileDiff> = (0..files)
+            .map(|n| changed_by(&format!("f{n:04}.txt"), "M", &[(1, 1)]))
+            .collect();
+        let hunks = codemap::util::plural(files, "hunk", "hunks");
+        let progress = [
+            String::new(),
+            format!("reviewed 0 of {hunks}"),
+            format!("0 of {hunks}"),
+            format!("0 of {files}"),
+            format!("0/{files}"),
+        ];
+        for noun in ["this turn", "this session", "since HEAD", ""] {
+            review_reads(&mut app, listed.clone());
+            app.scope_info.noun = noun.to_string();
+            let what = match noun {
+                "" => "changes",
+                noun => noun,
+            };
+            let said = format!("{what} · {}", codemap::util::plural(files, "file", "files"));
+            let mut widest_seen = String::new();
+            for &w in &widths {
+                let title = review_title_row(&rail_rows_at(&mut app, w, 20), &said);
+                let rest = title[said.len()..].trim().to_string();
+                assert!(progress.contains(&rest), "at {w}: {title:?}");
+                if !rest.is_empty() {
+                    widest_seen = rest;
+                }
+            }
+            assert_eq!(widest_seen, progress[1], "{said}");
+        }
+    }
+}
+
+#[test]
+fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
+    let (_repo, _state, mut app) = an_empty_review();
+    let names = [
+        "f.txt".to_string(),
+        format!("{}.txt", "n".repeat(26)),
+        format!("src/{}.txt", "m".repeat(72)),
+    ];
+    for name in names {
+        review_reads(&mut app, vec![changed_by(&name, "M", &[(2, 1)])]);
+        for w in (70..=160).step_by(10).chain([164]) {
+            let buf = draw(&mut app, w, 20);
+            let body = ui::page_areas(buf.area, &app).body;
+            let top = row_from(&buf, body.x, body.y);
+            let (shown_name, rest) = top.split_once("   +2 −1").expect(&top);
+            let right = rest.trim();
+            assert!(
+                ["", "✓ 0 of 1 reviewed", "✓ 0/1"].contains(&right),
+                "at {w}: {top:?}"
+            );
+            let room = usize::from(body.width) - "   +2 −1".chars().count();
+            match codemap::util::width(&name) <= room {
+                true => assert_eq!(shown_name, name, "at {w}"),
+                false => {
+                    let kept = shown_name.strip_prefix('…').expect(&top);
+                    assert!(name.ends_with(kept), "at {w}: {top:?}");
+                }
+            }
+        }
     }
 }
