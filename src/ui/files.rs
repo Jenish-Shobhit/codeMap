@@ -81,7 +81,7 @@ pub(super) fn status_color(t: &Theme, status: FileStatus) -> Color {
         FileStatus::Added | FileStatus::Untracked => t.add,
         FileStatus::Deleted => t.del,
         FileStatus::Renamed | FileStatus::Copied => t.renamed,
-        FileStatus::Modified => t.modified,
+        FileStatus::Modified | FileStatus::KindChanged => t.modified,
     }
 }
 

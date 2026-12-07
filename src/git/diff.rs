@@ -15,6 +15,7 @@ pub enum FileStatus {
     Renamed,
     Copied,
     Untracked,
+    KindChanged,
 }
 
 impl FileStatus {
@@ -26,8 +27,41 @@ impl FileStatus {
             FileStatus::Renamed => 'R',
             FileStatus::Copied => 'C',
             FileStatus::Untracked => '?',
+            FileStatus::KindChanged => 'T',
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Link,
+    Submodule,
+}
+
+impl Kind {
+    pub fn of(mode: u32) -> Option<Kind> {
+        match mode & KIND_BITS {
+            REGULAR_FILE_BITS => Some(Kind::File),
+            LINK => Some(Kind::Link),
+            SUBMODULE => Some(Kind::Submodule),
+            _ => None,
+        }
+    }
+
+    pub fn noun(self) -> &'static str {
+        match self {
+            Kind::File => "file",
+            Kind::Link => "link",
+            Kind::Submodule => "submodule",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindChange {
+    pub was: Kind,
+    pub now: Kind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +132,8 @@ pub const PLAIN_FILE: u32 = 0o100644;
 pub const PROGRAM: u32 = 0o100755;
 pub const LINK: u32 = 0o120000;
 pub const SUBMODULE: u32 = 0o160000;
+const KIND_BITS: u32 = 0o170000;
+const REGULAR_FILE_BITS: u32 = 0o100000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modes {
@@ -200,6 +236,12 @@ impl FileDiff {
             (Some(old), Some(new)) if old != new => Some((old, new)),
             _ => None,
         }
+    }
+
+    pub fn kind_change(&self) -> Option<KindChange> {
+        let (old, new) = (self.modes.old?, self.modes.new?);
+        let (was, now) = (Kind::of(old)?, Kind::of(new)?);
+        (self.status == FileStatus::KindChanged && was != now).then_some(KindChange { was, now })
     }
 
     pub fn is_link(&self) -> bool {
@@ -505,7 +547,51 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
             f.old_path = None;
         }
     }
-    files
+    join_changes_of_kind(files)
+}
+
+fn halves_of_one_change_of_kind(gone: &FileDiff, came: &FileDiff) -> bool {
+    let kind = |mode: Option<u32>| mode.and_then(Kind::of);
+    let kinds_differ = match (kind(gone.modes.old), kind(came.modes.new)) {
+        (Some(was), Some(now)) => was != now,
+        _ => false,
+    };
+    gone.status == FileStatus::Deleted
+        && came.status == FileStatus::Added
+        && gone.path == came.path
+        && kinds_differ
+}
+
+fn one_change_of_kind(gone: FileDiff, came: FileDiff) -> FileDiff {
+    let mut hunks = gone.hunks;
+    hunks.extend(came.hunks);
+    FileDiff {
+        path: came.path,
+        old_path: None,
+        status: FileStatus::KindChanged,
+        binary: gone.binary || came.binary,
+        hunks,
+        unread: None,
+        cut: None,
+        modes: Modes {
+            old: gone.modes.old,
+            new: came.modes.new,
+        },
+    }
+}
+
+fn join_changes_of_kind(files: Vec<FileDiff>) -> Vec<FileDiff> {
+    let mut joined: Vec<FileDiff> = Vec::with_capacity(files.len());
+    for file in files {
+        match joined.pop() {
+            Some(gone) if halves_of_one_change_of_kind(&gone, &file) => {
+                joined.push(one_change_of_kind(gone, file));
+            }
+            Some(before) => joined.extend([before, file]),
+            None => joined.push(file),
+        }
+    }
+    joined
 }
 
 fn mode(text: &str) -> Option<u32> {
@@ -1190,6 +1276,192 @@ index 5555555..6666666 120000
         assert_eq!(file.path, "inner/");
         assert!(file.is_repository() && file.hunks.is_empty() && file.unread.is_none());
         assert!(!added_file(&repo.0, "other").is_repository());
+    }
+
+    fn gone(path: &str, mode: &str, lines: &[&str]) -> String {
+        let mut text = format!("diff --git a/{path} b/{path}\ndeleted file mode {mode}\nindex 1111111..0000000\n--- a/{path}\n+++ /dev/null\n");
+        if !lines.is_empty() {
+            text.push_str(&format!("@@ -1,{} +0,0 @@\n", lines.len()));
+            text.extend(lines.iter().map(|l| format!("-{l}\n")));
+        }
+        text
+    }
+
+    fn came(path: &str, mode: &str, lines: &[&str]) -> String {
+        let mut text = format!("diff --git a/{path} b/{path}\nnew file mode {mode}\nindex 0000000..2222222\n--- /dev/null\n+++ b/{path}\n");
+        if !lines.is_empty() {
+            text.push_str(&format!("@@ -0,0 +1,{} @@\n", lines.len()));
+            text.extend(lines.iter().map(|l| format!("+{l}\n")));
+        }
+        text
+    }
+
+    fn told(files: &[FileDiff]) -> Vec<(String, char, usize, usize)> {
+        files
+            .iter()
+            .map(|f| (f.path.clone(), f.status.letter(), f.adds(), f.dels()))
+            .collect()
+    }
+
+    #[test]
+    fn the_two_halves_git_writes_for_a_change_of_kind_are_one_change() {
+        let link_to_file = format!(
+            "{}{}",
+            gone("l2f", "120000", &["target.txt"]),
+            came("l2f", "100644", &["now a file", "two"])
+        );
+        let files = parse(&link_to_file);
+        assert_eq!(told(&files), [("l2f".to_string(), 'T', 2, 1)]);
+        let file = &files[0];
+        assert_eq!(file.status, FileStatus::KindChanged);
+        assert_eq!(file.modes, modes(Some(LINK), Some(PLAIN_FILE)));
+        assert_eq!(file.mode_change(), Some((LINK, PLAIN_FILE)));
+        assert_eq!(
+            file.kind_change(),
+            Some(KindChange {
+                was: Kind::Link,
+                now: Kind::File
+            })
+        );
+        assert_eq!(file.old_path, None);
+        assert_eq!(file.hunks.len(), 2);
+        assert_eq!(file.hunks[0].lines[0].kind, LineKind::Del, "removed first");
+        assert_eq!(file.hunks[1].lines[0].text, "now a file");
+        assert!(!file.is_link() && file.link_target().is_none());
+
+        let file_to_link = format!(
+            "{}{}",
+            gone("f2l.txt", "100644", &["plain file"]),
+            came("f2l.txt", "120000", &["target.txt"])
+        );
+        let file = parse(&file_to_link).remove(0);
+        assert_eq!(
+            file.kind_change(),
+            Some(KindChange {
+                was: Kind::File,
+                now: Kind::Link
+            })
+        );
+        assert_eq!(file.link_target().as_deref(), Some("target.txt"));
+
+        let sha = "49c30a32667e70b91b8985f10920783cef88b6d6";
+        let subproject = format!("Subproject commit {sha}");
+        for (was, now, kinds) in [
+            ("100755", "160000", (Kind::File, Kind::Submodule)),
+            ("160000", "100644", (Kind::Submodule, Kind::File)),
+            ("120000", "160000", (Kind::Link, Kind::Submodule)),
+            ("160000", "120000", (Kind::Submodule, Kind::Link)),
+        ] {
+            let text = format!(
+                "{}{}",
+                gone("lib", was, &[&subproject]),
+                came("lib", now, &[&subproject])
+            );
+            let file = parse(&text).remove(0);
+            assert_eq!(
+                file.kind_change().map(|k| (k.was, k.now)),
+                Some(kinds),
+                "{was} {now}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_what_git_pairs_is_joined() {
+        let real_delete_then_add = format!(
+            "{}{}",
+            gone("a", "100644", &["x"]),
+            came("a/b", "100644", &["y"])
+        );
+        assert_eq!(
+            told(&parse(&real_delete_then_add)),
+            [("a".into(), 'D', 0, 1), ("a/b".into(), 'A', 1, 0)]
+        );
+        let folder_then_file = format!(
+            "{}{}",
+            gone("a/b", "100644", &["x"]),
+            came("a", "120000", &["y"])
+        );
+        assert_eq!(
+            told(&parse(&folder_then_file)),
+            [("a/b".into(), 'D', 0, 1), ("a".into(), 'A', 1, 0)]
+        );
+        let other_order = format!(
+            "{}{}",
+            came("l", "120000", &["t"]),
+            gone("l", "100644", &["x"])
+        );
+        assert_eq!(
+            told(&parse(&other_order)),
+            [("l".into(), 'A', 1, 0), ("l".into(), 'D', 0, 1)]
+        );
+        let same_kind = format!(
+            "{}{}",
+            gone("p", "100644", &["x"]),
+            came("p", "100755", &["y"])
+        );
+        assert_eq!(
+            told(&parse(&same_kind)),
+            [("p".into(), 'D', 0, 1), ("p".into(), 'A', 1, 0)]
+        );
+        let unknown_kind = format!(
+            "{}{}",
+            gone("t", "040000", &["x"]),
+            came("t", "100644", &["y"])
+        );
+        assert_eq!(told(&parse(&unknown_kind)).len(), 2);
+        let between = format!(
+            "{}{}{}",
+            gone("l", "100644", &["x"]),
+            came("m", "100644", &["z"]),
+            came("l", "120000", &["t"])
+        );
+        assert_eq!(told(&parse(&between)).len(), 3);
+        let three = format!(
+            "{}{}{}",
+            gone("l", "100644", &["x"]),
+            came("l", "120000", &["t"]),
+            came("l", "100644", &["again"])
+        );
+        assert_eq!(
+            told(&parse(&three)),
+            [("l".into(), 'T', 1, 1), ("l".into(), 'A', 1, 0)],
+            "a half is joined once"
+        );
+    }
+
+    #[test]
+    fn a_half_with_no_hunk_still_joins() {
+        let empty_file_to_link = format!(
+            "{}{}",
+            gone("e", "100644", &[]),
+            came("e", "120000", &["t"])
+        );
+        let file = parse(&empty_file_to_link).remove(0);
+        assert_eq!(
+            (file.status, file.hunks.len()),
+            (FileStatus::KindChanged, 1)
+        );
+        let binary_to_link = "diff --git a/b b/b\ndeleted file mode 100644\nindex 1111111..0000000\nBinary files a/b and /dev/null differ\ndiff --git a/b b/b\nnew file mode 120000\nindex 0000000..2222222\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+t\n\\ No newline at end of file\n";
+        let file = parse(binary_to_link).remove(0);
+        assert_eq!(file.status, FileStatus::KindChanged);
+        assert!(file.binary);
+        assert_eq!(file.link_target().as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn a_rename_beside_a_change_of_kind_reads_as_git_wrote_it() {
+        let text = format!(
+            "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n{}{}",
+            gone("new.txt", "100644", &["x"]),
+            came("new.txt", "120000", &["t"])
+        );
+        let files = parse(&text);
+        assert_eq!(
+            told(&files),
+            [("new.txt".into(), 'R', 0, 0), ("new.txt".into(), 'T', 1, 1)]
+        );
+        assert_eq!(files[0].old_path.as_deref(), Some("old.txt"));
     }
 
     #[test]

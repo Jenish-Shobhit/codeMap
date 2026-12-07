@@ -167,6 +167,7 @@ fn status_of(raw: &str) -> Option<FileStatus> {
         'D' => FileStatus::Deleted,
         'R' => FileStatus::Renamed,
         'C' => FileStatus::Copied,
+        'T' => FileStatus::KindChanged,
         _ => FileStatus::Modified,
     })
 }
