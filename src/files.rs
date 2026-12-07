@@ -1229,13 +1229,10 @@ impl App {
             row: files.preview_row,
         };
         let mut lines = lines_of(preview, &mut files.measures, seen.room, wraps);
-        let moved = match by {
-            Some(by) => lines.moved(from, by),
-            None => At::END,
-        };
-        let to = match seen.rows {
-            0 => lines.within(moved),
-            rows => lines.settle(moved, rows),
+        let to = match (by, seen.rows) {
+            (Some(by), _) => lines.moved(from, by),
+            (None, 0) => lines.within(At::END),
+            (None, rows) => lines.settle(At::END, rows),
         };
         files.preview_scroll = to.line;
         files.preview_row = to.row;

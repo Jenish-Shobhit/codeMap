@@ -459,8 +459,7 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
         line: app.files.preview_scroll,
         row: app.files.preview_row,
     };
-    let settled =
-        files::lines_of(preview, &mut app.files.measures, room, wraps).settle(wanted, rows);
+    let settled = files::lines_of(preview, &mut app.files.measures, room, wraps).within(wanted);
     app.files.preview_scroll = settled.line;
     app.files.preview_row = settled.row;
     let top = settled.line;

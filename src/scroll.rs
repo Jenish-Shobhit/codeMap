@@ -207,12 +207,12 @@ mod tests {
     #[test]
     fn settling_is_cheap_far_from_the_end() {
         let mut asked = 0;
-        let mut text = Lines::new(10_000, |_| {
+        let settled = Lines::new(10_000, |_| {
             asked += 1;
             3
-        });
-        assert_eq!(text.settle(at(10, 1), 30), at(10, 1));
-        drop(text);
+        })
+        .settle(at(10, 1), 30);
+        assert_eq!(settled, at(10, 1));
         assert_eq!(asked, 1);
     }
 

@@ -1096,7 +1096,9 @@ fn files_preview_scrolls_and_escape_returns_to_the_tree() {
         })
     );
     key(&mut app, KeyCode::Char('G'));
-    assert_eq!(app.files.preview_scroll, 101);
+    let bottom = last_row_of_body(&mut app);
+    assert!(bottom.trim_start().starts_with("102 "), "G ends on the last line: {bottom}");
+    assert!(app.files.preview_scroll > 9);
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Redraw);
     assert_eq!(app.files.focus, Focus::Rail);
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Quit);
@@ -9947,7 +9949,11 @@ fn files_preview_wraps_documents_and_scrolls_by_rows() {
         "a wrapped page does not scroll sideways"
     );
     key(&mut app, KeyCode::Char('G'));
-    assert_eq!(app.files.preview_scroll, 35);
+    assert_eq!(
+        (app.files.preview_scroll, app.files.preview_row),
+        (0, 0),
+        "the whole document fits, so its end is already at the bottom"
+    );
     key(&mut app, KeyCode::Char('g'));
     assert_eq!((app.files.preview_scroll, app.files.preview_row), (0, 0));
 
