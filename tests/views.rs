@@ -14816,3 +14816,36 @@ fn g_in_a_cut_preview_ends_with_the_last_row_read_just_above_the_note() {
     );
     assert!(shows(&rows, "l05"), "{rows:#?}");
 }
+
+#[test]
+fn a_file_in_conflict_with_no_rows_takes_every_moving_key_in_review() {
+    let (repo, state) = merge_stopped();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    assert_eq!(selected_review_path(&app), "both.txt");
+    assert_eq!(app.changes.focus, Focus::Body);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('g'));
+    let before = text(&mut app);
+    assert!(before.contains("their side deleted it"), "{before}");
+    let moving = [
+        KeyCode::Char('G'),
+        KeyCode::PageDown,
+        KeyCode::Char('j'),
+        KeyCode::End,
+        KeyCode::Down,
+        KeyCode::PageUp,
+        KeyCode::Char('k'),
+        KeyCode::Up,
+        KeyCode::Char('g'),
+        KeyCode::Home,
+    ];
+    for pressed in moving {
+        key(&mut app, pressed);
+        assert_eq!(text(&mut app), before, "{pressed:?}");
+    }
+    for held in ['d', 'u'] {
+        ctrl(&mut app, held);
+        assert_eq!(text(&mut app), before, "ctrl {held}");
+    }
+    assert_eq!(selected_review_path(&app), "both.txt");
+}
