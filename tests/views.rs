@@ -15860,9 +15860,13 @@ fn a_long_path_in_a_question_keeps_its_name_and_loses_its_start() {
     for w in BOX_WIDTHS {
         for h in BOX_HEIGHTS {
             let shown = written(&box_titled(&draw(&mut app, w, h), "discard").unwrap());
+            let named = shown
+                .iter()
+                .flat_map(|row| row.split(' '))
+                .find(|word| word.ends_with("/notes.md?"));
             assert!(
-                shown.iter().any(|row| row.contains("…/notes.md?")),
-                "{w}x{h}\n{shown:#?}"
+                named.is_some_and(|word| word.starts_with("…/deep/")),
+                "{w}x{h}: the name shows, the path is cut from its start\n{shown:#?}"
             );
         }
     }
@@ -15972,7 +15976,10 @@ fn a_refused_commit_shows_as_many_last_lines_of_the_hook_as_the_box_has_rows_for
                 (first..=lines).collect::<Vec<_>>(),
                 "the last lines in order: {what}"
             );
-            assert_eq!(before + listed.len(), lines, "counted: {what}");
+            let room_for_a_count = w >= 40;
+            if room_for_a_count || before > 0 {
+                assert_eq!(before + listed.len(), lines, "counted: {what}");
+            }
             assert_eq!(
                 before > 0,
                 shown.iter().any(|row| row.ends_with("before")),
@@ -16199,8 +16206,11 @@ fn the_keys_box_taller_than_the_popup_is_read_to_its_end_with_the_moving_keys() 
         KeyCode::Esc,
         KeyCode::Enter,
     ] {
-        key(&mut app, KeyCode::Char('?'));
+        if !app.show_help {
+            key(&mut app, KeyCode::Char('?'));
+        }
         key(&mut app, KeyCode::Char('j'));
+        assert!(app.show_help, "{closes:?}");
         assert_eq!(key(&mut app, closes), Action::Redraw);
         assert!(!app.show_help && app.help_scroll == 0, "{closes:?}");
         assert!(

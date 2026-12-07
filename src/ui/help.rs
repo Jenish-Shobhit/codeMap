@@ -666,12 +666,96 @@ pub fn keys_here(app: &App) -> Vec<KeyEvent> {
 const HELP_WIDTH: u16 = 72;
 const HELP_KEY_X: u16 = 3;
 const HELP_SAYS_X: u16 = 20;
+const HELP_RIGHT: u16 = 2;
+const BETWEEN_KEY_NAMES: &str = "  ";
+const KEYS_TITLE: &str = " keys ";
 
-fn corner_note(buf: &mut Buffer, r: Rect, y: u16, notes: &[&str], st: Style) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Drawn {
+    Section(&'static str),
+    Pair { keys: String, says: String },
+    Gap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    keys: usize,
+    says: usize,
+}
+
+fn columns(rows: &[HelpRow], box_width: u16) -> Columns {
+    let text = usize::from(box_width.saturating_sub(HELP_KEY_X + HELP_RIGHT));
+    let wide = usize::from(HELP_SAYS_X - HELP_KEY_X);
+    let lines: Vec<&KeyLine> = rows
+        .iter()
+        .filter_map(|row| match row {
+            HelpRow::Line(line) => Some(line),
+            _ => None,
+        })
+        .collect();
+    let fits_wide = lines
+        .iter()
+        .all(|line| util::width(line.keys) < wide && util::width(line.says) + wide <= text);
+    let keys = match fits_wide {
+        true => wide,
+        false => {
+            let longest = lines.iter().map(|l| util::width(l.keys)).max().unwrap_or(0);
+            (longest + 1).min(usize::from(box_width) / 3).max(2)
+        }
+    };
+    Columns {
+        keys,
+        says: text.saturating_sub(keys).max(1),
+    }
+}
+
+fn key_rows(keys: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    if util::width(keys) <= width {
+        return vec![keys.to_string()];
+    }
+    let names: Vec<String> = keys
+        .split(BETWEEN_KEY_NAMES)
+        .map(str::trim)
+        .filter(|group| !group.is_empty())
+        .flat_map(|group| match util::width(group) <= width {
+            true => vec![group.to_string()],
+            false => group
+                .split(' ')
+                .map(|name| util::truncate(name, width))
+                .collect(),
+        })
+        .collect();
+    super::parts::joined_lines(&names, BETWEEN_KEY_NAMES, width)
+}
+
+fn drawn_rows(rows: &[HelpRow], columns: Columns) -> Vec<Drawn> {
+    let mut drawn = Vec::new();
+    for row in rows {
+        match row {
+            HelpRow::Section(name) => drawn.push(Drawn::Section(name)),
+            HelpRow::Gap => drawn.push(Drawn::Gap),
+            HelpRow::Line(line) => {
+                let keys = key_rows(line.keys, columns.keys - 1);
+                let says = super::parts::wrap(line.says, columns.says);
+                let tall = keys.len().max(says.len());
+                for at in 0..tall {
+                    drawn.push(Drawn::Pair {
+                        keys: keys.get(at).cloned().unwrap_or_default(),
+                        says: says.get(at).cloned().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+    }
+    drawn
+}
+
+fn corner_note(buf: &mut Buffer, r: Rect, y: u16, notes: &[&str], beside: u16, st: Style) {
     let fits = notes
         .iter()
         .map(|note| format!(" {note} "))
-        .find(|note| util::width(note) as u16 + 12 <= r.width);
+        .find(|note| util::width(note) as u16 + beside + 6 <= r.width);
     if let Some(note) = fits {
         let w = util::width(&note) as u16;
         put(buf, r.x + r.width - w - 2, y, &note, st, w);
@@ -680,8 +764,9 @@ fn corner_note(buf: &mut Buffer, r: Rect, y: u16, notes: &[&str], st: Style) {
 
 pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
-    let rows = help_rows(app);
     let w = HELP_WIDTH.min(area.width.saturating_sub(4));
+    let columns = columns(&help_rows(app), w);
+    let rows = drawn_rows(&help_rows(app), columns);
     let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
     if w < 4 || h < 3 {
         return;
@@ -694,41 +779,37 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
     app.help_scroll = app.help_scroll.min(last_top);
     let top = app.help_scroll;
     draw_box(buf, r, t.rail, style(t.rule, t.rail));
-    put(buf, x + 2, y, " keys ", bold(style(t.text, t.rail)), w - 4);
-    let key_w = (HELP_SAYS_X - HELP_KEY_X - 1).min(w.saturating_sub(HELP_KEY_X + 1));
-    let says_w = w.saturating_sub(HELP_SAYS_X + 2);
+    put(
+        buf,
+        x + 2,
+        y,
+        KEYS_TITLE,
+        bold(style(t.text, t.rail)),
+        w - 4,
+    );
+    let says_x = x + HELP_KEY_X + columns.keys as u16;
     for (yy, row) in (y + 1..).zip(rows.iter().skip(top).take(room)) {
         match row {
-            HelpRow::Section(name) => {
+            Drawn::Section(name) => {
                 put(buf, x + 2, yy, name, bold(style(t.accent, t.rail)), w - 4);
             }
-            HelpRow::Line(line) => {
-                put(
-                    buf,
-                    x + HELP_KEY_X,
-                    yy,
-                    line.keys,
-                    style(t.text, t.rail),
-                    key_w,
-                );
-                put(
-                    buf,
-                    x + HELP_SAYS_X,
-                    yy,
-                    line.says,
-                    style(t.muted, t.rail),
-                    says_w,
-                );
+            Drawn::Pair { keys, says } => {
+                let keys_w = columns.keys.saturating_sub(1) as u16;
+                put(buf, x + HELP_KEY_X, yy, keys, style(t.text, t.rail), keys_w);
+                let says_w = columns.says as u16;
+                put(buf, says_x, yy, says, style(t.muted, t.rail), says_w);
             }
-            HelpRow::Gap => {}
+            Drawn::Gap => {}
         }
     }
     let note = style(t.muted, t.rail);
+    let title = util::width(KEYS_TITLE) as u16;
     if top > 0 {
-        corner_note(buf, r, y, &["↑ more"], note);
+        corner_note(buf, r, y, &["↑ more", "↑"], title, note);
     }
     if top < last_top {
-        corner_note(buf, r, y + h - 1, &["↓ more · j k scroll", "↓ more"], note);
+        let notes = ["↓ more · j k scroll", "↓ more", "↓"];
+        corner_note(buf, r, y + h - 1, &notes, 0, note);
     }
 }
 

@@ -8,7 +8,7 @@ pub enum Field {
 }
 
 pub const EMPTY_SUBJECT: &str = "an empty subject does not commit · write one first";
-pub const PROBLEM_ROWS: usize = 4;
+pub const SAID_NOTHING: &str = "a hook refused the commit and said nothing";
 const MOST_PROBLEM_LINES: usize = 2_000;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -112,11 +112,14 @@ impl CommitBox {
 
     pub fn refuse(&mut self, why: &str) {
         self.busy = false;
-        let lines: Vec<&str> = why
+        let mut lines: Vec<&str> = why
             .lines()
             .map(str::trim_end)
             .filter(|line| !line.trim().is_empty())
             .collect();
+        if lines.is_empty() {
+            lines.push(SAID_NOTHING);
+        }
         let skipped = lines.len().saturating_sub(MOST_PROBLEM_LINES);
         self.problem = lines[skipped..].iter().map(|l| l.to_string()).collect();
         self.dropped = skipped;
@@ -234,6 +237,16 @@ mod tests {
         b.type_char('!');
         assert!(b.problem.is_empty() && b.dropped == 0);
         assert_eq!(b.subject, "subject!");
+    }
+
+    #[test]
+    fn a_refusal_with_no_words_says_a_hook_refused_in_silence() {
+        let mut b = typing("subject");
+        for silent in ["", "\n", "  \n\t\n"] {
+            b.refuse(silent);
+            assert_eq!(b.problem, [SAID_NOTHING]);
+            assert_eq!(b.dropped, 0);
+        }
     }
 
     #[test]

@@ -510,11 +510,17 @@ fn help_key(app: &mut App, key: KeyEvent) -> Action {
             app.show_help = false;
             app.help_scroll = 0;
         }
-        KeyCode::Down | KeyCode::Char('j') => app.help_scroll += 1,
-        KeyCode::Up | KeyCode::Char('k') => app.help_scroll = app.help_scroll.saturating_sub(1),
-        _ => return Action::None,
+        _ => match moved_by(key) {
+            Some(rows) => app.help_scroll = scrolled(app.help_scroll, rows),
+            None => return Action::None,
+        },
     }
     Action::Redraw
+}
+
+fn scrolled(top: usize, rows: i64) -> usize {
+    let top = i64::try_from(top).unwrap_or(i64::MAX);
+    usize::try_from(top.saturating_add(rows).max(0)).unwrap_or(usize::MAX)
 }
 
 fn back_to_the_list_when_narrow(app: &mut App) -> bool {
