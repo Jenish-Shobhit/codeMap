@@ -163,3 +163,17 @@ path = "fuzz_targets/tip.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "conflicts"
+path = "fuzz_targets/conflicts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "refusals"
+path = "fuzz_targets/refusals.rs"
+test = false
+doc = false
+bench = false

@@ -1,7 +1,10 @@
 pub mod blame;
 pub mod branch;
+pub mod conflict;
 pub mod diff;
 pub mod graph;
+pub mod progress;
+pub mod refusal;
 pub mod tip;
 pub mod worktree;
 pub mod write;
@@ -75,6 +78,7 @@ pub struct RepoInfo {
     pub common_dir: PathBuf,
     pub head: Option<String>,
     pub branch: Option<String>,
+    pub bare: bool,
 }
 
 impl RepoInfo {
@@ -113,12 +117,8 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
         ],
     ) {
         Ok(out) => out,
-        Err(err) => {
-            if err.0.contains("not a git repository") {
-                return Err(None);
-            }
-            return Err(Some(err));
-        }
+        Err(err) if err.0.contains("not a git repository") => return Err(None),
+        Err(err) => return bare(&dir).ok_or(Some(err)),
     };
     let mut lines = out.lines();
     let root = PathBuf::from(lines.next().unwrap_or_default());
@@ -127,15 +127,37 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
     if root.as_os_str().is_empty() {
         return Err(None);
     }
-    let common_dir = {
-        let p = PathBuf::from(common);
-        if p.is_absolute() {
-            p
-        } else {
-            dir.join(p)
-        }
-    };
-    let common_dir = common_dir.canonicalize().unwrap_or(common_dir);
+    Ok(found(root, git_dir, absolute(&dir, common), false))
+}
+
+fn absolute(dir: &Path, common: &str) -> PathBuf {
+    let p = PathBuf::from(common);
+    let p = if p.is_absolute() { p } else { dir.join(p) };
+    p.canonicalize().unwrap_or(p)
+}
+
+fn bare(dir: &Path) -> Option<RepoInfo> {
+    let out = run(
+        dir,
+        &[
+            "rev-parse",
+            "--is-bare-repository",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ],
+    )
+    .ok()?;
+    let mut lines = out.lines();
+    if lines.next()? != "true" {
+        return None;
+    }
+    let git_dir = PathBuf::from(lines.next().filter(|dir| !dir.is_empty())?);
+    let common_dir = absolute(dir, lines.next().unwrap_or_default());
+    let root = git_dir.canonicalize().unwrap_or_else(|_| git_dir.clone());
+    Some(found(root, git_dir, common_dir, true))
+}
+
+fn found(root: PathBuf, git_dir: PathBuf, common_dir: PathBuf, bare: bool) -> RepoInfo {
     let head = run(&root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
         .ok()
         .map(|s| s.trim().to_string())
@@ -144,13 +166,14 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    Ok(RepoInfo {
+    RepoInfo {
         root,
         git_dir,
         common_dir,
         head,
         branch,
-    })
+        bare,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,8 +449,39 @@ impl<'a> IndexCopy<'a> {
 
     fn diff(&self, against: &[&str]) -> Result<Vec<FileDiff>, GitError> {
         let args = [&["diff"], &DIFF_FORMAT[..], against, &["--"]].concat();
+        match self.git(&args) {
+            Ok(out) => Ok(diff::parse(&String::from_utf8_lossy(&out))),
+            Err(failed) => self.diff_around_what_git_cannot_read(against, failed),
+        }
+    }
+
+    fn diff_around_what_git_cannot_read(
+        &self,
+        against: &[&str],
+        failed: GitError,
+    ) -> Result<Vec<FileDiff>, GitError> {
+        let names = [
+            &["diff", "--name-only", "--no-renames", "-z"],
+            against,
+            &["--"],
+        ]
+        .concat();
+        let unreadable: Vec<String> = nul_separated(&self.git(&names)?)
+            .filter(|rel| is_not_a_file_git_reads(&self.info.root.join(rel)))
+            .collect();
+        if unreadable.is_empty() {
+            return Err(failed);
+        }
+        let left_out: Vec<String> = unreadable
+            .iter()
+            .map(|rel| format!(":(exclude,literal){rel}"))
+            .collect();
+        let mut args = [&["diff"], &DIFF_FORMAT[..], against, &["--", "."]].concat();
+        args.extend(left_out.iter().map(String::as_str));
         let out = self.git(&args)?;
-        Ok(diff::parse(&String::from_utf8_lossy(&out)))
+        let mut files = diff::parse(&String::from_utf8_lossy(&out));
+        files.extend(unreadable.iter().map(|rel| diff::not_read_by_git(rel)));
+        Ok(files)
     }
 
     fn untracked(&self) -> Result<Vec<String>, GitError> {
@@ -469,17 +523,29 @@ fn is_a_file_or_a_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
 }
 
+fn is_not_a_file_git_reads(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| {
+        let kind = m.file_type();
+        !kind.is_file() && !kind.is_symlink() && !kind.is_dir()
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
+    pub conflicts: Vec<conflict::InConflict>,
     pub staged: Vec<FileDiff>,
     pub unstaged: Vec<FileDiff>,
     pub tip: tip::Tip,
+    pub doing: Option<progress::Doing>,
 }
 
 pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     let index = IndexCopy::new(info, scratch, "status")?;
+    let unmerged = conflict::parse_unmerged(&index.git(&["ls-files", "-u", "-z"])?);
     let mut staged = index.diff(STAGED_DIFF)?;
     let mut unstaged = index.diff(UNSTAGED_DIFF)?;
+    let conflicts = conflict::take_conflicts(&info.root, unmerged, &mut unstaged);
+    staged.retain(|file| conflicts.iter().all(|c| c.path() != file.path));
     for rel in index.untracked()? {
         unstaged.push(FileDiff {
             status: FileStatus::Untracked,
@@ -489,9 +555,11 @@ pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     staged.sort_by(|a, b| a.path.cmp(&b.path));
     unstaged.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(Status {
+        conflicts,
         staged,
         unstaged,
         tip: tip::tip(info),
+        doing: progress::doing(&info.root, &info.git_dir),
     })
 }
 

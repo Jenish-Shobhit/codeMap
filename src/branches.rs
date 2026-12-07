@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use crate::app::{App, Input, InputKind, Msg, View};
+use crate::app::{App, Input, InputKind, Msg, View, NO_WORKING_FOLDER};
 use crate::ask::Ask;
 use crate::gh::{PullRequest, PullRequests};
 use crate::git::branch::{self, short_name, short_sha, Branch, Branches, Deletion, Merged, Remote};
+use crate::git::refusal::{would_be_overwritten, Overwritten};
 use crate::git::{self, GitError};
 use crate::open;
 use crate::util;
@@ -103,6 +104,54 @@ impl BranchesState {
 pub(crate) fn told(said: &str) -> String {
     let one_line = said.split_whitespace().collect::<Vec<_>>().join(" ");
     util::sanitize_line(&one_line)
+}
+
+const MOST_NAMED: usize = 6;
+
+fn names(files: &[String]) -> String {
+    let shown: Vec<String> = files
+        .iter()
+        .take(MOST_NAMED)
+        .map(|f| util::plain_line(f))
+        .collect();
+    let left = files.len() - shown.len();
+    match (shown.as_slice(), left) {
+        ([one], 0) => one.clone(),
+        ([rest @ .., last], 0) => format!("{} and {last}", rest.join(", ")),
+        (all, _) => format!(
+            "{} and {}",
+            all.join(", "),
+            util::plural(left, "more file", "more files")
+        ),
+    }
+}
+
+fn overwritten_words(block: &Overwritten, by: &str) -> String {
+    let one = block.files.len() == 1;
+    let named = names(&block.files);
+    match (block.untracked, one) {
+        (false, true) => {
+            format!("{named} has changes that {by} would overwrite. Commit or discard them first.")
+        }
+        (false, false) => {
+            format!("{named} have changes that {by} would overwrite. Commit or discard them first.")
+        }
+        (true, true) => format!(
+            "the untracked file {named} would be overwritten by {by}. Move or remove it first."
+        ),
+        (true, false) => format!(
+            "the untracked files {named} would be overwritten by {by}. Move or remove them first."
+        ),
+    }
+}
+
+pub(crate) fn refused(said: &str, verb: &str, by: &str) -> String {
+    let blocks = would_be_overwritten(said);
+    if blocks.is_empty() {
+        return util::kept_apart(said);
+    }
+    let sentences: Vec<String> = blocks.iter().map(|b| overwritten_words(b, by)).collect();
+    format!("cannot {verb}: {}", sentences.join(" "))
 }
 
 fn name_on_origin(branch: &Branch) -> &str {
@@ -226,11 +275,22 @@ impl App {
         self.drain_if_sync();
         self.message = Some(match result {
             Ok(done) => done,
-            Err(e) => told(&e.0),
+            Err(e) => util::kept_apart(&e.0),
         });
     }
 
+    fn needs_a_working_folder(&mut self, refused: &str) -> bool {
+        let bare = self.is_bare();
+        if bare {
+            self.message = Some(format!("{NO_WORKING_FOLDER}: {refused}"));
+        }
+        bare
+    }
+
     pub fn switch_selected(&mut self) {
+        if self.branches.selected().is_some() && self.needs_a_working_folder("nothing switched") {
+            return;
+        }
         let Some(selected) = self.branches.selected() else {
             return;
         };
@@ -245,12 +305,17 @@ impl App {
     }
 
     pub(crate) fn switch_to(&mut self, name: &str) {
-        let result = branch::switch(&self.root, name).map(|()| format!("switched to {name}"));
+        let result = branch::switch(&self.root, name)
+            .map(|()| format!("switched to {name}"))
+            .map_err(|e| GitError(refused(&e.0, "switch", name)));
         self.after_branch_write(Some(name), result);
     }
 
     pub fn start_new_branch(&mut self) {
         if self.repo.is_none() || !self.branches.loaded {
+            return;
+        }
+        if self.needs_a_working_folder("nothing created") {
             return;
         }
         self.input = Some(Input {
@@ -272,6 +337,9 @@ impl App {
     }
 
     pub fn ask_merge(&mut self) {
+        if self.branches.selected().is_some() && self.needs_a_working_folder("nothing merged") {
+            return;
+        }
         let Some(selected) = self.branches.selected() else {
             return;
         };
@@ -304,6 +372,8 @@ impl App {
                 told(&why)
             ),
         });
+        let by = format!("the merge of {name}");
+        let result = result.map_err(|e| GitError(refused(&e.0, "merge", &by)));
         self.after_branch_write(Some(name), result);
     }
 
@@ -340,6 +410,59 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOCAL: &str =
+        "error: Your local changes to the following files would be overwritten by checkout:\n";
+    const AFTER: &str =
+        "Please commit your changes or stash them before you switch branches.\nAborting\n";
+
+    fn listing(files: &[&str]) -> String {
+        files.iter().map(|f| format!("\t{f}\n")).collect()
+    }
+
+    #[test]
+    fn a_refused_switch_names_the_files_in_plain_words() {
+        let said = format!("{LOCAL}{}{AFTER}", listing(&["f.txt"]));
+        assert_eq!(
+            refused(&said, "switch", "feature"),
+            "cannot switch: f.txt has changes that feature would overwrite. Commit or discard them first."
+        );
+        let said = format!("{LOCAL}{}{AFTER}", listing(&["a", "b", "c"]));
+        assert_eq!(
+            refused(&said, "switch", "feature"),
+            "cannot switch: a, b and c have changes that feature would overwrite. Commit or discard them first."
+        );
+        let many: Vec<String> = (1..=9).map(|n| format!("f{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let said = format!("{LOCAL}{}{AFTER}", listing(&many));
+        assert!(refused(&said, "switch", "x")
+            .starts_with("cannot switch: f1, f2, f3, f4, f5, f6 and 3 more files have changes"));
+    }
+
+    #[test]
+    fn a_refused_merge_tells_untracked_files_from_changed_ones() {
+        let said = "error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt\nPlease move or remove them before you merge.\nAborting\n";
+        assert_eq!(
+            refused(said, "merge", "the merge of feature"),
+            "cannot merge: the untracked file new.txt would be overwritten by the merge of feature. Move or remove it first."
+        );
+        let said = format!("{LOCAL}\tline\nbreak.txt\n{AFTER}");
+        assert_eq!(
+            refused(&said, "switch", "x"),
+            "cannot switch: line has changes that x would overwrite. Commit or discard them first."
+        );
+        let odd = "error: Your local changes to the following files would be overwritten by checkout:\n\tlink\u{202e}txt\n";
+        assert!(refused(odd, "switch", "x").contains("link·txt"));
+    }
+
+    #[test]
+    fn a_refusal_in_other_words_is_git_s_own_lines() {
+        let said = "fatal: invalid reference: nope\nhint: try again\n";
+        assert_eq!(
+            refused(said, "switch", "nope"),
+            "fatal: invalid reference: nope\0hint: try again"
+        );
+    }
 
     fn named(name: &str, current: bool) -> Branch {
         Branch {

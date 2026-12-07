@@ -7,9 +7,10 @@ use super::files::status_color;
 use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
+use crate::git::conflict::{is_conflict_mark, InConflict};
 use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
-use crate::status::{diff_rows, DiffRow, StatusState};
+use crate::status::{diff_rows, DiffRow, Group, StatusState};
 use crate::theme::Theme;
 use crate::util::{self, parent_dir};
 
@@ -19,8 +20,8 @@ const CLEAN: &str = "nothing to commit, working tree clean";
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;
-    if let Some((text, color)) = notice(app) {
-        put(buf, body.x, body.y, &text, style(color, t.body), body.width);
+    if let Some((lead, text, color)) = notice(app) {
+        super::said(buf, body, lead, &text, style(color, t.body));
         return;
     }
     list(buf, a.rail, app);
@@ -38,33 +39,55 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     diff_body(buf, body, app);
 }
 
-fn notice(app: &App) -> Option<(String, Color)> {
+fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));
-        return Some((text, t.modified));
+        return Some(("", text, t.modified));
+    }
+    if let Some(text) = app.no_working_folder() {
+        return Some(("", text, t.modified));
     }
     if !app.repo_known || !app.status.loaded {
-        return Some(("reading git status…".into(), t.muted));
+        return Some(("", "reading git status…".into(), t.muted));
     }
     app.status
         .error
         .as_ref()
-        .map(|e| (format!("git: {e}"), t.del))
+        .map(|e| ("git: ", e.clone(), t.del))
 }
 
-fn group_chip(file: &FileDiff, staged: bool, t: &Theme) -> Span {
-    match (staged, file.status) {
-        (true, _) => parts::chip("staged", t.add, t),
-        (false, FileStatus::Untracked) => parts::chip("untracked", t.renamed, t),
-        (false, _) => parts::chip("not staged", t.modified, t),
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    group: Group,
+    conflict: Option<&'a InConflict>,
+    words: bool,
+}
+
+pub(super) fn conflict_chip(entry: &InConflict, words: bool, t: &Theme) -> Span {
+    match words {
+        true => parts::chip(
+            &format!("{IN_CONFLICT} · {}", entry.conflict.words()),
+            t.conflict,
+            t,
+        ),
+        false => parts::chip(IN_CONFLICT, t.conflict, t),
     }
 }
 
-fn heading(file: &FileDiff, staged: bool, t: &Theme) -> Vec<Span> {
+fn group_chip(file: &FileDiff, shown: Shown, t: &Theme) -> Span {
+    match (shown.group, shown.conflict) {
+        (_, Some(entry)) => conflict_chip(entry, shown.words, t),
+        (Group::Staged, None) => parts::chip("staged", t.add, t),
+        _ if file.status == FileStatus::Untracked => parts::chip("untracked", t.renamed, t),
+        _ => parts::chip("not staged", t.modified, t),
+    }
+}
+
+fn heading(file: &FileDiff, shown: Shown, t: &Theme) -> Vec<Span> {
     let mut left = diff::path_and_counts(file, t, bold(style(t.text, t.body)));
     left.push(("   ".into(), style(t.text, t.body)));
-    left.push(group_chip(file, staged, t));
+    left.push(group_chip(file, shown, t));
     if let Some(cut) = file.cut {
         left.push((format!("    {}", cut.note()), style(t.muted, t.body)));
     }
@@ -88,9 +111,19 @@ fn without_hunks(file: &FileDiff) -> String {
     .to_string()
 }
 
+fn tint(buf: &mut Buffer, at: Rect, from: usize, color: Color) {
+    let right = at.x.saturating_add(at.width);
+    for y in at.y..at.y.saturating_add(at.height) {
+        for x in at.x.saturating_add(from as u16)..right {
+            buf[(x, y)].set_fg(color);
+        }
+    }
+}
+
 fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     let t = app.theme;
-    let staged = app.status.selected_is_staged();
+    let group = app.status.selected_group();
+    let conflict = app.status.selected_conflict();
     let focused = app.status.focus == Focus::Body;
     let cursor = app.status.scroll;
     let under_cursor = app.status.hunk_at_cursor();
@@ -98,7 +131,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         return;
     };
     app.sideways
-        .follow(&format!("status {staged} {}", file.path));
+        .follow(&format!("status {group:?} {}", file.path));
     let hunks = match takes_hunks(file) {
         true => file.hunks.len(),
         false => 0,
@@ -108,8 +141,18 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t),
         &t,
     );
+    let width = usize::from(body.width);
+    let room_left = width.saturating_sub(parts::spans_width(&at_the_right) + 1);
+    let mut shown = Shown {
+        group,
+        conflict,
+        words: true,
+    };
+    if parts::spans_width(&heading(file, shown, &t)) > room_left {
+        shown.words = false;
+    }
     let top_line = diff::spread(
-        heading(file, staged, &t),
+        heading(file, shown, &t),
         at_the_right,
         usize::from(body.width),
         style(t.text, t.body),
@@ -118,19 +161,13 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         .extend(top_line)
         .draw(buf, body.x, body.y, body.width);
     if file.hunks.is_empty() {
-        let color = match file.binary || file.unread.is_some() {
-            true => t.modified,
-            false => t.muted,
+        let (said, color) = match conflict {
+            Some(entry) => (entry.about(), t.conflict),
+            None if file.binary || file.unread.is_some() => (without_hunks(file), t.modified),
+            None => (without_hunks(file), t.muted),
         };
-        let said = without_hunks(file);
-        put(
-            buf,
-            body.x,
-            body.y.saturating_add(2),
-            &said,
-            style(color, t.body),
-            body.width,
-        );
+        let below = diff::below(body, 2);
+        super::said(buf, below, "", &said, style(color, t.body));
         return;
     }
     let area = Rect::new(
@@ -181,7 +218,12 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
                     cursor: is_cursor,
                     selected: false,
                 };
-                painter.code(buf, left, code, mark)
+                let used = painter.code(buf, left, code, mark);
+                if conflict.is_some() && is_conflict_mark(&file.hunks[h].lines[l].text) {
+                    let marked = Rect::new(area.x, y, area.width, used);
+                    tint(buf, marked, painter.gutter(), t.conflict);
+                }
+                used
             }
         };
         y = y.saturating_add(used.max(1));
@@ -200,15 +242,31 @@ pub(super) enum ListRow {
     Gap,
 }
 
-fn group(rows: &mut Vec<ListRow>, title: &str, files: &[FileDiff], first: usize) {
-    rows.push(ListRow::Title(format!("{title} · {}", files.len())));
-    by_folder(rows, files, first);
+fn group<'a>(
+    rows: &mut Vec<ListRow>,
+    title: &str,
+    paths: impl ExactSizeIterator<Item = &'a str>,
+    first: usize,
+) {
+    rows.push(ListRow::Title(format!("{title} · {}", paths.len())));
+    by_folder_of(rows, paths, first);
 }
 
 pub(super) fn by_folder(rows: &mut Vec<ListRow>, files: &[FileDiff], first: usize) {
+    by_folder_of(rows, files.iter().map(|f| f.path.as_str()), first);
+}
+
+fn paths(files: &[FileDiff]) -> impl ExactSizeIterator<Item = &str> {
+    files.iter().map(|f| f.path.as_str())
+}
+
+const IN_CONFLICT: &str = "in conflict";
+const STAGED: &str = "staged";
+
+fn by_folder_of<'a>(rows: &mut Vec<ListRow>, paths: impl Iterator<Item = &'a str>, first: usize) {
     let mut folder = None;
-    for (i, file) in files.iter().enumerate() {
-        let parent = parent_dir(&file.path);
+    for (i, path) in paths.enumerate() {
+        let parent = parent_dir(path);
         if folder != Some(parent) {
             folder = Some(parent);
             rows.push(ListRow::Folder(if parent.is_empty() {
@@ -223,13 +281,20 @@ pub(super) fn by_folder(rows: &mut Vec<ListRow>, files: &[FileDiff], first: usiz
 
 fn list_rows(status: &StatusState) -> Vec<ListRow> {
     let mut rows = Vec::new();
-    group(&mut rows, "staged", &status.staged, 0);
+    let conflicts = status.conflicts.len();
+    if conflicts > 0 {
+        let names = status.conflicts.iter().map(InConflict::path);
+        group(&mut rows, IN_CONFLICT, names, 0);
+        rows.push(ListRow::Gap);
+    }
+    group(&mut rows, STAGED, paths(&status.staged), conflicts);
     rows.push(ListRow::Gap);
+    let first_not_staged = conflicts + status.staged.len();
     group(
         &mut rows,
         "not staged",
-        &status.unstaged,
-        status.staged.len(),
+        paths(&status.unstaged),
+        first_not_staged,
     );
     rows
 }
@@ -318,8 +383,36 @@ fn file_line(
     }
 }
 
+fn conflict_line(entry: &InConflict, name_room: usize, mark: Mark, t: &Theme) -> Line<'static> {
+    let bg = if mark.selected { t.active_row } else { t.rail };
+    let name = parts::shown_name(util::file_name(entry.path()));
+    let name_style = if mark.selected && mark.focused {
+        bold(style(t.text, bg))
+    } else {
+        style(t.text, bg)
+    };
+    Line::new()
+        .bg(bg)
+        .push("U ", style(t.conflict, bg))
+        .push(util::pad(&name, name_room), name_style)
+        .push(" ", style(t.text, bg))
+        .push(entry.conflict.words(), style(t.text2, bg))
+}
+
+fn conflict_name_room(conflicts: &[InConflict], width: usize, columns: &Columns) -> usize {
+    let words = conflicts
+        .iter()
+        .map(|c| util::width(c.conflict.words()))
+        .max()
+        .unwrap_or(0);
+    columns.name.min(width.saturating_sub(3 + words)).max(4)
+}
+
 fn title_line(title: &str, files: &[FileDiff], columns: &Columns, t: &Theme) -> Line<'static> {
-    let color = match title.starts_with("staged") {
+    if title.starts_with(IN_CONFLICT) {
+        return Line::new().push(title.to_string(), bold(style(t.conflict, t.rail)));
+    }
+    let color = match title.starts_with(STAGED) {
         true => t.add,
         false => t.modified,
     };
@@ -333,9 +426,9 @@ fn title_line(title: &str, files: &[FileDiff], columns: &Columns, t: &Theme) -> 
         .extend(parts::counts(added, removed, t, t.rail))
 }
 
-fn shares(counts: [usize; 3], cells: usize) -> [usize; 3] {
+fn shares<const KINDS: usize>(counts: [usize; KINDS], cells: usize) -> [usize; KINDS] {
     let total: usize = counts.iter().sum();
-    let mut out = [0usize; 3];
+    let mut out = [0usize; KINDS];
     if total == 0 || cells == 0 {
         return out;
     }
@@ -358,8 +451,8 @@ fn shares(counts: [usize; 3], cells: usize) -> [usize; 3] {
         used += 1;
     }
     while used > cells {
-        let biggest = (0..3).filter(|&i| out[i] > 1).max_by_key(|&i| out[i]);
-        let Some(i) = biggest.or_else(|| (0..3).rfind(|&i| out[i] > 0)) else {
+        let biggest = (0..KINDS).filter(|&i| out[i] > 1).max_by_key(|&i| out[i]);
+        let Some(i) = biggest.or_else(|| (0..KINDS).rfind(|&i| out[i] > 0)) else {
             break;
         };
         out[i] -= 1;
@@ -371,6 +464,13 @@ fn shares(counts: [usize; 3], cells: usize) -> [usize; 3] {
 fn branch_line(app: &App, t: &Theme) -> Line<'static> {
     let bg = t.rail;
     let branch = app.repo.as_ref().and_then(|r| r.branch.as_deref());
+    let rebased = app.status.doing.as_ref().and_then(|d| d.rebased_branch());
+    if let (None, Some(rebased)) = (branch, rebased) {
+        let (text, look) = parts::chip(rebased, t.accent, t);
+        return Line::new()
+            .push(text, look)
+            .push("  HEAD detached", style(t.muted, bg));
+    }
     let Some(branch) = branch else {
         let (text, look) = parts::chip("HEAD", t.modified, t);
         return Line::new()
@@ -415,19 +515,38 @@ fn last_line(app: &App, width: usize, t: &Theme) -> Option<Line<'static>> {
     Some(Line::new().extend(diff::spread(left, right, width, style(t.text, bg))))
 }
 
-fn changed_counts(status: &StatusState) -> [usize; 3] {
+fn progress_line(status: &StatusState, t: &Theme) -> Option<Line<'static>> {
+    let in_conflict = match status.conflicts.len() {
+        0 => None,
+        n => Some(util::plural(n, "file in conflict", "files in conflict")),
+    };
+    let doing = status.doing.as_ref().map(|d| parts::shown(&d.words()));
+    let said = match (doing, in_conflict) {
+        (Some(doing), Some(files)) => format!("{doing} · {files}"),
+        (doing, files) => doing.or(files)?,
+    };
+    Some(Line::new().push(said, style(t.conflict, t.rail)))
+}
+
+fn changed_counts(status: &StatusState) -> [usize; 4] {
     let new = status
         .unstaged
         .iter()
         .filter(|f| f.status == FileStatus::Untracked)
         .count();
-    [status.staged.len(), status.unstaged.len() - new, new]
+    [
+        status.conflicts.len(),
+        status.staged.len(),
+        status.unstaged.len() - new,
+        new,
+    ]
 }
 
 fn share_bar(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
     let cells = shares(changed_counts(status), width);
     let mut line = Line::new();
-    for (n, color) in cells.into_iter().zip([t.add, t.modified, t.renamed]) {
+    let colors = [t.conflict, t.add, t.modified, t.renamed];
+    for (n, color) in cells.into_iter().zip(colors) {
         if n > 0 {
             line = line.push(parts::BAR_CELL.repeat(n), style(color, t.rail));
         }
@@ -436,9 +555,15 @@ fn share_bar(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
 }
 
 fn counts_line(status: &StatusState, t: &Theme) -> Line<'static> {
-    let [staged, _, new] = changed_counts(status);
+    let [in_conflict, staged, _, new] = changed_counts(status);
     let bg = t.rail;
-    let mut line = Line::new()
+    let mut line = Line::new();
+    if in_conflict > 0 {
+        line = line
+            .push(format!("{in_conflict} in conflict"), style(t.conflict, bg))
+            .push(" · ", style(t.muted, bg));
+    }
+    line = line
         .push(format!("{staged} staged"), style(t.add, bg))
         .push(" · ", style(t.muted, bg))
         .push(
@@ -455,6 +580,7 @@ fn counts_line(status: &StatusState, t: &Theme) -> Line<'static> {
 
 fn top_lines(app: &App, width: usize, t: &Theme) -> Vec<Line<'static>> {
     let mut lines = vec![branch_line(app, t)];
+    lines.extend(progress_line(&app.status, t));
     lines.extend(last_line(app, width, t));
     if !app.status.is_empty() {
         lines.push(share_bar(&app.status, width, t));
@@ -478,19 +604,16 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let height = usize::from(rail.room());
     app.status.list_scroll = top_showing(&rows, app.status.sel, app.status.list_scroll, height);
     let focused = app.status.focus == Focus::Rail;
-    let files: Vec<&FileDiff> = app
-        .status
-        .staged
-        .iter()
-        .chain(&app.status.unstaged)
-        .collect();
-    let widest = files.iter().map(|f| counts_width(f, &t)).max().unwrap_or(0);
+    let files: Vec<&FileDiff> = app.status.files().collect();
+    let changed = || app.status.staged.iter().chain(&app.status.unstaged);
+    let widest = changed().map(|f| counts_width(f, &t)).max().unwrap_or(0);
     let columns = Columns::fit(width, widest);
-    let largest = files.iter().map(|f| f.adds() + f.dels()).max().unwrap_or(0);
+    let largest = changed().map(|f| f.adds() + f.dels()).max().unwrap_or(0);
+    let conflict_names = conflict_name_room(&app.status.conflicts, width, &columns);
     for row in rows.iter().skip(app.status.list_scroll).take(height) {
         match row {
             ListRow::Title(title) => {
-                let group = match title.starts_with("staged") {
+                let group = match title.starts_with(STAGED) {
                     true => &app.status.staged,
                     false => &app.status.unstaged,
                 };
@@ -504,7 +627,10 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
                     selected: *i == app.status.sel,
                     focused,
                 };
-                rail.line(file_line(files[*i], &columns, largest, mark, &t))
+                match app.status.conflicts.get(*i) {
+                    Some(entry) => rail.line(conflict_line(entry, conflict_names, mark, &t)),
+                    None => rail.line(file_line(files[*i], &columns, largest, mark, &t)),
+                }
             }
             ListRow::Gap => rail.blank(),
         }

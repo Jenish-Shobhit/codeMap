@@ -1,0 +1,8 @@
+error: The following untracked working tree files would be overwritten by merge:
+	new.txt
+	dir/other.txt
+Please move or remove them before you merge.
+Aborting
+error: Your local changes to the following files would be overwritten by merge:
+	f.txt
+Merge with strategy ort failed.

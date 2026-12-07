@@ -2384,3 +2384,57 @@ fn the_message_row_of_a_real_commit_answers_every_key_its_box_lists() {
     let route = to_the_message_of_the_second_commit;
     every_listed_key_works_in_the_real_popup(name, View::History, route, keys_world);
 }
+
+#[test]
+fn a_stopped_merge_is_resolved_in_the_status_tab_and_committed_with_both_parents() {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    git(root, &["checkout", "-q", "-b", "other"]);
+    write(root, "f.txt", "a\nOTHER\nc\n");
+    git(root, &["commit", "-q", "-am", "other"]);
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "f.txt", "a\nMAIN\nc\n");
+    git(root, &["commit", "-q", "-am", "main"]);
+    let merge = git_output(root, &["merge", "-q", "other"]);
+    assert_eq!(merge.status.code(), Some(1));
+    let state = TempDir::new("pty-merge-state");
+    let stubs = TempDir::new("pty-merge-stubs");
+    git_made_slow(stubs.path());
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
+        120,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            "merging other · 1 file in conflict",
+            "in conflict · 1",
+            "U f.txt",
+            "<<<<<<< HEAD",
+        ],
+    );
+    press(&mut p, b"c", "1 file is still in conflict: f.txt");
+    assert!(!p.screen().contains("commit the merge"), "{}", p.screen());
+
+    write(root, "f.txt", "a\nMAIN and OTHER\nc\n");
+    press(&mut p, b" ", "f.txt marked as resolved");
+    wait_for_all(&p, &["merging other", " staged · 1"]);
+    press(&mut p, b"c", "commit the merge to main");
+    wait_for_all(&p, &["subject  Merge branch 'other'"]);
+    press(&mut p, b"\r", "committed ");
+    let parents = git(root, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), 3, "{parents}");
+    assert_eq!(git(root, &["status", "--porcelain=v1"]), "");
+    assert!(!p.screen().contains("merging"), "{}", p.screen());
+    quits_with_q(p);
+}

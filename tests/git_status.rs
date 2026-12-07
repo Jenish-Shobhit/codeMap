@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use codemap::contents::Unread;
+use codemap::git::conflict::Conflict;
+use codemap::git::progress::Doing;
 use codemap::git::tip::Tip;
 use codemap::git::{self, FileDiff, FileStatus, LineKind, Status};
 use codemap::store::Store;
@@ -163,7 +165,7 @@ fn a_repository_with_no_commits_and_no_index_lists_untracked_files() {
 }
 
 #[test]
-fn a_conflicted_file_is_not_staged_and_shows_its_markers() {
+fn a_file_in_conflict_is_in_its_own_list_and_shows_its_markers() {
     let repo = repo_with(&[("a.py", "a = 1\n"), ("f.py", "one\ntwo\nthree\n")]);
     let p = repo.path();
     git(p, &["checkout", "-q", "-b", "side"]);
@@ -190,9 +192,13 @@ fn a_conflicted_file_is_not_staged_and_shows_its_markers() {
     );
     let status = status_of(p);
     assert_eq!(shown(&status.staged), none());
-    assert_eq!(shown(&status.unstaged), ["M a.py +1 -1", "M f.py +4 -0"]);
+    assert_eq!(shown(&status.unstaged), ["M a.py +1 -1"]);
     assert_eq!(added_text(&status.unstaged[0]), ["a = 2"]);
-    assert!(added_text(&status.unstaged[1]).contains(&"TWO side"));
+    assert_eq!(
+        conflicts_of(&status),
+        [("f.py".to_string(), Conflict::BothChanged, true)]
+    );
+    assert!(added_text(&status.conflicts[0].file).contains(&"TWO side"));
 }
 
 #[test]
@@ -622,4 +628,231 @@ fn a_repository_inside_is_listed_as_git_lists_it_and_not_read() {
         .map(|f| (f.path.clone(), f.is_repository(), f.hunks.is_empty()))
         .collect();
     assert_eq!(listed, [("nested/".to_string(), true, true)]);
+}
+
+fn conflicts_of(status: &Status) -> Vec<(String, Conflict, bool)> {
+    status
+        .conflicts
+        .iter()
+        .map(|c| (c.path().to_string(), c.conflict, c.in_folder))
+        .collect()
+}
+
+fn words_of(status: &Status) -> Option<String> {
+    status.doing.as_ref().map(Doing::words)
+}
+
+fn both_change_one_line(p: &Path, theirs: &str) {
+    git(p, &["checkout", "-q", "-b", theirs]);
+    write(p, "f.txt", "a\nTHEIRS\nc\n");
+    git(p, &["commit", "-q", "-am", "theirs"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.txt", "a\nOURS\nc\n");
+    git(p, &["commit", "-q", "-am", "ours"]);
+}
+
+#[test]
+fn each_of_the_seven_kinds_of_conflict_is_read_with_what_the_folder_holds() {
+    let repo = repo_with(&[
+        ("uu.txt", "a\nb\nc\n"),
+        ("dd.txt", "one\ntwo\nthree\nfour\nfive\nsix\n"),
+        ("du.txt", "keep\nme\n"),
+        ("ud.txt", "keep\nme\n"),
+    ]);
+    let p = repo.path();
+    git(p, &["checkout", "-q", "-b", "other"]);
+    write(p, "uu.txt", "a\nOTHER\nc\n");
+    write(p, "aa.txt", "theirs\n");
+    git(p, &["mv", "dd.txt", "x2.txt"]);
+    write(p, "du.txt", "keep\nTHEIRS\n");
+    git(p, &["rm", "-q", "ud.txt"]);
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "other"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "uu.txt", "a\nMAIN\nc\n");
+    write(p, "aa.txt", "ours\n");
+    git(p, &["mv", "dd.txt", "x1.txt"]);
+    git(p, &["rm", "-q", "du.txt"]);
+    write(p, "ud.txt", "keep\nOURS\n");
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "main"]);
+    let merge = git_output(p, &["merge", "-q", "other"]);
+    assert_eq!(merge.status.code(), Some(1));
+
+    let status = status_of(p);
+    let expected = [
+        ("aa.txt", Conflict::BothAdded, true),
+        ("dd.txt", Conflict::BothDeleted, false),
+        ("du.txt", Conflict::DeletedByUs, true),
+        ("ud.txt", Conflict::DeletedByThem, true),
+        ("uu.txt", Conflict::BothChanged, true),
+        ("x1.txt", Conflict::AddedByUs, true),
+        ("x2.txt", Conflict::AddedByThem, true),
+    ]
+    .map(|(path, conflict, there)| (path.to_string(), conflict, there));
+    assert_eq!(conflicts_of(&status), expected);
+    assert_eq!(shown(&status.staged), none());
+    assert_eq!(shown(&status.unstaged), none(), "no file is listed twice");
+    assert_eq!(words_of(&status).as_deref(), Some("merging other"));
+    let words: BTreeSet<&str> = status
+        .conflicts
+        .iter()
+        .map(|c| c.conflict.words())
+        .collect();
+    assert_eq!(words.len(), 7, "{words:?}");
+    let uu = &status.conflicts[4];
+    assert!(added_text(&uu.file).contains(&"OTHER"), "{uu:?}");
+}
+
+#[test]
+fn a_stopped_rebase_names_the_branch_it_rebases_and_the_step_with_either_backend() {
+    for backend in ["--merge", "--apply"] {
+        let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+        let p = repo.path();
+        git(p, &["checkout", "-q", "-b", "feat/graph"]);
+        write(p, "f.txt", "a\nFEAT\nc\n");
+        git(p, &["commit", "-q", "-am", "feat one"]);
+        write(p, "g.txt", "two\n");
+        git(p, &["add", "g.txt"]);
+        git(p, &["commit", "-q", "-m", "feat two"]);
+        git(p, &["checkout", "-q", "main"]);
+        write(p, "f.txt", "a\nMAIN\nc\n");
+        git(p, &["commit", "-q", "-am", "main"]);
+        git(p, &["checkout", "-q", "feat/graph"]);
+        let rebase = git_output(p, &["rebase", backend, "main"]);
+        assert!(!rebase.status.success(), "{backend}");
+
+        let status = status_of(p);
+        assert_eq!(
+            words_of(&status).as_deref(),
+            Some("rebasing feat/graph onto main · 1 of 2"),
+            "{backend}"
+        );
+        assert_eq!(
+            conflicts_of(&status),
+            [("f.txt".to_string(), Conflict::BothChanged, true)],
+            "{backend}"
+        );
+        let doing = status.doing.as_ref().unwrap();
+        assert!(doing.goes_on_in_a_terminal().is_some() && !doing.finished_by_a_commit());
+        assert_eq!(doing.rebased_branch(), Some("feat/graph"));
+    }
+}
+
+#[test]
+fn a_stopped_cherry_pick_and_a_stopped_revert_name_their_commit() {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let p = repo.path();
+    both_change_one_line(p, "other");
+    let picked = git(p, &["rev-parse", "other"]);
+    assert!(!git_output(p, &["cherry-pick", "other"]).status.success());
+    let status = status_of(p);
+    assert_eq!(
+        words_of(&status),
+        Some(format!("cherry-picking {}", &picked[..7]))
+    );
+    assert!(status.doing.as_ref().unwrap().finished_by_a_commit());
+    assert_eq!(conflicts_of(&status).len(), 1);
+    git(p, &["cherry-pick", "--abort"]);
+
+    write(p, "f.txt", "a\nOURS again\nc\n");
+    git(p, &["commit", "-q", "-am", "ours again"]);
+    let reverted = git(p, &["rev-parse", "HEAD~1"]);
+    let revert = git_output(p, &["revert", "--no-edit", "HEAD~1"]);
+    assert!(!revert.status.success());
+    let status = status_of(p);
+    assert_eq!(
+        words_of(&status),
+        Some(format!("reverting {}", &reverted[..7]))
+    );
+    assert!(status.doing.as_ref().unwrap().finished_by_a_commit());
+    assert_eq!(conflicts_of(&status).len(), 1);
+}
+
+#[test]
+fn a_bisect_says_so_until_it_is_reset() {
+    let repo = repo_with(&[("f.txt", "1\n")]);
+    let p = repo.path();
+    for n in 2..5 {
+        write(p, "f.txt", &format!("{n}\n"));
+        git(p, &["commit", "-q", "-am", &format!("change {n}")]);
+    }
+    git(p, &["bisect", "start", "HEAD", "HEAD~3"]);
+    let status = status_of(p);
+    assert_eq!(words_of(&status).as_deref(), Some("bisecting"));
+    assert!(status.conflicts.is_empty());
+    git(p, &["bisect", "reset"]);
+    assert_eq!(words_of(&status_of(p)), None);
+}
+
+#[test]
+fn a_merge_stopped_in_one_worktree_is_shown_only_in_that_worktree() {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let p = repo.path();
+    both_change_one_line(p, "other");
+    let outside = TempDir::new("linked-worktree");
+    let linked = outside.path().join("side");
+    let linked_arg = linked.to_str().unwrap();
+    git(
+        p,
+        &["worktree", "add", "-q", "-b", "side", linked_arg, "main"],
+    );
+
+    assert!(!git_output(&linked, &["merge", "-q", "other"])
+        .status
+        .success());
+    let (main, side) = (status_of(p), status_of(&linked));
+    assert_eq!(words_of(&side).as_deref(), Some("merging other"));
+    assert_eq!(conflicts_of(&side).len(), 1);
+    assert_eq!((words_of(&main), main.conflicts.len()), (None, 0));
+
+    git(&linked, &["merge", "--abort"]);
+    assert!(!git_output(p, &["merge", "-q", "other"]).status.success());
+    let (main, side) = (status_of(p), status_of(&linked));
+    assert_eq!(words_of(&main).as_deref(), Some("merging other"));
+    assert_eq!(conflicts_of(&main).len(), 1);
+    assert_eq!((words_of(&side), side.conflicts.len()), (None, 0));
+}
+
+#[test]
+fn a_tracked_file_that_became_a_pipe_is_listed_and_every_other_file_still_shows() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("pipe", "p\n"), ("z.txt", "z\n")]);
+    let p = repo.path().to_path_buf();
+    std::fs::remove_file(p.join("pipe")).unwrap();
+    fifo(&p.join("pipe"));
+    write(&p, "a.txt", "changed\n");
+    write(&p, "z.txt", "z changed\n");
+    let root = p.clone();
+    let status = within(move || status_of(&root));
+    assert_eq!(
+        shown(&status.unstaged),
+        ["M a.txt +1 -1", "M pipe +0 -0", "M z.txt +1 -1"]
+    );
+    assert_eq!(status.unstaged[1].unread, Some(Unread::NotReadByGit));
+    assert_eq!(
+        Unread::NotReadByGit.says(),
+        "git cannot read it (not a regular file)"
+    );
+    let root = p.clone();
+    let review = within(move || since_head_of(&root));
+    assert_eq!(
+        shown(&review),
+        ["M a.txt +1 -1", "M pipe +0 -0", "M z.txt +1 -1"]
+    );
+}
+
+#[test]
+fn a_bare_repository_is_found_and_said_to_be_bare() {
+    let repo = repo_with(&[("f.txt", "a\n")]);
+    let outside = TempDir::new("bare");
+    let bare = outside.path().join("b.git");
+    let (from, to) = (repo.path().to_str().unwrap(), bare.to_str().unwrap());
+    git(repo.path(), &["clone", "-q", "--bare", from, to]);
+    let info = git::discover(&bare).unwrap();
+    assert!(info.bare);
+    assert_eq!(info.root, bare.canonicalize().unwrap());
+    let inside = git::discover(&bare.join("refs")).unwrap();
+    assert!(inside.bare);
+    assert_eq!(inside.root, info.root);
+    assert!(!git::discover(repo.path()).unwrap().bare);
 }

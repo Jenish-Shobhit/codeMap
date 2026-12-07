@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::app::App;
 use crate::git::branch::Deletion;
+use crate::git::conflict::InConflict;
 use crate::status::Discard;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,7 @@ pub struct Opening {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     Discard(Discard),
+    Resolve(InConflict),
     Switch {
         branch: String,
     },
@@ -30,6 +32,7 @@ impl Ask {
     pub fn title(&self) -> &'static str {
         match self {
             Ask::Discard(_) => "discard",
+            Ask::Resolve(_) => "resolve",
             Ask::Switch { .. } => "switch",
             Ask::Merge { .. } => "merge",
             Ask::Delete(_) => "delete",
@@ -40,6 +43,10 @@ impl Ask {
     pub fn question(&self) -> String {
         match self {
             Ask::Discard(discard) => discard.question(),
+            Ask::Resolve(entry) => format!(
+                "{} still has conflict marks. Mark it as resolved anyway?",
+                entry.path()
+            ),
             Ask::Switch { branch } => format!("switch to {branch} while the agent is working?"),
             Ask::Merge { branch, into, .. } => format!("merge {branch} into {into}?"),
             Ask::Delete(deletion) => format!("delete the branch {}?", deletion.branch),
@@ -50,6 +57,7 @@ impl Ask {
     pub fn caution(&self) -> Option<String> {
         match self {
             Ask::Discard(_) => Some("this cannot be undone".into()),
+            Ask::Resolve(_) => None,
             Ask::Switch { .. } => {
                 Some("the agent is working here: switching moves the files under it".into())
             }
@@ -74,6 +82,7 @@ impl Ask {
     pub fn verb(&self) -> &'static str {
         match self {
             Ask::Discard(discard) => discard.verb(),
+            Ask::Resolve(_) => "marks it resolved",
             Ask::Switch { .. } => "switches",
             Ask::Merge { .. } => "merges",
             Ask::Delete(_) => "deletes",
@@ -84,6 +93,7 @@ impl Ask {
     pub fn declined(&self) -> &'static str {
         match self {
             Ask::Discard(_) => "nothing discarded",
+            Ask::Resolve(_) => "nothing marked as resolved",
             Ask::Switch { .. } => "nothing switched",
             Ask::Merge { .. } => "nothing merged",
             Ask::Delete(_) => "nothing deleted",
@@ -101,6 +111,7 @@ impl App {
         }
         match asked {
             Ask::Discard(discard) => self.discard(&discard),
+            Ask::Resolve(entry) => self.resolve(&entry),
             Ask::Switch { branch } => self.switch_to(&branch),
             Ask::Merge { branch, .. } => self.merge(&branch),
             Ask::Delete(deletion) => self.delete(&deletion),
@@ -176,6 +187,24 @@ mod tests {
             ("open", "opens", "nothing opened")
         );
         assert!(opening(true).caution().unwrap().contains("this folder"));
+    }
+
+    #[test]
+    fn a_resolve_question_names_the_file_that_still_has_conflict_marks() {
+        let asked = Ask::Resolve(InConflict {
+            file: crate::git::diff::unchanged("src/f.txt"),
+            conflict: crate::git::conflict::Conflict::BothChanged,
+            in_folder: true,
+        });
+        assert_eq!(
+            asked.question(),
+            "src/f.txt still has conflict marks. Mark it as resolved anyway?"
+        );
+        assert_eq!(asked.caution(), None);
+        assert_eq!(
+            (asked.title(), asked.verb(), asked.declined()),
+            ("resolve", "marks it resolved", "nothing marked as resolved")
+        );
     }
 
     #[test]

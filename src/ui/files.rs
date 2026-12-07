@@ -37,6 +37,10 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app, &rows);
     let t = app.theme;
     let body = a.body;
+    if let Some(said) = app.no_working_folder() {
+        super::said(buf, body, "", &said, style(t.modified, t.body));
+        return;
+    }
     if !app.files.loaded {
         note(buf, body, &t, "reading files…");
         return;

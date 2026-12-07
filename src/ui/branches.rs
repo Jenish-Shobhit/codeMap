@@ -7,9 +7,9 @@ use ratatui::style::Color;
 use super::history::{self, Row as CommitRow};
 use super::parts::{self, Span};
 use super::worktrees::{change_columns, change_line};
-use super::{bold, put, style, Areas, Line, Rail};
+use super::{bold, style, Areas, Line, Rail};
 use crate::app::App;
-use crate::branches::{told, Ahead, BranchesState, Pulls};
+use crate::branches::{Ahead, BranchesState, Pulls};
 use crate::gh::{Ci, PullRequest, State};
 use crate::git::branch::{short_sha, Branch, Remote, Unique, Upstream};
 use crate::git::worktree::Change;
@@ -33,8 +33,8 @@ const BETWEEN: &str = " · ";
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     let t = app.theme;
     let body = a.body;
-    if let Some((text, color)) = notice(app) {
-        put(buf, body.x, body.y, &text, style(color, t.body), body.width);
+    if let Some((lead, text, color)) = notice(app) {
+        super::said(buf, body, lead, &text, style(color, t.body));
         return;
     }
     app.branches.scroll = list(buf, a.rail, app);
@@ -47,19 +47,26 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-fn notice(app: &App) -> Option<(String, Color)> {
+fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));
-        return Some((text, t.modified));
+        return Some(("", text, t.modified));
     }
     if !app.repo_known || !app.branches.loaded {
-        return Some(("reading branches…".into(), t.muted));
+        return Some(("", "reading branches…".into(), t.muted));
     }
     app.branches
         .error
         .as_ref()
-        .map(|e| (format!("git: {}", parts::shown(&told(e))), t.del))
+        .map(|e| ("git: ", e.clone(), t.del))
+}
+
+fn git_said(said: &str, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
+    parts::said_rows("git: ", said, width, room.max(1), parts::Keep::First)
+        .into_iter()
+        .map(|row| Line::new().push(row, style(t.del, t.body)))
+        .collect()
 }
 
 fn nothing(app: &App) -> &'static str {
@@ -569,10 +576,7 @@ fn file_lines(
 ) -> Vec<Line<'static>> {
     let files = match files {
         Ok(files) => files,
-        Err(why) => {
-            let said = format!("git: {}", parts::shown(&told(why)));
-            return vec![Line::new().push(said, style(t.del, t.body))];
-        }
+        Err(why) => return git_said(why, width, room, t),
     };
     if files.is_empty() {
         return vec![muted(format!("no files differ from {default}"), t)];
@@ -645,10 +649,7 @@ fn ahead_lines(
     }
     match state.ahead.get(&branch.name) {
         None | Some(Ahead::Reading) => vec![muted("reading commits…", t)],
-        Some(Ahead::Failed(e)) => {
-            let said = format!("git: {}", parts::shown(&told(e)));
-            vec![Line::new().push(said, style(t.del, t.body))]
-        }
+        Some(Ahead::Failed(e)) => git_said(e, space.width, space.room, t),
         Some(Ahead::Known(unique)) => compared_lines(unique, &default, space, t),
     }
 }
@@ -906,6 +907,6 @@ mod tests {
             ..unique
         };
         let lines = text(&compared_lines(&unrelated, "main", space(40), &t));
-        assert_eq!(lines.last().unwrap(), "git: fatal: main...x: no merge base");
+        assert_eq!(lines.last().unwrap(), "git: main...x: no merge base");
     }
 }

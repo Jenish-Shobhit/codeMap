@@ -1,9 +1,12 @@
 use crate::app::{App, Focus, Location};
 use crate::ask::Ask;
 use crate::commit::EMPTY_SUBJECT;
+use crate::contents;
+use crate::git::conflict::{self, InConflict};
+use crate::git::progress::{self, Doing};
 use crate::git::tip::Tip;
 use crate::git::write::{self, restores_from_index, takes_hunks};
-use crate::git::{self, FileDiff, FileStatus, GitError, Hunk, LineKind};
+use crate::git::{self, FileDiff, FileStatus, GitError, Hunk, LineKind, ADDED_FILE_BYTES};
 use crate::util::{self, parent_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,20 @@ pub fn by_folder_then_path(files: &mut [FileDiff]) {
     files.sort_by(|a, b| (parent_dir(&a.path), &a.path).cmp(&(parent_dir(&b.path), &b.path)));
 }
 
+fn conflicts_by_folder_then_path(conflicts: &mut [InConflict]) {
+    conflicts
+        .sort_by(|a, b| (parent_dir(a.path()), a.path()).cmp(&(parent_dir(b.path()), b.path())));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    InConflict,
+    Staged,
+    NotStaged,
+}
+
+const GROUPS: [Group; 3] = [Group::InConflict, Group::Staged, Group::NotStaged];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     File,
@@ -56,7 +73,7 @@ pub enum Target {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
-    staged: bool,
+    group: Group,
     at: usize,
     path: String,
     hunk: Option<usize>,
@@ -126,8 +143,10 @@ impl Discard {
 
 #[derive(Debug, Default)]
 pub struct StatusState {
+    pub conflicts: Vec<InConflict>,
     pub staged: Vec<FileDiff>,
     pub unstaged: Vec<FileDiff>,
+    pub doing: Option<Doing>,
     pub loaded: bool,
     pub error: Option<String>,
     pub tip: Tip,
@@ -143,18 +162,23 @@ impl StatusState {
         self.loaded = true;
         match result {
             Ok(status) => {
+                self.conflicts = status.conflicts;
                 self.staged = status.staged;
                 self.unstaged = status.unstaged;
+                self.doing = status.doing;
                 self.tip = status.tip;
                 self.error = None;
             }
             Err(e) => {
+                self.conflicts.clear();
                 self.staged.clear();
                 self.unstaged.clear();
+                self.doing = None;
                 self.tip = Tip::default();
                 self.error = Some(e);
             }
         }
+        conflicts_by_folder_then_path(&mut self.conflicts);
         by_folder_then_path(&mut self.staged);
         by_folder_then_path(&mut self.unstaged);
         self.sel = self.sel.min(self.len().saturating_sub(1));
@@ -162,19 +186,63 @@ impl StatusState {
     }
 
     pub fn len(&self) -> usize {
-        self.staged.len() + self.unstaged.len()
+        self.conflicts.len() + self.staged.len() + self.unstaged.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    pub fn files(&self) -> impl Iterator<Item = &FileDiff> {
+        self.conflicts
+            .iter()
+            .map(|c| &c.file)
+            .chain(&self.staged)
+            .chain(&self.unstaged)
+    }
+
     pub fn selected(&self) -> Option<&FileDiff> {
-        self.staged.iter().chain(&self.unstaged).nth(self.sel)
+        self.files().nth(self.sel)
+    }
+
+    fn first_of(&self, group: Group) -> usize {
+        match group {
+            Group::InConflict => 0,
+            Group::Staged => self.conflicts.len(),
+            Group::NotStaged => self.conflicts.len() + self.staged.len(),
+        }
+    }
+
+    fn paths_of(&self, group: Group) -> Vec<&str> {
+        match group {
+            Group::InConflict => self.conflicts.iter().map(InConflict::path).collect(),
+            Group::Staged => self.staged.iter().map(|f| f.path.as_str()).collect(),
+            Group::NotStaged => self.unstaged.iter().map(|f| f.path.as_str()).collect(),
+        }
+    }
+
+    pub fn group_of(&self, at: usize) -> Group {
+        match at {
+            _ if at < self.first_of(Group::Staged) => Group::InConflict,
+            _ if at < self.first_of(Group::NotStaged) => Group::Staged,
+            _ => Group::NotStaged,
+        }
+    }
+
+    pub fn selected_group(&self) -> Group {
+        self.group_of(self.sel)
     }
 
     pub fn selected_is_staged(&self) -> bool {
-        self.sel < self.staged.len()
+        self.selected_group() == Group::Staged
+    }
+
+    pub fn selected_conflict(&self) -> Option<&InConflict> {
+        self.conflicts.get(self.sel)
+    }
+
+    pub fn conflict_of(&self, path: &str) -> Option<&InConflict> {
+        self.conflicts.iter().find(|c| c.path() == path)
     }
 
     pub fn move_by(&mut self, delta: i32) {
@@ -234,10 +302,10 @@ impl StatusState {
     }
 
     pub fn place(&self) -> Place {
-        let staged = self.selected_is_staged();
+        let group = self.selected_group();
         Place {
-            staged,
-            at: self.sel - if staged { 0 } else { self.staged.len() },
+            group,
+            at: self.sel - self.first_of(group),
             path: self.selected().map(|f| f.path.clone()).unwrap_or_default(),
             hunk: match self.target() {
                 Some(Target::Hunk(h)) => Some(h),
@@ -248,23 +316,26 @@ impl StatusState {
     }
 
     pub fn restore(&mut self, place: &Place) {
-        let first_unstaged = self.staged.len();
-        let (group, first, other, other_first) = if place.staged {
-            (&self.staged, 0, &self.unstaged, first_unstaged)
-        } else {
-            (&self.unstaged, first_unstaged, &self.staged, 0)
+        let first = self.first_of(place.group);
+        let group = self.paths_of(place.group);
+        let same_entry = group.iter().position(|p| *p == place.path);
+        let elsewhere = || {
+            GROUPS
+                .into_iter()
+                .filter(|other| *other != place.group)
+                .find_map(|other| {
+                    let at = self.paths_of(other).iter().position(|p| *p == place.path)?;
+                    Some(self.first_of(other) + at)
+                })
         };
-        let find = |files: &[FileDiff]| files.iter().position(|f| f.path == place.path);
-        let same_entry = find(group);
-        self.sel = match same_entry {
+        let sel = match same_entry {
             Some(at) => first + at,
             None if !group.is_empty() => first + place.at.min(group.len() - 1),
-            None => match find(other) {
-                Some(at) => other_first + at,
-                None => first.min(self.len().saturating_sub(1)),
-            },
+            None => elsewhere().unwrap_or(first.min(self.len().saturating_sub(1))),
         };
-        if group.is_empty() {
+        let emptied = group.is_empty();
+        self.sel = sel;
+        if emptied {
             self.focus = Focus::Rail;
         }
         self.scroll = 0;
@@ -282,10 +353,30 @@ impl StatusState {
             None => place.scroll.min(rows.len().saturating_sub(1)),
         };
     }
+
+    pub fn still_in_conflict(&self) -> Option<String> {
+        let names: Vec<&str> = self.conflicts.iter().map(InConflict::path).collect();
+        let (one, many) = ("file is still in conflict", "files are still in conflict");
+        match names.len() {
+            0 => None,
+            n => Some(format!(
+                "{}: {}",
+                util::plural(n, one, many),
+                util::truncate(&names.join(", "), NAMES_IN_A_MESSAGE)
+            )),
+        }
+    }
+
+    fn noun(&self) -> &'static str {
+        self.doing.as_ref().map_or("merge", Doing::noun)
+    }
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+const NAMES_IN_A_MESSAGE: usize = 60;
+
+fn still_has_conflict_marks(root: &std::path::Path, rel: &str) -> bool {
+    contents::head(&root.join(rel), ADDED_FILE_BYTES)
+        .is_ok_and(|head| conflict::has_conflict_marks(&String::from_utf8_lossy(&head.bytes)))
 }
 
 impl App {
@@ -294,7 +385,7 @@ impl App {
         self.status.restore(place);
         self.message = Some(match result {
             Ok(done) => done,
-            Err(e) => one_line(&e.0),
+            Err(e) => util::kept_apart(&e.0),
         });
     }
 
@@ -303,6 +394,10 @@ impl App {
         else {
             return;
         };
+        if let Some(entry) = self.status.selected_conflict().cloned() {
+            self.mark_resolved(entry, target);
+            return;
+        }
         let root = self.root.clone();
         let staged = self.status.selected_is_staged();
         let result = match (staged, target) {
@@ -325,11 +420,49 @@ impl App {
         self.after_write(&place, result.map(|()| done));
     }
 
+    fn mark_resolved(&mut self, entry: InConflict, target: Target) {
+        if let Target::Hunk(_) = target {
+            self.message = Some(format!(
+                "{} is in conflict: a hunk cannot be staged alone, only the whole file",
+                entry.path()
+            ));
+            return;
+        }
+        if still_has_conflict_marks(&self.root, entry.path()) {
+            self.confirm = Some(Ask::Resolve(entry));
+            return;
+        }
+        self.resolve(&entry);
+    }
+
+    pub(crate) fn resolve(&mut self, entry: &InConflict) {
+        let path = entry.path();
+        let done = match (
+            conflict::in_folder(&self.root, path),
+            entry.conflict.is_a_deletion(),
+        ) {
+            (false, _) => format!("{path} deleted"),
+            (true, true) => format!("{path} kept"),
+            (true, false) => format!("{path} marked as resolved"),
+        };
+        let result = write::stage_file(&self.root, &entry.file);
+        let place = self.status.place();
+        self.after_write(&place, result.map(|()| done));
+    }
+
     pub fn ask_discard(&mut self) {
         let (Some(file), Some(target)) = (self.status.selected().cloned(), self.status.target())
         else {
             return;
         };
+        if let Some(entry) = self.status.selected_conflict() {
+            self.message = Some(format!(
+                "{} is in conflict: resolve it first, or stop the {} in a terminal",
+                entry.path(),
+                self.status.noun()
+            ));
+            return;
+        }
         if self.status.selected_is_staged() {
             self.message =
                 Some("x discards only what is not staged · space unstages this first".into());
@@ -359,19 +492,43 @@ impl App {
     }
 
     pub fn commit_title(&self) -> String {
+        let what = match self
+            .status
+            .doing
+            .as_ref()
+            .filter(|d| d.finished_by_a_commit())
+        {
+            Some(doing) => format!("commit the {}", doing.noun()),
+            None => "commit".to_string(),
+        };
         match self.repo.as_ref().and_then(|r| r.branch.as_deref()) {
-            Some(branch) => format!("commit to {branch}"),
-            None => "commit on a detached HEAD".into(),
+            Some(branch) => format!("{what} to {branch}"),
+            None => format!("{what} on a detached HEAD"),
         }
     }
 
     pub fn open_commit_box(&mut self) {
-        if !self.status.loaded || self.repo.is_none() {
+        let Some(repo) = self.repo.as_ref().filter(|_| self.status.loaded) else {
+            return;
+        };
+        let doing = self.status.doing.as_ref();
+        let refused = doing
+            .and_then(Doing::goes_on_in_a_terminal)
+            .map(str::to_string)
+            .or_else(|| self.status.still_in_conflict());
+        if let Some(why) = refused {
+            self.message = Some(why);
             return;
         }
-        if self.status.staged.is_empty() {
+        let finishing = doing.is_some_and(Doing::finished_by_a_commit);
+        if self.status.staged.is_empty() && !finishing {
             self.message = Some("nothing staged to commit · space stages the selected file".into());
             return;
+        }
+        if finishing && self.commit.is_empty() {
+            if let Some(subject) = progress::proposed_subject(&repo.git_dir) {
+                self.commit.subject = subject;
+            }
         }
         self.commit.open();
     }
@@ -735,14 +892,6 @@ mod tests {
         });
         assert_eq!(binary.question(), "discard the changes to logo.png?");
         assert_eq!(binary.verb(), "discards");
-    }
-
-    #[test]
-    fn a_message_from_git_fits_one_line() {
-        assert_eq!(
-            one_line("error: the following file has staged content\nfile and the HEAD:\n    f\n"),
-            "error: the following file has staged content file and the HEAD: f"
-        );
     }
 
     #[test]

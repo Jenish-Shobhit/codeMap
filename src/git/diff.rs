@@ -299,6 +299,20 @@ fn not_shown(rel: &str, why: Unread) -> FileDiff {
     }
 }
 
+pub fn unchanged(rel: &str) -> FileDiff {
+    FileDiff {
+        status: FileStatus::Modified,
+        ..new_entry(rel, None)
+    }
+}
+
+pub fn not_read_by_git(rel: &str) -> FileDiff {
+    FileDiff {
+        unread: Some(Unread::NotReadByGit),
+        ..unchanged(rel)
+    }
+}
+
 fn added_lines(text: &str) -> Vec<DiffLine> {
     text.lines()
         .take(ADDED_FILE_LINES)

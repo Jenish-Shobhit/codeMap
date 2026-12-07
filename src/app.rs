@@ -29,6 +29,7 @@ use crate::util;
 use crate::worktrees::{Listing, WorktreesState};
 
 pub const HISTORY_LIMIT: usize = 2_000;
+pub const NO_WORKING_FOLDER: &str = "a bare repository has no working folder";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -573,6 +574,15 @@ impl App {
         self.repo_known && self.repo.is_none()
     }
 
+    pub fn is_bare(&self) -> bool {
+        self.repo.as_ref().is_some_and(|repo| repo.bare)
+    }
+
+    pub fn no_working_folder(&self) -> Option<String> {
+        self.is_bare()
+            .then(|| format!("{NO_WORKING_FOLDER} · {}", self.tilde(&self.root)))
+    }
+
     pub fn is_loading(&self) -> bool {
         !self.repo_known || (self.repo.is_some() && !self.diffs_loaded)
     }
@@ -754,6 +764,10 @@ impl App {
     }
 
     pub fn request_files(&mut self) {
+        if self.is_bare() {
+            self.files.loaded = true;
+            return;
+        }
         let root = self.root.clone();
         let tracked = self.repo.is_some();
         self.spawn(move |tx| {
@@ -785,7 +799,7 @@ impl App {
 
     pub fn request_changes(&mut self) {
         self.diffs_loaded = false;
-        let Some(repo) = self.repo.clone() else {
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
             self.diffs_loaded = true;
             return;
         };
@@ -803,7 +817,7 @@ impl App {
         if !View::GIT_TABS.contains(&self.view) {
             return;
         }
-        let Some(repo) = self.repo.clone() else {
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
             self.status.loaded = true;
             return;
         };
@@ -816,7 +830,7 @@ impl App {
 
     pub fn reload_status(&mut self) {
         self.worktrees.outdated = true;
-        let Some(repo) = self.repo.clone() else {
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
             return;
         };
         let scratch = self.store.shadow(&repo).dir;
@@ -1102,6 +1116,11 @@ impl App {
         };
         let hash = f.hunks[hi].hash();
         let path = f.path.clone();
+        if self.status.conflict_of(&path).is_some() {
+            let said = format!("{path} is in conflict: resolve it first, then review it");
+            self.message = Some(said);
+            return;
+        }
         let now = self.reviews.toggle(&path, &hash);
         let _ = self.store.save_reviews(&self.repo_key(), &self.reviews);
         if now {

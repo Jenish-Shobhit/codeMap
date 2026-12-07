@@ -213,6 +213,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says so: `matches · 0 · searched the latest 2000 of 20000`. In a shallow
   clone the oldest commit says `shallow · history ends here` instead of
   showing a `grafted` branch chip (#82).
+- Status says when a merge, rebase, cherry-pick, revert or bisect is under
+  way, and lists files in conflict on their own, each with git's state in
+  words; `space` marks one resolved, asking first while it still has
+  conflict marks, `x` says why it does nothing, and `c` names the files
+  still in conflict, sends a rebase to the terminal, or commits a finished
+  merge with both parents. A rebase names the branch being rebased, and
+  Review marks the same files (#78).
+- What git prints keeps its lines apart and takes the rows it needs on
+  every page. A refused switch or merge names the files it would overwrite;
+  the commit box shows the end of what a hook said and counts the lines
+  before. A tracked file that became a pipe no longer empties Status and
+  Review, and a bare repository says it has no working folder instead of
+  "not a git repository" (#86).
 
 ### Security
 

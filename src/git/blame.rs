@@ -179,7 +179,7 @@ fn worth_blaming(full: &Path) -> Result<Option<BlameRead>, GitError> {
     let bytes = match crate::contents::whole(full, BLAME_BYTES) {
         Ok(bytes) => bytes,
         Err(Unread::TooLarge(size)) => return Ok(Some(BlameRead::TooLarge(size))),
-        Err(Unread::NotRegular) => return Ok(Some(BlameRead::NotRegular)),
+        Err(Unread::NotRegular | Unread::NotReadByGit) => return Ok(Some(BlameRead::NotRegular)),
         Err(Unread::Missing) => return Ok(Some(BlameRead::Deleted)),
         Err(Unread::Failed(why)) => return Err(GitError(why)),
     };

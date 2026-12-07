@@ -361,6 +361,25 @@ pub fn plain_lines(s: &str) -> String {
     s.split('\n').map(plain_line).collect::<Vec<_>>().join("\n")
 }
 
+pub const BETWEEN_ROWS: char = '\0';
+
+pub fn kept_apart(said: &str) -> String {
+    said.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.replace(BETWEEN_ROWS, &IN_PLACE_OF_HIDDEN.to_string()))
+        .collect::<Vec<_>>()
+        .join(&BETWEEN_ROWS.to_string())
+}
+
+pub fn rows_of_a_message(message: &str) -> String {
+    message
+        .split(BETWEEN_ROWS)
+        .map(plain_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("{n} {one}")
@@ -411,6 +430,21 @@ pub fn fuzzy_score(needle: &str, hay: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_git_said_keeps_its_lines_apart_and_a_name_keeps_its_line_break_shown() {
+        let said = kept_apart("error: the following file has staged content\n\n  f\r\n");
+        assert_eq!(said, "error: the following file has staged content\0  f");
+        assert_eq!(
+            rows_of_a_message(&said),
+            "error: the following file has staged content\n  f"
+        );
+        assert_eq!(
+            rows_of_a_message("staged a\nb.txt\u{202e}"),
+            "staged a·b.txt·",
+            "a line break in a name is not a new row"
+        );
+    }
 
     #[test]
     fn fnv_is_stable() {

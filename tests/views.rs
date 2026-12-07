@@ -518,7 +518,8 @@ fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
     key(&mut app, KeyCode::Right);
     assert!(app.history.show_diff);
     let said = app.message.clone().expect("opening it asks again");
-    assert_eq!(last_row_of_body(&mut app), said);
+    let row = last_row_of_body(&mut app);
+    assert!(!row.is_empty() && said.ends_with(&row), "{row:?} {said:?}");
     app.message = None;
     text(&mut app);
     text(&mut app);
@@ -3920,7 +3921,10 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
         t.contains("body     body line 7"),
         "the last lines of the body\n{t}"
     );
-    assert!(t.contains("four") && !t.contains("five"), "{t}");
+    assert!(
+        t.contains("… 2 lines before") && t.contains("four") && t.contains("five"),
+        "the last lines git said, and how many came before\n{t}"
+    );
     key(&mut app, KeyCode::Esc);
     write(
         p,
@@ -4982,7 +4986,7 @@ fn a_merge_that_stops_on_conflicts_is_left_for_the_status_tab() {
     assert_eq!(app.view, View::Status);
     let t = text(&mut app);
     assert!(
-        t.contains(" not staged · 1") && t.contains("notes.md"),
+        t.contains(" in conflict · 1") && t.contains("U notes.md") && t.contains(" not staged · 0"),
         "{t}"
     );
     assert!(t.contains("<<<<<<<"), "{t}");
@@ -6050,10 +6054,7 @@ fn a_worktree_read_that_fails_shows_what_git_said() {
         &showing,
     );
     let t = text(app);
-    assert!(
-        t.contains("git: fatal: unable to read the worktree list"),
-        "{t}"
-    );
+    assert!(t.contains("git: unable to read the worktree list"), "{t}");
     assert!(!t.contains("worktrees ·"), "{t}");
     assert_eq!(key(app, KeyCode::Enter), Action::Redraw);
     assert_eq!(app.root, tab.repo.main);
@@ -8733,8 +8734,14 @@ fn small_windows_keep_the_typed_line_the_message_and_the_keys_box_readable() {
 
         files.select_path("panemorph");
         key(&mut files, KeyCode::Char('L'));
+        let message = "L shows the history of a file · this is a folder";
         let said = last_row_of_body_at(&mut files, w, h);
-        assert!(said.starts_with("L shows the history of a"), "{said:?}");
+        let above = body_row(&mut files, w, h, h - 2);
+        let wrapped = format!("{} {}", above.trim_end(), said.trim_end());
+        assert!(
+            said.trim_end() == message || wrapped == message,
+            "{w}x{h}: {above:?} {said:?}"
+        );
         assert!(codemap::util::width(&said) <= room, "{said:?}");
 
         key(&mut files, KeyCode::Char('?'));
@@ -12068,4 +12075,452 @@ fn an_opened_commit_that_only_changes_a_mode_scrolls_nowhere() {
         assert_eq!(pane_rows(&mut app), before);
         assert_eq!(app.history.diff_scroll, 0);
     }
+}
+
+fn merge_stopped() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n"), ("both.txt", "x\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "other"]);
+    write(p, "f.txt", "a\nOTHER\nc\n");
+    write(p, "h.txt", "from other\n");
+    git(p, &["rm", "-q", "both.txt"]);
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "other"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.txt", "a\nMAIN\nc\n");
+    write(p, "both.txt", "x changed\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    let merge = git_output(
+        p,
+        &["-c", "merge.conflictStyle=merge", "merge", "-q", "other"],
+    );
+    assert_eq!(
+        merge.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    (repo, TempDir::new("merge-state"))
+}
+
+fn select_listed(app: &mut App, path: &str) {
+    key(app, KeyCode::Char('g'));
+    for _ in 0..app.status.len() {
+        if app.status.selected().is_some_and(|f| f.path == path) {
+            return;
+        }
+        key(app, KeyCode::Char('j'));
+    }
+    panic!("{path} is not listed");
+}
+
+fn unmerged(repo: &std::path::Path) -> Vec<String> {
+    let listed = git(repo, &["ls-files", "-u"]);
+    let mut paths: Vec<String> = listed
+        .lines()
+        .filter_map(|entry| entry.split('\t').nth(1))
+        .map(str::to_string)
+        .collect();
+    paths.dedup();
+    paths
+}
+
+#[test]
+fn a_stopped_merge_says_what_is_in_progress_and_lists_the_files_in_conflict_first() {
+    let (repo, state) = merge_stopped();
+    let mut app = work_app(repo.path(), &state);
+    let t = text(&mut app);
+    for shown in [
+        "merging other · 2 files in conflict",
+        "2 in conflict · 1 staged · 0 not staged",
+        " in conflict · 2",
+        "U both.txt",
+        "deleted by them",
+        "U f.txt",
+        "both changed",
+        " staged · 1",
+        "A h.txt",
+        " not staged · 0",
+    ] {
+        assert!(t.contains(shown), "{shown:?}\n{t}");
+    }
+    let conflict = dracula().conflict;
+    for shown in ["U both.txt", "U f.txt", "merging other", "in conflict · 2"] {
+        assert_eq!(
+            cell_at(&mut app, shown).map(|c| c.0),
+            Some(conflict),
+            "{shown:?}"
+        );
+    }
+    let mut order = Vec::new();
+    for _ in 0..3 {
+        order.push(app.status.selected().unwrap().path.clone());
+        key(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(order, ["both.txt", "f.txt", "h.txt"]);
+    key(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.status.selected().unwrap().path, "f.txt");
+
+    select_listed(&mut app, "f.txt");
+    let t = text(&mut app);
+    assert!(t.contains("in conflict · both changed"), "{t}");
+    for mark in ["<<<<<<< HEAD", "=======", ">>>>>>> other"] {
+        assert_eq!(
+            cell_at(&mut app, mark).map(|c| c.0),
+            Some(conflict),
+            "{mark}"
+        );
+    }
+    assert_ne!(cell_at(&mut app, "MAIN").map(|c| c.0), Some(conflict));
+    snapshot("status_merge_conflicts", &normalize(&t, repo.path()));
+
+    select_listed(&mut app, "both.txt");
+    let t = text(&mut app);
+    assert!(
+        t.contains(
+            "their side deleted it and our side changed it · the working folder has our side"
+        ),
+        "{t}"
+    );
+}
+
+#[test]
+fn space_x_and_c_resolve_files_in_conflict_one_at_a_time_and_then_commit_the_merge() {
+    let (repo, state) = merge_stopped();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let before = (fingerprint(p), tree_bytes(p));
+    select_listed(&mut app, "f.txt");
+    for focus in [Focus::Rail, Focus::Body] {
+        app.status.focus = focus;
+        assert_eq!(key(&mut app, KeyCode::Char('x')), Action::Redraw);
+        assert!(app.confirm.is_none(), "{focus:?}");
+        assert_eq!(
+            app.message.take().as_deref(),
+            Some("f.txt is in conflict: resolve it first, or stop the merge in a terminal")
+        );
+    }
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.confirm.is_none());
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("f.txt is in conflict: a hunk cannot be staged alone, only the whole file")
+    );
+    app.status.focus = Focus::Rail;
+    key(&mut app, KeyCode::Char('c'));
+    assert!(!app.commit.open);
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("2 files are still in conflict: both.txt, f.txt")
+    );
+
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        asked(&mut app, "resolve").join(" "),
+        "f.txt still has conflict marks. Mark it as resolved anyway? y marks it resolved · any other key keeps"
+    );
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert!(app.confirm.is_none(), "pasted text is not an answer");
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("nothing marked as resolved")
+    );
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("nothing marked as resolved")
+    );
+    assert_eq!(
+        before,
+        (fingerprint(p), tree_bytes(p)),
+        "nothing was written"
+    );
+
+    write(p, "f.txt", "a\nMAIN and OTHER\nc\n");
+    app.reload_status();
+    select_listed(&mut app, "f.txt");
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.confirm.is_none());
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("f.txt marked as resolved")
+    );
+    assert_eq!(unmerged(p), ["both.txt"]);
+    assert_eq!(in_index(p, "f.txt"), "a\nMAIN and OTHER\nc\n");
+
+    select_listed(&mut app, "both.txt");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.take().as_deref(), Some("both.txt kept"));
+    assert!(unmerged(p).is_empty());
+    let t = text(&mut app);
+    assert!(
+        t.contains("merging other") && !t.contains("in conflict"),
+        "{t}"
+    );
+
+    key(&mut app, KeyCode::Char('c'));
+    assert!(app.commit.open, "{:?}", app.message);
+    assert_eq!(app.commit.subject, "Merge branch 'other'");
+    assert!(text(&mut app).contains("╭─ commit the merge to main ─"));
+    key(&mut app, KeyCode::Enter);
+    let parents = git(p, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), 3, "{parents}");
+    assert_eq!(
+        git(p, &["log", "-1", "--format=%s"]).trim(),
+        "Merge branch 'other'"
+    );
+    assert!(!text(&mut app).contains("merging"));
+}
+
+#[test]
+fn a_file_one_side_deleted_is_kept_or_deleted_by_what_the_folder_holds() {
+    let repo = repo_with(&[("du.txt", "keep\nme\n"), ("ud.txt", "keep\nme\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "other"]);
+    write(p, "du.txt", "keep\nTHEIRS\n");
+    git(p, &["rm", "-q", "ud.txt"]);
+    git(p, &["commit", "-q", "-am", "other"]);
+    git(p, &["checkout", "-q", "main"]);
+    git(p, &["rm", "-q", "du.txt"]);
+    write(p, "ud.txt", "keep\nOURS\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    assert!(!git_output(p, &["merge", "-q", "other"]).status.success());
+    std::fs::remove_file(p.join("du.txt")).unwrap();
+    let state = TempDir::new("deletion-state");
+    let mut app = work_app(p, &state);
+
+    select_listed(&mut app, "du.txt");
+    let t = text(&mut app);
+    assert!(
+        t.contains(
+            "our side deleted it and their side changed it · it is not in the working folder"
+        ),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.take().as_deref(), Some("du.txt deleted"));
+    select_listed(&mut app, "ud.txt");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.take().as_deref(), Some("ud.txt kept"));
+    assert!(unmerged(p).is_empty());
+    assert_eq!(
+        git(p, &["ls-files", "du.txt"]),
+        "",
+        "the deletion is staged"
+    );
+    assert_eq!(in_index(p, "ud.txt"), "keep\nOURS\n");
+}
+
+#[test]
+fn a_stopped_rebase_names_the_branch_and_leaves_going_on_to_a_terminal() {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "feat/graph"]);
+    write(p, "f.txt", "a\nFEAT\nc\n");
+    git(p, &["commit", "-q", "-am", "feat"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.txt", "a\nMAIN\nc\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    git(p, &["checkout", "-q", "feat/graph"]);
+    assert!(!git_output(p, &["rebase", "main"]).status.success());
+    let state = TempDir::new("rebase-state");
+    let mut app = work_app(p, &state);
+    let t = text(&mut app);
+    let branch_row = t
+        .lines()
+        .find(|l| l.contains("HEAD detached"))
+        .unwrap_or_default();
+    assert!(branch_row.contains(" feat/graph "), "{t}");
+    assert!(t.contains("rebasing feat/graph onto main · 1 of 1"), "{t}");
+    key(&mut app, KeyCode::Char('c'));
+    let going_on = "rebasing: go on with git rebase --continue in a terminal";
+    assert_eq!(app.message.take().as_deref(), Some(going_on));
+    write(p, "f.txt", "a\nFEAT and MAIN\nc\n");
+    app.reload_status();
+    select_listed(&mut app, "f.txt");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("f.txt marked as resolved")
+    );
+    key(&mut app, KeyCode::Char('c'));
+    assert!(!app.commit.open);
+    assert_eq!(app.message.take().as_deref(), Some(going_on));
+    assert_eq!(git(p, &["rev-list", "--count", "HEAD"]).trim(), "2");
+}
+
+#[test]
+fn files_in_conflict_fit_small_windows() {
+    let (repo, state) = merge_stopped();
+    let mut app = work_app(repo.path(), &state);
+    select_listed(&mut app, "f.txt");
+    let wide = ui::buffer_text(&draw(&mut app, 80, 24));
+    let top = wide.lines().nth(2).unwrap_or_default();
+    assert!(
+        top.contains("f.txt") && top.contains("in conflict"),
+        "{wide}"
+    );
+    assert!(
+        !top.contains("in conflict ·"),
+        "the words give way to the facts at the right\n{wide}"
+    );
+    for (w, h) in [(164u16, 34u16), (80, 24), (60, 12), (40, 8)] {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(frame.contains("in conflic"), "{w}x{h}\n{frame}");
+        for row in frame.lines() {
+            assert!(
+                codemap::util::width(row) <= usize::from(w),
+                "{w}x{h}: {row:?}"
+            );
+        }
+    }
+    select_listed(&mut app, "both.txt");
+    let small = ui::buffer_text(&draw(&mut app, 40, 8));
+    assert!(
+        small.contains("their side deleted it and our side"),
+        "{small}"
+    );
+    assert!(
+        small.contains("changed it · the working folder has"),
+        "{small}"
+    );
+}
+
+#[test]
+fn review_marks_a_file_in_conflict_and_keeps_it_from_being_marked_reviewed() {
+    let (repo, state) = merge_stopped();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    let t = text(&mut app);
+    for shown in [
+        "U f.txt",
+        "1 file in conflict",
+        "in conflict · both changed",
+        "A h.txt",
+    ] {
+        assert!(t.contains(shown), "{shown:?}\n{t}");
+    }
+    let conflict = dracula().conflict;
+    assert_eq!(cell_at(&mut app, "U f.txt").map(|c| c.0), Some(conflict));
+    assert_eq!(
+        cell_at(&mut app, "1 file in conflict").map(|c| c.0),
+        Some(conflict)
+    );
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        app.message.take().as_deref(),
+        Some("f.txt is in conflict: resolve it first, then review it")
+    );
+    assert_eq!(app.reviewed_count(0), (0, 1));
+}
+
+#[test]
+fn a_refused_switch_or_merge_names_the_files_and_takes_the_rows_it_needs() {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "feature"]);
+    write(p, "f.txt", "a\nFEATURE\nc\n");
+    git(p, &["commit", "-q", "-am", "feature"]);
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "f.txt", "a\nMAIN\nc\n");
+    git(p, &["commit", "-q", "-am", "main"]);
+    write(p, "f.txt", "a\nMAIN dirty\nc\n");
+    let state = TempDir::new("refusal-state");
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    let before = (porcelain(p), tree_bytes(p), commit_at(p, "HEAD"));
+    let refusals = [
+        (KeyCode::Enter, "cannot switch: f.txt has changes that feature would overwrite. Commit or discard them first."),
+        (KeyCode::Char('m'), "cannot merge: f.txt has changes that the merge of feature would overwrite. Commit or discard them first."),
+    ];
+    for (pressed, in_our_words) in refusals {
+        select_branch(&mut app, "feature");
+        key(&mut app, pressed);
+        if app.confirm.is_some() {
+            key(&mut app, KeyCode::Char('y'));
+        }
+        let said = app.message.clone().unwrap();
+        let in_git_s_words = said.contains("f.txt") && !said.starts_with("cannot");
+        assert!(said == in_our_words || in_git_s_words, "{said:?}");
+        let above = body_row(&mut app, 60, 12, 10);
+        let last = last_row_of_body_at(&mut app, 60, 12);
+        if said == in_our_words {
+            assert_eq!(format!("{} {}", above.trim(), last.trim()), in_our_words);
+        }
+        assert!(codemap::util::width(&above) <= 58 && codemap::util::width(&last) <= 58);
+        assert_eq!(before, (porcelain(p), tree_bytes(p), commit_at(p, "HEAD")));
+        assert_eq!(checked_out(p), "main");
+        app.message = None;
+    }
+}
+
+#[test]
+fn a_bare_repository_has_no_working_folder_but_keeps_its_history_and_branches() {
+    let repo = repo_with(&[("f.txt", "a\n")]);
+    let outside = TempDir::new("bare-views");
+    let bare = outside.path().join("b.git");
+    let (from, to) = (repo.path().to_str().unwrap(), bare.to_str().unwrap());
+    git(repo.path(), &["clone", "-q", "--bare", from, to]);
+    let state = TempDir::new("bare-state");
+    for view in [View::Status, View::Changes, View::Worktrees, View::Files] {
+        let mut app = app_at(&bare, &state, view);
+        let t = text(&mut app);
+        assert!(
+            t.contains("a bare repository has no working folder"),
+            "{view:?}\n{t}"
+        );
+        assert!(!t.contains("not a git repository"), "{view:?}\n{t}");
+    }
+    let mut history = app_at(&bare, &state, View::History);
+    assert!(text(&mut history).contains("initial"));
+    let mut branches = app_at(&bare, &state, View::Branches);
+    assert!(text(&mut branches).contains("main"));
+    for (pressed, refused) in [
+        (KeyCode::Enter, "nothing switched"),
+        (KeyCode::Char('n'), "nothing created"),
+        (KeyCode::Char('m'), "nothing merged"),
+    ] {
+        key(&mut branches, pressed);
+        assert_eq!(
+            branches.message.take(),
+            Some(format!(
+                "a bare repository has no working folder: {refused}"
+            ))
+        );
+        assert!(branches.input.is_none() && branches.confirm.is_none());
+    }
+}
+
+#[test]
+fn status_and_review_list_every_file_beside_a_tracked_file_that_became_a_pipe() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("pipe", "p\n"), ("z.txt", "z\n")]);
+    std::fs::remove_file(repo.path().join("pipe")).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(repo.path().join("pipe"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    write(repo.path(), "a.txt", "changed\n");
+    write(repo.path(), "z.txt", "z changed\n");
+    let root = repo.path().to_path_buf();
+    let (status, review) = within(move || {
+        let state = TempDir::new("pipe-state");
+        let mut status = app_at(&root, &state, View::Status);
+        select_listed(&mut status, "pipe");
+        let mut review = app_at(&root, &state, View::Changes);
+        (text(&mut status), text(&mut review))
+    });
+    for frame in [&status, &review] {
+        for name in ["M a.txt", "M pipe", "M z.txt"] {
+            assert!(frame.contains(name), "{name}\n{frame}");
+        }
+        assert!(!frame.contains("git:"), "{frame}");
+    }
+    assert!(
+        status.contains("git cannot read it (not a regular file)"),
+        "{status}"
+    );
 }

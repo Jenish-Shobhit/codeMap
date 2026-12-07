@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                                            ○ paneMorph · selector-fix   main
+
+  main   no upstream                                      f.txt   +4    in conflict · both changed                                                  hunk 1 of 1
+ merging other · 2 files in conflict
+ last ba19d70 main                                    2m  @@ lines 1–7
+ ███████████████████████████████████████████████████████     1    1   a
+ 2 in conflict · 1 staged · 0 not staged                          2 + <<<<<<< HEAD
+                                                             2    3   MAIN
+ in conflict · 2                                                  4 + =======
+ ./                                                               5 + OTHER
+ U both.txt                           deleted by them             6 + >>>>>>> other
+ U f.txt                              both changed           3    7   c
+
+ staged · 1                          +1
+ ./
+ A h.txt                             +1        ████████
+
+ not staged · 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

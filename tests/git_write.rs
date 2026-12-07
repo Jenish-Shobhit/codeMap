@@ -571,7 +571,9 @@ fn a_hunk_of_a_conflicted_file_is_refused_by_git() {
     git(p, &["commit", "-q", "-am", "main"]);
     let merge = git_output(p, &["merge", "-q", "side"]);
     assert_eq!(merge.status.code(), Some(1));
-    let conflicted = unstaged(p, "f.py");
+    let status = status_of(p);
+    assert!(status.unstaged.is_empty(), "{:?}", shown(&status.unstaged));
+    let conflicted = named(&[status.conflicts[0].file.clone()], "f.py").clone();
     let marked = on_disk(p, "f.py");
     let err = write::stage_hunk(p, &conflicted, 0).unwrap_err();
     assert!(err.0.contains("f.py"), "{err}");

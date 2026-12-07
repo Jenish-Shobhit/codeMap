@@ -73,9 +73,30 @@ fn areas_with_rail(area: Rect, rail_w: u16) -> Areas {
     }
 }
 
-fn take_last_row(body: &mut Rect) -> Rect {
-    body.height = body.height.saturating_sub(1);
-    Rect::new(body.x, body.y + body.height, body.width, 1)
+fn take_last_rows(body: &mut Rect, rows: u16) -> Rect {
+    let rows = rows.min(body.height);
+    body.height -= rows;
+    Rect::new(body.x, body.y + body.height, body.width, rows)
+}
+
+const MOST_MESSAGE_ROWS: u16 = 6;
+
+fn message_room(body: Rect) -> usize {
+    usize::from(MOST_MESSAGE_ROWS.min(body.height / 2).max(1))
+}
+
+pub fn said(buf: &mut Buffer, at: Rect, lead: &str, text: &str, look: Style) -> u16 {
+    let rows = parts::said_rows(
+        lead,
+        text,
+        usize::from(at.width),
+        usize::from(at.height),
+        parts::Keep::First,
+    );
+    for (k, row) in rows.iter().enumerate() {
+        put(buf, at.x, at.y + k as u16, row, look, at.width);
+    }
+    rows.len() as u16
 }
 
 pub fn render(f: &mut Frame, app: &mut App) {
@@ -100,8 +121,8 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
     }
     let page = app.page();
     let mut a = page_areas(area, app);
-    let last_line = bottom_line(app, a.body.width);
-    let last_row = last_line.as_ref().map(|_| take_last_row(&mut a.body));
+    let last_lines = bottom_lines(app, a.body.width, message_room(a.body));
+    let last_rows = take_last_rows(&mut a.body, last_lines.len() as u16);
     if a.rail.width > 0 {
         fill(
             buf,
@@ -125,9 +146,9 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
         View::Worktrees => worktrees::render(buf, &a, app),
         View::Blame => blame::render(buf, &a, app),
     }
-    if let (Some(line), Some(row)) = (last_line, last_row) {
-        fill(buf, row, t.body);
-        line.draw(buf, row.x, row.y, row.width);
+    fill(buf, last_rows, t.body);
+    for (k, line) in last_lines.iter().enumerate() {
+        line.draw(buf, last_rows.x, last_rows.y + k as u16, last_rows.width);
     }
     if app.commit.open {
         dialog::commit_box(buf, area, app);
@@ -387,7 +408,7 @@ const CURSOR: &str = "█";
 const KEYS_GAP: &str = "   ";
 const FEWEST_TYPED: usize = 12;
 
-fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
+fn bottom_lines(app: &App, width: u16, room: usize) -> Vec<Line<'static>> {
     let t = app.theme;
     if let Some(input) = &app.input {
         let (prompt, keys) = typed_prompt(app, &input.kind);
@@ -396,14 +417,19 @@ fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
             .push(fitted.prompt, style(t.text2, t.body))
             .push(fitted.text, style(t.text, t.body))
             .push(CURSOR, style(t.text, t.body));
-        return Some(match fitted.keys {
+        return vec![match fitted.keys {
             "" => line,
             keys => line.push(format!("{KEYS_GAP}{keys}"), style(t.muted, t.body)),
-        });
+        }];
     }
-    app.message
-        .as_ref()
-        .map(|said| Line::new().push(util::plain_line(said), style(t.text2, t.body)))
+    let Some(said) = &app.message else {
+        return Vec::new();
+    };
+    let text = util::rows_of_a_message(said);
+    parts::said_rows("", &text, usize::from(width), room, parts::Keep::First)
+        .into_iter()
+        .map(|row| Line::new().push(row, style(t.text2, t.body)))
+        .collect()
 }
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {

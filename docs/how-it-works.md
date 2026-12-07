@@ -104,8 +104,8 @@ Worktrees tab, which itself writes nothing.
 
 | Key | Tab | What it writes |
 | --- | --- | --- |
-| `space` | Status | the index, and the objects git stores for what is staged: it stages or unstages the selected file or hunk |
-| `c`, then `enter` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit |
+| `space` | Status | the index, and the objects git stores for what is staged: it stages or unstages the selected file or hunk. On a file in conflict it marks the file resolved with `git add -A`, which stages it as the working folder has it, or stages its deletion when it is gone; while the file still has conflict marks, a question that only `y` confirms comes first |
+| `c`, then `enter` | Status | a commit of what is staged, on the current branch or a detached `HEAD`, with the message you typed. git runs your hooks and signing program as for any commit. After a merge, cherry-pick or revert with no file left in conflict, the same `git commit` finishes it, and a merge commit gets both parents |
 | `x` | Status | the working tree, after a question that only `y` confirms: it restores the selected file or hunk from the index, or deletes the selected untracked file. What is staged stays as it is, though git rewrites its index file when it restores a whole file. This cannot be undone |
 | `enter` | Branches | `HEAD`, the index and the working tree: `git switch` checks out the selected branch. When the agent in this worktree is working, a question that only `y` confirms comes first. When git refuses, nothing changes |
 | `n`, then `enter` | Branches | a new local branch at the current `HEAD`, and `HEAD`, which moves to it: `git switch -c` with the name you typed, once `git check-ref-format` accepts the name and no branch has it |

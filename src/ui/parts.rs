@@ -394,6 +394,118 @@ pub fn joined_lines(pieces: &[String], separator: &str, width: usize) -> Vec<Str
     out
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    First,
+    Last,
+}
+
+const LABELS: [&str; 3] = ["error:", "fatal:", "hint:"];
+const HINT: &str = "hint:";
+const MOST_INDENT: usize = 8;
+
+struct SaidRow {
+    text: String,
+    hint: bool,
+}
+
+fn indent_of(line: &str) -> (usize, &str) {
+    let words = line.trim_start_matches([' ', '\t']);
+    let lead = &line[..line.len() - words.len()];
+    let columns = lead.chars().map(|c| if c == '\t' { 2 } else { 1 }).sum();
+    (MOST_INDENT.min(columns), words)
+}
+
+fn broken_in_place(rows: &mut Vec<String>, word: &str, width: usize) {
+    for c in word.chars() {
+        let full = rows
+            .last()
+            .is_some_and(|row| !row.is_empty() && util::width(row) + util::char_width(c) > width);
+        if full || rows.is_empty() {
+            rows.push(String::new());
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push(c);
+        }
+    }
+}
+
+fn wrapped_words(text: &str, width: usize) -> Vec<String> {
+    let mut rows = vec![String::new()];
+    for piece in text.split_inclusive(' ') {
+        let word = piece.trim_end_matches(' ');
+        let used = rows.last().map_or(0, |row| util::width(row));
+        if used + util::width(word) <= width {
+            rows.last_mut()
+                .into_iter()
+                .for_each(|row| row.push_str(piece));
+        } else if util::width(word) <= width {
+            rows.push(piece.to_string());
+        } else {
+            broken_in_place(&mut rows, piece, width);
+        }
+    }
+    rows.into_iter()
+        .map(|row| row.trim_end().to_string())
+        .filter(|row| !row.is_empty())
+        .collect()
+}
+
+fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
+    let mut rows = Vec::new();
+    for line in said.split(['\n', '\r']).map(str::trim_end) {
+        let label = LABELS.into_iter().find(|label| line.starts_with(label));
+        let (indent, words) = match label {
+            Some(label) => (0, line[label.len()..].trim_start()),
+            None => indent_of(line),
+        };
+        if words.is_empty() {
+            continue;
+        }
+        let mut words = util::plain_line(&words.replace('\t', "  "));
+        if rows.is_empty() {
+            words.insert_str(0, lead);
+        }
+        let indent = indent.min(width.saturating_sub(1));
+        let pad = " ".repeat(indent);
+        let pieces = wrapped_words(&words, width - indent);
+        rows.extend(pieces.into_iter().map(|piece| SaidRow {
+            text: util::truncate(&format!("{pad}{piece}"), width),
+            hint: label == Some(HINT),
+        }));
+    }
+    rows
+}
+
+pub fn said_rows(lead: &str, said: &str, width: usize, most: usize, keep: Keep) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = said_lines(lead, said, width);
+    if rows.len() > most {
+        rows.retain(|row| !row.hint);
+    }
+    let count = rows.len();
+    let texts = rows.into_iter().map(|row| row.text);
+    if count <= most || most <= 1 {
+        return match keep {
+            Keep::First => texts.take(most).collect(),
+            Keep::Last => texts.skip(count.saturating_sub(most)).collect(),
+        };
+    }
+    let hidden = util::plural(count - (most - 1), "line", "lines");
+    match keep {
+        Keep::First => {
+            let marker = util::truncate(&format!("… {hidden} more"), width);
+            texts.take(most - 1).chain([marker]).collect()
+        }
+        Keep::Last => {
+            let marker = util::truncate(&format!("… {hidden} before"), width);
+            std::iter::once(marker)
+                .chain(texts.skip(count - (most - 1)))
+                .collect()
+        }
+    }
+}
+
 fn pieces(word: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut piece = String::new();
@@ -412,6 +524,116 @@ fn pieces(word: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REFUSED: &str = "error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n";
+
+    #[test]
+    fn what_git_said_keeps_its_lines_apart_and_drops_its_labels() {
+        assert_eq!(
+            said_rows("", REFUSED, 80, 9, Keep::First),
+            [
+                "Committing is not possible because you have unmerged files.",
+                "Fix them up in the work tree, and then use 'git add/rm <file>'",
+                "as appropriate to mark resolution and make a commit.",
+                "Exiting because of an unresolved conflict.",
+            ]
+        );
+        assert_eq!(
+            said_rows(
+                "git: ",
+                "error: pipe: unsupported file type\nfatal: cannot hash pipe",
+                80,
+                9,
+                Keep::First
+            ),
+            ["git: pipe: unsupported file type", "cannot hash pipe"],
+            "two lines never run together"
+        );
+    }
+
+    #[test]
+    fn hints_go_first_when_what_git_said_does_not_fit() {
+        assert_eq!(
+            said_rows("", REFUSED, 80, 2, Keep::First),
+            [
+                "Committing is not possible because you have unmerged files.",
+                "Exiting because of an unresolved conflict.",
+            ]
+        );
+    }
+
+    #[test]
+    fn long_words_wrap_and_too_many_rows_say_how_many_are_left_out() {
+        let said = "error: Your local changes to the following files would be overwritten by checkout:\n\tf.txt\n\tsrc/g.rs\nAborting\n";
+        assert_eq!(
+            said_rows("", said, 40, 9, Keep::First),
+            [
+                "Your local changes to the following",
+                "files would be overwritten by checkout:",
+                "  f.txt",
+                "  src/g.rs",
+                "Aborting",
+            ]
+        );
+        assert_eq!(
+            said_rows("", said, 40, 3, Keep::First),
+            [
+                "Your local changes to the following",
+                "files would be overwritten by checkout:",
+                "… 3 lines more",
+            ]
+        );
+        let noise: String = (0..200).map(|n| format!("noise line {n}\n")).collect();
+        assert_eq!(
+            said_rows("", &noise, 40, 4, Keep::Last),
+            [
+                "… 197 lines before",
+                "noise line 197",
+                "noise line 198",
+                "noise line 199",
+            ]
+        );
+        assert_eq!(said_rows("", &noise, 40, 1, Keep::Last), ["noise line 199"]);
+        assert_eq!(
+            said_rows("", &noise, 40, 0, Keep::First),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_word_longer_than_a_row_starts_where_the_row_has_room() {
+        let path = format!("/private/var/folders/{}/editor", "d1".repeat(30));
+        let said = format!("the editor {path} exited with signal: 2 (SIGINT)");
+        let rows = said_rows("", &said, 40, 9, Keep::First);
+        assert!(rows[0].starts_with("the editor /private/var/"), "{rows:?}");
+        assert!(rows.iter().all(|row| util::width(row) <= 40), "{rows:?}");
+        assert_eq!(rows.concat().replace(' ', ""), said.replace(' ', ""));
+        assert_eq!(
+            said_rows(
+                "",
+                "short words then averyveryverylongword",
+                12,
+                9,
+                Keep::First
+            ),
+            ["short words", "then averyve", "ryverylongwo", "rd"]
+        );
+    }
+
+    #[test]
+    fn what_git_said_is_cleaned_and_never_wider_than_its_room() {
+        let said = "\u{1b}[31mred\u{7}\tbell\u{202e}\r\n\r\n";
+        assert_eq!(
+            said_rows("", said, 80, 4, Keep::First),
+            ["·[31mred·  bell·"]
+        );
+        for width in 0..30 {
+            for row in said_rows("git: ", REFUSED, width, 6, Keep::Last) {
+                assert!(util::width(&row) <= width.max(1), "{width}: {row:?}");
+                assert!(!row.chars().any(char::is_control), "{row:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_bar_grows_with_the_change_and_splits_added_from_removed() {
