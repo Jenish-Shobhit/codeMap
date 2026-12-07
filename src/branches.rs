@@ -39,6 +39,7 @@ pub struct BranchesState {
     pub ahead: BTreeMap<String, Ahead>,
     pub pulls: Pulls,
     pub reads: u64,
+    pub details: bool,
 }
 
 impl BranchesState {

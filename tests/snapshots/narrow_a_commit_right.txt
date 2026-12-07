@@ -1,0 +1,15 @@
+
+ src/long.rs   +3 −3                            hunk 1 of 3
+
+ @@ lines 7–13
+    7    7       let line_7 = "first";
+    8    8       let line_8 = "first";
+    9    9       let line_9 = "first";
+   10      −     let line_10 = "first a long line that goe…
+        10 +     let line_10 = "second a long line that go…
+   11   11       let line_11 = "first";
+   12   12       let line_12 = "first";
+   13   13       let line_13 = "first";
+ @@ lines 47–53
+   47   47       let line_47 = "first";
+   48   48       let line_48 = "first";

@@ -387,13 +387,48 @@ const WORKTREES: Sections = &[
     ("moving", MOVING),
 ];
 
-fn tab_does(page: View, commit_is_open: bool) -> Option<&'static str> {
-    match page {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shown {
+    page: View,
+    commit_is_open: bool,
+    file_history: bool,
+    narrow: bool,
+}
+
+impl Shown {
+    fn of(app: &App) -> Shown {
+        Shown {
+            page: app.page(),
+            commit_is_open: app.commit_is_open(),
+            file_history: app.file_history.is_some(),
+            narrow: app.narrow,
+        }
+    }
+}
+
+const CUSTOM_TAB_WHEN_NARROW: &str = "the file or its details, and back";
+
+fn tab_does(at: Shown) -> Option<&'static str> {
+    match at.page {
         View::Files => Some("into the preview, back to the tree"),
         View::Status => Some("into the diff, back to the files"),
         View::Changes => Some("into the file list, back to the diff"),
-        View::History if commit_is_open => Some("into the diff, back to the files"),
+        View::History if at.commit_is_open => Some("into the diff, back to the files"),
+        View::History if at.narrow && at.file_history => Some("into the diff, back to the commits"),
+        View::History | View::Branches | View::Worktrees if at.narrow => {
+            Some("the details, back to the list")
+        }
         View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => None,
+    }
+}
+
+fn as_said_here(line: KeyLine, at: Shown) -> KeyLine {
+    match (at.page, at.narrow, line.keys) {
+        (View::Custom, true, "tab") => KeyLine {
+            says: CUSTOM_TAB_WHEN_NARROW,
+            ..line
+        },
+        _ => line,
     }
 }
 
@@ -455,17 +490,20 @@ fn popup_tabs(app: &App) -> Option<KeyLine> {
 }
 
 fn help_rows(app: &App) -> Vec<HelpRow> {
-    let page = app.page();
-    let tab = tab_does(page, app.commit_is_open());
+    let at = Shown::of(app);
     let mut rows = vec![HelpRow::Section("every page")];
-    rows.extend(every_page(tab).into_iter().map(HelpRow::Line));
+    rows.extend(every_page(tab_does(at)).into_iter().map(HelpRow::Line));
     let tabs = popup_tabs(app);
     for (i, (title, lines)) in page_keys(app).iter().enumerate() {
         rows.extend([HelpRow::Gap, HelpRow::Section(title)]);
         if i == 0 {
             rows.extend(tabs.map(HelpRow::Line));
         }
-        rows.extend(lines.iter().copied().map(HelpRow::Line));
+        rows.extend(
+            lines
+                .iter()
+                .map(|line| HelpRow::Line(as_said_here(*line, at))),
+        );
     }
     rows
 }
@@ -711,13 +749,43 @@ mod tests {
     #[test]
     fn tab_is_listed_only_where_it_moves_between_two_panes() {
         for page in EVERY_PAGE {
-            for commit_is_open in [false, true] {
-                let listed = tab_does(page, commit_is_open).is_some();
+            for (commit_is_open, file_history, narrow) in every_way_a_page_is_shown() {
+                let at = Shown {
+                    page,
+                    commit_is_open,
+                    file_history,
+                    narrow,
+                };
+                let listed = tab_does(at).is_some();
                 let moves = matches!(page, View::Files | View::Status | View::Changes)
-                    || (page == View::History && commit_is_open);
-                assert_eq!(listed, moves, "{page:?} {commit_is_open}");
+                    || (page == View::History && commit_is_open)
+                    || (narrow && matches!(page, View::History | View::Branches | View::Worktrees));
+                assert_eq!(listed, moves, "{at:?}");
             }
         }
+    }
+
+    fn every_way_a_page_is_shown() -> Vec<(bool, bool, bool)> {
+        let both = [false, true];
+        both.iter()
+            .flat_map(|&open| both.iter().map(move |&file| (open, file)))
+            .flat_map(|(open, file)| both.iter().map(move |&narrow| (open, file, narrow)))
+            .collect()
+    }
+
+    #[test]
+    fn a_narrow_popup_says_what_tab_does_on_customisations() {
+        let tab = both("tab", "into the file to read all of it, and back");
+        let at = |narrow| Shown {
+            page: View::Custom,
+            commit_is_open: false,
+            file_history: false,
+            narrow,
+        };
+        assert_eq!(as_said_here(tab, at(false)), tab);
+        assert_eq!(as_said_here(tab, at(true)).says, CUSTOM_TAB_WHEN_NARROW);
+        let other = both("/", "find an entry by name");
+        assert_eq!(as_said_here(other, at(true)), other);
     }
 
     #[test]

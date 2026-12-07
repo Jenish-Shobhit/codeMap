@@ -2438,3 +2438,30 @@ fn a_stopped_merge_is_resolved_in_the_status_tab_and_committed_with_both_parents
     assert!(!p.screen().contains("merging"), "{}", p.screen());
     quits_with_q(p);
 }
+
+#[test]
+fn a_narrow_review_opens_on_its_file_list_and_tab_esc_move_between_the_panes() {
+    let repo = repo_with(&[("a.txt", "one\n"), ("b.txt", "two\n")]);
+    write(repo.path(), "a.txt", "one\nmore\n");
+    write(repo.path(), "b.txt", "two\nmore\n");
+    let state = TempDir::new("pty-narrow-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "review"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        60,
+        16,
+    );
+    wait_for_all(&p, &["reviewed 0 of 2 hunks", "M a.txt", "M b.txt"]);
+    assert!(!p.screen().contains("@@ lines"), "{}", p.screen());
+    press_until_gone(&mut p, b"\r", "M b.txt");
+    wait_for_all(&p, &["a.txt   +1", "@@ lines 1–2"]);
+    press_until_gone(&mut p, b"\x1b", "@@ lines");
+    wait_for_all(&p, &["M a.txt", "M b.txt"]);
+    press_until_gone(&mut p, b"\t", "M b.txt");
+    wait_for_all(&p, &["@@ lines 1–2"]);
+    press_until_gone(&mut p, b"\t", "@@ lines");
+    wait_for_all(&p, &["M a.txt", "M b.txt"]);
+    quits_with_q(p);
+}

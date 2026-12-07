@@ -1601,6 +1601,7 @@ pub struct CustomState {
     pub sel: [usize; 4],
     pub scroll: usize,
     pub inside: bool,
+    pub details: bool,
     pub unwrapped: bool,
     pub find: Option<Find>,
     pub page: Option<Page>,
@@ -1742,12 +1743,20 @@ impl CustomState {
         }
     }
 
-    pub fn tab(&mut self) -> Option<String> {
+    pub fn tab(&mut self, narrow: bool) -> Option<String> {
         if self.inside {
             self.inside = false;
             return None;
         }
+        if narrow && self.details {
+            self.details = false;
+            return None;
+        }
         let item = self.selected()?;
+        if !item.readable && narrow {
+            self.details = true;
+            return None;
+        }
         if !item.readable {
             let said = match item.dir {
                 true => "a folder has no text to read here · e opens it",
@@ -1809,6 +1818,7 @@ impl CustomState {
 
     pub fn start_find(&mut self) {
         self.inside = false;
+        self.details = false;
         self.find = Some(Find {
             text: String::new(),
             before: self.selected_index(),

@@ -161,13 +161,15 @@ presses every key of every box to keep it so.
 | `q` | close |
 | `esc` | step back, see below; with nothing to step back from, close |
 | `ctrl c` | close, even while you type |
-| `tab` | in Files, Status, Review and an opened commit: switch between the list and the body; `shift tab` does the same |
+| `tab` | in Files, Status, Review and an opened commit: switch between the list and the body; `shift tab` does the same. In a popup narrower than 70 columns, where one pane shows at a time, it also shows the details in History, Branches and Worktrees, the diff in a file's history, and the file or its details in Customisations, and back |
 | `p` | inside herdr: pin codeMap as a split that follows the focused pane |
 | `T` | inside herdr: open codeMap in its own tab |
 
 `esc` steps back, in this order: out of an opened commit or a commit diff, out
 of a blame or a file's history, out of a line selection in Review, out of the
-preview in Files, the diff in Status or a file read in Customisations.
+preview in Files, the diff in Status or a file read in Customisations. In a
+popup narrower than 70 columns it first goes from the details or the diff back
+to the list.
 
 `delete` does what `backspace` does wherever `backspace` is listed.
 

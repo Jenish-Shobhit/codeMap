@@ -1,0 +1,15 @@
+
+ src/long.rs   +5 −5    not staged              hunk 1 of 5
+
+ @@ lines 17–23
+   17   17       let line_17 = "first";
+   18   18       let line_18 = "first";
+   19   19       let line_19 = "first";
+   20      −     let line_20 = "first a long line that goe…
+        20 +     let line_20 = "working a long line that g…
+   21   21       let line_21 = "first";
+   22   22       let line_22 = "first";
+   23   23       let line_23 = "first";
+ @@ lines 37–43
+   37   37       let line_37 = "first";
+   38   38       let line_38 = "first";

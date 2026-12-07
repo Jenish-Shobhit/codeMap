@@ -34,6 +34,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         return;
     }
     app.worktrees.scroll = list(buf, a.rail, app);
+    if body.width == 0 {
+        return;
+    }
     let lines = match app.worktrees.selected() {
         Some(entry) => detail(app, entry, body),
         None => vec![muted("no worktrees", &t)],
@@ -43,7 +46,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-fn notice(app: &App) -> Option<(&'static str, String, Color)> {
+pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));

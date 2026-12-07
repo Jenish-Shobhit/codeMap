@@ -1,0 +1,14 @@
+
+ worktrees · 2
+ ● <tmp>/work
+      main   4 files +22 −19
+   <tmp>/side
+      feat/side   clean
+
+
+
+
+
+
+
+

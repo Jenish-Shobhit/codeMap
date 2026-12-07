@@ -194,6 +194,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         rail(buf, a.rail, app);
     }
     let body = a.body;
+    if body.width == 0 {
+        return;
+    }
     if app.not_a_repo() {
         put(
             buf,

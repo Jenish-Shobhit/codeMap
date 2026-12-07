@@ -38,6 +38,13 @@ In Files and Review it ends with what counts as changed, which `s` switches:
 session, `since HEAD · 1a2b3c4` for everything since the last commit, and
 `since HEAD · no turn checkpoint yet` until codeMap has recorded a turn.
 
+A popup narrower than 70 columns shows one pane at a time, the list first and
+across the whole width. `tab`, or the key that steps into the diff, preview or
+details (`l`, `enter`), shows the other pane; `tab` again, `esc` or `h` at the
+left edge come back to the list. Review opens on its file list there. Tabs
+that do not fit are cut, the others before the one you are on, and a long
+folder in the header keeps its last names, as in `…/work/repo`.
+
 The screenshots show [paneMorph](https://github.com/Jenish-Shobhit/paneMorph)'s
 code with one recorded agent turn. They are rendered from the real UI by
 `cargo run --example screenshots`, and CI checks that they are current. The

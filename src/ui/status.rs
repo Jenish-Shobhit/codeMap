@@ -25,6 +25,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         return;
     }
     list(buf, a.rail, app);
+    if body.width == 0 {
+        return;
+    }
     if app.status.selected().is_none() {
         put(
             buf,
@@ -39,7 +42,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     diff_body(buf, body, app);
 }
 
-fn notice(app: &App) -> Option<(&'static str, String, Color)> {
+pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));

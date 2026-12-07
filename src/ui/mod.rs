@@ -46,16 +46,61 @@ pub fn areas(area: Rect, view: View) -> Areas {
     areas_with_rail(area, rail_w)
 }
 
+pub const TWO_PANES_FROM: u16 = 70;
+
 pub fn page_areas(area: Rect, app: &App) -> Areas {
-    if app.page() == View::History && app.commit_is_open() && area.width >= 70 {
+    if area.width < TWO_PANES_FROM {
+        return match pane_alone(app) {
+            help::Pane::List => list_alone(area),
+            help::Pane::Body => areas_with_rail(area, 0),
+        };
+    }
+    if app.page() == View::History && app.commit_is_open() {
         let rail_w = ((area.width as u32 * 71 / 200) as u16).clamp(40, 64);
         return areas_with_rail(area, rail_w);
     }
-    if app.page() == View::Custom && area.width >= 70 {
+    if app.page() == View::Custom {
         return areas_with_rail(area, custom::rail_width(area.width, &app.custom));
     }
     areas(area, app.page())
 }
+
+fn pane_alone(app: &App) -> help::Pane {
+    let body = !app.shows_a_list() || app.details_shown() || help::pane(app) == help::Pane::Body;
+    match body {
+        true => help::Pane::Body,
+        false => help::Pane::List,
+    }
+}
+
+fn lists_nothing(app: &App) -> bool {
+    match app.page() {
+        View::Files => !app.files.loaded || app.no_working_folder().is_some(),
+        View::Custom => !app.custom.loaded,
+        View::Status => status::notice(app).is_some(),
+        View::Changes => changes::notice(app).is_some(),
+        View::History => {
+            app.not_a_repo()
+                || !app.shown_history_loaded()
+                || app.shown_history().commits.is_empty()
+        }
+        View::Branches => branches::notice(app).is_some(),
+        View::Worktrees => worktrees::notice(app).is_some(),
+        View::Blame => true,
+    }
+}
+
+fn list_alone(area: Rect) -> Areas {
+    let rail_w = area.width.saturating_sub(1);
+    let both = areas_with_rail(area, rail_w);
+    let text_starts = area.x + LIST_INSET;
+    Areas {
+        body: Rect::new(text_starts, both.body.y, 0, both.body.height),
+        ..both
+    }
+}
+
+const LIST_INSET: u16 = 1;
 
 fn areas_with_rail(area: Rect, rail_w: u16) -> Areas {
     let w = area.width;
@@ -99,6 +144,64 @@ pub fn said(buf: &mut Buffer, at: Rect, lead: &str, text: &str, look: Style) -> 
     rows.len() as u16
 }
 
+struct BottomRows {
+    painted: Rect,
+    text: Rect,
+}
+
+impl Areas {
+    fn bottom_width(&self) -> u16 {
+        match self.body.width {
+            0 => self.rail.width.saturating_sub(LIST_INSET),
+            width => width,
+        }
+    }
+
+    fn take_bottom_rows(&mut self, rows: u16) -> BottomRows {
+        if self.body.width > 0 {
+            let taken = take_last_rows(&mut self.body, rows);
+            return BottomRows {
+                painted: taken,
+                text: taken,
+            };
+        }
+        let taken = take_last_rows(&mut self.rail, rows);
+        self.body.height = self.rail.height;
+        BottomRows {
+            painted: Rect::new(
+                taken.x,
+                taken.y,
+                taken.width.saturating_add(1),
+                taken.height,
+            ),
+            text: Rect::new(
+                taken.x + LIST_INSET,
+                taken.y,
+                taken.width.saturating_sub(LIST_INSET),
+                taken.height,
+            ),
+        }
+    }
+}
+
+const TOO_SMALL: [&str; 2] = ["codeMap: the window is too small", "too small"];
+
+fn too_small(buf: &mut Buffer, area: Rect, t: &Theme) {
+    let fits = TOO_SMALL
+        .iter()
+        .find(|said| util::width(said) <= usize::from(area.width));
+    if let Some(said) = fits {
+        put(
+            buf,
+            area.x,
+            area.y,
+            said,
+            style(t.muted, t.body),
+            area.width,
+        );
+    }
+}
+
 pub fn render(f: &mut Frame, app: &mut App) {
     let area = f.area();
     let buf = f.buffer_mut();
@@ -108,21 +211,16 @@ pub fn render(f: &mut Frame, app: &mut App) {
 pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
     fill(buf, area, t.body);
+    app.narrow = area.width < TWO_PANES_FROM;
     if area.width < 20 || area.height < 6 {
-        put(
-            buf,
-            area.x,
-            area.y,
-            "codeMap: window too small",
-            Style::default().fg(t.muted).bg(t.body),
-            area.width,
-        );
+        too_small(buf, area, &t);
         return;
     }
+    app.open_review_on_the_list_when_narrow();
     let page = app.page();
     let mut a = page_areas(area, app);
-    let last_lines = bottom_lines(app, a.body.width, message_room(a.body));
-    let last_rows = take_last_rows(&mut a.body, last_lines.len() as u16);
+    let last_lines = bottom_lines(app, a.bottom_width(), message_room(a.body));
+    let last_rows = a.take_bottom_rows(last_lines.len() as u16);
     if a.rail.width > 0 {
         fill(
             buf,
@@ -146,9 +244,10 @@ pub fn render_buf(buf: &mut Buffer, area: Rect, app: &mut App) {
         View::Worktrees => worktrees::render(buf, &a, app),
         View::Blame => blame::render(buf, &a, app),
     }
-    fill(buf, last_rows, t.body);
+    fill(buf, last_rows.painted, t.body);
+    let text = last_rows.text;
     for (k, line) in last_lines.iter().enumerate() {
-        line.draw(buf, last_rows.x, last_rows.y + k as u16, last_rows.width);
+        line.draw(buf, text.x, text.y + k as u16, text.width);
     }
     if app.commit.open {
         dialog::commit_box(buf, area, app);
@@ -327,7 +426,8 @@ fn header(buf: &mut Buffer, r: Rect, app: &App) {
             .map(|v| (v.label(), *v == app.view))
             .collect()
     };
-    for (name, current) in tabs {
+    let names = fit_tabs(&tabs, usize::from(r.width.saturating_sub(1)));
+    for (name, (_, current)) in names.iter().zip(tabs) {
         let st = if current {
             bold(style(t.on_accent, t.accent))
         } else {
@@ -343,64 +443,177 @@ fn header(buf: &mut Buffer, r: Rect, app: &App) {
         );
         x += 1;
     }
-    let mut ctx = Line::new();
-    if let Some(line) = blame::summary(app) {
-        ctx = ctx.push(line, style(t.muted, t.body));
-    } else if let Some(line) = history::file_summary(app) {
-        ctx = ctx.push(line, style(t.muted, t.body));
-    } else if app.view == View::History {
-        if let Some(line) = history::header_summary(app) {
-            ctx = ctx.push(line, style(t.muted, t.body));
+    let avail = (r.x + r.width).saturating_sub(x + 2);
+    let title = title(app);
+    if title.width() > usize::from(avail) && avail <= FEWEST_TITLE_CELLS {
+        return;
+    }
+    let ctx = Line::new().extend(title.fit(usize::from(avail)));
+    let w = ctx.width() as u16;
+    ctx.draw(buf, r.x + r.width - w - 1, r.y, w);
+}
+
+const FEWEST_TITLE_CELLS: u16 = 8;
+
+const FEWEST_TAB_LETTERS: usize = 2;
+const TAB_PADDING: usize = 2;
+const BETWEEN_TABS: usize = 1;
+
+fn tabs_width(names: &[String]) -> usize {
+    let each = names
+        .iter()
+        .map(|name| util::width(name) + TAB_PADDING + BETWEEN_TABS)
+        .sum::<usize>();
+    each.saturating_sub(BETWEEN_TABS)
+}
+
+fn fit_tabs(tabs: &[(&str, bool)], room: usize) -> Vec<String> {
+    let longest = tabs
+        .iter()
+        .map(|(name, _)| util::width(name))
+        .max()
+        .unwrap_or(0);
+    let cut_to = |others: usize, selected: usize| -> Vec<String> {
+        tabs.iter()
+            .map(|(name, current)| match current {
+                true => util::truncate(name, selected),
+                false => util::truncate(name, others),
+            })
+            .collect()
+    };
+    let fewest = FEWEST_TAB_LETTERS.min(longest);
+    let others_cut = (fewest..=longest)
+        .rev()
+        .map(|others| cut_to(others, longest));
+    let selected_cut = (fewest..=longest)
+        .rev()
+        .map(|selected| cut_to(fewest, selected));
+    others_cut
+        .chain(selected_cut)
+        .find(|names| tabs_width(names) <= room)
+        .unwrap_or_else(|| cut_to(fewest, fewest))
+}
+
+struct Title {
+    head: Vec<parts::Span>,
+    path: Option<usize>,
+    rest: Vec<parts::Span>,
+    between: (&'static str, Style),
+}
+
+impl Title {
+    fn spans(&self, kept: usize) -> Vec<parts::Span> {
+        let (between, look) = self.between;
+        let mut out = self.head.clone();
+        for part in self.rest.iter().take(kept) {
+            out.push((between.to_string(), look));
+            out.push(part.clone());
         }
-    } else if app.view == View::Custom {
+        out
+    }
+
+    fn width(&self) -> usize {
+        parts::spans_width(&self.spans(self.rest.len()))
+    }
+
+    fn fit(self, room: usize) -> Vec<parts::Span> {
+        for kept in (0..=self.rest.len()).rev() {
+            let mut spans = self.spans(kept);
+            let used = parts::spans_width(&spans);
+            if used <= room {
+                return spans;
+            }
+            let Some(at) = self.path else {
+                continue;
+            };
+            let others = used - util::width(&spans[at].0);
+            if let Some(cut) = util::path_end(&spans[at].0, room.saturating_sub(others)) {
+                spans[at].0 = cut;
+                return spans;
+            }
+        }
+        let mut spans = self.spans(0);
+        if let Some(at) = self.path {
+            let others = parts::spans_width(&spans) - util::width(&spans[at].0);
+            spans[at].0 = util::truncate_left(&spans[at].0, room.saturating_sub(others));
+        }
+        parts::clip(spans, room)
+    }
+}
+
+const BETWEEN_TITLE_PARTS: &str = "   ";
+const BETWEEN_FACTS: &str = " · ";
+
+fn title(app: &App) -> Title {
+    let t = app.theme;
+    let muted = style(t.muted, t.body);
+    let alone = |said: String, look: Style| Title {
+        head: vec![(said, look)],
+        path: None,
+        rest: Vec::new(),
+        between: (BETWEEN_TITLE_PARTS, muted),
+    };
+    if let Some(line) = blame::summary(app) {
+        return alone(line, muted);
+    }
+    if let Some(line) = history::file_summary(app) {
+        return alone(line, muted);
+    }
+    if app.view == View::History {
+        let line = history::header_summary(app).unwrap_or_default();
+        let mut facts = line
+            .split(BETWEEN_FACTS)
+            .map(|fact| (fact.to_string(), muted));
+        return Title {
+            head: facts.next().into_iter().collect(),
+            path: None,
+            rest: facts.collect(),
+            between: (BETWEEN_FACTS, muted),
+        };
+    }
+    if app.view == View::Custom {
         let folder = app
             .root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| app.tilde(&app.root));
-        ctx = ctx.push(folder, style(t.text, t.body));
-    } else {
-        if let Some(agent) = &app.agent {
-            if agent.pane_id.is_some() {
-                let (dot, tone) = if agent.is_working() {
-                    ("● ", t.add)
-                } else {
-                    ("○ ", t.muted)
-                };
-                ctx = ctx.push(dot, style(tone, t.body));
-                ctx = ctx.push(
-                    agent.label().unwrap_or_else(|| app.tilde(&app.root)),
-                    style(t.text, t.body),
-                );
-            } else {
-                ctx = ctx.push(app.tilde(&app.root), style(t.text, t.body));
-            }
-        } else {
-            ctx = ctx.push(app.tilde(&app.root), style(t.text, t.body));
-        }
-        if let Some(repo) = &app.repo {
-            let b = repo
-                .branch
-                .clone()
-                .or_else(|| repo.head.as_ref().map(|h| h[..7.min(h.len())].to_string()))
-                .unwrap_or_else(|| "no commits".into());
-            ctx = ctx
-                .push("   ", style(t.muted, t.body))
-                .push(b, style(t.branch, t.body));
-        }
-        let turn_shown = !matches!(app.view, View::Status | View::Branches | View::Worktrees);
-        if turn_shown && !app.scope_info.header.is_empty() {
-            ctx = ctx
-                .push("   ", style(t.muted, t.body))
-                .push(app.scope_info.header.clone(), style(t.muted, t.body));
-        }
+        return alone(folder, style(t.text, t.body));
     }
-    let w = ctx.width() as u16;
-    let avail = (r.x + r.width).saturating_sub(x + 2);
-    if w <= avail {
-        ctx.draw(buf, r.x + r.width - w - 1, r.y, w);
-    } else if avail > 8 {
-        ctx.draw(buf, x + 2, r.y, avail);
+    let mut head = Vec::new();
+    let mut path = Some(0);
+    match app.agent.as_ref().filter(|agent| agent.pane_id.is_some()) {
+        Some(agent) => {
+            let (dot, tone) = if agent.is_working() {
+                ("● ", t.add)
+            } else {
+                ("○ ", t.muted)
+            };
+            head.push((dot.to_string(), style(tone, t.body)));
+            let label = agent.label();
+            path = label.is_none().then_some(1);
+            let named = label.unwrap_or_else(|| app.tilde(&app.root));
+            head.push((named, style(t.text, t.body)));
+        }
+        None => head.push((app.tilde(&app.root), style(t.text, t.body))),
+    }
+    let mut rest = Vec::new();
+    if let Some(repo) = &app.repo {
+        let b = repo
+            .branch
+            .clone()
+            .or_else(|| repo.head.as_ref().map(|h| h[..7.min(h.len())].to_string()))
+            .unwrap_or_else(|| "no commits".into());
+        rest.push((b, style(t.branch, t.body)));
+    }
+    let turn_shown = !matches!(app.view, View::Status | View::Branches | View::Worktrees);
+    if turn_shown && !app.scope_info.header.is_empty() {
+        rest.push((app.scope_info.header.clone(), muted));
+    }
+    Title {
+        head,
+        path,
+        rest,
+        between: (BETWEEN_TITLE_PARTS, muted),
     }
 }
 
@@ -511,6 +724,55 @@ impl App {
             View::History => Focus::Body,
             View::Branches | View::Worktrees => Focus::Rail,
             View::Blame => Focus::Body,
+        }
+    }
+
+    pub fn details_flag(&mut self) -> Option<&mut bool> {
+        match self.page() {
+            View::Custom if !self.custom.inside => Some(&mut self.custom.details),
+            View::History if self.file_history.is_none() && !self.commit_is_open() => {
+                Some(&mut self.history.details)
+            }
+            View::Branches => Some(&mut self.branches.details),
+            View::Worktrees => Some(&mut self.worktrees.details),
+            View::Files | View::Custom | View::Status | View::Changes | View::History => None,
+            View::Blame => None,
+        }
+    }
+
+    pub fn details_shown(&self) -> bool {
+        let shown = match self.page() {
+            View::Custom => !self.custom.inside && self.custom.details,
+            View::History => {
+                self.file_history.is_none() && !self.commit_is_open() && self.history.details
+            }
+            View::Branches => self.branches.details,
+            View::Worktrees => self.worktrees.details,
+            View::Files | View::Status | View::Changes | View::Blame => false,
+        };
+        self.narrow && shown
+    }
+
+    pub fn shows_a_list(&self) -> bool {
+        self.page() != View::Blame && !lists_nothing(self)
+    }
+
+    pub fn hide_details(&mut self) -> bool {
+        if !self.details_shown() {
+            return false;
+        }
+        if let Some(shown) = self.details_flag() {
+            *shown = false;
+        }
+        true
+    }
+
+    fn open_review_on_the_list_when_narrow(&mut self) {
+        if self.page() != View::Changes || std::mem::replace(&mut self.review_opened, true) {
+            return;
+        }
+        if self.narrow {
+            self.changes.focus = Focus::Rail;
         }
     }
 }

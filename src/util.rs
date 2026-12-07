@@ -217,6 +217,17 @@ pub fn truncate_left(s: &str, max: usize) -> String {
     begun_with_ellipsis(s, start, max)
 }
 
+pub fn path_end(path: &str, max: usize) -> Option<String> {
+    if width(path) <= max {
+        return Some(path.to_string());
+    }
+    path.match_indices('/')
+        .map(|(at, _)| &path[at..])
+        .filter(|tail| tail.len() > 1)
+        .map(|tail| format!("…{tail}"))
+        .find(|cut| width(cut) <= max)
+}
+
 pub fn pad(s: &str, w: usize) -> String {
     let t = truncate(s, w);
     let used = width(&t);

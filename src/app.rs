@@ -311,6 +311,7 @@ pub struct HistoryState {
     pub file: usize,
     pub on_message: bool,
     pub focus: Focus,
+    pub details: bool,
 }
 
 impl HistoryState {
@@ -423,6 +424,8 @@ pub struct App {
     pub first_paint_ms: Option<f64>,
     pub pinned: bool,
     pub settings: Settings,
+    pub narrow: bool,
+    pub(crate) review_opened: bool,
     pub repaint: bool,
     pub paint: RefCell<Paint>,
     pub sideways: Sideways,
@@ -510,6 +513,8 @@ impl App {
             first_paint_ms: None,
             pinned: settings.pinned,
             settings,
+            narrow: false,
+            review_opened: false,
             repaint: false,
             paint: RefCell::default(),
             sideways: Sideways::default(),
@@ -537,6 +542,7 @@ impl App {
         let mut next = App::with_settings(options, self.settings.clone());
         next.pinned = self.pinned;
         next.sync = self.sync;
+        next.narrow = self.narrow;
         next
     }
 

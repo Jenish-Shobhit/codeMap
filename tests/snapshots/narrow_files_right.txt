@@ -1,0 +1,15 @@
+
+ src/long.rs   M +5 −5                    lines 1–13 of 120
+    1       let line_1 = "first";
+    2       let line_2 = "first";
+    3       let line_3 = "first";
+    4       let line_4 = "first";
+    5       let line_5 = "first";
+    6       let line_6 = "first";
+    7       let line_7 = "first";
+    8       let line_8 = "first";
+    9       let line_9 = "first";
+   10       let line_10 = "second a long line that goes on…
+   11       let line_11 = "first";
+   12       let line_12 = "first";
+   13       let line_13 = "first";

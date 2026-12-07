@@ -135,6 +135,7 @@ pub struct WorktreesState {
     pub asks: u64,
     pub outdated: bool,
     pub asked_again: bool,
+    pub details: bool,
 }
 
 impl WorktreesState {

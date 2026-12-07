@@ -1,8 +1,8 @@
-  project   global   tools   other agen…
+  project   global   tools   other age…
 
- CLAUDE.md       instructions · project
- <tmp>/demo/CLAUDE.md
-
- A small service with a review
- workflow.
-
+ Instructions                        1
+   CLAUDE.md              instructions
+ Settings                            1
+   settings.json    sonnet · plan mode
+ Skills                              1
+   review  Review a diff for bugs bef…

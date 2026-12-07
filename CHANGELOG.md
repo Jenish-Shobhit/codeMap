@@ -226,6 +226,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before. A tracked file that became a pipe no longer empties Status and
   Review, and a bare repository says it has no working folder instead of
   "not a git repository" (#86).
+- A popup narrower than 70 columns shows one pane at a time, the list first
+  and across the whole width; `tab`, or the key that steps into the other
+  pane, shows the diff, preview or details, and `tab`, `esc` or `h` at the
+  left edge come back. Review opens on its file list there. Tabs that do not
+  fit are cut with `…`, the others before the one you are on; a long folder
+  in the header keeps its last names (`…/work/repo`); and a window too small
+  for codeMap says so in words that fit, never cut mid-word (#83).
 
 ### Security
 
