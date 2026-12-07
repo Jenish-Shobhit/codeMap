@@ -555,9 +555,16 @@ pub(super) fn visible(
     if rows[kept] == ListRow::Gap {
         kept += 1;
     }
-    let top = match rows.iter().position(|r| *r == ListRow::File(selected)) {
+    let at = rows.iter().position(|r| *r == ListRow::File(selected));
+    let top = match at {
         Some(at) => following(rows, at, kept, height, last),
         None => kept,
+    };
+    let no_file_above = !rows[..top].iter().any(|r| matches!(r, ListRow::File(_)));
+    let fits_from_the_top = at.is_some_and(|at| with_context(rows, &laid_out(rows, 0, height), at));
+    let top = match no_file_above && fits_from_the_top {
+        true => 0,
+        false => top,
     };
     let window = laid_out(rows, top, height);
     let from_the_top = laid_out(rows, 0, height);
@@ -1159,6 +1166,19 @@ mod tests {
             &["a.rs", "src/b.rs", "src/c.rs", "src/d.rs"],
             &["e.rs", "src/f.rs"],
         ))
+    }
+
+    #[test]
+    fn the_list_goes_back_to_its_top_when_only_titles_would_be_hidden_above() {
+        let unstaged: Vec<String> = (0..12).map(|n| format!("a/f{n:02}.rs")).collect();
+        let unstaged: Vec<&str> = unstaged.iter().map(String::as_str).collect();
+        let rows = list_rows(&status(&[], &unstaged));
+        let (top, slots) = visible(&rows, 0, 2, 9);
+        assert_eq!(top, 0);
+        assert!(told(&slots).iter().all(|said| !said.ends_with('↑')));
+        let (top, slots) = visible(&rows, 6, 6, 9);
+        assert_eq!(top, 6);
+        assert!(told(&slots).iter().any(|said| said.ends_with('↑')));
     }
 
     #[test]
