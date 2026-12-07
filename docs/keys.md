@@ -194,6 +194,11 @@ These work on every page of the Git popup, a blame and a file's history
 included. The Files popup has one page and no number keys; in the
 Customisations popup `1` to `4` pick the scope.
 
+`r` reads the page again on every Git tab and in a file's history, for when
+git changed under it. The selected row, the scroll and an open commit stay
+where they were while they are still there, and the last row says what was
+read. While the page is still reading, `r` waits for that read.
+
 ### Moving
 
 | Key | Action |
@@ -339,6 +344,7 @@ entry says so.
 | `]` / `[` | in the diff: next / previous hunk |
 | `c` | open the commit box for what is staged |
 | `x` | discard: see below |
+| `r` | read the status again |
 | `l` or `→` | in the list: step into the diff |
 
 `x` discards what is not staged: the selected file's changes, the hunk under
@@ -371,6 +377,7 @@ In the commit box:
 | `S` | submit the comments through herdr's `agent.prompt` |
 | `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
 | `a` | the next agent with turns in this repository |
+| `r` | read the changes again |
 | `enter` or `l` `→` | in the file list: go to the file's diff |
 
 The keys from `]` to `S` work in the diff. In the file list (`tab`) the moving
@@ -385,6 +392,7 @@ keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 | `y` | copy the commit's full sha |
 | `/` | find a commit by the words of its message, its author or the start of its sha; `↑` `↓` pick, `enter` goes there, `esc` goes back to where you were |
 | `a` | all branches, or only the current one; the selected commit stays selected when it is still listed |
+| `r` | read the history again |
 
 ### In a commit
 
@@ -400,6 +408,7 @@ keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 | `y` | copy the commit's full sha |
 | `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
+| `r` | read the history again; the commit stays open |
 
 On the message row, `enter` goes into the message and `space` scrolls it;
 the message always wraps, so `]` `[` and the long-lines keys do nothing there,
@@ -420,6 +429,7 @@ selected.
 | `y` | copy the commit's full sha |
 | `e` `E` `b` `o` | open the file |
 | `A` | blame the file |
+| `r` | read the file's history again |
 
 ### Blame
 
@@ -456,6 +466,7 @@ selected.
 | `D` | delete the selected branch, after a question that says what would be lost |
 | `B` | open the branch's pull request, or else its page on GitHub |
 | `y` | copy the branch name |
+| `r` | read the branches again |
 | `h` or `←` | in the details: back to the list |
 
 When the details of a branch are longer than the pane, `tab` steps into them

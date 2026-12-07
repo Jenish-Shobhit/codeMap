@@ -20,6 +20,11 @@ in 0.2.0, listed under Security, so update.
 
 ### Added
 
+- `r` reads the page again on Status, Review, History, a file's history and
+  Branches, as it already did on Worktrees. The page stays on screen while it
+  is read, the selected row, the scroll and an open commit stay where they
+  were, and the last row says what was read, as in `read 6 files again`. A
+  second `r` before the first read is back does nothing (#123).
 - The Files preview shows code, configuration and Markdown in colours from
   your herdr theme, for 23 languages, and a line the last turn added gets a
   tinted band as well as its `+`.

@@ -38,8 +38,8 @@ Customisations reads.
 
 ### Looking writes nothing
 
-Reading and recording turns write no file and run no writing git command in
-the repository: reads that compare with the index use a private copy, and
+Reading, `r` that reads a Git tab again included, and recording turns write
+no file and run no writing git command in the repository: reads that compare with the index use a private copy, and
 snapshots go to a separate git directory. Tests fingerprint the repository
 before and after (`walking_the_status_tab_writes_nothing`). The exception is
 git's fsmonitor daemon, if your config turns it on ([known limits](#known-limits)).
