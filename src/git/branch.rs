@@ -501,7 +501,7 @@ pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
     })
 }
 
-pub fn deletion(root: &Path, name: &str) -> Result<Deletion, GitError> {
+pub fn deletion(root: &Path, name: &str, home: Option<&Path>) -> Result<Deletion, GitError> {
     acted_on(name)?;
     let branch = find(root, name)?;
     if branch.current {
@@ -512,7 +512,7 @@ pub fn deletion(root: &Path, name: &str) -> Result<Deletion, GitError> {
     if let Some(path) = &branch.elsewhere {
         return Err(GitError(format!(
             "{name} is checked out in {}: nothing deleted",
-            util::tilde(path)
+            util::tilde(path, home)
         )));
     }
     Ok(Deletion {
@@ -522,8 +522,8 @@ pub fn deletion(root: &Path, name: &str) -> Result<Deletion, GitError> {
     })
 }
 
-pub fn delete(root: &Path, asked: &Deletion) -> Result<(), GitError> {
-    if deletion(root, &asked.branch)? != *asked {
+pub fn delete(root: &Path, asked: &Deletion, home: Option<&Path>) -> Result<(), GitError> {
+    if deletion(root, &asked.branch, home)? != *asked {
         return Err(GitError(format!(
             "{} changed since the question was asked: nothing deleted",
             asked.branch
@@ -716,7 +716,7 @@ mod tests {
         for refused in [
             switch(nowhere, "--detach").map(drop),
             merge(nowhere, "-s").map(drop),
-            deletion(nowhere, "-D").map(drop),
+            deletion(nowhere, "-D", None).map(drop),
         ] {
             assert!(refused.unwrap_err().0.contains("starts with a dash"));
         }

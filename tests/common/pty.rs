@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -171,6 +172,33 @@ pub const NO_OPENER: &str = "/codemap-test/no-such-opener";
 pub const NO_EDITOR: &str = "/codemap-test/no-such-editor";
 pub const NO_BROWSER: &str = "/codemap-test/no-such-browser";
 
+pub fn popup_environment(envs: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+    let set = |name: &str, value: &str| (name.to_string(), Some(value.to_string()));
+    let removed = |name: &str| (name.to_string(), None);
+    let gh = super::no_gh().program.display().to_string();
+    let mut all = vec![
+        set("TERM", "xterm-256color"),
+        set(codemap::gh::PROGRAM_ENV, &gh),
+        set(codemap::open::OPENER_ENV, NO_OPENER),
+        set(codemap::open::BROWSER_ENV, NO_BROWSER),
+        removed("VISUAL"),
+        set("EDITOR", NO_EDITOR),
+        removed("HERDR_ENV"),
+        removed("HERDR_SOCKET_PATH"),
+        removed("HERDR_PLUGIN_CONTEXT_JSON"),
+    ];
+    all.extend(envs.iter().map(|(name, value)| set(name, value)));
+    all
+}
+
+pub fn as_the_popup_reads_it(envs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+    let environment = popup_environment(envs);
+    move |name| match environment.iter().rev().find(|(named, _)| named == name) {
+        Some((_, value)) => value.as_ref().map(OsString::from),
+        None => std::env::var_os(name),
+    }
+}
+
 pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty {
     let mut master: libc::c_int = 0;
     let mut slave: libc::c_int = 0;
@@ -195,20 +223,14 @@ pub fn spawn(args: &[&str], envs: &[(&str, &str)], cols: u16, rows: u16) -> Pty 
     let slave = unsafe { OwnedFd::from_raw_fd(slave) };
     let mut cmd = Command::new(binary());
     cmd.args(args)
-        .env("TERM", "xterm-256color")
-        .env(codemap::gh::PROGRAM_ENV, super::no_gh().program)
-        .env(codemap::open::OPENER_ENV, NO_OPENER)
-        .env(codemap::open::BROWSER_ENV, NO_BROWSER)
-        .env_remove("VISUAL")
-        .env("EDITOR", NO_EDITOR)
-        .env_remove("HERDR_ENV")
-        .env_remove("HERDR_SOCKET_PATH")
-        .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
         .stdin(Stdio::from(slave.try_clone().unwrap()))
         .stdout(Stdio::from(slave.try_clone().unwrap()))
         .stderr(Stdio::from(slave));
-    for (k, v) in envs {
-        cmd.env(k, v);
+    for (name, value) in popup_environment(envs) {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
     }
     unsafe {
         cmd.pre_exec(|| {

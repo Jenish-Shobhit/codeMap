@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use crate::git::RepoInfo;
 use crate::herdr::{self, Client, PaneOpen};
+use crate::settings::Platform;
 
 pub const EDIT_PATH_ENV: &str = "CODEMAP_EDIT_PATH";
 pub const EDIT_LINE_ENV: &str = "CODEMAP_EDIT_LINE";
@@ -39,17 +40,14 @@ pub enum Opener {
     GitHub,
 }
 
-pub fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+pub fn on_path_in(paths: Option<OsString>, program: &str) -> bool {
+    paths.is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
-pub fn editor() -> String {
-    std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .ok()
+pub fn editor_named(chosen: Option<String>, nvim_found: impl FnOnce() -> bool) -> String {
+    chosen
         .filter(|e| !e.trim().is_empty())
-        .unwrap_or_else(|| if on_path("nvim") { "nvim" } else { "vi" }.to_string())
+        .unwrap_or_else(|| if nvim_found() { "nvim" } else { "vi" }.to_string())
 }
 
 pub fn editor_argv(editor: &str, path: &str, line: Option<u32>) -> Vec<String> {
@@ -79,8 +77,8 @@ pub fn editor_argv(editor: &str, path: &str, line: Option<u32>) -> Vec<String> {
     argv
 }
 
-pub fn editor_command(path: &Path, line: Option<u32>) -> Option<Command> {
-    let argv = editor_argv(&editor(), &path.display().to_string(), line);
+pub fn editor_command(editor: &str, path: &Path, line: Option<u32>) -> Option<Command> {
+    let argv = editor_argv(editor, &path.display().to_string(), line);
     let (program, args) = argv.split_first()?;
     let mut cmd = Command::new(program);
     cmd.args(args);
@@ -136,22 +134,13 @@ pub fn vscode(path: &Path, line: Option<u32>) -> Result<String, String> {
     detached("code", &args).map(|()| "opened in VS Code".to_string())
 }
 
-pub fn system_opener() -> String {
-    std::env::var(OPENER_ENV)
-        .ok()
+pub fn opener_named(platform: Platform, chosen: Option<String>) -> String {
+    chosen
         .filter(|program| !program.trim().is_empty())
-        .unwrap_or_else(|| default_opener().to_string())
+        .unwrap_or_else(|| platform.opener().to_string())
 }
 
-fn default_opener() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    }
-}
-
-pub fn own_application(path: &Path) -> Result<String, String> {
+pub fn own_application(path: &Path, opener: &str) -> Result<String, String> {
     let name = path
         .file_name()
         .map(|name| crate::util::plain_line(&name.to_string_lossy()))
@@ -159,12 +148,7 @@ pub fn own_application(path: &Path) -> Result<String, String> {
     if !path.is_absolute() {
         return Err(format!("could not open {name}: not a full path"));
     }
-    let program = system_opener();
-    detached(&program, &[path.as_os_str()]).map(|()| format!("opened {name}"))
-}
-
-fn open_with_default(target: &str) -> Result<(), String> {
-    detached(default_opener(), &[target])
+    detached(opener, &[path.as_os_str()]).map(|()| format!("opened {name}"))
 }
 
 fn named(value: Option<String>) -> Option<String> {
@@ -190,14 +174,6 @@ pub fn browser_named(mac: bool, chosen: Option<String>, fallback: Option<String>
         Some(program) if !the_system_chooses(&program) => Browser::Program(program),
         _ => Browser::System,
     }
-}
-
-pub fn browser_to_use() -> Browser {
-    browser_named(
-        cfg!(target_os = "macos"),
-        std::env::var(BROWSER_ENV).ok(),
-        std::env::var("BROWSER").ok(),
-    )
 }
 
 pub fn browser_launches(with: &Browser, file: &Path) -> Vec<(String, Vec<OsString>)> {
@@ -307,11 +283,17 @@ pub fn github_commit_url(remote: &str, sha: &str) -> Option<String> {
     full.then(|| format!("{base}/commit/{sha}"))
 }
 
-pub fn web_page(address: &str) -> Result<String, String> {
-    open_with_default(address).map(|()| format!("opened {address}"))
+pub fn web_page(address: &str, opener: &str) -> Result<String, String> {
+    detached(opener, &[address]).map(|()| format!("opened {address}"))
 }
 
-pub fn github(repo: &RepoInfo, rel: &str, dir: bool, line: Option<u32>) -> Result<String, String> {
+pub fn github(
+    repo: &RepoInfo,
+    rel: &str,
+    dir: bool,
+    line: Option<u32>,
+    opener: &str,
+) -> Result<String, String> {
     let remote = crate::git::run(&repo.root, &["remote", "get-url", "origin"])
         .map_err(|_| "this repository has no origin remote".to_string())?;
     let reference = repo
@@ -321,7 +303,7 @@ pub fn github(repo: &RepoInfo, rel: &str, dir: bool, line: Option<u32>) -> Resul
         .ok_or("this repository has no commits yet")?;
     let url = github_url(&remote, &reference, rel, dir, line)
         .ok_or_else(|| format!("origin is not on GitHub: {}", remote.trim()))?;
-    open_with_default(&url).map(|()| format!("opened {url}"))
+    detached(opener, &[url.as_str()]).map(|()| format!("opened {url}"))
 }
 
 #[cfg(test)]
@@ -467,6 +449,46 @@ mod tests {
         std::fs::write(&page, "<p>hi</p>").unwrap();
         assert!(browser(&page, &Browser::System).is_err());
         assert!(!record.exists(), "nothing ran");
+    }
+
+    #[test]
+    fn the_opener_given_gets_a_file_by_its_full_path_and_a_page_by_its_address() {
+        let scratch = Scratch::new("opener");
+        let (opener, record) = scratch.recorder();
+        let notes = scratch.0.join("notes.txt");
+        std::fs::write(&notes, "hi").unwrap();
+        assert_eq!(
+            own_application(&notes, &opener),
+            Ok("opened notes.txt".into())
+        );
+        assert!(own_application(Path::new("notes.txt"), &opener).is_err());
+        let page = "https://github.com/acme/widgets";
+        assert_eq!(web_page(page, &opener), Ok(format!("opened {page}")));
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            format!("{}\n{page}\n", notes.display())
+        );
+    }
+
+    #[test]
+    fn the_opener_is_the_one_named_or_else_the_platforms_own() {
+        assert_eq!(opener_named(Platform::Other, None), "xdg-open");
+        assert_eq!(opener_named(Platform::Other, some("  ")), "xdg-open");
+        assert_eq!(opener_named(Platform::Mac, None), "open");
+        assert_eq!(opener_named(Platform::Mac, some("")), "open");
+        assert_eq!(
+            opener_named(Platform::Other, some("/stubs/opener")),
+            "/stubs/opener"
+        );
+    }
+
+    #[test]
+    fn the_editor_is_the_one_named_or_else_nvim_when_it_is_found_or_else_vi() {
+        assert_eq!(editor_named(Some("hx".into()), || false), "hx");
+        assert_eq!(editor_named(Some(" ".into()), || true), "nvim");
+        assert_eq!(editor_named(None, || false), "vi");
+        let found = |_: &str| panic!("a named editor needs no search of the path");
+        assert_eq!(editor_named(Some("nano".into()), || found("nvim")), "nano");
     }
 
     #[test]

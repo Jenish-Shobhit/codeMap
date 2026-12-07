@@ -63,14 +63,14 @@ requires.
 | `tests/git_branch.rs` | listing branches against a local bare `origin`, the default branch, switching, creating, merging and deleting, and the count of commits a deletion would lose |
 | `tests/gh.rs` | reading pull requests: fixture JSON, and a fake `gh` that prints it, fails, prints something else or outlives the timeout |
 | `tests/manifest.rs` | `herdr-plugin.toml` against herdr 0.9.0's link rules |
-| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back, scrolling the Files preview sideways and wrapping it, `o` on a script answered no, reading a file in Customisations, scrolling it and finding an entry by name, and a blame scrolled sideways, wrapped and opened on its line's commit; every key the `?` box lists, pressed on every page and pane of the real binary; and `ctrl c` typed while an outside editor runs, which reaches the editor and not codeMap |
+| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back, scrolling the Files preview sideways and wrapping it, `o` on a script answered no, `b` with no browser named (it asks and then runs the opener away from a Mac, and hands the file to Chrome on a Mac), reading a file in Customisations, scrolling it and finding an entry by name, and a blame scrolled sideways, wrapped and opened on its line's commit; every key the `?` box lists, pressed on every page and pane of the real binary; and `ctrl c` typed while an outside editor runs, which reaches the editor and not codeMap |
 | `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign and unreadable plugin listings, checksums, unsafe archives, install folders, interrupts during the relink, `--keys`, `--uninstall`, a script cut at every byte of its last line, and that the script has no comments |
 | `tests/syntax.rs` | the colours of the Files preview: a real-looking sample of every language, strings and comments left open at the end of a file, Rust lifetimes and nested comments, `#` and `//` inside strings and links, JSX, wide and combining characters, CRLF, empty files, spans that fit their line for any text, and lines of 100,000 characters and files of 512 KB coloured in time |
 | `tests/no_comments.rs` | no comments anywhere in our Rust or Python code, the fuzz targets included |
 
 No test runs the real `gh` or touches the network. The Branches tab takes the
-program to run from `Options::gh`, which only `main` fills from `CODEMAP_GH`.
-Tests pass a path that does not exist (`no_gh()`), or a shell script they
+program to run from `Options::gh`, which `settings::options` fills from
+`CODEMAP_GH`. Tests pass a path that does not exist (`no_gh()`), or a shell script they
 write into a temporary directory (`fake_gh`, `gh_printing` in
 `tests/common/mod.rs`); the pseudo-terminal helper sets `CODEMAP_GH` the same
 way for the binary it starts. No test starts a real application either: view
@@ -92,11 +92,18 @@ order to the real binary. It sends a key only once the real screen is the
 screen the rehearsal pressed it on, and then waits for the screen the
 rehearsal saw next, for the popup to come back from the editor, for the stub
 a key runs, or for the popup to close; a popup that shows anything else for a
-minute fails with both screens. The popup runs with `TZ=UTC` and the
-rehearsal's clock is set to the real time, so dates and ages match. In
-Customisations, rows where the popup writes a path under its home as `~/`
-are not compared, since the rehearsal runs with your own `HOME`. Nothing
-waits on a timer, so a slow machine only makes the test slower:
+minute fails with both screens. Everything codeMap takes from its
+environment (the browser, the opener, the editor, `HOME` and the config
+folder, the state folder, `gh`, the theme and the platform's rules) comes
+through `Settings::read` and `settings::options` in `src/settings.rs`: the
+binary passes them its own environment, and the rehearsal passes them the
+very variables the popup is started with (`as_the_popup_reads_it` in
+`tests/common/pty.rs`), so on Linux and on a Mac both take the same path
+for `b`, `o` and every other key, and both write a path under the popup's
+home as `~/`. A question that only one platform asks is answered with `esc`
+in the rehearsal, and so in the popup too. The popup runs with `TZ=UTC` and
+the rehearsal's clock is set to the real time, so dates and ages match.
+Nothing waits on a timer, so a slow machine only makes the test slower:
 `CODEMAP_TEST_SLOW_GIT_MS=400 cargo test --test pty` puts a `git` that sleeps
 400 ms before each command first on the popup's `PATH`. `esc` is sent as
 `CSI 27 u`, which cannot run into the next key as a lone escape byte can.

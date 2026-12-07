@@ -335,7 +335,7 @@ fn as_on_a_page(key: KeyEvent) -> KeyEvent {
 }
 
 fn browse(app: &mut App) -> Action {
-    match app.browser {
+    match app.settings.browser {
         Browser::System => own_app(app),
         Browser::Apps(_) | Browser::Program(_) => open(app, Opener::Browser),
     }

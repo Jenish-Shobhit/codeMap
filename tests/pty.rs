@@ -2,8 +2,10 @@ mod common;
 
 use std::time::Duration;
 
-use codemap::app::{App, Options, View};
+use codemap::app::{App, View};
 use codemap::keys;
+use codemap::open::Browser;
+use codemap::settings::{self, Platform, Settings};
 use common::keys_box::{
     every_listed_key_does_something, named, rows_of, screen_of, Pressed, Step, KEYS_H, KEYS_W,
 };
@@ -1420,9 +1422,8 @@ struct KeysWorld {
     config: std::path::PathBuf,
     stubs: std::path::PathBuf,
     log: std::path::PathBuf,
-    roots: Option<codemap::custom::Roots>,
     written: Vec<std::path::PathBuf>,
-    shows_its_home_as_a_tilde: bool,
+    names_a_browser: bool,
     _kept: Vec<TempDir>,
     _repo: Option<KeysRepo>,
 }
@@ -1481,13 +1482,12 @@ fn keys_world() -> KeysWorld {
         config: home.path().join(".config"),
         stubs: stubs.path().to_path_buf(),
         log,
-        roots: None,
         written: vec![
             repo.tmp.path().to_path_buf(),
             repo.state.path().to_path_buf(),
             home.path().to_path_buf(),
         ],
-        shows_its_home_as_a_tilde: false,
+        names_a_browser: true,
         _kept: vec![home, stubs],
         _repo: Some(repo),
     }
@@ -1506,9 +1506,8 @@ fn custom_keys_world() -> KeysWorld {
         config: roots.config.clone(),
         stubs: stubs.path().to_path_buf(),
         log,
-        roots: Some(roots),
         written: vec![tmp.path().to_path_buf(), state.path().to_path_buf()],
-        shows_its_home_as_a_tilde: true,
+        names_a_browser: true,
         _kept: vec![tmp, state, stubs],
         _repo: None,
     }
@@ -1563,21 +1562,39 @@ impl KeysWorld {
     }
 
     fn app(&self, view: View) -> App {
-        if let Some(roots) = &self.roots {
-            return custom_app(roots, &self.state);
-        }
+        let variables = self.variables();
+        let variables: Vec<(&str, &str)> =
+            variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let var = as_the_popup_reads_it(&variables);
+        let options = settings::options(Some(self.root.clone()), view, &var);
+        let mut app = App::with_settings(options, Settings::read(Platform::this_one(), &var));
         codemap::util::freeze_time(the_clock());
-        let mut app = App::new(Options {
-            path: Some(self.root.clone()),
-            view,
-            context: None,
-            client: None,
-            store: codemap::store::Store::new(&self.state),
-            theme: dracula(),
-            gh: no_gh(),
-        });
         app.load_blocking();
         app
+    }
+
+    fn variables(&self) -> Vec<(&'static str, String)> {
+        let path = format!(
+            "{}:{}",
+            self.stubs.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let shown = |p: &std::path::Path| p.display().to_string();
+        let browser = match self.names_a_browser {
+            true => shown(&self.stubs.join("browser")),
+            false => String::new(),
+        };
+        vec![
+            ("CODEMAP_STATE_DIR", shown(&self.state)),
+            ("HOME", shown(&self.home)),
+            ("XDG_CONFIG_HOME", shown(&self.config)),
+            ("TZ", "UTC".to_string()),
+            ("EDITOR", shown(&self.stubs.join("editor"))),
+            (codemap::open::OPENER_ENV, shown(&self.stubs.join("opener"))),
+            (codemap::open::BROWSER_ENV, browser.clone()),
+            ("BROWSER", browser),
+            ("PATH", path),
+        ]
     }
 
     fn ran(&self) -> usize {
@@ -1587,27 +1604,9 @@ impl KeysWorld {
     }
 
     fn popup(&self, view: View) -> Pty {
-        let path = format!(
-            "{}:{}",
-            self.stubs.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let shown = |p: &std::path::Path| p.display().to_string();
-        let envs = [
-            ("CODEMAP_STATE_DIR", shown(&self.state)),
-            ("HOME", shown(&self.home)),
-            ("XDG_CONFIG_HOME", shown(&self.config)),
-            ("TZ", "UTC".to_string()),
-            ("EDITOR", shown(&self.stubs.join("editor"))),
-            (codemap::open::OPENER_ENV, shown(&self.stubs.join("opener"))),
-            (
-                codemap::open::BROWSER_ENV,
-                shown(&self.stubs.join("browser")),
-            ),
-            ("PATH", path),
-        ];
-        let envs: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let root = shown(&self.root);
+        let variables = self.variables();
+        let envs: Vec<(&str, &str)> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let root = self.root.display().to_string();
         let args = [root.as_str(), "--view", view.name()];
         spawn(&args, &envs, KEYS_W, KEYS_H)
     }
@@ -1755,14 +1754,11 @@ const LOOK_AGAIN: Duration = Duration::from_millis(2);
 const LEFT_ITS_OWN_SCREEN: &str = "\x1b[?1049l";
 const UNLISTED_EVERYWHERE: KeyEvent = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
 
-fn first_difference(expected: &str, shown: &str, tilde: bool) -> Option<String> {
+fn first_difference(expected: &str, shown: &str) -> Option<String> {
     let (expected_rows, shown_rows): (Vec<&str>, Vec<&str>) =
         (expected.lines().collect(), shown.lines().collect());
     let rows = expected_rows.len().max(shown_rows.len());
-    let differs = |&row: &usize| match (expected_rows.get(row), shown_rows.get(row)) {
-        (Some(_), Some(shown_row)) if tilde && shown_row.contains("~/") => false,
-        (expected_row, shown_row) => expected_row != shown_row,
-    };
+    let differs = |&row: &usize| expected_rows.get(row) != shown_rows.get(row);
     let row = (0..rows).find(differs)?;
     Some(format!(
         "row {row} differs\n  expected: {:?}\n  shown:    {:?}",
@@ -1809,10 +1805,9 @@ impl<'a> Popup<'a> {
 
     fn comes_to(&mut self, expected: &str, what: &str) {
         let deadline = std::time::Instant::now() + NEVER;
-        let tilde = self.world.shows_its_home_as_a_tilde;
         loop {
             let shown = self.screen();
-            let Some(difference) = first_difference(expected, &shown, tilde) else {
+            let Some(difference) = first_difference(expected, &shown) else {
                 return;
             };
             let ended = self.ended();
@@ -1880,18 +1875,20 @@ impl<'a> Popup<'a> {
                 drew_since(&p.pty, from)
             });
         }
-        if pressed.leaves_a_message {
+        if pressed.leaves_a_message && !pressed.asks {
             self.pty.send(&key_bytes(UNLISTED_EVERYWHERE));
         }
     }
 }
 
-fn every_listed_key_works_in_the_real_popup(name: &str, view: View, route: Route, custom: bool) {
+fn every_listed_key_works_in_the_real_popup(
+    name: &str,
+    view: View,
+    route: Route,
+    world: fn() -> KeysWorld,
+) {
     the_clock_set_to_the_real_time();
-    let world = match custom {
-        true => custom_keys_world(),
-        false => keys_world(),
-    };
+    let world = world();
     let as_it_was = world.as_it_is();
     let openings = std::cell::RefCell::new(Vec::new());
     let open = || {
@@ -1988,119 +1985,190 @@ fn into_the_commit_of_a_line(r: &mut Reach) {
 
 #[test]
 fn the_real_files_tree_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("files, the tree", View::Files, nowhere, false);
+    every_listed_key_works_in_the_real_popup("files, the tree", View::Files, nowhere, keys_world);
 }
 
 #[test]
 fn the_real_files_preview_answers_every_key_its_box_lists() {
     let name = "files, the preview";
-    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, false);
+    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, keys_world);
+}
+
+fn keys_world_naming_no_browser() -> KeysWorld {
+    KeysWorld {
+        names_a_browser: false,
+        ..keys_world()
+    }
+}
+
+#[test]
+fn the_real_files_preview_answers_every_key_its_box_lists_with_no_browser_named() {
+    let name = "files, the preview, no browser named";
+    let world = keys_world_naming_no_browser;
+    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, world);
+}
+
+#[test]
+fn b_with_no_browser_named_asks_away_from_a_mac_then_hands_the_file_to_the_opener() {
+    let name = "b with no browser named";
+    let world = keys_world_naming_no_browser();
+    let mut app = world.app(View::Files);
+    let first = screen_of(&mut app);
+    let mut reach = Reach {
+        app: &mut app,
+        route: Vec::new(),
+    };
+    to_the_long_source_in_files(&mut reach);
+    let opening = Opening {
+        first,
+        route: reach.route,
+    };
+    let mut popup = Popup::open(name, &world, View::Files, &opening);
+    let long = world.root.join(LONG_SOURCE).display().to_string();
+    popup.pty.send(b"b");
+    let ran = match &app.settings.browser {
+        Browser::System => {
+            popup.until("the question of b", |p| {
+                p.screen().contains("open long.rs in its own application?")
+            });
+            assert_eq!(world.ran(), 0, "nothing runs before the answer");
+            popup.pty.send(b"y");
+            format!("opener {long}\n")
+        }
+        Browser::Apps(apps) => {
+            assert_eq!(apps, &["Google Chrome", "Safari"]);
+            format!("open -a Google Chrome {long}\n")
+        }
+        Browser::Program(program) => panic!("no browser is named, yet {program} was read"),
+    };
+    popup.until("the opener to run", |p| p.world.ran() > 0);
+    assert_eq!(std::fs::read_to_string(&world.log).unwrap(), ran);
 }
 
 #[test]
 fn a_real_blame_in_files_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("files, blame", View::Files, blame_in_files, false);
+    every_listed_key_works_in_the_real_popup(
+        "files, blame",
+        View::Files,
+        blame_in_files,
+        keys_world,
+    );
 }
 
 #[test]
 fn a_real_history_in_files_answers_every_key_its_box_lists() {
     let name = "files, history of a file";
-    every_listed_key_works_in_the_real_popup(name, View::Files, history_in_files, false);
+    every_listed_key_works_in_the_real_popup(name, View::Files, history_in_files, keys_world);
 }
 
 #[test]
 fn the_real_customisations_list_answers_every_key_its_box_lists() {
     let name = "customisations, the list";
-    every_listed_key_works_in_the_real_popup(name, View::Custom, nowhere, true);
+    every_listed_key_works_in_the_real_popup(name, View::Custom, nowhere, custom_keys_world);
 }
 
 #[test]
 fn a_real_customisation_read_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("customisations, a file", View::Custom, tab, true);
+    every_listed_key_works_in_the_real_popup(
+        "customisations, a file",
+        View::Custom,
+        tab,
+        custom_keys_world,
+    );
 }
 
 #[test]
 fn a_real_blame_in_customisations_answers_every_key_its_box_lists() {
     let name = "customisations, blame";
-    every_listed_key_works_in_the_real_popup(name, View::Custom, blame_here, true);
+    every_listed_key_works_in_the_real_popup(name, View::Custom, blame_here, custom_keys_world);
 }
 
 #[test]
 fn a_real_history_in_customisations_answers_every_key_its_box_lists() {
     let name = "customisations, history of a file";
-    every_listed_key_works_in_the_real_popup(name, View::Custom, history_here, true);
+    every_listed_key_works_in_the_real_popup(name, View::Custom, history_here, custom_keys_world);
 }
 
 #[test]
 fn the_real_status_list_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("status, the list", View::Status, nowhere, false);
+    every_listed_key_works_in_the_real_popup("status, the list", View::Status, nowhere, keys_world);
 }
 
 #[test]
 fn the_real_status_diff_answers_every_key_its_box_lists() {
     let name = "status, the diff";
-    every_listed_key_works_in_the_real_popup(name, View::Status, into_the_status_diff, false);
+    every_listed_key_works_in_the_real_popup(name, View::Status, into_the_status_diff, keys_world);
 }
 
 #[test]
 fn the_real_review_diff_answers_every_key_its_box_lists() {
     let name = "review, the diff";
-    every_listed_key_works_in_the_real_popup(name, View::Changes, to_a_comment_in_review, false);
+    every_listed_key_works_in_the_real_popup(
+        name,
+        View::Changes,
+        to_a_comment_in_review,
+        keys_world,
+    );
 }
 
 #[test]
 fn the_real_review_file_list_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("review, the file list", View::Changes, tab, false);
+    every_listed_key_works_in_the_real_popup(
+        "review, the file list",
+        View::Changes,
+        tab,
+        keys_world,
+    );
 }
 
 #[test]
 fn the_real_history_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("history", View::History, nowhere, false);
+    every_listed_key_works_in_the_real_popup("history", View::History, nowhere, keys_world);
 }
 
 #[test]
 fn the_files_of_a_real_commit_answer_every_key_their_box_lists() {
     let name = "a commit, its files";
-    every_listed_key_works_in_the_real_popup(name, View::History, to_the_second_commit, false);
+    every_listed_key_works_in_the_real_popup(name, View::History, to_the_second_commit, keys_world);
 }
 
 #[test]
 fn the_diff_of_a_real_commit_answers_every_key_its_box_lists() {
     let name = "a commit, a diff";
-    every_listed_key_works_in_the_real_popup(name, View::History, into_a_commit_diff, false);
+    every_listed_key_works_in_the_real_popup(name, View::History, into_a_commit_diff, keys_world);
 }
 
 #[test]
 fn the_real_history_of_a_file_answers_every_key_its_box_lists() {
     let name = "history of a file";
-    every_listed_key_works_in_the_real_popup(name, View::Status, history_from_status, false);
+    every_listed_key_works_in_the_real_popup(name, View::Status, history_from_status, keys_world);
 }
 
 #[test]
 fn a_diff_in_the_real_history_of_a_file_answers_every_key_its_box_lists() {
     let name = "history of a file, a diff";
     let route = into_a_diff_of_the_history;
-    every_listed_key_works_in_the_real_popup(name, View::Status, route, false);
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, keys_world);
 }
 
 #[test]
 fn a_real_blame_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("blame", View::Status, blame_from_status, false);
+    every_listed_key_works_in_the_real_popup("blame", View::Status, blame_from_status, keys_world);
 }
 
 #[test]
 fn the_real_commit_of_a_blamed_line_answers_every_key_its_box_lists() {
     let name = "blame, the commit of a line";
     let route = into_the_commit_of_a_line;
-    every_listed_key_works_in_the_real_popup(name, View::Status, route, false);
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, keys_world);
 }
 
 #[test]
 fn the_real_branches_tab_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("branches", View::Branches, nowhere, false);
+    every_listed_key_works_in_the_real_popup("branches", View::Branches, nowhere, keys_world);
 }
 
 #[test]
 fn the_real_worktrees_tab_answers_every_key_its_box_lists() {
-    every_listed_key_works_in_the_real_popup("worktrees", View::Worktrees, nowhere, false);
+    every_listed_key_works_in_the_real_popup("worktrees", View::Worktrees, nowhere, keys_world);
 }

@@ -202,12 +202,12 @@ fn read_again(found: usize) -> String {
     }
 }
 
-pub fn shown_path(path: &Path) -> String {
-    util::sanitize_line(&util::tilde(path))
+pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
+    util::sanitize_line(&util::tilde(path, home))
 }
 
-fn named(path: &Path) -> String {
-    util::truncate_left(&shown_path(path), NAMED_IN_A_MESSAGE)
+fn named(path: &Path, home: Option<&Path>) -> String {
+    util::truncate_left(&shown_path(path, home), NAMED_IN_A_MESSAGE)
 }
 
 impl App {
@@ -267,7 +267,13 @@ impl App {
         }
         let checkout = &self.worktrees.selected()?.checkout;
         let gone = checkout.is_missing() || !checkout.path.is_dir();
-        gone.then(|| format!("{} is missing · nothing to open", named(&checkout.path)))
+        let home = self.settings.home.as_deref();
+        gone.then(|| {
+            format!(
+                "{} is missing · nothing to open",
+                named(&checkout.path, home)
+            )
+        })
     }
 
     pub fn show_selected_worktree(&mut self) {
@@ -275,7 +281,7 @@ impl App {
             return;
         };
         let path = entry.checkout.path.clone();
-        let named = named(&path);
+        let named = named(&path, self.settings.home.as_deref());
         let refused = if self.shows(&entry.checkout) {
             Some(format!("already showing {named}"))
         } else if entry.checkout.is_missing() || !path.is_dir() {

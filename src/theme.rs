@@ -661,15 +661,17 @@ struct ConfigFile {
 }
 
 pub fn herdr_config_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("HERDR_CONFIG_PATH").filter(|v| !v.is_empty()) {
+    herdr_config_path_in(&crate::settings::of_this_process)
+}
+
+pub fn herdr_config_path_in(var: crate::settings::Variables) -> PathBuf {
+    if let Some(p) = var("HERDR_CONFIG_PATH").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
     }
-    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+    if let Some(x) = var("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(x).join("herdr").join("config.toml");
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = var("HOME").map(PathBuf::from).unwrap_or_default();
     home.join(".config").join("herdr").join("config.toml")
 }
 

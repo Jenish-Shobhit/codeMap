@@ -195,7 +195,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
             buf,
             body.x,
             body.y,
-            &format!("not a git repository · {}", util::tilde(&app.root)),
+            &format!("not a git repository · {}", app.tilde(&app.root)),
             style(t.modified, t.body),
             body.width,
         );

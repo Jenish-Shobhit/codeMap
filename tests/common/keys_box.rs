@@ -69,6 +69,7 @@ pub struct Pressed {
     pub lends_the_terminal: bool,
     pub closes: bool,
     pub leaves_a_message: bool,
+    pub asks: bool,
     pub before: String,
     pub after: String,
 }
@@ -94,6 +95,7 @@ pub fn press_and_see(app: &mut App, key: KeyEvent) -> Pressed {
         lends_the_terminal: matches!(action, Action::Edit(_)),
         closes: app.outcome.is_some(),
         leaves_a_message: named_action || app.message.is_some(),
+        asks: app.confirm.is_some(),
         before: rows_of(&ui::buffer_text(&before)),
         after: rows_of(&ui::buffer_text(&after)),
     }
@@ -294,6 +296,10 @@ fn listed_as(listed: &[KeyEvent], pressed: KeyEvent) -> bool {
 
 pub fn keys_the_box_does_not_list_do_nothing(name: &str, open: &dyn Fn() -> App) {
     let mut app = open();
+    assert!(
+        app.confirm.is_none(),
+        "{name}: every other key answers a question, so unlisted keys are tried with none open"
+    );
     let listed = ui::help::keys_here(&app);
     let mut acted = Vec::new();
     for pressed in every_key() {

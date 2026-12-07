@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use unicode_width::UnicodeWidthStr;
@@ -223,10 +223,9 @@ pub fn pad(s: &str, w: usize) -> String {
     format!("{t}{}", " ".repeat(w.saturating_sub(used)))
 }
 
-pub fn tilde(path: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        if let Ok(rest) = path.strip_prefix(&home) {
+pub fn tilde(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home {
+        if let Ok(rest) = path.strip_prefix(home) {
             if rest.as_os_str().is_empty() {
                 return "~".to_string();
             }

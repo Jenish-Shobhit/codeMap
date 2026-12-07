@@ -31,6 +31,11 @@ impl Store {
     }
 
     pub fn from_env() -> Self {
+        Self::read(&crate::settings::of_this_process)
+    }
+
+    pub fn read(var: crate::settings::Variables) -> Self {
+        let env_path = |key: &str| var(key).filter(|v| !v.is_empty()).map(PathBuf::from);
         if let Some(dir) = env_path("CODEMAP_STATE_DIR") {
             return Store::new(dir);
         }
@@ -130,12 +135,6 @@ impl Store {
     pub fn save_drafts(&self, repo_key: &str, drafts: &Vec<Comment>) -> std::io::Result<()> {
         self.write_json(&self.json_path("drafts", repo_key), drafts)
     }
-}
-
-fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var_os(key)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
 }
 
 pub fn sanitize(s: &str) -> String {

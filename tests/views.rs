@@ -4,8 +4,12 @@ use codemap::app::{App, ChangeSet, Focus, InputKind, Location, Msg, Options, Sco
 use codemap::custom::Scope as CustomScope;
 use codemap::keys::{self, Action};
 use codemap::open::{Browser, Opener};
+use codemap::settings::{Platform, Settings};
 use codemap::ui;
-use common::keys_box::{the_box_is_exact, KEYS_H, KEYS_W};
+use common::keys_box::{
+    every_listed_key_does_something, keys_the_box_does_not_list_do_nothing, the_box_is_exact,
+    Pressed, Step, KEYS_H, KEYS_W,
+};
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
@@ -1006,7 +1010,7 @@ fn files_view_opens_on_the_first_changed_file() {
             }
         )
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -2631,7 +2635,7 @@ fn status_opens_the_selected_file_at_the_first_change_of_the_shown_diff() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, staged.clone())
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, staged.clone())
@@ -7052,7 +7056,7 @@ fn shift_b_opens_the_commit_on_github_only_when_origin_has_it() {
         key(&mut files, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("app.py", None))
     );
-    files.browser = a_browser();
+    files.settings.browser = a_browser();
     assert_eq!(
         key(&mut files, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("app.py", None))
@@ -7409,7 +7413,7 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("src/main.rs", Some(3)))
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("src/main.rs", Some(3)))
@@ -10020,7 +10024,7 @@ fn files_preview_says_what_a_picture_is() {
         "files_picture",
         &without_the_time(&below_the_header(&mut app, repo.path())),
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -10332,7 +10336,8 @@ fn a_browser() -> Browser {
 #[test]
 fn b_with_no_browser_named_follows_the_rule_of_o() {
     let (repo, _state, mut app) = script_repo();
-    app.browser = Browser::System;
+    app.settings = Settings::read(Platform::Other, &nothing_named);
+    assert_eq!(app.settings.browser, Browser::System);
     let script = repo.path().join("install.sh");
     assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
     let t = text(&mut app);
@@ -10377,7 +10382,7 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
         Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]),
     ] {
         let (_repo, _state, mut app) = script_repo();
-        app.browser = browser.clone();
+        app.settings.browser = browser.clone();
         assert_eq!(
             key(&mut app, KeyCode::Char('b')),
             Action::Open(Opener::Browser, at("install.sh", None)),
@@ -10385,6 +10390,53 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
         );
         assert!(app.confirm.is_none());
     }
+}
+
+fn nothing_named(_: &str) -> Option<std::ffi::OsString> {
+    None
+}
+
+#[test]
+fn the_walk_answers_a_question_that_b_asks_on_one_platform_only_and_goes_on() {
+    let repo = keys_repo();
+    let away_from_a_mac = Settings::read(Platform::Other, &nothing_named);
+    let open = || {
+        let mut app = keys_app(&repo, View::Files);
+        app.settings = away_from_a_mac.clone();
+        app.select_path(LONG_SOURCE);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.files.focus, Focus::Body);
+        app
+    };
+    let steps = every_listed_key_does_something("files, no browser named away from a mac", &open);
+    let pressed: Vec<&Pressed> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Pressed(pressed) => Some(pressed),
+            Step::Opened => None,
+        })
+        .collect();
+    let b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
+    let asked = pressed
+        .iter()
+        .position(|pressed| pressed.key == b && pressed.asks)
+        .expect("b asks before it hands a source file to the system");
+    assert!(pressed[asked]
+        .after
+        .contains("open long.rs in its own application?"));
+    assert!(!pressed[asked].named_action && pressed[asked].acted);
+    let answer = pressed[asked + 1];
+    assert_eq!(
+        answer.key.code,
+        KeyCode::Esc,
+        "the walk answers the question"
+    );
+    assert!(answer.acted && !answer.asks && !answer.named_action);
+    assert!(
+        pressed.len() > asked + 2,
+        "the walk goes on after the answer"
+    );
+    keys_the_box_does_not_list_do_nothing("files, no browser named away from a mac", &open);
 }
 
 struct Rng(u64);
@@ -11055,7 +11107,7 @@ fn keys_on_a_pipe_or_a_link_to_nothing_say_why_and_hand_nothing_on() {
     let kinds = kinds_repo();
     let state = TempDir::new("kinds-keys-state");
     let mut app = kinds_app(&kinds, &state);
-    app.browser = Browser::Apps(vec!["Nothing Real".into()]);
+    app.settings.browser = Browser::Apps(vec!["Nothing Real".into()]);
     text(&mut app);
     for (path, refused) in [
         ("fifo", "fifo is a pipe · nothing to"),

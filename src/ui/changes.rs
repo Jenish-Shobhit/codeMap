@@ -35,7 +35,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
-        let said = format!("not a git repository · {}", util::tilde(&app.root));
+        let said = format!("not a git repository · {}", app.tilde(&app.root));
         return Some((said, t.modified));
     }
     if !app.repo_known || !app.diffs_loaded {

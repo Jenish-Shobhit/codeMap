@@ -336,7 +336,7 @@ fn header(buf: &mut Buffer, r: Rect, app: &App) {
             .root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| util::tilde(&app.root));
+            .unwrap_or_else(|| app.tilde(&app.root));
         ctx = ctx.push(folder, style(t.text, t.body));
     } else {
         if let Some(agent) = &app.agent {
@@ -348,14 +348,14 @@ fn header(buf: &mut Buffer, r: Rect, app: &App) {
                 };
                 ctx = ctx.push(dot, style(tone, t.body));
                 ctx = ctx.push(
-                    agent.label().unwrap_or_else(|| util::tilde(&app.root)),
+                    agent.label().unwrap_or_else(|| app.tilde(&app.root)),
                     style(t.text, t.body),
                 );
             } else {
-                ctx = ctx.push(util::tilde(&app.root), style(t.text, t.body));
+                ctx = ctx.push(app.tilde(&app.root), style(t.text, t.body));
             }
         } else {
-            ctx = ctx.push(util::tilde(&app.root), style(t.text, t.body));
+            ctx = ctx.push(app.tilde(&app.root), style(t.text, t.body));
         }
         if let Some(repo) = &app.repo {
             let b = repo
