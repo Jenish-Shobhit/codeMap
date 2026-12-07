@@ -873,15 +873,35 @@ impl Count {
     }
 }
 
-fn counts_in(counts: &[Count], wording: Wording, t: &Theme) -> Vec<Span> {
+fn counts_in(counts: &[Count], wordings: &[Wording], t: &Theme) -> Vec<Span> {
     let mut spans = Vec::new();
-    for (k, count) in counts.iter().enumerate() {
+    for (k, (count, wording)) in counts.iter().zip(wordings).enumerate() {
         if k > 0 {
             spans.push((BETWEEN.to_string(), style(t.muted, t.rail)));
         }
-        spans.push((count.said(wording), style(count.color, t.rail)));
+        spans.push((count.said(*wording), style(count.color, t.rail)));
     }
     spans
+}
+
+fn wordings_longest_first(counts: &[Count]) -> Vec<Vec<Wording>> {
+    let every = |wording: Wording| vec![wording; counts.len()];
+    let mut steps = vec![
+        every(Wording::Full),
+        every(Wording::NewInShort),
+        every(Wording::Short),
+    ];
+    let from_the_right = (0..counts.len()).rev();
+    let zeros_first = from_the_right
+        .clone()
+        .filter(|&k| counts[k].n == 0)
+        .chain(from_the_right.filter(|&k| counts[k].n > 0));
+    let mut step = every(Wording::Short);
+    for k in zeros_first {
+        step[k] = Wording::Numbers;
+        steps.push(step.clone());
+    }
+    steps
 }
 
 fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
@@ -912,17 +932,12 @@ fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
         .filter(|(k, count)| count.n > 0 || matches!(k, 1 | 2))
         .map(|(_, count)| count)
         .collect();
-    let wordings = [
-        Wording::Full,
-        Wording::NewInShort,
-        Wording::Short,
-        Wording::Numbers,
-    ];
-    let spans = wordings
-        .into_iter()
-        .map(|wording| counts_in(&counts, wording, t))
+    let numbers = vec![Wording::Numbers; counts.len()];
+    let spans = wordings_longest_first(&counts)
+        .iter()
+        .map(|wordings| counts_in(&counts, wordings, t))
         .find(|spans| parts::spans_width(spans) <= width)
-        .unwrap_or_else(|| parts::clip(counts_in(&counts, Wording::Numbers, t), width));
+        .unwrap_or_else(|| parts::clip(counts_in(&counts, &numbers, t), width));
     Line::new().extend(spans)
 }
 
@@ -1331,6 +1346,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn in_conflict(path: &str) -> InConflict {
+        InConflict {
+            file: file(path),
+            conflict: crate::git::conflict::Conflict::BothChanged,
+            in_folder: true,
+        }
+    }
+
+    fn with_conflicts(conflicts: usize, staged: &[&str], unstaged: &[&str]) -> StatusState {
+        let mut state = StatusState::default();
+        state.load(Ok(git::Status {
+            conflicts: (0..conflicts)
+                .map(|n| in_conflict(&format!("c{n:02}.txt")))
+                .collect(),
+            staged: staged.iter().map(|p| file(p)).collect(),
+            unstaged: unstaged.iter().map(|p| file(p)).collect(),
+            ..Default::default()
+        }));
+        state
+    }
+
+    fn counts_at(state: &StatusState, width: usize) -> String {
+        let t = Theme::from_config_text("");
+        counts_line(state, width, &t)
+            .spans
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_count_line_keeps_its_words_wherever_they_fit_and_drops_a_zero_count_s_words_first() {
+        let state = with_conflicts(17, &[], &["f.txt"]);
+        let steps = [
+            (40, "17 in conflict · 0 staged · 1 not staged"),
+            (39, "17 conflict · 0 staged · 1 not"),
+            (30, "17 conflict · 0 staged · 1 not"),
+            (29, "17 conflict · 0 · 1 not"),
+            (27, "17 conflict · 0 · 1 not"),
+            (22, "17 conflict · 0 · 1"),
+            (18, "17 · 0 · 1"),
+            (10, "17 · 0 · 1"),
+            (6, "17 · 0"),
+        ];
+        for (width, said) in steps {
+            assert_eq!(counts_at(&state, width), said, "at {width}");
+        }
+        let state = with_conflicts(0, &["a.txt", "b.txt"], &["c.txt"]);
+        assert_eq!(counts_at(&state, 22), "2 staged · 1 not");
+        assert_eq!(counts_at(&state, 12), "2 staged · 1");
+        assert_eq!(counts_at(&state, 11), "2 · 1");
+    }
+
+    #[test]
+    fn bare_numbers_are_told_apart_by_their_colours() {
+        let t = Theme::from_config_text("");
+        let state = with_conflicts(17, &["a.txt"], &["f.txt"]);
+        let line = counts_line(&state, 10, &t);
+        let numbers: Vec<(&str, Color)> = line
+            .spans
+            .iter()
+            .filter(|(text, _)| text != BETWEEN)
+            .map(|(text, look)| (text.as_str(), look.fg.unwrap()))
+            .collect();
+        assert_eq!(
+            numbers,
+            [("17", t.conflict), ("1", t.add), ("1", t.modified)]
+        );
     }
 
     #[test]
