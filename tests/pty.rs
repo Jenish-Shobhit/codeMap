@@ -1369,6 +1369,50 @@ fn files_lists_links_pipes_and_submodules_and_the_keys_say_why_they_do_nothing()
     quits_with_q(p);
 }
 
+#[test]
+fn review_s_file_list_follows_every_moving_key_to_the_selected_file() {
+    let repo = repo_with(&[("README.md", "readme\n")]);
+    let root = repo.path();
+    let names = (0..20)
+        .map(|i| format!("f{i:02}.txt"))
+        .chain((0..10).map(|i| format!("src/g{i:02}.txt")))
+        .chain((0..4).map(|i| format!("src/ui/h{i}.txt")));
+    for name in names {
+        write(root, &name, &format!("the text of {name}\n"));
+    }
+    let state = TempDir::new("pty-review-moving-state");
+    let mut p = review_on(root, &state, 164, 16);
+    wait_for_all(&p, &["since HEAD · 34 files", "A f00.txt", "↓ more"]);
+    p.send(b"\t");
+    let top = ["A f00.txt", "↓ more"];
+    for (key, shown, listed) in [
+        (
+            &b"G"[..],
+            "the text of src/ui/h3.txt",
+            &["A h3.txt", "↑ more"][..],
+        ),
+        (b"g", "the text of f00.txt", &top),
+        (
+            b"\x1b[6~",
+            "the text of src/ui/h0.txt",
+            &["A h0.txt", "↑ more"],
+        ),
+        (b"\x1b[5~", "the text of f00.txt", &top),
+        (
+            b"\x1b[F",
+            "the text of src/ui/h3.txt",
+            &["A h3.txt", "↑ more"],
+        ),
+        (b"\x1b[H", "the text of f00.txt", &top),
+        (b"\x04", "the text of f15.txt", &["A f15.txt"]),
+        (b"\x15", "the text of f00.txt", &top),
+    ] {
+        press(&mut p, key, shown);
+        wait_for_all(&p, listed);
+    }
+    quits_with_q(p);
+}
+
 struct KeysWorld {
     root: std::path::PathBuf,
     state: std::path::PathBuf,
