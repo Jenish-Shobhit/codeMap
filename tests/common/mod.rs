@@ -88,6 +88,14 @@ pub fn write(dir: &Path, rel: &str, content: &str) {
     std::fs::write(p, content).unwrap();
 }
 
+pub fn commit_with_a_long_message(dir: &Path, how: &[&str], subject: &str, body: &str) {
+    let message = dir.join(".git").join("message-of-a-test");
+    std::fs::write(&message, format!("{subject}\n\n{body}")).unwrap();
+    let from = message.display().to_string();
+    let args = [&["commit", "-q"], how, &["-F", from.as_str()]].concat();
+    git(dir, &args);
+}
+
 pub fn repo_with(files: &[(&str, &str)]) -> TempDir {
     let t = TempDir::new("repo");
     git(t.path(), &["init", "-q"]);
@@ -405,7 +413,10 @@ pub fn keys_repo() -> KeysRepo {
         "src/small.rs",
         "pub fn small() {}\npub fn smaller() {}\n",
     );
-    git(p, &["commit", "-qam", SECOND_COMMIT]);
+    let why: String = (1..=40)
+        .map(|n| format!("Why {n}: the second lines say what changed and why.\n"))
+        .collect();
+    git(p, &["commit", "-qam", SECOND_COMMIT, "-m", &why]);
     let third = [second.as_slice(), &[(70, "third")]].concat();
     write(p, LONG_SOURCE, &long_source(&third));
     git(p, &["commit", "-qam", "fix: change one more long line"]);

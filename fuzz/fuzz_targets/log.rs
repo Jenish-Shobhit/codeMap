@@ -108,6 +108,10 @@ fuzz_target!(|data: &[u8]| {
         let _ = commit.is_head();
         let _ = commit.labels();
         let _ = commit.chips();
+        let _ = commit.history_ends_here();
+        let message: Vec<&str> = commit.message_lines().collect();
+        assert_eq!(message[0], commit.subject);
+        assert_eq!(message.len() > 1, commit.has_body());
         assert_names_fit(commit, &theme);
     }
     assert_drawn_right(&commits);

@@ -529,3 +529,121 @@ fn a_name_that_is_not_utf8_leaves_each_commit_whole() {
     assert_eq!(history[0].paths, [lossy.clone(), "good.txt".to_string()]);
     assert_eq!(history[1].paths, [lossy]);
 }
+
+fn subjects_reaching(root: &Path, reach: graph::Reach) -> Vec<String> {
+    let commits = graph::log_reaching(root, 100, reach).unwrap();
+    commits.iter().map(|c| c.subject.clone()).collect()
+}
+
+fn chip_names(commits: &[graph::Commit]) -> Vec<String> {
+    commits
+        .iter()
+        .flat_map(|c| c.chips())
+        .map(|label| label.name)
+        .collect()
+}
+
+#[test]
+fn all_branches_leaves_out_stashes_and_notes_and_keeps_a_detached_head() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    commit_file(p, "a.txt", "2\n", "feat: second");
+    git(p, &["notes", "add", "-m", "a note on second"]);
+    write(p, "a.txt", "3\n");
+    git(p, &["stash", "push", "-q", "-m", "my stash"]);
+    let all = graph::Reach::AllBranches;
+    assert_eq!(subjects_reaching(p, all), ["feat: second", "initial"]);
+    assert_eq!(graph::count_reaching(p, all), 2);
+    let commits = graph::log_reaching(p, 100, all).unwrap();
+    assert_eq!(
+        chip_names(&commits),
+        ["main"],
+        "no chip for the stash or the notes"
+    );
+
+    git(p, &["switch", "-q", "--detach"]);
+    commit_file(p, "a.txt", "4\n", "feat: only on a detached head");
+    assert_eq!(
+        subjects_reaching(p, all),
+        ["feat: only on a detached head", "feat: second", "initial"]
+    );
+    assert_eq!(graph::count_reaching(p, all), 3);
+    let only_head = graph::Reach::OnlyHead;
+    assert_eq!(subjects_reaching(p, only_head).len(), 3);
+    assert_eq!(graph::count_reaching(p, only_head), 3);
+}
+
+#[test]
+fn all_branches_takes_remote_branches_and_tags_and_names_each_branch_once() {
+    let remoted = repo_with_origin();
+    let p = remoted.root.as_path();
+    git(p, &["switch", "-q", "-c", "pushed"]);
+    commit_file(p, "pushed.py", "p = 1\n", "feat: only on the remote");
+    git(p, &["push", "-q", "-u", "origin", "pushed"]);
+    git(p, &["switch", "-q", "main"]);
+    git(p, &["branch", "-q", "-D", "pushed"]);
+    git(p, &["switch", "-q", "-c", "tagged"]);
+    commit_file(p, "tagged.py", "t = 1\n", "feat: only under a tag");
+    git(p, &["tag", "v1"]);
+    git(p, &["switch", "-q", "main"]);
+    git(p, &["branch", "-q", "-D", "tagged"]);
+
+    let mut subjects = subjects_reaching(p, graph::Reach::AllBranches);
+    subjects.sort();
+    assert_eq!(
+        subjects,
+        [
+            "feat: only on the remote",
+            "feat: only under a tag",
+            "initial"
+        ]
+    );
+    let commits = graph::log_reaching(p, 100, graph::Reach::AllBranches).unwrap();
+    let first = commits.iter().find(|c| c.subject == "initial").unwrap();
+    assert_eq!(
+        chip_names(std::slice::from_ref(first)),
+        ["main", "origin/main"],
+        "origin/HEAD adds no chip"
+    );
+}
+
+#[test]
+fn the_branches_are_counted_from_the_refs() {
+    let repo = repo_with(&[("a.txt", "1\n")]);
+    let p = repo.path();
+    assert_eq!(graph::count_branches(p), 1);
+    for n in 0..5 {
+        git(p, &["branch", &format!("side-{n}")]);
+    }
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(p, &["tag", "v1"]);
+    assert_eq!(graph::count_branches(p), 6);
+    let none = TempDir::new("no-commits-no-branches");
+    git(none.path(), &["init", "-q"]);
+    assert_eq!(graph::count_branches(none.path()), 0);
+}
+
+#[test]
+fn a_shallow_clone_marks_where_its_history_ends_and_names_no_branch_for_it() {
+    let source = repo_with(&[("a.txt", "1\n")]);
+    for n in 2..=4 {
+        let subject = format!("commit {n}");
+        commit_file(source.path(), "a.txt", &format!("{n}\n"), &subject);
+    }
+    let tmp = TempDir::new("shallow");
+    let url = format!("file://{}", source.path().display());
+    git(tmp.path(), &["clone", "-q", "--depth", "2", &url, "copy"]);
+    let p = tmp.path().join("copy");
+    let commits = graph::log(&p, 100).unwrap();
+    let read: Vec<(&str, bool)> = commits
+        .iter()
+        .map(|c| (c.subject.as_str(), c.history_ends_here()))
+        .collect();
+    assert_eq!(read, [("commit 4", false), ("commit 3", true)]);
+    assert_eq!(
+        chip_names(&commits),
+        ["main", "origin/main"],
+        "grafted is not a branch"
+    );
+    assert_eq!(graph::count_branches(&p), 1);
+}

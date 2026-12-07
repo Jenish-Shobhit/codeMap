@@ -208,6 +208,7 @@ pub enum Msg {
         reach: Reach,
         commits: Result<Vec<Commit>, String>,
         total: usize,
+        branches: usize,
         worktrees: usize,
     },
     CommitDiff(String, Result<Vec<FileDiff>, String>),
@@ -295,6 +296,7 @@ pub struct HistoryState {
     pub total: usize,
     pub sel: usize,
     pub scroll: usize,
+    pub branches: usize,
     pub worktrees: usize,
     pub error: Option<String>,
     pub detail: Option<(String, Vec<FileDiff>)>,
@@ -306,6 +308,7 @@ pub struct HistoryState {
     pub keep: Option<String>,
     pub find: Option<Find>,
     pub file: usize,
+    pub on_message: bool,
     pub focus: Focus,
 }
 
@@ -715,8 +718,9 @@ impl App {
                 reach,
                 commits,
                 total,
+                branches,
                 worktrees,
-            } => self.history_read(reach, commits, total, worktrees),
+            } => self.history_read(reach, commits, total, branches, worktrees),
             Msg::CommitDiff(sha, read) => {
                 if let Some(e) = self.history.detail_read(sha, read) {
                     self.message = Some(e);
@@ -870,6 +874,7 @@ impl App {
                     graph::count_reaching(&repo.root, reach),
                 )
             };
+            let branches = graph::count_branches(&repo.root);
             let worktrees = git::worktrees(&repo.root)
                 .map(|listed| listed.iter().filter(|worktree| !worktree.bare).count())
                 .unwrap_or(0);
@@ -877,6 +882,7 @@ impl App {
                 reach,
                 commits,
                 total,
+                branches,
                 worktrees,
             });
         });
@@ -887,11 +893,13 @@ impl App {
         reach: Reach,
         commits: Result<Vec<Commit>, String>,
         total: usize,
+        branches: usize,
         worktrees: usize,
     ) {
         if reach != self.history.reach {
             return;
         }
+        self.history.branches = branches;
         self.history_loaded = true;
         let kept = self.history.keep.take();
         match commits {
@@ -1284,6 +1292,7 @@ impl App {
         shown.show_diff = true;
         shown.diff_scroll = 0;
         shown.file = 0;
+        shown.on_message = false;
         shown.focus = Focus::Rail;
         if shown.detail.as_ref().map(|(s, _)| s) != Some(&sha) {
             self.request_commit_diff(sha);
@@ -1320,6 +1329,7 @@ impl App {
         };
         if sel != shown.sel {
             shown.file = 0;
+            shown.on_message = false;
         }
         shown.sel = sel;
         shown.show_diff = false;

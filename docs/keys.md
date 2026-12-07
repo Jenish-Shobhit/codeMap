@@ -374,7 +374,7 @@ keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 
 | Key | Action |
 | --- | --- |
-| `j` `k` | choose a file; once in the diff, scroll it |
+| `j` `k` | choose the message or a file; once in the diff, scroll it |
 | `enter` or `l` `→` | in the files: into the diff (`tab` goes back and forth) |
 | `]` / `[` | next / previous hunk |
 | `space` | down 30 rows of the diff |
