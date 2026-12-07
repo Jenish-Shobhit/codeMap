@@ -3388,3 +3388,177 @@ fn the_real_commit_box_scrolls_a_long_message_and_commits_every_byte_of_it() {
     assert!(!p.screen().contains("commit to main"), "{}", p.screen());
     quits_with_q(p);
 }
+
+struct WritesOnce {
+    gate: std::path::PathBuf,
+    wrote: std::path::PathBuf,
+}
+
+const WRITTEN_BY_THE_AGENT: &str = "written by the agent\n";
+
+fn git_that_writes_once_after(
+    stubs: &std::path::Path,
+    call: &str,
+    file: &std::path::Path,
+) -> WritesOnce {
+    let gate = stubs.join("write-now");
+    let wrote = stubs.join("written");
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  {call})\n    if [ -e '{gate}' ]; then\n      rm -f '{gate}'\n      '{git}' \"$@\"\n      said=$?\n      printf '{line}' >> '{file}'\n      : > '{wrote}'\n      exit $said\n    fi\n    ;;\nesac\nexec '{git}' \"$@\"\n",
+        gate = gate.display(),
+        wrote = wrote.display(),
+        git = the_real_git().display(),
+        line = WRITTEN_BY_THE_AGENT.replace('\n', "\\n"),
+        file = file.display(),
+    );
+    executable(&stubs.join("git"), &script);
+    WritesOnce { gate, wrote }
+}
+
+const LAST_CALL_OF_A_STATUS_READ: &str = "*\" for-each-ref \"*\" -- refs/heads/\"*";
+const FIRST_CALL_OF_A_STATUS_READ: &str = "*\" ls-files -u -z \"*";
+
+fn status_page_with_git(root: &std::path::Path, stubs: &TempDir, state: &TempDir) -> Pty {
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
+        120,
+        16,
+    )
+}
+
+fn wait_for_one_of(p: &Pty, needles: &[&str]) -> String {
+    let deadline = std::time::Instant::now() + NEVER;
+    loop {
+        let screen = p.screen();
+        if needles.iter().any(|n| screen.contains(n)) {
+            return screen;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "none of {needles:?}\n{screen}"
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+const CHANGED_ONCE: &str = "one\ntwo CHANGED\nthree\n";
+
+fn a_repo_with_one_changed_file() -> TempDir {
+    let repo = repo_with(&[("f.txt", "one\ntwo\nthree\n"), ("g.txt", "keep\n")]);
+    write(repo.path(), "f.txt", CHANGED_ONCE);
+    repo
+}
+
+#[test]
+fn x_and_y_on_a_tracked_file_the_agent_keeps_writing() {
+    let repo = a_repo_with_one_changed_file();
+    let root = repo.path();
+    let stubs = TempDir::new("pty-y-checks-git");
+    let file = root.join("f.txt");
+    let writes = git_that_writes_once_after(stubs.path(), LAST_CALL_OF_A_STATUS_READ, &file);
+    let state = TempDir::new("pty-y-checks-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["M f.txt", "hunk 1 of 1"]);
+    p.send(b"x");
+    wait_for_all(&p, &["discard 2 changed lines in f.txt?", "y discards"]);
+    std::fs::write(&writes.gate, "").unwrap();
+    p.send(b"y");
+    let screen = wait_for_one_of(&p, &["nothing discarded", "discarded the changes"]);
+    assert!(writes.wrote.exists(), "the stand-in never wrote\n{screen}");
+    assert!(
+        screen.contains("f.txt changed since the question was asked · nothing discarded"),
+        "{screen}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{CHANGED_ONCE}{WRITTEN_BY_THE_AGENT}")
+    );
+    quits_with_q(p);
+}
+
+#[test]
+fn x_and_y_on_an_untracked_file_the_agent_keeps_writing() {
+    let repo = repo_with(&[("g.txt", "keep\n")]);
+    let root = repo.path();
+    write(root, "u.txt", "scratch note\n");
+    let stubs = TempDir::new("pty-y-checks-untracked-git");
+    let file = root.join("u.txt");
+    let writes = git_that_writes_once_after(stubs.path(), LAST_CALL_OF_A_STATUS_READ, &file);
+    let state = TempDir::new("pty-y-checks-untracked-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["? u.txt"]);
+    p.send(b"x");
+    wait_for_all(&p, &["delete the untracked file u.txt?", "y deletes"]);
+    std::fs::write(&writes.gate, "").unwrap();
+    p.send(b"y");
+    let screen = wait_for_one_of(&p, &["nothing deleted", "deleted u.txt"]);
+    assert!(writes.wrote.exists(), "the stand-in never wrote\n{screen}");
+    assert!(
+        screen.contains("u.txt changed since the question was asked · nothing deleted"),
+        "{screen}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("scratch note\n{WRITTEN_BY_THE_AGENT}")
+    );
+    quits_with_q(p);
+}
+
+#[test]
+fn a_file_written_while_x_reads_it_is_discarded_as_the_question_counts() {
+    let repo = a_repo_with_one_changed_file();
+    let root = repo.path();
+    let stubs = TempDir::new("pty-x-reads-git");
+    let file = root.join("f.txt");
+    let writes = git_that_writes_once_after(stubs.path(), FIRST_CALL_OF_A_STATUS_READ, &file);
+    let state = TempDir::new("pty-x-reads-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["M f.txt", "hunk 1 of 1"]);
+    std::fs::write(&writes.gate, "").unwrap();
+    p.send(b"x");
+    wait_for_all(&p, &["discard 3 changed lines in f.txt?", "y discards"]);
+    assert!(writes.wrote.exists());
+    p.send(b"y");
+    let screen = wait_for_one_of(&p, &["nothing discarded", "discarded the changes"]);
+    assert!(
+        screen.contains("discarded the changes to f.txt"),
+        "{screen}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo\nthree\n");
+    quits_with_q(p);
+}
+
+#[test]
+fn x_and_y_on_a_file_the_agent_writes_as_x_asks() {
+    let repo = a_repo_with_one_changed_file();
+    let root = repo.path();
+    let stubs = TempDir::new("pty-x-read-git");
+    let file = root.join("f.txt");
+    let writes = git_that_writes_once_after(stubs.path(), LAST_CALL_OF_A_STATUS_READ, &file);
+    let state = TempDir::new("pty-x-read-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["M f.txt", "hunk 1 of 1"]);
+    std::fs::write(&writes.gate, "").unwrap();
+    p.send(b"x");
+    wait_for_all(&p, &["discard 2 changed lines in f.txt?", "y discards"]);
+    assert!(writes.wrote.exists());
+    p.send(b"y");
+    let screen = wait_for_one_of(&p, &["nothing discarded", "discarded the changes"]);
+    assert!(
+        screen.contains("f.txt changed since the question was asked · nothing discarded"),
+        "{screen}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{CHANGED_ONCE}{WRITTEN_BY_THE_AGENT}")
+    );
+    quits_with_q(p);
+}
