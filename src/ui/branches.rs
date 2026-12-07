@@ -719,19 +719,24 @@ fn pull_lines(
     let Some(pull) = pulls.get(&branch.name) else {
         return vec![label().push("none", style(t.muted, t.body))];
     };
-    let title = format!("#{} {}", pull.number, parts::shown(&pull.title));
+    let number = format!("#{}", pull.number);
+    let title = format!("{number} {}", parts::shown(&pull.title));
     let room = width.saturating_sub(LABEL).max(1);
     let mut lines: Vec<Line> = parts::wrap(&title, room)
         .into_iter()
         .enumerate()
-        .map(|(i, row)| {
-            labelled(if i == 0 { "pull request" } else { "" }, t).push(row, style(t.text, t.body))
+        .map(|(i, row)| match (i, row.strip_prefix(&number)) {
+            (0, Some(rest)) => label()
+                .push(number.clone(), style(t.text2, t.body))
+                .push(rest.to_string(), style(t.text, t.body)),
+            _ => labelled("", t).push(row, style(t.text, t.body)),
         })
         .collect();
+    let checks = checks_words(pull);
     let facts = [
         pull.state.word().to_string(),
         format!("into {}", parts::shown(&pull.base)),
-        checks_words(pull),
+        checks.clone(),
     ];
     let mark = pull.checks.ci().map(|ci| (format!(" {}", ci.mark()), ci));
     let mark_width = mark.as_ref().map_or(0, |(said, _)| util::width(said));
@@ -746,7 +751,13 @@ fn pull_lines(
             }
             _ => row,
         };
-        line = line.push(rest, style(t.text2, t.body));
+        let (between, checked) = match rest.strip_suffix(checks.as_str()) {
+            Some(between) if i + 1 == count => (between.to_string(), checks.clone()),
+            _ => (rest, String::new()),
+        };
+        line = line
+            .push(between, style(t.muted, t.body))
+            .push(checked, style(t.text2, t.body));
         if let Some((said, ci)) = mark.as_ref().filter(|_| i + 1 == count) {
             line = line.push(said.clone(), style(ci_color(*ci, t), t.body));
         }
