@@ -344,4 +344,47 @@ mod tests {
         );
         assert_eq!(text.steps(at(2, 0), 3, 5, room), (at(2, 0), 3));
     }
+
+    fn every_shape_of(count: u32) -> impl Iterator<Item = Vec<usize>> {
+        (0..3usize.pow(count)).map(move |shape| {
+            (0..count)
+                .map(|i| 1 + shape / 3usize.pow(i) % 3)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn every_walk_stays_on_a_row_that_exists_with_the_cursor_in_the_pane() {
+        for count in 1..=5 {
+            for heights in every_shape_of(count) {
+                for room in 1..=5 {
+                    let mut text = lines(&heights);
+                    let mut now = (At::START, 0);
+                    for by in [1, 1, 3, -1, 30, -2, -30, 7, 1, -1] {
+                        now = text.steps(now.0, now.1, by, room);
+                        let (top, cursor) = now;
+                        let seen = format!("{heights:?} in {room} after {by}: {now:?}");
+                        assert!(top.line < heights.len(), "{seen}");
+                        assert!(top.row < heights[top.line], "{seen}");
+                        assert!(cursor < heights.len(), "{seen}");
+                        let end = at(cursor, heights[cursor] - 1);
+                        assert!(top <= end, "the cursor is above the pane: {seen}");
+                        let starts = text.rows_down_to(top, At::line(cursor), room);
+                        assert!(
+                            top.line == cursor || starts <= room,
+                            "the cursor is below the pane: {seen}"
+                        );
+                        let moved = text.moved(top, by);
+                        assert!(moved.row < heights[moved.line], "{seen}");
+                        let settled = text.settle(top, room);
+                        assert!(settled <= top, "{seen}");
+                    }
+                    let walked = text.steps(At::START, 0, 99, room);
+                    assert_eq!(walked.1, heights.len() - 1, "{heights:?} in {room}");
+                    let back = text.steps(walked.0, walked.1, -99, room);
+                    assert_eq!(back, (At::START, 0), "{heights:?} in {room}");
+                }
+            }
+        }
+    }
 }
