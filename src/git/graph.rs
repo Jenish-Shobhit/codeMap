@@ -42,6 +42,10 @@ impl Commit {
             .any(|r| r == "HEAD" || r.starts_with("HEAD -> "))
     }
 
+    pub fn history_ends_here(&self) -> bool {
+        self.refs.iter().any(|r| r == SHALLOW_END)
+    }
+
     pub fn chips(&self) -> Vec<Label> {
         self.refs.iter().filter_map(|r| label_of(r)).collect()
     }
@@ -67,6 +71,8 @@ impl Commit {
     }
 }
 
+const SHALLOW_END: &str = "grafted";
+
 fn label_of(decoration: &str) -> Option<Label> {
     let (current, name) = match decoration.strip_prefix("HEAD -> ") {
         Some(branch) => (true, branch),
@@ -79,7 +85,7 @@ fn label_of(decoration: &str) -> Option<Label> {
             current,
         })
     };
-    if name == "HEAD" || name.is_empty() {
+    if name == "HEAD" || name == SHALLOW_END || name.is_empty() {
         return None;
     }
     if let Some(tag) = name.strip_prefix("tag: ") {
@@ -117,8 +123,15 @@ impl Reach {
 
     fn revisions(self) -> &'static [&'static str] {
         match self {
-            Reach::AllBranches => &["--all", "--"],
-            Reach::OnlyHead => &["HEAD", "--"],
+            Reach::AllBranches => &[
+                "--branches",
+                "--remotes",
+                "--tags",
+                "--end-of-options",
+                "HEAD",
+                "--",
+            ],
+            Reach::OnlyHead => &["--end-of-options", "HEAD", "--"],
         }
     }
 }
@@ -151,6 +164,15 @@ pub fn count_reaching(root: &Path, reach: Reach) -> usize {
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
+}
+
+pub fn count_branches(root: &Path) -> usize {
+    run(
+        root,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/"],
+    )
+    .map(|out| out.lines().filter(|line| !line.is_empty()).count())
+    .unwrap_or(0)
 }
 
 pub fn parse_log(out: &str) -> Vec<Commit> {
@@ -911,6 +933,33 @@ mod tests {
         );
         assert_eq!(commit.short(), "1111111");
         assert_eq!(commit.body, "Why it matters.\n\n\u{1e}\u{1f} Closes #4.");
+    }
+
+    #[test]
+    fn grafted_marks_where_a_shallow_history_ends_and_is_no_branch() {
+        let record = |sha: char, refs: &str| {
+            let sha = sha.to_string().repeat(40);
+            [sha.as_str(), "", refs, "Ada", "1789000000", "s", "", "\n"].join("\0")
+        };
+        let out = [
+            record('1', "grafted"),
+            record('2', "refs/heads/grafted, grafted, tag: refs/tags/v1"),
+            record('3', "refs/heads/main"),
+        ]
+        .concat();
+        let commits = parse_log(&out);
+        let read: Vec<(bool, Vec<String>)> = commits
+            .iter()
+            .map(|c| (c.history_ends_here(), c.labels()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (true, vec![]),
+                (true, vec!["grafted".to_string(), "tag: v1".to_string()]),
+                (false, vec!["main".to_string()]),
+            ]
+        );
     }
 
     #[test]
