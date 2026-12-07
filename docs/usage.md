@@ -267,9 +267,12 @@ side that has more. `h` at the left edge goes back: to the file list in Status
 and Review, and to the page the diff was opened from elsewhere. `w` wraps long
 lines instead (`wrapped` on the top line) and `w` again stops; the choice holds
 for every diff until codeMap closes. Only the rows on screen are built, so a
-diff of 20,000 lines moves as quickly as a short one. A diff stops scrolling
-when its last line reaches the bottom of the pane, wrapped or not, and a diff
-shorter than the pane does not scroll.
+diff of 20,000 lines moves as quickly as a short one. While lines wrap, the
+moving keys go by rows, not lines, so a line taller than the pane is read row
+by row to its end; in Status and Review `j` first shows the rest of such a
+line, then moves to the next. `]` and `[` put a hunk's heading at the top. A
+diff stops scrolling when its last row reaches the bottom of the pane, wrapped
+or not, and a diff shorter than the pane does not scroll.
 
 <img src="assets/commit.svg" width="100%" alt="The commit box over the Status tab: its title says commit to main, with a one-line subject, a two-line body, a line saying how many files are staged and the lines they add and remove, and the keys that commit, change field, clear and close, named in words.">
 
@@ -425,9 +428,10 @@ first lines of the message under the subject, as many as leave room for six
 files, and `… 12 lines more` when it is cut. Above the files a row says
 `message · 14 lines`; `k` from the first file chooses it, and the right side
 shows the whole message as plain text: the subject, a blank line and the rest,
-wrapped to the pane. The moving keys scroll it after `tab`, as they scroll a
-diff, and only the rows on screen are built, so a message of thousands of
-lines moves as quickly as a short one. With the message chosen there is no
+wrapped to the pane. The moving keys scroll it after `tab` by rows, as they
+scroll a wrapped diff, so a line taller than the pane is read to its end, and
+only the rows on screen are built, so a message of thousands of lines moves as
+quickly as a short one. With the message chosen there is no
 file to open: `e`, `E`, `b`, `o`, `L` and `A` say "no file is selected".
 
 <img src="assets/history-commit.svg" width="100%" alt="A commit opened in History: on the left its short sha, subject, author, date and age, and its one file with the lines it added and a bar; on the right that file's diff.">
