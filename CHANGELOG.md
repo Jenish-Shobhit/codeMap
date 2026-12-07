@@ -304,6 +304,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
 - `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
+- `x` refuses to discard a change when a folder now stands where the file was, or when a folder above it has become a link or a file, and says why. Before, putting the file back removed that folder with everything in it.
 
 ## [0.2.0] - 2026-12-04
 
