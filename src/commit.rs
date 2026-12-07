@@ -57,6 +57,24 @@ fn line_around(text: &str, at: usize) -> Range<usize> {
     start..end
 }
 
+pub fn char_before(text: &str, at: usize) -> usize {
+    let at = on_a_char(text, at);
+    let line = line_around(text, at);
+    match at == line.start {
+        true => at.saturating_sub(1),
+        false => line.start + text::cluster_before(&text[line.clone()], at - line.start),
+    }
+}
+
+pub fn char_after(text: &str, at: usize) -> usize {
+    let at = on_a_char(text, at);
+    let line = line_around(text, at);
+    match at == line.end {
+        true => (at + 1).min(text.len()),
+        false => line.start + text::cluster_after(&text[line.clone()], at - line.start),
+    }
+}
+
 pub struct Wrapped<'a> {
     text: &'a str,
     starts: Vec<usize>,
@@ -183,23 +201,23 @@ impl CommitBox {
         self.subject_after_caret = 0;
     }
 
+    fn char_before_the_caret(&self) -> Range<usize> {
+        let at = self.caret();
+        char_before(self.text_of(self.field), at)..at
+    }
+
+    fn char_after_the_caret(&self) -> Range<usize> {
+        let at = self.caret();
+        at..char_after(self.text_of(self.field), at)
+    }
+
     pub fn left(&mut self) {
-        let (text, at) = (self.text_of(self.field), self.caret());
-        let line = line_around(text, at);
-        let to = match at == line.start {
-            true => at.saturating_sub(1),
-            false => line.start + text::cluster_before(&text[line.clone()], at - line.start),
-        };
+        let to = self.char_before_the_caret().start;
         self.put_caret(to);
     }
 
     pub fn right(&mut self) {
-        let (text, at) = (self.text_of(self.field), self.caret());
-        let line = line_around(text, at);
-        let to = match at == line.end {
-            true => (at + 1).min(text.len()),
-            false => line.start + text::cluster_after(&text[line.clone()], at - line.start),
-        };
+        let to = self.char_after_the_caret().end;
         self.put_caret(to);
     }
 
@@ -300,13 +318,21 @@ impl CommitBox {
         self.clear_problem();
     }
 
-    pub fn backspace(&mut self) {
-        let at = self.caret();
-        let text = self.text();
-        if let Some(gone) = text[..at].chars().next_back() {
-            text.replace_range(at - gone.len_utf8()..at, "");
-        }
+    fn take_away(&mut self, gone: Range<usize>) {
+        let stays = gone.start;
+        self.text().replace_range(gone, "");
+        self.put_caret(stays);
         self.clear_problem();
+    }
+
+    pub fn backspace(&mut self) {
+        let gone = self.char_before_the_caret();
+        self.take_away(gone);
+    }
+
+    pub fn delete(&mut self) {
+        let gone = self.char_after_the_caret();
+        self.take_away(gone);
     }
 
     pub fn clear_field(&mut self) {
@@ -565,10 +591,102 @@ mod tests {
         }
         assert_eq!(split_at_the_caret(&b).1, "x");
         b.backspace();
-        assert!(
-            b.subject.ends_with("\u{200d}x"),
-            "backspace takes one character"
+        assert_eq!(
+            b.subject, "e\u{301}日x",
+            "backspace takes the family whole"
         );
+    }
+
+    fn after(step: fn(&mut CommitBox), b: &CommitBox) -> CommitBox {
+        let mut stepped = b.clone();
+        step(&mut stepped);
+        stepped
+    }
+
+    const AWKWARD_BODY: &str =
+        "ae\u{301}b🇯🇵c👨\u{200d}👩\u{200d}👧日1\u{fe0f}\u{20e3}👍🏽\n\u{301}x\n\nend\u{200d}";
+
+    #[test]
+    fn backspace_and_delete_take_away_what_left_and_right_step_over() {
+        let mut at = in_the_body(AWKWARD_BODY, 8, 6);
+        loop {
+            let caret = at.caret();
+            let before = after(CommitBox::left, &at).caret();
+            let erased = after(CommitBox::backspace, &at);
+            let what = format!("{caret}: {:?}", split_at_the_caret(&at));
+            assert_eq!(
+                erased.body,
+                [&AWKWARD_BODY[..before], &AWKWARD_BODY[caret..]].concat(),
+                "{what}"
+            );
+            assert_eq!(erased.caret(), before, "{what}");
+            let past = after(CommitBox::right, &at).caret();
+            let deleted = after(CommitBox::delete, &at);
+            assert_eq!(
+                deleted.body,
+                [&AWKWARD_BODY[..caret], &AWKWARD_BODY[past..]].concat(),
+                "{what}"
+            );
+            assert_eq!(deleted.caret(), caret, "{what}");
+            if caret == 0 {
+                break;
+            }
+            at.left();
+        }
+    }
+
+    #[test]
+    fn backspace_never_leaves_half_a_flag_a_joiner_or_a_mark_behind() {
+        let mut b = typing("");
+        for (pasted, typed) in [
+            ("ae\u{301}", 'X'),
+            (" b🇯🇵", 'Y'),
+            (" c👨\u{200d}👩\u{200d}👧", 'Z'),
+            (" 👍🏽", '!'),
+        ] {
+            b.paste(pasted);
+            b.backspace();
+            b.type_char(typed);
+        }
+        assert_eq!(b.subject, "aXbYcZ!", "a pasted subject is trimmed");
+    }
+
+    #[test]
+    fn delete_takes_the_character_after_the_caret_and_the_caret_stays() {
+        let mut b = typing("abcdef");
+        b.left();
+        b.left();
+        b.delete();
+        assert_eq!(split_at_the_caret(&b), ("abcd", "f"));
+        b.end();
+        b.delete();
+        assert_eq!(split_at_the_caret(&b), ("abcdf", ""), "nothing after the end");
+        b.home();
+        b.delete();
+        assert_eq!(split_at_the_caret(&b), ("", "bcdf"));
+        b.type_char('B');
+        assert_eq!(b.subject, "Bbcdf");
+        let mut body = in_the_body("first\nsecond", 0, 6);
+        body.up();
+        body.end();
+        body.refuse("hook said no");
+        body.delete();
+        assert_eq!(split_at_the_caret(&body), ("first", "second"), "the lines join");
+        assert!(body.problem.is_empty(), "an edit clears the refusal");
+        assert_eq!(body.subject, "subject", "the other field stays");
+    }
+
+    #[test]
+    fn a_line_with_no_caret_loses_its_last_character_whole() {
+        let mut line = String::from("find b🇯🇵");
+        line.truncate(char_before(&line, line.len()));
+        assert_eq!(line, "find b");
+        let mut family = String::from("c👨\u{200d}👩\u{200d}👧");
+        family.truncate(char_before(&family, family.len()));
+        assert_eq!(family, "c");
+        assert_eq!(char_before("", 0), 0);
+        assert_eq!(char_after("", 0), 0);
+        assert_eq!(char_after("e\u{301}x", 0), 3);
     }
 
     #[test]

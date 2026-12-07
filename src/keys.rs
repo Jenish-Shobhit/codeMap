@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::{App, Focus, Input, InputKind, Location, Outcome, View};
-use crate::commit::Field;
+use crate::commit::{self, Field};
 use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
@@ -413,6 +413,7 @@ fn commit_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Enter => app.commit.new_line(),
         KeyCode::Tab | KeyCode::BackTab => app.commit.other_field(),
         KeyCode::Backspace => app.commit.backspace(),
+        KeyCode::Delete => app.commit.delete(),
         KeyCode::Left => app.commit.left(),
         KeyCode::Right => app.commit.right(),
         KeyCode::Home => app.commit.home(),
@@ -773,8 +774,9 @@ fn input_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Down if finding => app.find_move(1),
         KeyCode::Up if entry => app.custom.move_by(-1),
         KeyCode::Down if entry => app.custom.move_by(1),
-        KeyCode::Backspace => {
-            input.text.pop();
+        KeyCode::Backspace | KeyCode::Delete => {
+            let kept = commit::char_before(&input.text, input.text.len());
+            input.text.truncate(kept);
             let text = input.text.clone();
             typed(app, &text, &kind);
         }
