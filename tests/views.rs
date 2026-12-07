@@ -4231,7 +4231,7 @@ fn each_branch_tells_its_upstream_pull_request_and_commits_in_words() {
     let t = text(app);
     for needle in [
         "pull request  #8 feat: the try that landed",
-        "merged · into main · 1 of 1 checks passed ✓",
+        "merged · into main · 1 of 1 check passed ✓",
         "no commits that main does not have",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
