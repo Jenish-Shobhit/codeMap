@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a name as `·` too, and the top line shows a line break in a worktree's
   folder name as `·`.
 - The `x` question calls an untracked link a link.
+- `delete` did nothing in the commit box and in a line you type. In the
+  commit box it now deletes the character after the caret; in a find, a
+  filter, a new branch name or a review comment it does what `backspace`
+  does (#135).
+- `backspace` in the commit box and in a line you type took away part of a
+  character, leaving half a flag or a hanging joiner to be committed. It now
+  takes what `←` and `→` step over, a letter with its accents or an emoji
+  made of several whole, and so does `delete` (#135).
+- The commit box changed its width and place when `tab` moved between the
+  subject and the body, so the text wrapped again on every `tab`. It now
+  keeps one frame whichever field has the caret (#135).
 
 ## [0.3.0] - 2026-12-08
 

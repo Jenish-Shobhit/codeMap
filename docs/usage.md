@@ -317,14 +317,17 @@ the reason usually is, as many as it has rows for, and counts the lines it
 leaves out above them. A hook that refuses without printing anything reads
 `a hook refused the commit and said nothing`. In a small popup the box gives
 up its empty rows and the body's other rows first; the keys and the row you
-type on stay. `esc` closes the box and keeps the draft until a commit
-succeeds.
+type on stay. `tab` leaves the box where it is, at the same width. `esc`
+closes the box and keeps the draft until a commit succeeds.
 Pasted text keeps its line breaks in the body and is one line in the subject;
 a pasted tab becomes one space, and other hidden characters are left out.
 
 What you type and paste goes in at the caret. `←` `→` move it a character,
-`Home` `End` to the start and end of the line, and in the body `↑` `↓` move
-it a row and `PgUp` `PgDn` a page. The body shows up to six rows and wraps
+`backspace` and `delete` remove the character before and after it, `Home`
+`End` move it to the start and end of the line, and in the body `↑` `↓` move
+it a row and `PgUp` `PgDn` a page. A letter with its accents, a flag or an
+emoji made of several is one character to all four of `←` `→` `backspace`
+and `delete`. The body shows up to six rows and wraps
 long lines between words; when it is taller than that, it scrolls so the row
 with the caret stays in view, and its first and last rows end with `↑ more`
 or `↓ more` while there is more above or below. A subject too long for its

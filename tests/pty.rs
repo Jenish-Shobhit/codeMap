@@ -3585,3 +3585,107 @@ fn the_real_discard_question_names_a_hidden_character_as_the_list_does() {
     );
     quits_with_q(p);
 }
+
+const DELETE: &[u8] = b"\x1b[3~";
+
+fn pasted(text: &str) -> Vec<u8> {
+    format!("\x1b[200~{text}\x1b[201~").into_bytes()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DrawnFrame {
+    left: usize,
+    right: usize,
+    top: usize,
+    bottom: usize,
+    keys_start: usize,
+}
+
+fn column_of(row: &str, needle: &str) -> Option<usize> {
+    row.find(needle).map(|at| codemap::util::width(&row[..at]))
+}
+
+fn commit_frame(screen: &str) -> Option<DrawnFrame> {
+    let rows: Vec<&str> = screen.split('\n').collect();
+    let top = rows.iter().position(|row| row.contains("╭─ commit"))?;
+    let left = column_of(rows[top], "╭")?;
+    let right = column_of(rows[top], "╮")?;
+    let bottom = (top + 1..rows.len()).find(|&y| column_of(rows[y], "╰") == Some(left))?;
+    let keys_start = column_of(rows[bottom - 1], "enter ")?;
+    (column_of(rows[bottom], "╯") == Some(right)).then_some(DrawnFrame {
+        left,
+        right,
+        top,
+        bottom,
+        keys_start,
+    })
+}
+
+fn frame_with(p: &Pty, watch: &mut Watch, shown: &str) -> DrawnFrame {
+    let screen = screen_where(p, watch, shown, |screen| {
+        screen.contains(shown) && commit_frame(screen).is_some()
+    });
+    commit_frame(&screen).expect("a whole frame")
+}
+
+#[test]
+fn the_real_commit_box_takes_whole_characters_both_ways_and_keeps_its_frame_on_tab() {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    write(root, "app.py", "x = 2\n");
+    git(root, &["add", "app.py"]);
+    let (mut p, _state) = popup_at(root, "status", 80, 24);
+    let mut watch = Watch::new(80, 24);
+    p.wait_for(" staged · 1", 0, NEVER)
+        .expect("the staged file");
+    press(&mut p, b"c", "1 file staged");
+    let frame = frame_with(&p, &mut watch, "tab body");
+    press(&mut p, b"abcdef", "subject  abcdef");
+    p.send(b"\x1b[D\x1b[D");
+    p.send(DELETE);
+    wait_for_all(&p, &["subject  abcdf "]);
+    p.send(b"\x1b[F");
+    p.send(&pasted("b🇯🇵"));
+    wait_for_all(&p, &["subject  abcdfb🇯🇵█"]);
+    p.send(b"\x7f");
+    wait_for_all(&p, &["subject  abcdfb█"]);
+    let family = "👨\u{200d}👩\u{200d}👧";
+    p.send(&pasted(&format!("c{family}")));
+    wait_for_all(&p, &[&format!("subject  abcdfbc{family}█")]);
+    p.send(b"\x1b[D");
+    p.send(DELETE);
+    wait_for_all(&p, &["subject  abcdfbc█"]);
+    assert_eq!(frame_with(&p, &mut watch, "subject  abcdfbc█"), frame);
+    p.send(b"\t");
+    assert_eq!(frame_with(&p, &mut watch, "tab subject"), frame);
+    press(&mut p, b"line", "body     line");
+    p.send(b"\x7f");
+    wait_for_all(&p, &["body     lin█"]);
+    p.send(b"\t");
+    assert_eq!(frame_with(&p, &mut watch, "tab body"), frame);
+    press(&mut p, b"\r", "committed ");
+    assert_eq!(message_of_head(root), "abcdfbc\n\nlin\n", "byte for byte");
+    quits_with_q(p);
+}
+
+#[test]
+fn the_real_find_line_takes_back_a_whole_character_with_backspace_and_with_delete() {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let (mut p, _state) = popup_at(repo.path(), "history", 80, 24);
+    p.wait_for("initial", 0, NEVER).expect("the history");
+    press(&mut p, b"/", "/ █");
+    p.send(&pasted("b🇯🇵"));
+    wait_for_all(&p, &["/ b🇯🇵█"]);
+    p.send(b"\x7f");
+    wait_for_all(&p, &["/ b█"]);
+    p.send(&pasted("c👨\u{200d}👩\u{200d}👧"));
+    wait_for_all(&p, &["/ bc👨"]);
+    p.send(DELETE);
+    wait_for_all(&p, &["/ bc█"]);
+    press(&mut p, "de\u{301}".as_bytes(), "/ bcde\u{301}█");
+    p.send(DELETE);
+    wait_for_all(&p, &["/ bcd█"]);
+    press_until_gone(&mut p, ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY, "/ bcd█");
+    quits_with_q(p);
+}

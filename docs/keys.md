@@ -144,7 +144,8 @@ the questions name them: `enter`, `esc`, `backspace`, `ctrl u`. No line of
 keys sits at the foot of a popup: `?` opens a box with the keys of the page
 that is open, and only those. A line you type, such as a `/` search, a review
 comment or a new branch name, appears on the last row with its own keys while
-you type.
+you type; `backspace` or `delete` there takes back the last character, a
+letter with its accents or an emoji whole.
 
 The sections below follow the box. Each page lists its own section first, then
 the sections it shares with other pages: [every page](#every-page),
@@ -178,7 +179,9 @@ preview in Files, the diff in Status, the details in Branches and Worktrees or
 a file read in Customisations. In a popup narrower than 76 columns it first
 goes from the details or the diff back to the list.
 
-`delete` does what `backspace` does wherever `backspace` is listed.
+`delete` does what `backspace` does wherever `backspace` is listed, and in a
+line you type. In the commit box, which has a caret, it deletes the character
+after the caret.
 
 ### Git tabs
 
@@ -360,6 +363,7 @@ In the commit box:
 | `enter` | in the subject: commit; in the body: a new line |
 | `tab` or `shift tab` | switch between subject and body |
 | `backspace` | delete the character before the caret |
+| `delete` | delete the character after the caret |
 | `←` / `→` | move the caret a character; in the body, on to the line before or after at its ends |
 | `Home` / `End` | to the start / end of the line |
 | `↑` / `↓` | in the body: up / down a row |
@@ -367,9 +371,11 @@ In the commit box:
 | `ctrl u` | clear the field |
 | `esc` | close the box and keep the draft |
 
-What you type goes in at the caret. A body taller than the box scrolls so
-the row with the caret stays in view, and its first and last rows end with
-`↑ more` or `↓ more` when there is more above or below.
+What you type goes in at the caret. A letter with its accents, a flag or an
+emoji made of several is one character to `←` `→` `backspace` and `delete`
+alike. A body taller than the box scrolls so the row with the caret stays in
+view, and its first and last rows end with `↑ more` or `↓ more` when there
+is more above or below.
 
 ### Review
 
