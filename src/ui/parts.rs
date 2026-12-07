@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use ratatui::style::{Color, Style};
 
-use super::{bold, style, text};
+use super::{bold, style};
 use crate::git::graph::{Label, RefKind};
 use crate::theme::Theme;
 use crate::util;
@@ -416,6 +416,41 @@ fn indent_of(line: &str) -> (usize, &str) {
     (MOST_INDENT.min(columns), words)
 }
 
+fn broken_in_place(rows: &mut Vec<String>, word: &str, width: usize) {
+    for c in word.chars() {
+        let full = rows
+            .last()
+            .is_some_and(|row| !row.is_empty() && util::width(row) + util::char_width(c) > width);
+        if full || rows.is_empty() {
+            rows.push(String::new());
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push(c);
+        }
+    }
+}
+
+fn wrapped_words(text: &str, width: usize) -> Vec<String> {
+    let mut rows = vec![String::new()];
+    for piece in text.split_inclusive(' ') {
+        let word = piece.trim_end_matches(' ');
+        let used = rows.last().map_or(0, |row| util::width(row));
+        if used + util::width(word) <= width {
+            rows.last_mut()
+                .into_iter()
+                .for_each(|row| row.push_str(piece));
+        } else if util::width(word) <= width {
+            rows.push(piece.to_string());
+        } else {
+            broken_in_place(&mut rows, piece, width);
+        }
+    }
+    rows.into_iter()
+        .map(|row| row.trim_end().to_string())
+        .filter(|row| !row.is_empty())
+        .collect()
+}
+
 fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
     let mut rows = Vec::new();
     for line in said.split(['\n', '\r']).map(str::trim_end) {
@@ -433,9 +468,9 @@ fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
         }
         let indent = indent.min(width.saturating_sub(1));
         let pad = " ".repeat(indent);
-        let pieces = text::wrap_ranges(&words, width - indent);
-        rows.extend(pieces.into_iter().map(|range| SaidRow {
-            text: util::truncate(&format!("{pad}{}", words[range].trim_end()), width),
+        let pieces = wrapped_words(&words, width - indent);
+        rows.extend(pieces.into_iter().map(|piece| SaidRow {
+            text: util::truncate(&format!("{pad}{piece}"), width),
             hint: label == Some(HINT),
         }));
     }
@@ -562,6 +597,26 @@ mod tests {
         assert_eq!(
             said_rows("", &noise, 40, 0, Keep::First),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_word_longer_than_a_row_starts_where_the_row_has_room() {
+        let path = format!("/private/var/folders/{}/editor", "d1".repeat(30));
+        let said = format!("the editor {path} exited with signal: 2 (SIGINT)");
+        let rows = said_rows("", &said, 40, 9, Keep::First);
+        assert!(rows[0].starts_with("the editor /private/var/"), "{rows:?}");
+        assert!(rows.iter().all(|row| util::width(row) <= 40), "{rows:?}");
+        assert_eq!(rows.concat().replace(' ', ""), said.replace(' ', ""));
+        assert_eq!(
+            said_rows(
+                "",
+                "short words then averyveryverylongword",
+                12,
+                9,
+                Keep::First
+            ),
+            ["short words", "then averyve", "ryverylongwo", "rd"]
         );
     }
 
