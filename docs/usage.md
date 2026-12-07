@@ -175,9 +175,11 @@ The first tab of the Git popup: what `git status` reports, as two lists.
 Above them, the branch, how far it is from its upstream (`↑2 ↓0
 origin/feat/graph`, `no upstream`, or `gone` once the upstream branch was
 deleted) and its last commit with its age; a detached `HEAD` and a repository
-with no commits yet say so. Then one bar splits what changed into staged
-(green), not staged (yellow) and new files (blue-green), and a line counts
-them: `3 staged · 3 not staged · 1 of them new`. A clean tree has no bar.
+with no commits yet say so. Then one bar splits what changed into files in
+conflict (orange), staged (green), not staged (yellow) and new files
+(blue-green), and a line counts them: `3 staged · 3 not staged · 1 of them
+new`. A clean tree has no bar. A bare repository has no working folder, and
+Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
 against the index, with untracked files marked `?`. Each title carries the
@@ -198,8 +200,8 @@ hunks.
 
 Every diff in the Git popup looks the same: in Status, Review, an opened
 commit, the history of a file and blame. The top line names the file and the
-lines it adds and removes; in Status a chip says `staged`, `not staged` or
-`untracked`, and the right end says `hunk 2 of 4` (in Review, `✓ 1 of 4
+lines it adds and removes; in Status a chip says `staged`, `not staged`,
+`untracked` or `in conflict · both changed`, and the right end says `hunk 2 of 4` (in Review, `✓ 1 of 4
 reviewed`). Each hunk starts with a heading in blue-green: the function git
 names for it and the lines it covers, as in `@@ fn render · 120–148`, or
 `@@ lines 1–12` when git names none. Each line has two muted numbers, its line
@@ -238,8 +240,9 @@ shorter than the pane does not scroll.
 lines they add and remove. Type the subject, press `tab` for the body and
 `enter` in the subject to commit; in the body `enter` starts a new line, and
 `ctrl u` clears the field. Your hooks and signing settings apply as with any
-commit. If git refuses, the box shows what git said and keeps your text. `esc`
-closes the box and keeps the draft until a commit succeeds.
+commit. If git refuses, the box shows the last lines git or a hook printed,
+where the reason usually is, counts the lines before them, and keeps your
+text. `esc` closes the box and keeps the draft until a commit succeeds.
 
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
@@ -248,6 +251,40 @@ file. It always asks first, names what will be lost, and goes ahead only on
 
 Status never pushes, pulls, fetches, stashes or amends, and never touches a
 branch other than by the commit you make.
+
+### While a merge or rebase is stopped
+
+When a merge, rebase, cherry-pick or revert stops on conflicts, or a bisect
+is under way, a row under the branch says so in orange: `merging other · 2
+files in conflict`, `rebasing feat/graph onto main · 2 of 5`,
+`cherry-picking 1a2b3c4`, `reverting 1a2b3c4` or `bisecting`. codeMap reads
+this from the worktree's own git folder, so each worktree of a repository
+shows its own. During a rebase the branch row names the branch being rebased.
+
+Files in conflict get their own list, **in conflict**, above **staged**. Each
+is marked `U` and says what happened to it: both changed, both added, both
+deleted, added by us, added by them, deleted by us or deleted by them. The
+count line starts with them, `2 in conflict · 1 staged · 0 not staged`, and
+`j` and `k` move through all three lists. The diff shows the working folder
+against our side, with git's conflict marks (`<<<<<<<`, `|||||||`,
+`=======`, `>>>>>>>`) in orange. For a file that is not in the working
+folder, it says which side deleted it and which changed it.
+
+`space` marks the selected file as resolved: it stages the file as it is in
+the working folder, kept if it is there, deleted if it is not. If the file
+still has conflict marks, codeMap asks first, and only `y` goes ahead. One
+hunk of a file in conflict cannot be staged alone, and `x` discards nothing
+in it: resolve the file, or stop the merge in a terminal.
+
+`c` does not open while a file is in conflict, and names those files. When
+none is left after a merge, cherry-pick or revert, it opens the box to commit
+it (`commit the merge to main`), with git's proposed subject filled in if
+your draft is empty; a merge commit gets both parents. A rebase goes on in a
+terminal with `git rebase --continue`, and `c` says so. codeMap never
+aborts, continues or skips for you.
+
+Review marks the same files with `U` and their state, counts them under its
+bar, and does not mark their hunks reviewed.
 
 ## Review
 
@@ -427,9 +464,12 @@ where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
 `enter` switches to the selected branch with `git switch`. When the agent in this
 worktree is working, codeMap asks first, because switching moves the files
-under it. If git refuses, because local changes would be overwritten or
-another worktree has the branch, codeMap shows what git said and nothing
-changes.
+under it. If git refuses because local changes would be overwritten, codeMap
+names the files: `cannot switch: f.txt has changes that feature would
+overwrite. Commit or discard them first.` For any other refusal, such as
+another worktree having the branch, it shows what git said, over as many rows
+as it needs. Nothing changes. In a bare repository, which has no working
+folder, `enter`, `n` and `m` are refused.
 
 `n` asks for a name on the bottom line, then creates the branch from the
 current `HEAD` and switches to it. A name git would not accept, or one that is
@@ -437,9 +477,12 @@ taken, creates nothing and says why.
 
 `m` merges the selected branch into the current one with `git merge
 --no-edit`, after a question that names both and says so when the agent is
-working. If the merge stops on conflicts, or a hook refuses the merge commit,
-codeMap leaves it exactly as git left it and says so; the Status tab lists the
-conflicted or staged files. It never aborts, rebases or squashes.
+working. If the merge would overwrite local changes, codeMap names the files,
+as for a switch, and nothing changes. If the merge stops on conflicts, or a
+hook refuses the merge commit, codeMap leaves it exactly as git left it and
+says so; the Status tab lists the files in conflict or staged (see
+[While a merge or rebase is stopped](#while-a-merge-or-rebase-is-stopped)).
+It never aborts, rebases or squashes.
 
 `D` deletes the selected branch with `git branch -D`, after a question. When
 the branch's last commit is also on another local branch or on a

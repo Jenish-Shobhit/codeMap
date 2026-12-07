@@ -52,10 +52,14 @@ Only these change the repository the popup shows: files and index only in
 its worktree; commits, merges and deleted branches in refs all worktrees share.
 
 - Status: `space` stages or unstages the selected file or hunk (a hunk that
-  changed since it was read is refused); `c` opens the commit box, where `enter`
-  on the subject runs `git commit`; `x` asks, then restores the file or hunk
-  from the index, or deletes the untracked file: one file, never a folder,
-  and a link, not its target.
+  changed since it was read is refused); on a file in conflict it runs the
+  same `add -A`, asking first while the file still has conflict marks, and a
+  hunk of such a file is refused; `c` opens the commit box, where `enter`
+  on the subject runs `git commit`, which also finishes a stopped merge,
+  cherry-pick or revert once no file is in conflict; `x` asks, then restores
+  the file or hunk from the index, or deletes the untracked file: one file,
+  never a folder, and a link, not its target. `x` is refused on a file in
+  conflict.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent
   works; `n` runs `git switch -c` with the name you typed; `m` asks, then
   runs `git merge --no-edit`; `D` asks, counting the commits that would
@@ -182,6 +186,16 @@ The kind of a file that is not text and the size of a picture come from the
 same 512 KiB, read by codeMap's own parser, which looks at no byte past the
 end (fuzz target `picture`).
 
+Status also reads, by the same rules, what is in progress from the
+worktree's own git folder: `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`
+and the `rebase-merge/` or `rebase-apply/` files (`head-name`, `onto` and
+the step counts), at most 8 KiB each, and the first line of `MERGE_MSG`
+within its first 64 KiB; `BISECT_LOG` is only looked for. It keeps only
+commit names, a branch name with hidden characters dropped and numbers, and
+shows a commit as a branch name or a short commit name (fuzz target
+`conflicts`). A file in conflict is checked for conflict marks in its first
+4 MiB.
+
 ### Customisations shows names, not secrets
 
 Every value is cleaned of control and invisible characters and cut to 80 to
@@ -290,7 +304,7 @@ only with `--force`. It does not check the attestation.
   `PR title` and are up to date; force-pushes and deletion are blocked.
   Release tags (`v*`) cannot be moved or deleted. Neither ruleset has a bypass.
 - CI runs tests on macOS, Linux and Rust 1.90, clippy, `cargo deny`,
-  `actionlint`, `zizmor`, `shellcheck`, and 19 fuzz targets over the parsers
+  `actionlint`, `zizmor`, `shellcheck`, and 23 fuzz targets over the parsers
   of outside text, the picture sizes and the layout of long lines in the
   Files preview, and the text codeMap sends.
 - CodeQL scans the workflows; actions are pinned to commit SHAs; jobs hold
