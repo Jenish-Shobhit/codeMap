@@ -2172,7 +2172,7 @@ mod tests {
 
         let yazi = &named(&groups, "yazi").items;
         assert_eq!(fact_of(&yazi[0], "Openers"), Some("browser, nvim"));
-        assert_eq!(yazi[1].hint, "1 keys");
+        assert_eq!(yazi[1].hint, "1 key");
         let plugins = yazi.last().unwrap();
         assert!(plugins.dir);
         assert_eq!(fact_of(plugins, "Plugins"), Some("git"));
