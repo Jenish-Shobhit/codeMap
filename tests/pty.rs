@@ -2619,13 +2619,18 @@ fn the_real_branches_tab_says_a_merge_is_under_way_and_refuses_a_switch_in_plain
         140,
         30,
     );
-    wait_for_all(
+    let screen = wait_for_all(
         &p,
         &[
             " local · 3",
-            "linkedb   current branch · merging other · 1 file in conflict",
-            "1 in conflict",
+            "linkedb   current branch",
+            "● linkedb    merging other · 1 file in conflict",
         ],
+    );
+    let said = screen.matches("merging other · 1 file in conflict").count();
+    assert_eq!(
+        said, 2,
+        "in the row and on a row of its own in the details\n{screen}"
     );
     press(&mut p, b"j", "main   checked out in");
     press(&mut p, b"j", "1 commit not on main");
