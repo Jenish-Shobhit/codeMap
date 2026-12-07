@@ -13289,3 +13289,88 @@ fn a_replaced_commit_carries_a_quiet_note_and_no_branch() {
     let shown = text(&mut app);
     assert!(shown.contains("replaced with git replace"), "{shown}");
 }
+
+fn cell_is_wide(buf: &ratatui::buffer::Buffer, x: u16, y: u16) -> bool {
+    codemap::util::width(buf[(x, y)].symbol()) > 1
+}
+
+fn box_edges(buf: &ratatui::buffer::Buffer) -> (u16, u16, u16, u16) {
+    let area = buf.area;
+    let (left, top) = (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .find(|&at| buf[at].symbol() == "╭")
+        .expect("a box is drawn");
+    let right = (left..area.width)
+        .find(|&x| buf[(x, top)].symbol() == "╮")
+        .unwrap();
+    let bottom = (top..area.height)
+        .find(|&y| buf[(left, y)].symbol() == "╰")
+        .unwrap();
+    (left, right, top, bottom)
+}
+
+fn wide_text_cut_at(buf: &ratatui::buffer::Buffer, edges: (u16, u16, u16, u16)) -> usize {
+    let (left, _, top, bottom) = edges;
+    (top..=bottom)
+        .filter(|&y| cell_is_wide(buf, left - 1, y))
+        .count()
+}
+
+fn the_box_is_whole(buf: &ratatui::buffer::Buffer, what: &str) -> (u16, u16, u16, u16) {
+    let edges = box_edges(buf);
+    let (left, right, top, bottom) = edges;
+    for y in top..=bottom {
+        for x in [left, right] {
+            let edge = buf[(x, y)].symbol();
+            assert!("╭╮╰╯│".contains(edge), "{what}: {edge:?} at {x},{y}");
+        }
+        assert!(!cell_is_wide(buf, left - 1, y), "{what}: row {y}");
+    }
+    edges
+}
+
+#[test]
+fn every_box_drawn_over_wide_text_keeps_its_borders_whole() {
+    let wide = "日本語のテキスト".repeat(30);
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    write(p, "staged.txt", "staged\n");
+    git(p, &["add", "."]);
+    write(p, "wide.txt", &format!("{wide}\n").repeat(40));
+    let state = TempDir::new("wide-boxes-state");
+    let mut app = app_at(p, &state, View::Status);
+    let mut cut = 0;
+    for w in [300, 301] {
+        for (what, opens, closes) in [
+            ("keys", KeyCode::Char('?'), KeyCode::Esc),
+            ("question", KeyCode::Char('x'), KeyCode::Char('n')),
+            ("commit", KeyCode::Char('c'), KeyCode::Esc),
+        ] {
+            select(&mut app, "wide.txt", false);
+            app.status.focus = Focus::Rail;
+            key(&mut app, opens);
+            let drawn = draw(&mut app, w, 34);
+            let edges = the_box_is_whole(&drawn, what);
+            key(&mut app, closes);
+            let under = draw(&mut app, w, 34);
+            cut += wide_text_cut_at(&under, edges);
+        }
+    }
+    assert!(cut > 0, "wide text lies under a left edge");
+}
+
+#[test]
+fn a_wide_character_a_box_edge_cuts_is_blanked_and_the_rest_kept() {
+    let area = ratatui::layout::Rect::new(0, 0, 12, 3);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for y in 0..3 {
+        buf.set_string(0, y, "日本語日本語", ratatui::style::Style::default());
+    }
+    let r = ratatui::layout::Rect::new(3, 0, 6, 3);
+    ui::blank_wide_characters_cut_by(&mut buf, r);
+    let cells: Vec<&str> = (0..12).map(|x| buf[(x, 1)].symbol()).collect();
+    assert_eq!(
+        cells,
+        ["日", " ", " ", " ", "語", " ", "日", " ", " ", " ", "語", " "]
+    );
+}
