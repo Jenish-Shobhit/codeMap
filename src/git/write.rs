@@ -565,13 +565,31 @@ pub(super) fn said(subcommand: &str, output: &Output) -> Result<(), GitError> {
     })))
 }
 
+fn commit_message(subject: &str, body: &str) -> String {
+    match body.trim().is_empty() {
+        true => subject.to_string(),
+        false => format!("{subject}\n\n{}", body.trim_end()),
+    }
+}
+
+fn output_fed(mut cmd: Command, input: Vec<u8>) -> Result<Output, GitError> {
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| GitError(format!("git: {e}")))?;
+    let stdin = child.stdin.take();
+    let writer = std::thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(&input)));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| GitError(format!("git: {e}")))?;
+    let _ = writer.join();
+    Ok(output)
+}
+
 pub fn commit(root: &Path, subject: &str, body: &str) -> Result<String, GitError> {
     let mut cmd = as_typed(root);
-    cmd.args(["commit", "-m", subject]);
-    if !body.trim().is_empty() {
-        cmd.args(["-m", body.trim_end()]);
-    }
-    let output = cmd.output().map_err(|e| GitError(format!("git: {e}")))?;
+    cmd.args(["commit", "--file=-"]);
+    let output = output_fed(cmd, commit_message(subject, body).into_bytes())?;
     if refused_in_silence(&output) {
         return Err(GitError(String::new()));
     }

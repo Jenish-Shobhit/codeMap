@@ -447,6 +447,10 @@ in 0.2.0, listed under Security, so update.
   lines that are there at that moment, and says
   `a.py changed since the list was read · nothing asked` when the row is no
   longer in the list.
+- The commit box hands its message to git on standard input. Before, a body
+  longer than 128 KiB could not be committed on Linux, and on macOS git
+  changed a letter typed with a separate accent into the one character that
+  looks the same.
 
 ### Security
 
