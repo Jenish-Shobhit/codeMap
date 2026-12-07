@@ -226,3 +226,75 @@ fn a_diff_of_20000_changed_lines_draws_within_100ms_at_its_top_and_its_end() {
     assert!(at_the_end < Duration::from_millis(100), "{at_the_end:?}");
     assert!(again < Duration::from_millis(20), "{again:?}");
 }
+
+#[test]
+#[ignore]
+fn a_wrapped_diff_of_20000_lines_and_a_message_of_5000_lines_draw_quickly_at_their_end() {
+    let _alone = alone();
+    let line = |n: usize| {
+        format!(
+            "    let line_{n} = compute({n}, \"{}\");\n",
+            "far ".repeat(40)
+        )
+    };
+    let repo = repo_with(&[("README.md", "# perf\n")]);
+    let big: String = (1..=20_000).map(line).collect();
+    write(repo.path(), "src/big.rs", &big);
+    let body: String = (1..=5000)
+        .map(|n| format!("reason {n}: the words of a long commit message that says why\n"))
+        .collect();
+    git(repo.path(), &["add", "-A"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "feat: a big change", "-m", &body],
+    );
+    let state = TempDir::new("perf-message-state");
+    let mut app = App::new(Options {
+        path: Some(repo.path().to_path_buf()),
+        view: View::History,
+        context: None,
+        client: None,
+        store: codemap::store::Store::new(state.path()),
+        theme: dracula(),
+        gh: no_gh(),
+    });
+    app.load_blocking();
+    let press = |app: &mut App, code: crossterm::event::KeyCode| {
+        codemap::keys::handle(
+            app,
+            crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE),
+        )
+    };
+    let timed = |app: &mut App| {
+        let t0 = Instant::now();
+        let frame = codemap::ui::render_text(app, 180, 50);
+        (t0.elapsed(), frame)
+    };
+    press(&mut app, crossterm::event::KeyCode::Enter);
+    press(&mut app, crossterm::event::KeyCode::Tab);
+    press(&mut app, crossterm::event::KeyCode::Char('w'));
+    press(&mut app, crossterm::event::KeyCode::Char('G'));
+    let (diff_end, frame) = timed(&mut app);
+    assert!(frame.contains("line_20000"), "{frame}");
+    press(&mut app, crossterm::event::KeyCode::Char('k'));
+    let (diff_again, _) = timed(&mut app);
+    press(&mut app, crossterm::event::KeyCode::Tab);
+    press(&mut app, crossterm::event::KeyCode::Char('k'));
+    press(&mut app, crossterm::event::KeyCode::Tab);
+    let (message_top, frame) = timed(&mut app);
+    assert!(frame.contains("reason 1: the words"), "{frame}");
+    press(&mut app, crossterm::event::KeyCode::Char('G'));
+    let (message_end, frame) = timed(&mut app);
+    assert!(frame.contains("reason 5000: the words"), "{frame}");
+    println!(
+        "perf: a wrapped diff of 20000 lines at its end {:.1} ms, next frame {:.1} ms; a message of 5000 lines at its top {:.1} ms, at its end {:.1} ms",
+        diff_end.as_secs_f64() * 1000.0,
+        diff_again.as_secs_f64() * 1000.0,
+        message_top.as_secs_f64() * 1000.0,
+        message_end.as_secs_f64() * 1000.0
+    );
+    assert!(diff_end < Duration::from_millis(100), "{diff_end:?}");
+    assert!(diff_again < Duration::from_millis(20), "{diff_again:?}");
+    assert!(message_top < Duration::from_millis(20), "{message_top:?}");
+    assert!(message_end < Duration::from_millis(20), "{message_end:?}");
+}
