@@ -233,6 +233,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fit are cut with `…`, the others before the one you are on; a long folder
   in the header keeps its last names (`…/work/repo`); and a window too small
   for codeMap says so in words that fit, never cut mid-word (#83).
+- A count of one says so: `1 line, 1 key` for a settings file, and `1 plugin`,
+  `1 server`, `read 1 worktree again` and `0 of 1 check passed` (#87).
 
 ### Security
 

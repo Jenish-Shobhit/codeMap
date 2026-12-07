@@ -482,7 +482,11 @@ fn state_color(state: State, t: &Theme) -> Color {
 pub fn checks_words(pull: &PullRequest) -> String {
     match pull.checks.total() {
         0 => "no checks".into(),
-        total => format!("{} of {total} checks passed", pull.checks.passed),
+        total => format!(
+            "{} of {} passed",
+            pull.checks.passed,
+            util::plural(total, "check", "checks")
+        ),
     }
 }
 

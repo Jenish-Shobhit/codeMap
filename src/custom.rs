@@ -407,8 +407,7 @@ fn size_fact(text: &str) -> (String, String) {
     let lines = text.lines().count();
     let size = match lines {
         0 => "empty".to_string(),
-        1 => "1 line".to_string(),
-        n => format!("{n} lines"),
+        n => util::plural(n, "line", "lines"),
     };
     ("Size".to_string(), size)
 }
@@ -799,9 +798,9 @@ fn settings(file: &SettingsFile) -> Item {
     facts.push(fact(
         "Size",
         format!(
-            "{} lines, {} keys",
-            text.lines().count(),
-            count_of(Some(value))
+            "{}, {}",
+            util::plural(text.lines().count(), "line", "lines"),
+            util::plural(count_of(Some(value)), "key", "keys")
         ),
     ));
     with_backups(Item {
@@ -1330,7 +1329,7 @@ fn herdr(r: &Reader, config: &Path) -> Vec<Item> {
         out.extend(config_item(
             r,
             &registry,
-            format!("{} plugins", names.len()),
+            util::plural(names.len(), "plugin", "plugins"),
             vec![fact("Plugins", clip(&names.join(", "), 160))],
         ));
     }
@@ -1365,7 +1364,7 @@ fn yazi(r: &Reader, config: &Path) -> Vec<Item> {
     out.extend(config_item(
         r,
         &keymap,
-        format!("{keys} keys"),
+        util::plural(keys, "key", "keys"),
         vec![fact("Added keys", keys.to_string())],
     ));
     for name in ["theme.toml", "init.lua", "package.toml"] {
@@ -1546,7 +1545,7 @@ fn other_agents(r: &Reader, roots: &Roots) -> Vec<Group> {
             if let Some(mut item) = config_item(
                 r,
                 &mcp,
-                format!("{servers} servers"),
+                util::plural(servers, "server", "servers"),
                 vec![fact("MCP servers", servers.to_string())],
             ) {
                 item.kind = "settings · Cursor".to_string();
@@ -2732,5 +2731,26 @@ mod tests {
             project_key(Path::new("/Users/dev/My Code/app")),
             "-Users-dev-My-Code-app"
         );
+    }
+
+    #[test]
+    fn sizes_and_counts_say_one_thing_only_for_one() {
+        assert_eq!(size_fact("").1, "empty");
+        for (text, size, settings) in [
+            ("{}", "1 line", "1 line, 0 keys"),
+            ("{\"model\":\"opus\"}", "1 line", "1 line, 1 key"),
+            (
+                "{\"model\":\"opus\",\n\"env\":{}}",
+                "2 lines",
+                "2 lines, 2 keys",
+            ),
+        ] {
+            assert_eq!(size_fact(text).1, size);
+            let f = Fixture::new(&format!("plural-{}", settings.replace([' ', ','], "-")));
+            f.write("repo/.claude/settings.json", text);
+            let groups = scan(Scope::Project, &f.roots());
+            let item = &named(&groups, "Settings").items[0];
+            assert_eq!(fact_of(item, "Size"), Some(settings), "{text:?}");
+        }
     }
 }

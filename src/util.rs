@@ -631,4 +631,11 @@ mod tests {
         assert!(a > b);
         assert!(fuzzy_score("xyz", "selector").is_none());
     }
+
+    #[test]
+    fn plural_says_one_thing_only_for_one() {
+        assert_eq!(plural(0, "line", "lines"), "0 lines");
+        assert_eq!(plural(1, "line", "lines"), "1 line");
+        assert_eq!(plural(2, "line", "lines"), "2 lines");
+    }
 }
