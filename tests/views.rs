@@ -12347,7 +12347,15 @@ fn a_stopped_rebase_names_the_branch_and_leaves_going_on_to_a_terminal() {
         .find(|l| l.contains("HEAD detached"))
         .unwrap_or_default();
     assert!(branch_row.contains(" feat/graph "), "{t}");
-    assert!(t.contains("rebasing feat/graph onto main · 1 of 1"), "{t}");
+    assert!(
+        t.contains("rebasing feat/graph · 1 of 1 · 1 file in conflict"),
+        "{t}"
+    );
+    let wide = ui::buffer_text(&draw(&mut app, 66, 24));
+    assert!(
+        wide.contains("rebasing feat/graph onto main · 1 of 1 · 1 file in conflict"),
+        "{wide}"
+    );
     key(&mut app, KeyCode::Char('c'));
     let going_on = "rebasing: go on with git rebase --continue in a terminal";
     assert_eq!(app.message.take().as_deref(), Some(going_on));
@@ -12410,9 +12418,9 @@ fn review_marks_a_file_in_conflict_and_keeps_it_from_being_marked_reviewed() {
     let mut app = app_at(repo.path(), &state, View::Changes);
     let t = text(&mut app);
     for shown in [
+        "U both.txt",
         "U f.txt",
-        "1 file in conflict",
-        "in conflict · both changed",
+        "2 files in conflict",
         "A h.txt",
     ] {
         assert!(t.contains(shown), "{shown:?}\n{t}");
@@ -12420,15 +12428,23 @@ fn review_marks_a_file_in_conflict_and_keeps_it_from_being_marked_reviewed() {
     let conflict = dracula().conflict;
     assert_eq!(cell_at(&mut app, "U f.txt").map(|c| c.0), Some(conflict));
     assert_eq!(
-        cell_at(&mut app, "1 file in conflict").map(|c| c.0),
+        cell_at(&mut app, "2 files in conflict").map(|c| c.0),
         Some(conflict)
     );
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(
         app.message.take().as_deref(),
+        Some("both.txt is in conflict: resolve it first, then review it")
+    );
+    key(&mut app, KeyCode::Char('}'));
+    assert!(text(&mut app).contains("in conflict · both changed"));
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(
+        app.message.take().as_deref(),
         Some("f.txt is in conflict: resolve it first, then review it")
     );
-    assert_eq!(app.reviewed_count(0), (0, 1));
+    let f = app.diffs.iter().position(|d| d.path == "f.txt").unwrap();
+    assert_eq!(app.reviewed_count(f), (0, 1));
 }
 
 #[test]

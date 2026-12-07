@@ -114,6 +114,109 @@ fn without_hunks(file: &FileDiff) -> String {
     .to_string()
 }
 
+const BESIDE_THE_FACTS: usize = 2;
+const FEWEST_PATH_CELLS: usize = 8;
+const FEWEST_KIND_CELLS: usize = 8;
+
+fn beside(left: &[Span], right: &[Span]) -> usize {
+    let gap = match right.is_empty() {
+        true => 0,
+        false => BESIDE_THE_FACTS,
+    };
+    parts::spans_width(left) + gap + parts::spans_width(right)
+}
+
+fn fits_beside(left: &[Span], right: &[Span], width: usize) -> bool {
+    beside(left, right) <= width
+}
+
+fn kind_cut_to_fit(left: &[Span], right: &[Span], kind: &str, width: usize) -> Option<Vec<Span>> {
+    if fits_beside(left, right, width) {
+        return Some(left.to_vec());
+    }
+    let at = left.iter().rposition(|(text, _)| text == kind)?;
+    let over = beside(left, right) - width;
+    let room = util::width(kind).checked_sub(over)?;
+    if room < FEWEST_KIND_CELLS {
+        return None;
+    }
+    let mut cut = left.to_vec();
+    cut[at].0 = util::truncate(kind, room);
+    Some(cut)
+}
+
+fn path_cut_first(mut spans: Vec<Span>, width: usize) -> Vec<Span> {
+    let Some(path) = spans.first().map(|(path, _)| path.clone()) else {
+        return spans;
+    };
+    let others = parts::spans_width(&spans) - util::width(&path);
+    let room = width.saturating_sub(others);
+    if room < FEWEST_PATH_CELLS {
+        return parts::clip(spans, width);
+    }
+    spans[0].0 = util::path_end(&path, room).unwrap_or_else(|| util::truncate_left(&path, room));
+    spans
+}
+
+fn name_and_counts(file: &FileDiff, t: &Theme) -> Vec<Span> {
+    let mut spans = vec![(parts::shown_name(&file.path), bold(style(t.text, t.body)))];
+    let counts = parts::counts(file.adds(), file.dels(), t, t.body);
+    if !counts.is_empty() {
+        spans.push(("   ".into(), style(t.text, t.body)));
+        spans.extend(counts);
+    }
+    spans
+}
+
+pub(super) struct TopLeft {
+    pub(super) with_words: Vec<Span>,
+    pub(super) with_chip: Vec<Span>,
+}
+
+pub(super) struct TopRight {
+    pub(super) place: Option<String>,
+    pub(super) long: Vec<Span>,
+    pub(super) short: Vec<Span>,
+}
+
+pub(super) fn fitted_top_row(
+    file: &FileDiff,
+    left: TopLeft,
+    right: TopRight,
+    width: usize,
+    t: &Theme,
+) -> Vec<Span> {
+    let no_chip = diff::path_and_counts(file, t, bold(style(t.text, t.body)));
+    let kind = diff::kind_spans(file, t)
+        .pop()
+        .map(|(said, _)| said)
+        .unwrap_or_default();
+    let place = || right.place.clone();
+    let facts = |last: &[Span]| diff::facts_at_the_right(place(), last.to_vec(), t);
+    let whole = [
+        (&left.with_words, facts(&right.long)),
+        (&left.with_words, facts(&right.short)),
+        (&left.with_chip, facts(&right.short)),
+        (&no_chip, facts(&right.short)),
+    ];
+    let look = style(t.text, t.body);
+    for (left, right) in whole {
+        if fits_beside(left, &right, width) {
+            return diff::spread(left.clone(), right, width, look);
+        }
+    }
+    for right in [facts(&right.short), facts(&[]), Vec::new()] {
+        if let Some(left) = kind_cut_to_fit(&no_chip, &right, &kind, width) {
+            return diff::spread(left, right, width, look);
+        }
+    }
+    let bare = name_and_counts(file, t);
+    match fits_beside(&bare, &[], width) {
+        true => diff::spread(bare, Vec::new(), width, look),
+        false => path_cut_first(bare, width),
+    }
+}
+
 fn tint(buf: &mut Buffer, at: Rect, from: usize, color: Color) {
     let right = at.x.saturating_add(at.width);
     for y in at.y..at.y.saturating_add(at.height) {
@@ -139,27 +242,22 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         true => file.hunks.len(),
         false => 0,
     };
-    let at_the_right = diff::facts_at_the_right(
-        app.sideways.place(),
-        diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t),
-        &t,
-    );
-    let width = usize::from(body.width);
-    let room_left = width.saturating_sub(parts::spans_width(&at_the_right) + 1);
-    let mut shown = Shown {
+    let hunk = diff::hunk_of(under_cursor.map_or(0, |h| h + 1), hunks, &t);
+    let shown = |words: bool| Shown {
         group,
         conflict,
-        words: true,
+        words,
     };
-    if parts::spans_width(&heading(file, shown, &t)) > room_left {
-        shown.words = false;
-    }
-    let top_line = diff::spread(
-        heading(file, shown, &t),
-        at_the_right,
-        usize::from(body.width),
-        style(t.text, t.body),
-    );
+    let left = TopLeft {
+        with_words: heading(file, shown(true), &t),
+        with_chip: heading(file, shown(false), &t),
+    };
+    let right = TopRight {
+        place: app.sideways.place(),
+        long: hunk.clone(),
+        short: hunk,
+    };
+    let top_line = fitted_top_row(file, left, right, usize::from(body.width), &t);
     Line::new()
         .extend(top_line)
         .draw(buf, body.x, body.y, body.width);

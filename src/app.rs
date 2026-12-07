@@ -1086,11 +1086,20 @@ impl App {
     }
 
     fn review_the_files_in_conflict(&mut self) {
+        if !self.diffs_loaded {
+            return;
+        }
+        let at_the_top = self.changes.file == 0;
         let shown = self.selected_diff_path();
         let before = self.listed_for_their_conflict.clone();
         self.list_the_files_in_conflict();
-        if self.listed_for_their_conflict != before {
-            self.select_again(shown);
+        if self.listed_for_their_conflict == before {
+            return;
+        }
+        let first = self.diffs.first().map(|f| f.path.clone());
+        match at_the_top && first != shown {
+            true => self.select_file(0),
+            false => self.select_again(shown),
         }
     }
 

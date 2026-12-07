@@ -7,7 +7,10 @@ use ratatui::style::{Color, Style};
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
-use super::status::{by_folder, conflict_chip, folder_line, more_below, visible, Slot};
+use super::status::{
+    by_folder, conflict_chip, fitted_top_row, folder_line, more_below, visible, Slot, TopLeft,
+    TopRight,
+};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::conflict::InConflict;
@@ -79,17 +82,30 @@ pub(super) fn notice(app: &App) -> Option<(String, Color)> {
 }
 
 fn reviewed_of(done: usize, total: usize, t: &Theme) -> Vec<Span> {
-    if total == 0 {
-        return Vec::new();
+    match total {
+        0 => Vec::new(),
+        _ => vec![(
+            format!("✓ {done} of {total} reviewed"),
+            style(reviewed_color(done, total, t), t.body),
+        )],
     }
-    let color = match done == total {
+}
+
+fn reviewed_short(done: usize, total: usize, t: &Theme) -> Vec<Span> {
+    match total {
+        0 => Vec::new(),
+        _ => vec![(
+            format!("✓ {done}/{total}"),
+            style(reviewed_color(done, total, t), t.body),
+        )],
+    }
+}
+
+fn reviewed_color(done: usize, total: usize, t: &Theme) -> Color {
+    match done == total {
         true => t.add,
         false => t.muted,
-    };
-    vec![(
-        format!("✓ {done} of {total} reviewed"),
-        style(color, t.body),
-    )]
+    }
 }
 
 fn heading(file: &FileDiff, conflict: Option<(&InConflict, bool)>, t: &Theme) -> Vec<Span> {
@@ -161,17 +177,17 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         return;
     };
     app.sideways.follow(&format!("review {}", f.path));
-    let at_the_right =
-        diff::facts_at_the_right(app.sideways.place(), reviewed_of(done, total, &t), &t);
-    let room_left = usize::from(body.width).saturating_sub(parts::spans_width(&at_the_right) + 1);
     let conflict = app.status.conflict_of(&f.path);
-    let words = parts::spans_width(&heading(f, conflict.map(|c| (c, true)), &t)) <= room_left;
-    let top_line = diff::spread(
-        heading(f, conflict.map(|c| (c, words)), &t),
-        at_the_right,
-        usize::from(body.width),
-        style(t.text, t.body),
-    );
+    let left = TopLeft {
+        with_words: heading(f, conflict.map(|c| (c, true)), &t),
+        with_chip: heading(f, conflict.map(|c| (c, false)), &t),
+    };
+    let right = TopRight {
+        place: app.sideways.place(),
+        long: reviewed_of(done, total, &t),
+        short: reviewed_short(done, total, &t),
+    };
+    let top_line = fitted_top_row(f, left, right, usize::from(body.width), &t);
     Line::new()
         .extend(top_line)
         .draw(buf, body.x, body.y, body.width);
