@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(s.scroll, 7);
         s.next_hunk(1);
         assert_eq!(s.scroll, 7, "the last hunk");
-        s.scroll = 2;
+        s.scroll += 2;
         s.next_hunk(-1);
         assert_eq!(s.scroll, 7, "first to the heading of this hunk");
         s.next_hunk(-1);

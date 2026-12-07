@@ -460,18 +460,18 @@ fn an_opened_commit_chooses_a_file_steps_into_its_diff_and_comes_back() {
     assert_eq!(app.focus(), Focus::Body);
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.history.diff_scroll, 2);
+    assert_eq!(app.history.diff_scroll.line, 2);
     assert_eq!(
         app.history.file, 2,
         "j in the diff scrolls, it does not choose a file"
     );
     key(&mut app, KeyCode::Char(' '));
-    assert!(app.history.diff_scroll > 2);
+    assert!(app.history.diff_scroll.line > 2);
     key(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.history.diff_scroll, 0);
+    assert_eq!(app.history.diff_scroll.line, 0);
     key(&mut app, KeyCode::Char(']'));
     assert_eq!(
-        app.history.diff_scroll, 0,
+        app.history.diff_scroll.line, 0,
         "one hunk: nowhere further to go"
     );
     key(&mut app, KeyCode::Tab);
@@ -8376,13 +8376,13 @@ fn every_moving_key_works_in_the_diff_of_a_line() {
     key(&mut app, KeyCode::Enter);
     let landed = {
         draw(&mut app, W, H);
-        blame_page(&app).diff.as_ref().unwrap().scroll
+        blame_page(&app).diff.as_ref().unwrap().scroll.line
     };
     assert!(landed > 0);
     let scroll = |app: &mut App, code: KeyCode| {
         key(app, code);
         draw(app, W, H);
-        blame_page(app).diff.as_ref().unwrap().scroll
+        blame_page(app).diff.as_ref().unwrap().scroll.line
     };
     let end = scroll(&mut app, KeyCode::Char('G'));
     assert_eq!(
@@ -8404,10 +8404,10 @@ fn every_moving_key_works_in_the_diff_of_a_line() {
     assert_eq!(scroll(&mut app, KeyCode::Char('g')), 0);
     ctrl(&mut app, 'd');
     draw(&mut app, W, H);
-    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 15);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll.line, 15);
     ctrl(&mut app, 'u');
     draw(&mut app, W, H);
-    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll, 0);
+    assert_eq!(blame_page(&app).diff.as_ref().unwrap().scroll.line, 0);
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.sideways.columns, 0, "nothing is wider than the diff");
     key(&mut app, KeyCode::Char('w'));
@@ -12094,7 +12094,7 @@ fn an_opened_commit_that_only_changes_a_mode_scrolls_nowhere() {
     for scroll in [KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::PageDown] {
         key(&mut app, scroll);
         assert_eq!(pane_rows(&mut app), before);
-        assert_eq!(app.history.diff_scroll, 0);
+        assert_eq!(app.history.diff_scroll.line, 0);
     }
 }
 

@@ -1205,7 +1205,11 @@ impl App {
         let now = self.reviews.toggle(&path, &hash);
         let _ = self.store.save_reviews(&self.repo_key(), &self.reviews);
         if now {
+            let (file, top) = (self.changes.file, self.changes.scroll);
             self.next_hunk(1);
+            if self.changes.file == file {
+                self.changes.scroll = top;
+            }
         }
     }
 
