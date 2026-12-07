@@ -10560,3 +10560,305 @@ fn a_narrow_review_with_many_files_still_follows_the_selected_file() {
         }
     }
 }
+
+struct KindsRepo {
+    repo: TempDir,
+    outside: TempDir,
+    head: String,
+}
+
+fn kinds_repo() -> KindsRepo {
+    let outside = TempDir::new("kinds-outside");
+    write(outside.path(), "secret.txt", "not for the preview\n");
+    let repo = repo_with(&[("a.txt", "alpha\n"), ("linkdir/inner.txt", "inner\n")]);
+    let root = repo.path();
+    let secret = outside.path().join("secret.txt");
+    for (name, target) in [
+        ("to-file", "a.txt"),
+        ("to-folder", "linkdir"),
+        ("to-nothing", "nowhere"),
+        ("to-outside", secret.to_str().unwrap()),
+    ] {
+        std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+    }
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.join("fifo"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let head = git(root, &["rev-parse", "HEAD"]).trim().to_string();
+    let gitlink = format!("160000,{head},vendor/lib");
+    git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    std::fs::create_dir_all(root.join("vendor/lib")).unwrap();
+    KindsRepo {
+        repo,
+        outside,
+        head,
+    }
+}
+
+fn kinds_app(kinds: &KindsRepo, state: &TempDir) -> App {
+    let mut app = app_at(kinds.repo.path(), state, View::Files);
+    app.files.open.insert("vendor".into());
+    app
+}
+
+fn body_note(app: &mut App) -> String {
+    let buf = draw(app, W, H);
+    let body = ui::areas(buf.area, app.view).body;
+    row_from(&buf, body.x, body.y + 2)
+}
+
+#[test]
+fn files_tree_marks_links_submodules_and_pipes_and_names_what_it_does_not_read() {
+    let kinds = kinds_repo();
+    let state = TempDir::new("kinds-state");
+    let mut app = kinds_app(&kinds, &state);
+    let rows = rail_rows_at(&mut app, W, H);
+    for row in [
+        "files · 8",
+        "  to-file → a.txt",
+        "  to-folder → linkdir",
+        "  to-nothing → nothing",
+        "  fifo pipe",
+        "    lib submodule",
+    ] {
+        assert!(rows.iter().any(|r| r.contains(row)), "{row}: {rows:#?}");
+    }
+    let t = app.theme;
+    assert_eq!(
+        cell_at(&mut app, "→ nothing").map(|c| c.0),
+        Some(t.modified)
+    );
+    assert_eq!(cell_at(&mut app, "→ a.txt").map(|c| c.0), Some(t.muted));
+    assert_eq!(cell_at(&mut app, "pipe").map(|c| c.0), Some(t.muted));
+    assert_eq!(cell_at(&mut app, "to-folder").map(|c| c.0), Some(t.folder));
+    assert_eq!(cell_at(&mut app, "lib ").map(|c| c.0), Some(t.folder));
+    let secret = kinds.outside.path().join("secret.txt");
+    app.select_path("to-file");
+    assert!(body_header(&mut app).starts_with("to-file   6 B · 1 line"));
+    assert!(text(&mut app).contains("alpha"));
+    for (path, said) in [
+        ("to-folder", "link to a folder · linkdir".to_string()),
+        (
+            "to-nothing",
+            "this link points at nothing · nowhere".to_string(),
+        ),
+        (
+            "to-outside",
+            "link to a file outside this folder · …".to_string(),
+        ),
+        ("fifo", "a pipe · nothing to show".to_string()),
+        ("vendor/lib", format!("submodule · at {}", &kinds.head[..7])),
+    ] {
+        app.select_path(path);
+        let shown = body_note(&mut app);
+        assert!(shown.contains(&said), "{path}: {shown}");
+        assert!(body_header(&mut app).starts_with(path), "{path}");
+    }
+    app.select_path("to-outside");
+    let note = body_note(&mut app);
+    assert!(note.ends_with("/secret.txt"), "{note}");
+    let near_end = format!("{}", secret.display());
+    assert!(
+        near_end.ends_with(note.rsplit('…').next().unwrap()),
+        "{note}"
+    );
+    app.select_path("to-nothing");
+    let note = cell_at(&mut app, "this link points at nothing").map(|c| c.0);
+    assert_eq!(note, Some(t.modified));
+    assert!(!text(&mut app).contains("not for the preview"));
+    app.select_path("to-outside");
+    assert!(!text(&mut app).contains("not for the preview"));
+}
+
+#[test]
+fn files_tree_finds_and_counts_the_new_kinds_by_name() {
+    let kinds = kinds_repo();
+    let state = TempDir::new("kinds-find-state");
+    let mut app = kinds_app(&kinds, &state);
+    text(&mut app);
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "to-");
+    let rows = rail_rows_at(&mut app, W, H);
+    assert!(rows[0].starts_with("matches · 4"), "{rows:#?}");
+    for row in [
+        "to-file → a.txt",
+        "to-folder → linkdir",
+        "to-nothing → nothing",
+    ] {
+        assert!(rows.iter().any(|r| r.contains(row)), "{row}: {rows:#?}");
+    }
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "fifo");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.selected_file_row().unwrap().path, "fifo");
+}
+
+#[test]
+fn keys_on_a_pipe_or_a_link_to_nothing_say_why_and_hand_nothing_on() {
+    let kinds = kinds_repo();
+    let state = TempDir::new("kinds-keys-state");
+    let mut app = kinds_app(&kinds, &state);
+    app.browser = Browser::Apps(vec!["Nothing Real".into()]);
+    text(&mut app);
+    for (path, refused) in [
+        ("fifo", "fifo is a pipe · nothing to"),
+        ("to-nothing", "to-nothing points at nothing"),
+    ] {
+        app.select_path(path);
+        for pressed in [
+            KeyCode::Char('e'),
+            KeyCode::Char('E'),
+            KeyCode::Char('o'),
+            KeyCode::Char('b'),
+            KeyCode::Enter,
+        ] {
+            app.message = None;
+            assert_eq!(key(&mut app, pressed), Action::Redraw, "{path} {pressed:?}");
+            let said = app.message.clone().unwrap_or_default();
+            assert!(said.starts_with(refused), "{path} {pressed:?}: {said}");
+            assert!(app.confirm.is_none(), "{path} {pressed:?}");
+        }
+        assert_eq!(key(&mut app, KeyCode::Char('y')), Action::Copy(path.into()));
+    }
+    app.select_path("to-folder");
+    assert!(matches!(key(&mut app, KeyCode::Char('e')), Action::Edit(_)));
+    app.select_path("vendor/lib");
+    assert!(matches!(key(&mut app, KeyCode::Char('e')), Action::Edit(_)));
+}
+
+fn deep_path() -> String {
+    let folders: Vec<String> = (0..40).map(|n| format!("d{n:02}")).collect();
+    format!("{}/deep.txt", folders.join("/"))
+}
+
+#[test]
+fn files_tree_keeps_every_name_readable_forty_folders_deep() {
+    let deep = deep_path();
+    let repo = repo_with(&[(deep.as_str(), "deep\n"), ("top.txt", "top\n")]);
+    let state = TempDir::new("deep-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path(&deep);
+    for (w, h) in [(164, 60), (120, 60), (80, 60), (70, 60)] {
+        let rows = rail_rows_at(&mut app, w, h);
+        for n in [0, 9, 20, 39] {
+            let folder = format!("▾ d{n:02}/");
+            assert!(
+                rows.iter().any(|r| r.contains(&folder)),
+                "{w}: {folder} {rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().any(|r| r.contains("deep.txt")),
+            "{w}: {rows:#?}"
+        );
+        assert!(
+            rows.iter().all(|r| !r.trim_start().starts_with('…')),
+            "{w}: {rows:#?}"
+        );
+        let header = {
+            let buf = draw(&mut app, w, h);
+            let body = ui::page_areas(buf.area, &app).body;
+            row_from(&buf, body.x, body.y)
+        };
+        assert!(header.contains("deep.txt"), "{w}: {header}");
+    }
+}
+
+fn names_with_controls() -> [(&'static str, &'static str); 4] {
+    [
+        ("tab\there.txt", "tab·here.txt"),
+        ("new\nline.txt", "new·line.txt"),
+        ("esc\u{1b}[31mname.txt", "esc·[31mname.txt"),
+        ("bidi\u{202e}name.txt", "bidi·name.txt"),
+    ]
+}
+
+#[test]
+fn files_and_status_show_control_characters_in_names_as_dots() {
+    let names = names_with_controls();
+    let files: Vec<(&str, &str)> = names.iter().map(|(name, _)| (*name, "one\n")).collect();
+    let repo = repo_with(&files);
+    for (name, _) in &names {
+        write(repo.path(), name, "one\ntwo\n");
+    }
+    let state = TempDir::new("controls-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    let tree = rail_rows_at(&mut app, W, H);
+    let mut status_app = work_app(repo.path(), &state);
+    let status = rail_rows_at(&mut status_app, W, H);
+    let heading_of = |app: &mut App| {
+        let buf = draw(app, W, H);
+        let body = ui::areas(buf.area, View::Status).body;
+        row_from(&buf, body.x, body.y)
+    };
+    for (name, shown) in &names {
+        assert!(tree.iter().any(|r| r.contains(shown)), "{shown}: {tree:#?}");
+        assert!(
+            status.iter().any(|r| r.contains(shown)),
+            "{shown}: {status:#?}"
+        );
+        select(&mut status_app, name, false);
+        let heading = heading_of(&mut status_app);
+        assert!(heading.starts_with(shown), "{shown}: {heading}");
+        app.select_path(name);
+        assert!(body_header(&mut app).starts_with(shown), "{shown}");
+    }
+}
+
+#[test]
+fn a_file_named_with_a_line_break_opens_and_stages_by_its_real_name() {
+    let name = "new\nline.txt";
+    let repo = repo_with(&[(name, "one\n"), ("other.txt", "other\n")]);
+    write(repo.path(), name, "one\ntwo\n");
+    let state = TempDir::new("line-break-state");
+    let mut app = app_at(repo.path(), &state, View::Files);
+    app.select_path(name);
+    text(&mut app);
+    match key(&mut app, KeyCode::Char('e')) {
+        Action::Edit(at) => assert_eq!(at.path, name),
+        other => panic!("{other:?}"),
+    }
+    let mut status = work_app(repo.path(), &state);
+    text(&mut status);
+    select(&mut status, name, false);
+    assert_eq!(key(&mut status, KeyCode::Char(' ')), Action::Redraw);
+    let shown = text(&mut status);
+    assert!(shown.contains("staged new·line.txt"), "{shown}");
+    let staged = git(repo.path(), &["diff", "--cached", "--name-only", "-z"]);
+    assert_eq!(staged, format!("{name}\0"));
+}
+
+#[test]
+fn a_cut_preview_counts_the_whole_file_without_waiting_for_it() {
+    let line = "the quick brown fox jumps over the lazy dog\n";
+    let lines = 20_000;
+    let big = line.repeat(lines);
+    let (_repo, _state, mut app) = preview_app(&[("big.txt", &big)], &[], "big.txt");
+    let read = app.files.preview.as_ref().unwrap().lines();
+    assert!(read < lines);
+    let first = body_header(&mut app);
+    assert!(first.contains(&format!("· {read}+ lines")), "{first}");
+    assert!(first.contains(&format!("of {read}+")), "{first}");
+    app.drain();
+    let counted = body_header(&mut app);
+    assert!(
+        counted.starts_with("big.txt   859 KB · 20000 lines"),
+        "{counted}"
+    );
+    assert!(counted.ends_with(" of 20000"), "{counted}");
+}
+
+#[test]
+fn review_sizes_a_binary_file_like_files_does() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    std::fs::write(repo.path().join("blob.bin"), [0u8; 5000]).unwrap();
+    let state = TempDir::new("binary-size-state");
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    let at = app.diffs.iter().position(|d| d.path == "blob.bin").unwrap();
+    app.select_file(at);
+    let shown = text(&mut app);
+    assert!(shown.contains("binary · 4.9 KB"), "{shown}");
+}

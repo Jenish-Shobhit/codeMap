@@ -215,29 +215,35 @@ fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
         Body::NotShown(entry) => {
             head(buf, body, app, preview, None);
             let look = style(entry_mark_color(&t, entry), t.body);
-            put(buf, below.x, below.y, &not_shown(entry), look, below.width);
+            let said = not_shown(entry, below.width as usize);
+            put(buf, below.x, below.y, &said, look, below.width);
         }
     }
 }
 
-fn not_shown(entry: &Entry) -> String {
-    let target = |link: &crate::files::Link| parts::shown_name(&link.target);
-    match entry {
-        Entry::Link(link) => match link.leads {
-            Leads::Folder => format!("link to a folder · {}", target(link)),
-            Leads::Nothing => format!("this link points at nothing · {}", target(link)),
-            Leads::File | Leads::Other => {
-                format!("link to a file outside this folder · {}", target(link))
-            }
-        },
-        Entry::Submodule(Some(at)) => {
-            format!("submodule · at {}", at.get(..SHORT_COMMIT).unwrap_or(at))
+fn not_shown(entry: &Entry, room: usize) -> String {
+    let (what, said) = match entry {
+        Entry::Link(link) => {
+            let what = match link.leads {
+                Leads::Folder => "link to a folder",
+                Leads::Nothing => "this link points at nothing",
+                Leads::File | Leads::Other => "link to a file outside this folder",
+            };
+            (what, parts::shown_name(&link.target))
         }
-        Entry::Submodule(None) => "submodule · not added yet".to_string(),
-        Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => {
-            format!("{} · nothing to show", entry.noun().unwrap_or("not a file"))
-        }
-    }
+        Entry::Submodule(Some(at)) => (
+            "submodule",
+            format!("at {}", at.get(..SHORT_COMMIT).unwrap_or(at)),
+        ),
+        Entry::Submodule(None) => ("submodule", "not added yet".to_string()),
+        Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => (
+            entry.noun().unwrap_or("not a file"),
+            "nothing to show".to_string(),
+        ),
+    };
+    const BETWEEN: &str = " · ";
+    let left = room.saturating_sub(util::width(what) + util::width(BETWEEN));
+    format!("{what}{BETWEEN}{}", util::truncate_left(&said, left))
 }
 
 fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Option<&str>) {

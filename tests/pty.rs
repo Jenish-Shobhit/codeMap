@@ -1095,3 +1095,96 @@ fn a_narrow_review_writes_the_file_names_in_full() {
     );
     quits_with_q(p);
 }
+
+fn find_in_files(p: &mut Pty, name: &str, shown: &str) {
+    press(p, b"/", "/ ");
+    p.send(name.as_bytes());
+    press(p, b"\r", shown);
+}
+
+#[test]
+fn files_lists_links_pipes_and_submodules_and_the_keys_say_why_they_do_nothing() {
+    let outside = TempDir::new("pty-kinds-outside");
+    write(outside.path(), "secret.txt", "not for the preview\n");
+    let repo = repo_with(&[("a.txt", "alpha words\n"), ("linkdir/inner.txt", "in\n")]);
+    let root = repo.path();
+    let secret = outside.path().join("secret.txt");
+    for (name, target) in [
+        ("to-file", "a.txt"),
+        ("to-folder", "linkdir"),
+        ("to-nothing", "nowhere"),
+        ("to-outside", secret.to_str().unwrap()),
+    ] {
+        std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+    }
+    let made = std::process::Command::new("mkfifo")
+        .arg(root.join("fifo"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let head = git(root, &["rev-parse", "HEAD"]).trim().to_string();
+    let gitlink = format!("160000,{head},vendor/lib");
+    git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    std::fs::create_dir_all(root.join("vendor/lib")).unwrap();
+    let state = TempDir::new("pty-kinds-state");
+    let bin = TempDir::new("pty-kinds-bin");
+    let (opener, opened) = recording_opener(bin.path());
+    let (editor, edited) = recording_editor(bin.path());
+    let state_s = state.path().display().to_string();
+    let opener_s = opener.display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            (codemap::open::OPENER_ENV, &opener_s),
+            ("CODEMAP_BROWSER", "/nonexistent/browser"),
+            ("EDITOR", &editor),
+        ],
+        120,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " files · 8",
+            "fifo pipe",
+            "to-file → a.txt",
+            "to-folder → linkdir",
+            "to-nothing → nothing",
+            "lib submodule",
+        ],
+    );
+
+    find_in_files(&mut p, "fifo", "a pipe · nothing to show");
+    press(&mut p, b"o", "fifo is a pipe · nothing to open");
+    press(&mut p, b"e", "fifo is a pipe · nothing to edit");
+    press(&mut p, b"b", "fifo is a pipe · nothing to open");
+    press(&mut p, b"\r", "fifo is a pipe · nothing to edit");
+
+    find_in_files(
+        &mut p,
+        "to-nothing",
+        "this link points at nothing · nowhere",
+    );
+    press(&mut p, b"o", "to-nothing points at nothing");
+
+    find_in_files(&mut p, "to-outside", "link to a file outside this folder");
+    assert!(
+        !p.screen().contains("not for the preview"),
+        "{}",
+        p.screen()
+    );
+
+    find_in_files(&mut p, "lib", &format!("submodule · at {}", &head[..7]));
+
+    find_in_files(&mut p, "to-file", "alpha words");
+    edit_and_come_back(&mut p, b"e", "alpha words");
+    assert_eq!(
+        std::fs::read_to_string(&edited).unwrap(),
+        format!("+1\n{}\n", root.join("to-file").display()),
+        "the editor gets the link by its own path"
+    );
+    assert!(!opened.exists(), "nothing was opened");
+    quits_with_q(p);
+}

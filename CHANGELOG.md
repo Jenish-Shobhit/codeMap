@@ -153,6 +153,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for its room keeps its end, `…_profile_card.tsx`. At full size the counts
   and the reviewed hunks now end at the right edge of the list, as in the
   approved drawing (#77).
+- The Files tree lists links, submodules, pipes and sockets, which it used to
+  leave out, each with a muted mark: `→ target`, `→ nothing` in the warning
+  colour, `submodule`, `pipe`, `socket` or `device`. The preview shows the
+  file a link leads to inside the worktree and says what any other entry is
+  without reading it; `e`, `o` and `b` say why they do nothing on a link to
+  nothing or a pipe. A tree 40 folders deep keeps every name readable, a tab,
+  a line break or another hidden character in a file name shows as `·` on
+  every page, the line count covers the whole file (`9039+ lines` until it is
+  done) and sizes round to the nearest, `4.9 KB` for 5,000 bytes (#85).
 
 ## [0.2.0] - 2026-12-04
 

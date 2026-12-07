@@ -351,7 +351,12 @@ fn the_listing_marks_every_kind_of_entry_without_following_links() {
     ] {
         std::os::unix::fs::symlink(target, root.join(name)).unwrap();
     }
-    for pipe in ["fifo", "linkdir/fifo", "quiet.ignored", ":(literal)odd.ignored"] {
+    for pipe in [
+        "fifo",
+        "linkdir/fifo",
+        "quiet.ignored",
+        ":(literal)odd.ignored",
+    ] {
         let made = std::process::Command::new("mkfifo")
             .arg(root.join(pipe))
             .status()

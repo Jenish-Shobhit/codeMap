@@ -421,6 +421,10 @@ it opens at once only what `o` would, and asks first about the rest. `B` and
 the other GitHub pages open with `open` on macOS and `xdg-open` on Linux, so
 they use your default browser.
 
+On a link that points at nothing, a pipe, a socket or a device, `e`, `E`,
+`o`, `b` and `enter` hand nothing on and say why, as in `fifo is a pipe ·
+nothing to open`.
+
 **Its own application** for `o` is the one `open` picks on macOS, or
 `xdg-open` on Linux; `CODEMAP_OPENER` names another program. codeMap follows
 links first and judges the file they lead to. Pictures, PDFs, audio, video,

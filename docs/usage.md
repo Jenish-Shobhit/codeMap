@@ -53,7 +53,21 @@ the first changed file, unless you have already moved by the time the changes
 are read. `/` finds a file by name, and a folder shows what changed inside it.
 Ignored files stay out of the tree. Names are coloured by kind from your
 herdr theme: folders, documents, configuration and media each have a colour,
-hidden files are muted, and source code keeps the text colour.
+hidden files are muted, and source code keeps the text colour. A tab, a line
+break or another hidden character in a name shows as `·`.
+
+Links, submodules, pipes and sockets are in the tree too, each with a muted
+mark after its name: `→ target` for a link, `→ nothing` in the warning colour
+for a link that points at nothing, and `submodule`, `pipe`, `socket` or
+`device`. A link to a folder is one row that does not open. The preview shows
+the file a link leads to when that file is inside the worktree; otherwise it
+says what the link is and where it points (`link to a file outside this
+folder · /etc/hosts`, `link to a folder · lib`, `this link points at nothing
+· old.txt`) and reads nothing. A submodule says the commit it is at
+(`submodule · at 1a2b3c4`), and a pipe, socket or device says what it is.
+`e`, `o` and `b` on a link to nothing, a pipe, a socket or a device say why
+they do nothing. In a deep tree the indent stops growing, so every name keeps
+at least 12 columns.
 
 The preview shows code, configuration and Markdown in colours from the same
 theme. In code, keywords are red, strings green, numbers pink, comments muted,
@@ -85,7 +99,10 @@ and keeps its number on its first row. Markdown and plain text start wrapped,
 code and configuration do not, and codeMap keeps your choice for each kind
 until it closes. Scrolling moves by rows, and `enter` opens the editor at the
 line of the highlighted row. A file of one very long line, such as minified
-JavaScript, shows its first 512 KB and says so.
+JavaScript, shows its first 512 KB and says so. The line count of a file
+longer than that first reads `9039+ lines`, then the count of the whole file,
+up to its first 64 MB, once it is done. Sizes round to the nearest, with one
+decimal below 10: `999 B`, `4.9 KB`, `12 KB`, `1.0 MB`.
 
 A file that is not text says what it is (`PNG image`, `PDF document`, `ZIP
 archive`), its size in pixels for a PNG, JPEG, GIF, WebP or BMP picture, its

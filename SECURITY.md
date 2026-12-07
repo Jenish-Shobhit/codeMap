@@ -113,8 +113,10 @@ judges the file it reaches, wherever that is, inside the repository or not:
   system may run this file instead of showing it`. When a link was
   followed, the question names both: `report.pdf → install.sh`. Only a plain
   `y` opens; any other key or a paste is no.
-- A missing file, a broken link, a pipe or a device opens nothing and says
-  why.
+- A missing file, a broken link, a pipe, a socket or a device opens nothing
+  and says why (`fifo is a pipe · nothing to open`). `e`, `E`, `b` and
+  `enter` in Files refuse a broken link, a pipe, a socket or a device the
+  same way.
 
 Tests: `names_and_kinds_decide_whether_o_asks`,
 `a_link_is_followed_and_the_rule_judges_the_file_it_points_to`,
@@ -154,9 +156,14 @@ built from `origin`, or a pull request address from `gh` that starts with
 codeMap reads a file for display only if the path, links followed, is a
 regular file; it opens it without blocking, checks it again once open, and
 never reads a pipe, device, socket or folder (`src/contents.rs`). The Files
-preview shows at most 512 KiB; Status and Review a new file's first 20,000
-lines within its first 4 MiB, noting when the rest is left out; blame refuses
-files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
+tree lists links, submodules, pipes, sockets and devices by name, from git's
+index and one listing of each folder, and opens none of them. The Files
+preview reads through a link only to a regular file inside the folder it
+shows; for a link to a file outside it, to a folder or to nothing it names
+the target and reads nothing. It shows at most 512 KiB of a file and counts
+the lines of its first 64 MiB in the background. Status and Review show a new
+file's first 20,000 lines within its first 4 MiB, noting when the rest is
+left out; blame refuses files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
 TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
 (repository and other files apart), then is listed by name and size. The text
 it shows of the selected file is read again when it is selected, by the same
@@ -212,12 +219,13 @@ Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
 
 Nothing codeMap draws carries a control character (`ESC` and the other C0
 and C1 controls, `DEL`): ratatui drops them, and most views first show them
-as `·`. Customisations, History's commit subjects, messages, authors,
-branch and tag names and file names, and in Branches and Worktrees the branch
-and remote names, pull request titles, commit subjects, authors, agent names
-and file names, and in Blame the authors, commit subjects and the file name,
-show bidi and other format characters as `·` too; elsewhere they are drawn
-as they are, so a file name or a worktree's path can show reordered. The
+as `·`. Every file name and link target on every page shows a tab, a line
+break and bidi and other format characters as `·` too (`shown_name` in
+`src/ui/parts.rs`), as do Customisations, History's commit subjects,
+messages, authors, branch and tag names, in Branches and Worktrees the branch
+and remote names, pull request titles, commit subjects, authors and agent
+names, and in Blame the authors and commit subjects; elsewhere they are drawn
+as they are, so a worktree's path can show reordered. The
 Files preview and Blame colour a file after this cleaning and change only the
 colour of what they draw, never the characters. codeMap writes one
 sequence
@@ -309,11 +317,12 @@ only with `--force`. It does not check the attestation.
   swap the file between them.
 - The popups show file contents, secrets included. Customisations shows the
   whole text of instruction, skill, agent, command and memory files, as the
-  agent reads them, so a secret written there shows. The Files preview and
-  untracked contents in Status and Review follow a link in the repository to
-  a regular file outside it; blame does not follow links.
-- Customisations resolves a path, then opens it: someone writing to the
-  repository during a scan could race that. Hard links look like any file.
+  agent reads them, so a secret written there shows. Untracked contents in
+  Status and Review follow a link in the repository to a regular file
+  outside it; the Files preview and blame do not.
+- Customisations and the Files preview resolve a path, then open it: someone
+  writing to the repository at that moment could race that. Hard links look
+  like any file.
 - In a terminal without bracketed paste, a paste arrives as key presses; in
   Review a pasted `P` sends the draft.
 
