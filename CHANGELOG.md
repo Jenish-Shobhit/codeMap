@@ -70,6 +70,13 @@ in 0.2.0, listed under Security, so update.
   first, then the date, then the sha. `enter` marks the blamed line in its
   commit's diff and opens the diff on it, and `G` and `End` now work there
   too (#65).
+- The commit box scrolls, so a long message stays workable. Its body wraps
+  long lines between words and follows the caret, its first and last rows
+  end with `↑ more` or `↓ more` when there is more above or below, and what
+  you type and paste goes in at the caret. `←` `→` move the caret a
+  character, `Home` `End` to the ends of the line, and in the body `↑` `↓` a
+  row and `PgUp` `PgDn` a page. A long subject shows the part around the
+  caret (#124).
 
 ### Changed
 

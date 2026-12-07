@@ -306,11 +306,19 @@ your text. When that is too long for the box, it shows the last lines, where
 the reason usually is, as many as it has rows for, and counts the lines it
 leaves out above them. A hook that refuses without printing anything reads
 `a hook refused the commit and said nothing`. In a small popup the box gives
-up its empty rows and the body's earlier lines first; the keys and the end of
-what you type stay. `esc` closes the box and keeps the draft until a commit
+up its empty rows and the body's other rows first; the keys and the row you
+type on stay. `esc` closes the box and keeps the draft until a commit
 succeeds.
 Pasted text keeps its line breaks in the body and is one line in the subject;
 a pasted tab becomes one space, and other hidden characters are left out.
+
+What you type and paste goes in at the caret. `←` `→` move it a character,
+`Home` `End` to the start and end of the line, and in the body `↑` `↓` move
+it a row and `PgUp` `PgDn` a page. The body shows up to six rows and wraps
+long lines between words; when it is taller than that, it scrolls so the row
+with the caret stays in view, and its first and last rows end with `↑ more`
+or `↓ more` while there is more above or below. A subject too long for its
+row shows the part around the caret, cut with `…`.
 
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
