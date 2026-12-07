@@ -3270,7 +3270,8 @@ fn the_real_commit_box_scrolls_a_long_message_and_commits_every_byte_of_it() {
         80,
         24,
     );
-    p.wait_for(" staged · 1", 0, NEVER).expect("the staged file");
+    p.wait_for(" staged · 1", 0, NEVER)
+        .expect("the staged file");
     press(&mut p, b"c", "1 file staged");
     let subject = "docs: a message longer than the box";
     press(&mut p, subject.as_bytes(), "longer than the box");
