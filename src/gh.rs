@@ -321,8 +321,8 @@ impl Gh {
         }
     }
 
-    pub fn from_env() -> Gh {
-        let named = std::env::var_os(PROGRAM_ENV).filter(|program| !program.is_empty());
+    pub fn read(var: crate::settings::Variables) -> Gh {
+        let named = var(PROGRAM_ENV).filter(|program| !program.is_empty());
         Gh::at(named.unwrap_or_else(|| "gh".into()))
     }
 

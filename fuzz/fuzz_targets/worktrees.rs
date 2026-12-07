@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
     let checkouts: Vec<Checkout> = found.into_iter().map(checkout).collect();
     for each in &checkouts {
         let _ = each.head_label();
-        let _ = worktrees::shown_path(&each.path);
+        let _ = worktrees::shown_path(&each.path, Some(std::path::Path::new("/home/fuzz")));
     }
     let agents = listed_agents(agents);
     let count = checkouts.len();

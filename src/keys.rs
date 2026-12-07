@@ -43,6 +43,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
     if app.show_help {
         return help_key(app, key);
     }
+    let key = as_on_a_page(key);
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let page = app.page();
     match key.code {
@@ -92,7 +93,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             app.custom.set_scope(scope);
             return Action::Redraw;
         }
-        KeyCode::Char(c @ '1'..='9') => {
+        KeyCode::Char(c @ '1'..='9') if app.view.tabs().len() > 1 => {
             let Some(&view) = app.view.tabs().get(c as usize - '1' as usize) else {
                 return Action::None;
             };
@@ -144,8 +145,7 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             };
         }
         KeyCode::Char('r') if !ctrl && app.view == View::Worktrees => {
-            app.worktrees_entered();
-            app.drain_if_sync();
+            app.read_worktrees_again();
             return Action::Redraw;
         }
         KeyCode::Char('y') if !ctrl && app.view == View::Worktrees => {
@@ -205,8 +205,10 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
             return Action::Redraw;
         }
         KeyCode::Tab | KeyCode::BackTab => {
-            toggle_focus(app);
-            return Action::Redraw;
+            return match toggle_focus(app) {
+                true => Action::Redraw,
+                false => Action::None,
+            };
         }
         _ => {}
     }
@@ -300,7 +302,7 @@ fn edit(app: &mut App) -> Action {
     match app.location() {
         Some(at) if refused(app, &at, "edit") => Action::Redraw,
         Some(at) => Action::Edit(at),
-        None => Action::None,
+        None => nothing_to_open(app),
     }
 }
 
@@ -308,12 +310,32 @@ fn open(app: &mut App, opener: Opener) -> Action {
     match app.location() {
         Some(at) if opener != Opener::GitHub && refused(app, &at, "open") => Action::Redraw,
         Some(at) => Action::Open(opener, at),
+        None => nothing_to_open(app),
+    }
+}
+
+fn nothing_to_open(app: &mut App) -> Action {
+    match app.missing_worktree() {
+        Some(why) => {
+            app.message = Some(why);
+            Action::Redraw
+        }
         None => Action::None,
     }
 }
 
+fn as_on_a_page(key: KeyEvent) -> KeyEvent {
+    match key.code {
+        KeyCode::Delete => KeyEvent {
+            code: KeyCode::Backspace,
+            ..key
+        },
+        _ => key,
+    }
+}
+
 fn browse(app: &mut App) -> Action {
-    match app.browser {
+    match app.settings.browser {
         Browser::System => own_app(app),
         Browser::Apps(_) | Browser::Program(_) => open(app, Opener::Browser),
     }
@@ -321,7 +343,7 @@ fn browse(app: &mut App) -> Action {
 
 fn own_app(app: &mut App) -> Action {
     if app.location().is_none() {
-        return Action::None;
+        return nothing_to_open(app);
     }
     match app.open_in_own_app() {
         Some(path) => Action::OwnApp(path),
@@ -388,7 +410,7 @@ fn blame_key(app: &mut App, key: KeyEvent) -> Action {
 }
 
 fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
-    if let KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter = key.code {
+    if let KeyCode::Backspace | KeyCode::Enter = key.code {
         close_blame_diff(app);
         return Action::Redraw;
     }
@@ -453,24 +475,28 @@ fn help_key(app: &mut App, key: KeyEvent) -> Action {
     Action::Redraw
 }
 
-fn toggle_focus(app: &mut App) {
+fn toggle_focus(app: &mut App) -> bool {
     if app.page() == View::Custom {
+        let had_something_to_read = app.custom.selected().is_some();
         if let Some(said) = app.custom.tab() {
             app.message = Some(said);
         }
-        return;
+        return had_something_to_read;
     }
     let focus = match app.page() {
         View::Files => &mut app.files.focus,
         View::Status => &mut app.status.focus,
         View::Changes => &mut app.changes.focus,
         View::History if app.commit_is_open() => &mut app.history.focus,
-        View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => return,
+        View::Custom | View::History | View::Branches | View::Worktrees | View::Blame => {
+            return false
+        }
     };
     *focus = match *focus {
         Focus::Body => Focus::Rail,
         Focus::Rail => Focus::Body,
     };
+    true
 }
 
 fn input_key(app: &mut App, key: KeyEvent) -> Action {
@@ -596,6 +622,8 @@ fn custom_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Char('u') if ctrl => app.custom.move_by(-10),
         KeyCode::Up | KeyCode::Char('k') => app.custom.move_by(-1),
         KeyCode::Down | KeyCode::Char('j') => app.custom.move_by(1),
+        KeyCode::PageDown => app.custom.move_by(20),
+        KeyCode::PageUp => app.custom.move_by(-20),
         KeyCode::Char('g') | KeyCode::Home => app.custom.move_by(-(i32::MAX / 2)),
         KeyCode::Char('G') | KeyCode::End => app.custom.move_by(i32::MAX / 2),
         KeyCode::Right | KeyCode::Char('l') => {
@@ -761,10 +789,11 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.changes.focus == Focus::Rail {
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => app.next_file(-1),
-            KeyCode::Down | KeyCode::Char('j') => app.next_file(1),
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => app.changes.focus = Focus::Body,
-            _ => return Action::None,
+            _ => match moved_by(key) {
+                Some(rows) => app.next_file(as_far_as(rows)),
+                None => return Action::None,
+            },
         }
         return Action::Redraw;
     }
@@ -831,9 +860,7 @@ fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
         }
     }
     match key.code {
-        KeyCode::Backspace | KeyCode::Delete | KeyCode::Left | KeyCode::Char('h') => {
-            app.history.show_diff = false
-        }
+        KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h') => app.history.show_diff = false,
         KeyCode::Char(']') => app.commit_hunk(true),
         KeyCode::Char('[') => app.commit_hunk(false),
         KeyCode::Char(' ') => app.commit_diff_scroll(30),
@@ -853,6 +880,11 @@ fn commit_page_key(app: &mut App, key: KeyEvent) -> Action {
         }
     }
     Action::Redraw
+}
+
+fn as_far_as(rows: i64) -> i32 {
+    let farthest = i64::from(i32::MAX / 2);
+    rows.clamp(-farthest, farthest) as i32
 }
 
 fn moved_by(key: KeyEvent) -> Option<i64> {
@@ -896,7 +928,9 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
             KeyCode::Char('u') if ctrl => shown.diff_scroll = shown.diff_scroll.saturating_sub(15),
             KeyCode::PageDown | KeyCode::Char(' ') => shown.diff_scroll += 30,
             KeyCode::PageUp => shown.diff_scroll = shown.diff_scroll.saturating_sub(30),
-            KeyCode::Backspace | KeyCode::Delete | KeyCode::Left => shown.show_diff = false,
+            KeyCode::Char('g') | KeyCode::Home => shown.diff_scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => shown.diff_scroll = i32::MAX as usize,
+            KeyCode::Backspace | KeyCode::Left => shown.show_diff = false,
             KeyCode::Enter => shown.show_diff = false,
             _ => return Action::None,
         }

@@ -1,0 +1,46 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  tab              into the preview, back to the tree                 │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ files                                                                │
+│  l →              open a folder; on a file, step into the preview    │
+│  h ←              close the folder, else go to its parent            │
+│  enter            open or close a folder; a file opens in the editor │
+│  /                find a file by name                                │
+│  s                what counts: last turn, session, since HEAD        │
+│  a                the next agent                                     │
+│                                                                      │
+│ preview                                                              │
+│  space            down 30 rows                                       │
+│  backspace        back to the tree                                   │
+│  enter            open in the editor at the highlighted line         │
+│                                                                      │
+│ on the selected file                                                 │
+│  e   E            open in the editor beside the agent, in VS Code    │
+│  b   B            open in the browser, on GitHub                     │
+│  o                open in its own application                        │
+│  y                copy path:line                                     │
+│  L   A            history of the file, blame                         │
+│                                                                      │
+│ long lines                                                           │
+│  l →              in the preview, scroll right                       │
+│  h ←              scroll left; at the left edge, back to the tree    │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+│                                                                      │
+│ marks                                                                │
+│  M   A   D        modified, added, deleted                           │
+│  R   C   ?        renamed, copied, not tracked yet                   │
+│  ●                a folder with changes inside                       │
+│  +                in the preview, a line that was added              │
+│                   they count what the header names; s switches it    │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

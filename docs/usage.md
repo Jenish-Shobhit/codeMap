@@ -21,9 +21,11 @@ This uses the [default bindings](keys.md#the-default-bindings).
 5. Press ⌃⌥G for Status. `j` `k` pick a file, `space` stages it, `c` opens the
    commit box: type the subject and press `enter` to commit.
 
-`?` lists the keys of the page you are on; `j` `k` scroll the list. No line
-of keys sits at the foot of a popup, so the list and the diff reach the last
-row.
+`?` lists the keys of the page you are on, and only those: every key it
+lists works there. `j` `k` scroll the list when it is taller than the popup.
+No line of keys sits at the foot of a popup, so the list and the diff reach
+the last row. [Keys](keys.md#inside-a-popup) has the same lists, page by
+page.
 
 ## Opening a popup
 
@@ -325,9 +327,8 @@ since a path-limited history leaves out the commits in between and a graph of
 it would draw branches that are not there. The header names the file. On the
 right, the selected commit with what it did to this file. `enter` shows what
 the selected commit did to that file only, under the name it had in that
-commit; `backspace`, or `h` at the left edge, goes back to the commits. `esc`
-goes back to
-the tab and the selection `L` was pressed on; in the Git popup the number keys
+commit; `enter` or `backspace`, or `h` at the left edge, goes back to the
+commits. `esc` goes back to the tab and the selection `L` was pressed on; in the Git popup the number keys
 still switch tabs, so `3` always shows the full history. Over Files and
 Customisations, which have no History tab, the file's history is a page over
 the popup. `e`, `E`, `b` and `o` open the file. A file with no commits yet,
@@ -461,14 +462,17 @@ Review shows its turns, `P` and `S` send comments to it, and `e` opens the
 editor beside it. With no agent there, Review starts at "since `HEAD`", as it
 does outside herdr. A worktree whose folder is missing cannot be shown.
 
-`y` copies the selected worktree's path, and `e` and `E` open its folder in
-the editor and in VS Code.
+`y` copies the selected worktree's path, `e` and `E` open its folder in the
+editor and in VS Code, and `o` in the file manager, by the same rule as `o`
+on a folder in Files. On a worktree whose folder is missing they say so on
+the last row.
 
 Worktrees only reads. It never adds, removes, locks or prunes a worktree, and
 it reads each one's status through a private copy of that worktree's index, so
 looking at six worktrees writes into none of them. The list is read every
 time you enter the tab, on `r`, and after you stage, commit, discard or act on
-a branch from another tab. It stays on screen while it is read again.
+a branch from another tab. It stays on screen while it is read again, and `r`
+says how many worktrees it read.
 
 ## Standalone
 

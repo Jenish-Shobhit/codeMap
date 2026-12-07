@@ -1,0 +1,20 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ worktrees                                                            │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  enter            show it in every tab and follow its agent          │
+│  r                read the worktrees again                           │
+│  e   E            open the folder in the editor, in VS Code          │
+│  o                open the folder in the file manager                │
+│  y                copy its path                                      │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

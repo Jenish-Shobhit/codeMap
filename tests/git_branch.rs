@@ -582,7 +582,7 @@ fn a_name_that_is_also_a_tag_is_not_merged_by_guessing() {
 }
 
 fn asked(root: &Path, name: &str) -> Deletion {
-    branch::deletion(root, name).unwrap()
+    branch::deletion(root, name, None).unwrap()
 }
 
 #[test]
@@ -598,7 +598,7 @@ fn deleting_a_merged_branch_loses_nothing() {
             only_here: 0
         }
     );
-    branch::delete(p, &merged).unwrap();
+    branch::delete(p, &merged, None).unwrap();
     assert_eq!(names(p), ["feat/ahead", "feat/both", "local-only", "main"]);
     assert_eq!(current(p), "main");
 }
@@ -627,7 +627,7 @@ fn a_squash_merged_branch_whose_tip_is_still_on_the_remote_loses_nothing() {
     );
     let squashed = asked(p, "feat/squashed");
     assert_eq!(squashed.only_here, 0, "origin/feat/squashed has the tip");
-    branch::delete(p, &squashed).unwrap();
+    branch::delete(p, &squashed, None).unwrap();
     assert!(!names(p).contains(&"feat/squashed".to_string()));
     assert_eq!(
         tip(p, "refs/remotes/origin/feat/squashed"),
@@ -706,7 +706,7 @@ fn deleting_an_unpushed_branch_removes_it_and_only_it() {
         (3, tip(p, "local-only").as_str())
     );
     let tree = tree_bytes(p);
-    branch::delete(p, &unpushed).unwrap();
+    branch::delete(p, &unpushed, None).unwrap();
     assert_eq!(names(p), ["feat/ahead", "feat/both", "main", "merged"]);
     assert_eq!(tree, tree_bytes(p), "the working tree is not touched");
     assert_eq!(
@@ -722,7 +722,7 @@ fn the_current_branch_is_never_deleted() {
     let p = remoted.root.as_path();
     let before = everything(p);
     assert_eq!(
-        branch::deletion(p, "main").unwrap_err().0,
+        branch::deletion(p, "main", None).unwrap_err().0,
         "main is the current branch: switch to another one before deleting it"
     );
     let forged = Deletion {
@@ -730,7 +730,7 @@ fn the_current_branch_is_never_deleted() {
         tip: tip(p, "main"),
         only_here: 0,
     };
-    assert!(branch::delete(p, &forged)
+    assert!(branch::delete(p, &forged, None)
         .unwrap_err()
         .0
         .contains("is the current branch"));
@@ -743,18 +743,24 @@ fn a_branch_checked_out_in_another_worktree_is_never_deleted() {
     let p = remoted.root.as_path();
     let elsewhere = worktree_on(&remoted, "local-only");
     let before = everything(p);
-    let err = branch::deletion(p, "local-only").unwrap_err();
+    let err = branch::deletion(p, "local-only", None).unwrap_err();
     assert!(
         err.0.starts_with("local-only is checked out in ")
             && err.0.ends_with("elsewhere: nothing deleted"),
         "{err}"
+    );
+    assert_eq!(
+        branch::deletion(p, "local-only", elsewhere.parent())
+            .unwrap_err()
+            .0,
+        "local-only is checked out in ~/elsewhere: nothing deleted"
     );
     let forged = Deletion {
         branch: "local-only".into(),
         tip: tip(p, "local-only"),
         only_here: 3,
     };
-    assert!(branch::delete(p, &forged).is_err());
+    assert!(branch::delete(p, &forged, None).is_err());
     assert!(before == everything(p));
     assert_eq!(current(&elsewhere), "local-only");
 }
@@ -768,7 +774,7 @@ fn a_branch_that_changed_after_the_question_is_not_deleted() {
     git(p, &["branch", "-q", "-f", "merged", "local-only"]);
     git(p, &["branch", "-q", "-D", "local-only"]);
     assert_eq!(
-        branch::delete(p, &seen).unwrap_err().0,
+        branch::delete(p, &seen, None).unwrap_err().0,
         "merged changed since the question was asked: nothing deleted"
     );
     assert!(names(p).contains(&"merged".to_string()));
@@ -777,14 +783,14 @@ fn a_branch_that_changed_after_the_question_is_not_deleted() {
     assert_eq!(seen.only_here, 3);
     git(p, &["branch", "-q", "holds-them-too", "merged"]);
     assert!(
-        branch::delete(p, &seen).is_err(),
+        branch::delete(p, &seen, None).is_err(),
         "the same tip with another count is another question"
     );
     let safe = asked(p, "merged");
     assert_eq!(safe.only_here, 0);
-    branch::delete(p, &safe).unwrap();
+    branch::delete(p, &safe, None).unwrap();
     assert!(!names(p).contains(&"merged".to_string()));
-    assert!(branch::deletion(p, "merged").is_err(), "it is gone");
+    assert!(branch::deletion(p, "merged", None).is_err(), "it is gone");
 }
 
 #[test]
@@ -807,7 +813,7 @@ fn a_name_with_unusual_characters_is_taken_as_that_one_branch() {
         );
         let merged = asked(p, name);
         assert_eq!(merged.only_here, 0, "{name}");
-        branch::delete(p, &merged).unwrap();
+        branch::delete(p, &merged, None).unwrap();
         assert!(!names(p).contains(&name.to_string()), "{name}");
     }
     assert_eq!(
@@ -846,7 +852,7 @@ fn reading_the_branches_writes_nothing_into_the_repository() {
     for b in &read.local {
         branch::unique_commits(p, &b.name, "refs/heads/main", 30).unwrap();
         branch::only_here(p, &b.name).unwrap();
-        let _ = branch::deletion(p, &b.name);
+        let _ = branch::deletion(p, &b.name, None);
         branch::find(p, &b.name).unwrap();
     }
     branch::default_branch(p);

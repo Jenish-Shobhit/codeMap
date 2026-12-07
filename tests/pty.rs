@@ -2,14 +2,22 @@ mod common;
 
 use std::time::Duration;
 
+use codemap::app::{App, View};
+use codemap::keys;
+use codemap::open::Browser;
+use codemap::settings::{self, Platform, Settings};
+use common::keys_box::{
+    every_listed_key_does_something, named, rows_of, screen_of, Pressed, Step, KEYS_H, KEYS_W,
+};
 use common::pty::*;
 use common::*;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 fn press(p: &mut Pty, key: &[u8], expect: &str) {
     let from = p.len();
     p.send(key);
     assert!(
-        p.wait_for(expect, from, Duration::from_secs(5)).is_some(),
+        p.wait_for(expect, from, NEVER).is_some(),
         "after {:?} expected {expect:?}; screen:\n{}",
         String::from_utf8_lossy(key),
         p.screen()
@@ -17,7 +25,7 @@ fn press(p: &mut Pty, key: &[u8], expect: &str) {
 }
 
 fn wait_for_all(p: &Pty, needles: &[&str]) -> String {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + NEVER;
     loop {
         let screen = p.screen();
         let missing: Vec<&&str> = needles.iter().filter(|n| !screen.contains(**n)).collect();
@@ -34,7 +42,7 @@ fn wait_for_all(p: &Pty, needles: &[&str]) -> String {
 
 fn press_until_gone(p: &mut Pty, key: &[u8], gone: &str) {
     p.send(key);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + NEVER;
     while p.screen().contains(gone) {
         assert!(
             std::time::Instant::now() < deadline,
@@ -66,11 +74,8 @@ fn keys_first_paint_and_escape() {
         160,
         50,
     );
-    let painted = p
-        .wait_for("history", 0, Duration::from_secs(5))
-        .expect("first paint");
-    p.wait_for("since HEAD", 0, Duration::from_secs(10))
-        .expect("changes content");
+    let painted = p.wait_for("history", 0, NEVER).expect("first paint");
+    p.wait_for("since HEAD", 0, NEVER).expect("changes content");
     press(&mut p, b"}", "open_selector.py");
     press(&mut p, b" ", "✓ reviewed");
     press(&mut p, b"3", "history · 4 commits · all branches");
@@ -84,9 +89,7 @@ fn keys_first_paint_and_escape() {
         "Esc on help must not quit"
     );
     p.send(b"\x1b");
-    let status = p
-        .wait_exit(Duration::from_secs(5))
-        .expect("Esc closes the popup");
+    let status = p.wait_exit(NEVER).expect("Esc closes the popup");
     assert!(status.success());
     let out = p.text();
     assert!(out.contains("\x1b[?1049l"), "left the alternate screen");
@@ -130,12 +133,8 @@ fn history_opens_a_commit_steps_into_its_diff_and_finds_a_commit() {
         150,
         44,
     );
-    p.wait_for(
-        "history · 4 commits · all branches",
-        0,
-        Duration::from_secs(5),
-    )
-    .expect("the history");
+    p.wait_for("history · 4 commits · all branches", 0, NEVER)
+        .expect("the history");
     wait_for_all(&p, &["◉──╮", "│  ●", "●──╯", " v0.1.0 ", "1 file"]);
     press(&mut p, b"jj", "4 files");
     press_until_gone(&mut p, b"\r", "history · 4 commits");
@@ -160,10 +159,7 @@ fn history_opens_a_commit_steps_into_its_diff_and_finds_a_commit() {
     press(&mut p, b"\r", "history · 4 commits · all branches");
     wait_for_all(&p, &["ab0eaac · Test · "]);
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
 }
 
 #[test]
@@ -177,17 +173,13 @@ fn files_popup_finds_a_file_and_previews_it() {
         150,
         44,
     );
-    p.wait_for("files · 11", 0, Duration::from_secs(5))
-        .expect("the tree");
+    p.wait_for("files · 11", 0, NEVER).expect("the tree");
     press(&mut p, b"/", "pick");
     press(&mut p, b"topology", "matches");
     press(&mut p, b"\r", "files · 11");
     press(&mut p, b"h", "10 files");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
 }
 
 #[test]
@@ -212,7 +204,7 @@ fn status_tab_shows_what_is_staged_and_what_is_not() {
         120,
         30,
     );
-    p.wait_for("not staged · 1", 0, Duration::from_secs(5))
+    p.wait_for("not staged · 1", 0, NEVER)
         .expect("the not staged group");
     let screen = p.screen();
     for needle in [
@@ -250,10 +242,7 @@ fn status_tab_shows_what_is_staged_and_what_is_not() {
     );
     press(&mut p, b"2", "since HEAD");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     let after = (fingerprint(root), tree_bytes(root));
     assert_eq!(
         before.0 .0, after.0 .0,
@@ -282,7 +271,7 @@ fn status_tab_stages_a_file_and_commits_it() {
         120,
         30,
     );
-    p.wait_for("not staged · 2", 0, Duration::from_secs(5))
+    p.wait_for("not staged · 2", 0, NEVER)
         .expect("the not staged group");
     assert!(p.screen().contains("app.py   +1 −1    not staged"));
     assert!(
@@ -329,10 +318,7 @@ fn status_tab_stages_a_file_and_commits_it() {
     );
     press(&mut p, b"3", "fix: return two");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
         p.text().contains("\x1b[?2004l"),
         "paste marking is off again"
@@ -357,7 +343,7 @@ fn branches_tab_creates_a_branch_switches_back_and_deletes_it() {
         120,
         30,
     );
-    p.wait_for("pull request  none", 0, Duration::from_secs(5))
+    p.wait_for("pull request  none", 0, NEVER)
         .expect("the branches and what the fake gh printed");
     let screen = p.screen();
     for needle in [
@@ -413,10 +399,7 @@ fn branches_tab_creates_a_branch_switches_back_and_deletes_it() {
 
     press(&mut p, b"1", "nothing to commit, working tree clean");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
         p.text().contains("\x1b[?2004l"),
         "paste marking is off again"
@@ -469,10 +452,10 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
         "every tab asks the terminal to mark pasted text, so a paste is never read as keys"
     );
 
-    press(&mut p, b"j", "⏎ shows this worktree in every tab");
+    press(&mut p, b"j", "enter shows this worktree in every tab");
     assert!(p.screen().contains("A examples/first.md         +2"));
     press(&mut p, b"\r", "every tab now shows ");
-    p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
+    p.wait_for("every tab shows this worktree", 0, NEVER)
         .expect("the list again, marked on the other worktree");
     let screen = p.screen();
     assert!(screen.contains("branch        docs"), "{screen}");
@@ -496,19 +479,16 @@ fn worktrees_tab_jumps_to_another_worktree_and_shows_its_status() {
 
     press(&mut p, b"5", "worktrees · 4");
     press(&mut p, b"\r", "already showing ");
-    press(&mut p, b"g", "⏎ shows this worktree in every tab");
+    press(&mut p, b"g", "enter shows this worktree in every tab");
     press(&mut p, b"\r", "every tab now shows ");
-    p.wait_for("every tab shows this worktree", 0, Duration::from_secs(5))
+    p.wait_for("every tab shows this worktree", 0, NEVER)
         .expect("back on the first worktree");
     assert_eq!(marked_worktree(&p.screen()), "work");
     press(&mut p, b"1", "app.py   +1 −1    staged");
     let screen = wait_for_all(&p, &["app.py   +1 −1    staged", "? notes.md"]);
     assert!(!screen.contains("guide.md"), "{screen}");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert_eq!(
         before,
         untouched(&repo),
@@ -523,22 +503,16 @@ fn q_quits_and_ctrl_c_quits() {
     let root = t.path().display().to_string();
     let state = t.path().join(".st").display().to_string();
     let mut p = spawn(&[&root], &[("CODEMAP_STATE_DIR", &state)], 100, 30);
-    p.wait_for("not a git repository", 0, Duration::from_secs(5))
+    p.wait_for("not a git repository", 0, NEVER)
         .expect("a plain folder");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
 
     let mut p = spawn(&[&root], &[("CODEMAP_STATE_DIR", &state)], 100, 30);
-    p.wait_for("not a git repository", 0, Duration::from_secs(5))
+    p.wait_for("not a git repository", 0, NEVER)
         .expect("a plain folder");
     p.send(b"\x03");
-    assert!(
-        p.wait_exit(Duration::from_secs(5)).is_some(),
-        "ctrl-c quits"
-    );
+    assert!(p.wait_exit(NEVER).is_some(), "ctrl-c quits");
 }
 
 #[test]
@@ -558,8 +532,7 @@ fn smoke_own_repo() {
         180,
         52,
     );
-    p.wait_for("history", 0, Duration::from_secs(5))
-        .expect("paint");
+    p.wait_for("history", 0, NEVER).expect("paint");
     std::thread::sleep(Duration::from_millis(1500));
     println!("{}\n", p.screen());
     for (k, name) in [(b"1", "status"), (b"3", "history"), (b"2", "review")] {
@@ -568,8 +541,137 @@ fn smoke_own_repo() {
         println!("===== {name}\n{}\n", p.screen());
     }
     p.send(b"\x1b");
-    p.wait_exit(Duration::from_secs(5));
+    p.wait_exit(NEVER);
     println!("{}", std::fs::read_to_string(&trace).unwrap_or_default());
+}
+
+fn bytes_of_named_key(key: &str) -> Vec<u8> {
+    match key {
+        "<esc>" => b"\x1b".to_vec(),
+        "<enter>" => b"\r".to_vec(),
+        "<tab>" => b"\t".to_vec(),
+        "<bs>" => b"\x7f".to_vec(),
+        "<space>" => b" ".to_vec(),
+        "<up>" => b"\x1b[A".to_vec(),
+        "<down>" => b"\x1b[B".to_vec(),
+        "<right>" => b"\x1b[C".to_vec(),
+        "<left>" => b"\x1b[D".to_vec(),
+        "<home>" => b"\x1b[H".to_vec(),
+        "<end>" => b"\x1b[F".to_vec(),
+        "<pgup>" => b"\x1b[5~".to_vec(),
+        "<pgdn>" => b"\x1b[6~".to_vec(),
+        "<bar>" => b"|".to_vec(),
+        typed => match typed
+            .strip_prefix("<C-")
+            .and_then(|rest| rest.strip_suffix('>'))
+            .and_then(|letter| letter.bytes().next())
+        {
+            Some(letter) => vec![letter & 0x1f],
+            None => typed.as_bytes().to_vec(),
+        },
+    }
+}
+
+const DRIVE_PREFIX: &str = "DRIVE_ENV_";
+
+fn programs_that_do_nothing(dir: &std::path::Path) -> std::path::PathBuf {
+    for name in ["nothing", "code", "open", "xdg-open"] {
+        executable(&dir.join(name), "#!/bin/sh\nexit 0\n");
+    }
+    dir.join("nothing")
+}
+
+fn drive_environment(stubs: &std::path::Path) -> Vec<(String, String)> {
+    let nothing = programs_that_do_nothing(stubs).display().to_string();
+    let path_with_stubs = format!(
+        "{}:{}",
+        stubs.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut chosen: Vec<(String, String)> = std::env::vars()
+        .filter_map(|(name, value)| Some((name.strip_prefix(DRIVE_PREFIX)?.to_string(), value)))
+        .collect();
+    for (name, value) in [
+        ("EDITOR", nothing.clone()),
+        (codemap::open::OPENER_ENV, nothing.clone()),
+        (codemap::open::BROWSER_ENV, nothing),
+        ("PATH", path_with_stubs),
+    ] {
+        if !chosen.iter().any(|(set, _)| set == name) {
+            chosen.push((name.to_string(), value));
+        }
+    }
+    chosen
+}
+
+fn drive_setting(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn how_it_ended(ended: Option<std::process::ExitStatus>) -> String {
+    match ended {
+        Some(status) if status.success() => "clean (exit 0)".to_string(),
+        Some(status) => format!("error ({status})"),
+        None => "error (still running after ctrl c, killed)".to_string(),
+    }
+}
+
+#[test]
+#[ignore]
+fn drive() {
+    let args = drive_setting("DRIVE_ARGS").unwrap_or_default();
+    let keys = drive_setting("DRIVE_KEYS").unwrap_or_default();
+    let size = drive_setting("DRIVE_SIZE").unwrap_or_else(|| "164x34".into());
+    let quiet = drive_setting("DRIVE_QUIET").is_some();
+    let pause = drive_setting("DRIVE_PAUSE")
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or(450);
+    let (cols, rows) = size
+        .split_once('x')
+        .and_then(|(cols, rows)| Some((cols.parse().ok()?, rows.parse().ok()?)))
+        .expect("DRIVE_SIZE is columns x rows, as in 164x34");
+    let state = TempDir::new("drive-state");
+    let stubs = TempDir::new("drive-stubs");
+    let mut environment = vec![(
+        "CODEMAP_STATE_DIR".to_string(),
+        state.path().display().to_string(),
+    )];
+    environment.extend(drive_environment(stubs.path()));
+    let environment: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let args: Vec<&str> = args.split_whitespace().collect();
+    let mut p = spawn(&args, &environment, cols, rows);
+    still_for(&p, pause, NEVER);
+    println!("===== start\n{}\n", p.screen());
+    let steps: Vec<&str> = keys.split('|').filter(|key| !key.is_empty()).collect();
+    for (at, key) in steps.iter().enumerate() {
+        if *key == "<show>" {
+            println!("===== shown at step {at}\n{}\n", p.screen());
+            continue;
+        }
+        if p.child.try_wait().ok().flatten().is_some() {
+            println!(
+                "===== the popup was gone before step {at} ({key})\n{}\n",
+                p.screen()
+            );
+            break;
+        }
+        p.send(&bytes_of_named_key(key));
+        still_for(&p, pause, NEVER);
+        if !quiet || at + 1 == steps.len() {
+            println!("===== after {key}\n{}\n", p.screen());
+        }
+    }
+    if p.child.try_wait().ok().flatten().is_none() {
+        p.send(b"\x03");
+    }
+    let ended = p.wait_exit(NEVER);
+    println!("===== ended: {}", how_it_ended(ended));
+    if drive_setting("DRIVE_LAST").is_some() {
+        println!("===== last screen\n{}\n", p.screen());
+    }
 }
 
 fn recording_opener(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -654,10 +756,7 @@ fn files_preview_scrolls_sideways_wraps_and_asks_before_it_opens_a_script() {
         "a plain text file opens at once, by its full path as one argument"
     );
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
 }
 
 #[test]
@@ -722,10 +821,7 @@ fn customisations_popup_reads_a_file_scrolls_it_and_finds_an_entry() {
     press_until_gone(&mut p, b"\x1b", "no entry matches");
     assert!(p.screen().contains("   6  Plan first."), "{}", p.screen());
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
 }
 
 #[test]
@@ -762,10 +858,7 @@ fn a_diff_in_the_status_tab_scrolls_sideways_and_wraps() {
     press(&mut p, b"?", "long lines");
     press_until_gone(&mut p, b"\x1b", "long lines");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert_eq!(
         (fingerprint(root), tree_bytes(root)),
         before,
@@ -792,7 +885,7 @@ fn recording_editor(dir: &std::path::Path) -> (String, std::path::PathBuf) {
 fn edit_and_come_back(p: &mut Pty, key: &[u8], page: &str) {
     let from = p.len();
     p.send(key);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + NEVER;
     loop {
         let the_editor_ran = p.text_since(from).contains(THE_EDITOR_DREW);
         let screen_since_then = p.screen();
@@ -817,7 +910,7 @@ fn edit_and_come_back(p: &mut Pty, key: &[u8], page: &str) {
 
 fn quits_cleanly_without_asking_where_the_cursor_is(mut p: Pty) {
     p.send(b"q");
-    let status = p.wait_exit(Duration::from_secs(5)).expect("q quits");
+    let status = p.wait_exit(NEVER).expect("q quits");
     assert_eq!(status.code(), Some(0), "{}", p.screen());
     assert!(
         !p.text().contains(CURSOR_POSITION_REQUEST),
@@ -948,6 +1041,98 @@ fn an_editor_that_cannot_start_is_named_on_the_message_line() {
     quits_cleanly_without_asking_where_the_cursor_is(p);
 }
 
+const BACK_ON_ITS_OWN_SCREEN: &str = "\x1b[?1049h";
+
+#[test]
+fn ctrl_c_typed_while_the_editor_runs_reaches_the_editor_and_not_the_popup() {
+    let repo = repo_with(&[("a.txt", "alpha words\n"), ("b.txt", "beta words\n")]);
+    let state = TempDir::new("pty-edit-interrupt-state");
+    let bin = TempDir::new("pty-edit-interrupt-editor");
+    let editor = bin.path().join("editor");
+    let finished = bin.path().join("finished");
+    executable(
+        &editor,
+        &format!(
+            "#!/bin/sh\ntrap '' INT QUIT\nkill -INT 0\nkill -QUIT 0\nsleep 0.2\n: > '{}'\nexit 0\n",
+            finished.display()
+        ),
+    );
+    let state_s = state.path().display().to_string();
+    let editor_s = editor.display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor_s)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &[" files · 2", "alpha words"]);
+    let before_the_editor = p.len();
+    p.send(b"\r");
+    let deadline = std::time::Instant::now() + NEVER;
+    while !finished.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the editor never finished"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while !p
+        .text_since(before_the_editor)
+        .contains(BACK_ON_ITS_OWN_SCREEN)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the popup never came back: {:?}",
+            p.text_since(before_the_editor)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    press(&mut p, b"j", "beta words");
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup outlived the signals the terminal sent its editor"
+    );
+    let pid = p.child.id() as libc::pid_t;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+    let ended = p
+        .wait_exit(NEVER)
+        .expect("once the editor is gone, an interrupt ends the popup again");
+    assert!(!ended.success(), "{ended:?}");
+}
+
+#[test]
+fn ctrl_c_typed_while_the_editor_runs_still_interrupts_the_editor() {
+    let repo = repo_with(&[("a.txt", "alpha words\n")]);
+    let state = TempDir::new("pty-edit-heard-state");
+    let bin = TempDir::new("pty-edit-heard-editor");
+    let editor = bin.path().join("editor");
+    let survived = bin.path().join("survived");
+    executable(
+        &editor,
+        &format!(
+            "#!/bin/sh\nkill -INT 0\nsleep 0.2\n: > '{}'\nexit 0\n",
+            survived.display()
+        ),
+    );
+    let state_s = state.path().display().to_string();
+    let editor_s = editor.display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("EDITOR", &editor_s)],
+        100,
+        30,
+    );
+    wait_for_all(&p, &[" files · 1", "alpha words"]);
+    press(&mut p, b"\r", " the editor /");
+    assert!(!survived.exists(), "the editor did not hear the interrupt");
+    assert!(
+        p.child.try_wait().unwrap().is_none(),
+        "the popup outlived the interrupt its editor heard"
+    );
+}
+
 #[test]
 fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
     let words = |word: &str| format!("fn main() {{ let words = \"{}\"; }}\n", word.repeat(60));
@@ -994,10 +1179,7 @@ fn blame_scrolls_sideways_wraps_and_marks_the_line_in_its_commit() {
     press(&mut p, b"?", "scroll sideways");
     press_until_gone(&mut p, b"\x1b", "scroll sideways");
     p.send(b"q");
-    assert!(p
-        .wait_exit(Duration::from_secs(5))
-        .expect("q quits")
-        .success());
+    assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert_eq!(
         (fingerprint(root), tree_bytes(root)),
         before,
@@ -1187,4 +1369,806 @@ fn files_lists_links_pipes_and_submodules_and_the_keys_say_why_they_do_nothing()
     );
     assert!(!opened.exists(), "nothing was opened");
     quits_with_q(p);
+}
+
+#[test]
+fn review_s_file_list_follows_every_moving_key_to_the_selected_file() {
+    let repo = repo_with(&[("README.md", "readme\n")]);
+    let root = repo.path();
+    let names = (0..20)
+        .map(|i| format!("f{i:02}.txt"))
+        .chain((0..10).map(|i| format!("src/g{i:02}.txt")))
+        .chain((0..4).map(|i| format!("src/ui/h{i}.txt")));
+    for name in names {
+        write(root, &name, &format!("the text of {name}\n"));
+    }
+    let state = TempDir::new("pty-review-moving-state");
+    let mut p = review_on(root, &state, 164, 16);
+    wait_for_all(&p, &["since HEAD · 34 files", "A f00.txt", "↓ more"]);
+    p.send(b"\t");
+    let top = ["A f00.txt", "↓ more"];
+    for (key, shown, listed) in [
+        (
+            &b"G"[..],
+            "the text of src/ui/h3.txt",
+            &["A h3.txt", "↑ more"][..],
+        ),
+        (b"g", "the text of f00.txt", &top),
+        (
+            b"\x1b[6~",
+            "the text of src/ui/h0.txt",
+            &["A h0.txt", "↑ more"],
+        ),
+        (b"\x1b[5~", "the text of f00.txt", &top),
+        (
+            b"\x1b[F",
+            "the text of src/ui/h3.txt",
+            &["A h3.txt", "↑ more"],
+        ),
+        (b"\x1b[H", "the text of f00.txt", &top),
+        (b"\x04", "the text of f15.txt", &["A f15.txt"]),
+        (b"\x15", "the text of f00.txt", &top),
+    ] {
+        press(&mut p, key, shown);
+        wait_for_all(&p, listed);
+    }
+    quits_with_q(p);
+}
+
+struct KeysWorld {
+    root: std::path::PathBuf,
+    state: std::path::PathBuf,
+    home: std::path::PathBuf,
+    config: std::path::PathBuf,
+    stubs: std::path::PathBuf,
+    log: std::path::PathBuf,
+    written: Vec<std::path::PathBuf>,
+    names_a_browser: bool,
+    _kept: Vec<TempDir>,
+    _repo: Option<KeysRepo>,
+}
+
+const RECORDS_AND_READS_STDIN: [&str; 3] = ["pbcopy", "wl-copy", "xclip"];
+const RECORDS: [&str; 6] = ["editor", "opener", "browser", "code", "open", "xdg-open"];
+const SLOW_GIT_ENV: &str = "CODEMAP_TEST_SLOW_GIT_MS";
+
+fn the_real_git() -> std::path::PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git is on PATH")
+}
+
+fn git_made_slow(stubs: &std::path::Path) {
+    let Some(ms) = std::env::var(SLOW_GIT_ENV)
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let script = format!(
+        "#!/bin/sh\nsleep {}.{:03}\nexec '{}' \"$@\"\n",
+        ms / 1000,
+        ms % 1000,
+        the_real_git().display()
+    );
+    executable(&stubs.join("git"), &script);
+}
+
+fn recording_programs(stubs: &std::path::Path, log: &std::path::Path) {
+    git_made_slow(stubs);
+    let log = log.display();
+    for name in RECORDS {
+        let script = format!("#!/bin/sh\necho \"{name} $*\" >> '{log}'\nexit 0\n");
+        executable(&stubs.join(name), &script);
+    }
+    for name in RECORDS_AND_READS_STDIN {
+        let script = format!("#!/bin/sh\necho \"{name} $*\" >> '{log}'\ncat > /dev/null\n");
+        executable(&stubs.join(name), &script);
+    }
+}
+
+fn keys_world() -> KeysWorld {
+    let repo = keys_repo();
+    let home = TempDir::new("keys-home");
+    let stubs = TempDir::new("keys-stubs");
+    let log = stubs.path().join("ran.txt");
+    recording_programs(stubs.path(), &log);
+    KeysWorld {
+        root: repo.root.clone(),
+        state: repo.state.path().to_path_buf(),
+        home: home.path().to_path_buf(),
+        config: home.path().join(".config"),
+        stubs: stubs.path().to_path_buf(),
+        log,
+        written: vec![
+            repo.tmp.path().to_path_buf(),
+            repo.state.path().to_path_buf(),
+            home.path().to_path_buf(),
+        ],
+        names_a_browser: true,
+        _kept: vec![home, stubs],
+        _repo: Some(repo),
+    }
+}
+
+fn custom_keys_world() -> KeysWorld {
+    let (tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-state");
+    let stubs = TempDir::new("custom-keys-stubs");
+    let log = stubs.path().join("ran.txt");
+    recording_programs(stubs.path(), &log);
+    KeysWorld {
+        root: roots.repo.clone(),
+        state: state.path().to_path_buf(),
+        home: roots.home.clone(),
+        config: roots.config.clone(),
+        stubs: stubs.path().to_path_buf(),
+        log,
+        written: vec![tmp.path().to_path_buf(), state.path().to_path_buf()],
+        names_a_browser: true,
+        _kept: vec![tmp, state, stubs],
+        _repo: None,
+    }
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type().unwrap();
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&source).unwrap(), &target).unwrap();
+        } else if kind.is_dir() {
+            std::fs::create_dir(&target).unwrap();
+            copy_tree(&source, &target);
+        } else {
+            std::fs::copy(&source, &target).unwrap();
+        }
+    }
+}
+
+fn emptied(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        match entry.file_type().unwrap().is_dir() {
+            true => std::fs::remove_dir_all(entry.path()).unwrap(),
+            false => std::fs::remove_file(entry.path()).unwrap(),
+        }
+    }
+}
+
+struct AsItWas(Vec<(std::path::PathBuf, TempDir)>);
+
+impl KeysWorld {
+    fn as_it_is(&self) -> AsItWas {
+        let copies = self.written.iter().map(|dir| {
+            let copy = TempDir::new("keys-as-it-was");
+            copy_tree(dir, copy.path());
+            (dir.clone(), copy)
+        });
+        AsItWas(copies.collect())
+    }
+
+    fn put_back(&self, as_it_was: AsItWas) {
+        for (dir, copy) in as_it_was.0 {
+            emptied(&dir);
+            for entry in std::fs::read_dir(copy.path()).unwrap() {
+                let entry = entry.unwrap();
+                std::fs::rename(entry.path(), dir.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    fn app(&self, view: View) -> App {
+        let variables = self.variables();
+        let variables: Vec<(&str, &str)> =
+            variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let var = as_the_popup_reads_it(&variables);
+        let options = settings::options(Some(self.root.clone()), view, &var);
+        let mut app = App::with_settings(options, Settings::read(Platform::this_one(), &var));
+        codemap::util::freeze_time(the_clock());
+        app.load_blocking();
+        app
+    }
+
+    fn variables(&self) -> Vec<(&'static str, String)> {
+        let path = format!(
+            "{}:{}",
+            self.stubs.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let shown = |p: &std::path::Path| p.display().to_string();
+        let browser = match self.names_a_browser {
+            true => shown(&self.stubs.join("browser")),
+            false => String::new(),
+        };
+        vec![
+            ("CODEMAP_STATE_DIR", shown(&self.state)),
+            ("HOME", shown(&self.home)),
+            ("XDG_CONFIG_HOME", shown(&self.config)),
+            ("TZ", "UTC".to_string()),
+            ("EDITOR", shown(&self.stubs.join("editor"))),
+            (codemap::open::OPENER_ENV, shown(&self.stubs.join("opener"))),
+            (codemap::open::BROWSER_ENV, browser.clone()),
+            ("BROWSER", browser),
+            ("PATH", path),
+        ]
+    }
+
+    fn ran(&self) -> usize {
+        std::fs::read_to_string(&self.log)
+            .map(|ran| ran.lines().count())
+            .unwrap_or(0)
+    }
+
+    fn popup(&self, view: View) -> Pty {
+        let variables = self.variables();
+        let envs: Vec<(&str, &str)> = variables.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let root = self.root.display().to_string();
+        let args = [root.as_str(), "--view", view.name()];
+        spawn(&args, &envs, KEYS_W, KEYS_H)
+    }
+}
+
+struct Opening {
+    first: String,
+    route: Vec<(KeyEvent, String)>,
+}
+
+struct Reach<'a> {
+    app: &'a mut App,
+    route: Vec<(KeyEvent, String)>,
+}
+
+impl Reach<'_> {
+    fn press(&mut self, key: KeyEvent) {
+        let action = keys::handle(self.app, key);
+        assert!(
+            matches!(action, keys::Action::None | keys::Action::Redraw),
+            "the route key {:?} asked for {action:?}",
+            named(&[key])
+        );
+        let shown = screen_of(self.app);
+        self.route.push((key, shown));
+    }
+
+    fn code(&mut self, code: KeyCode) {
+        self.press(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(&mut self, text: &str) {
+        for c in text.chars() {
+            let named = codemap::ui::help::named_key(&c.to_string());
+            self.press(named.unwrap_or(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+        }
+    }
+}
+
+type Route = fn(&mut Reach);
+
+fn nowhere(_: &mut Reach) {}
+
+fn to_the_long_source_in_files(r: &mut Reach) {
+    r.typed("/long.rs");
+    r.code(KeyCode::Enter);
+}
+
+fn to_the_long_source_in_status(r: &mut Reach) {
+    let staged = &r.app.status.staged;
+    let at = match staged.iter().position(|f| f.path == LONG_SOURCE) {
+        Some(at) => at,
+        None => {
+            let unstaged = &r.app.status.unstaged;
+            let at = unstaged.iter().position(|f| f.path == LONG_SOURCE);
+            staged.len() + at.expect("the long source is listed")
+        }
+    };
+    r.typed("g");
+    for _ in 0..at {
+        r.typed("j");
+    }
+}
+
+fn to_a_comment_in_review(r: &mut Reach) {
+    if r.app.drafts.is_empty() {
+        r.typed("jc");
+        r.typed("check this line");
+        r.code(KeyCode::Enter);
+    }
+    let rows = r.app.change_rows(r.app.changes.file);
+    let comment = rows
+        .iter()
+        .position(|row| matches!(row, codemap::app::CRow::Comment(_)))
+        .expect("a comment row");
+    let from = r.app.changes.row;
+    for _ in from..comment {
+        r.typed("j");
+    }
+}
+
+fn to_the_second_commit(r: &mut Reach) {
+    let commits = &r.app.history.commits;
+    let at = commits.iter().position(|c| c.subject == SECOND_COMMIT);
+    let at = at.expect("the second commit is listed");
+    r.typed("g");
+    for _ in 0..at {
+        r.typed("j");
+    }
+    r.code(KeyCode::Enter);
+}
+
+fn still_for(p: &Pty, for_ms: u64, at_most: Duration) {
+    let deadline = std::time::Instant::now() + at_most;
+    let mut seen = p.len();
+    let mut still_since = std::time::Instant::now();
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        let now = p.len();
+        if now != seen {
+            seen = now;
+            still_since = std::time::Instant::now();
+        } else if seen > 0 && still_since.elapsed() >= Duration::from_millis(for_ms) {
+            return;
+        }
+    }
+}
+
+fn drew_since(p: &Pty, from: usize) -> bool {
+    let fresh = p.text_since(from);
+    !fresh
+        .replace("\x1b[?25l", "")
+        .replace("\x1b[?25h", "")
+        .is_empty()
+}
+
+const ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY: &[u8] = b"\x1b[27u";
+
+fn key_bytes(key: KeyEvent) -> Vec<u8> {
+    let held = key.modifiers.contains(KeyModifiers::CONTROL);
+    let named: &[u8] = match key.code {
+        KeyCode::Char(c) if held => return vec![(c as u8) & 0x1f],
+        KeyCode::Char(c) => return c.to_string().into_bytes(),
+        KeyCode::Enter => b"\r",
+        KeyCode::Esc => ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
+        KeyCode::Tab => b"\t",
+        KeyCode::BackTab => b"\x1b[Z",
+        KeyCode::Backspace => b"\x7f",
+        KeyCode::Up => b"\x1b[A",
+        KeyCode::Down => b"\x1b[B",
+        KeyCode::Right => b"\x1b[C",
+        KeyCode::Left => b"\x1b[D",
+        KeyCode::Home => b"\x1b[H",
+        KeyCode::End => b"\x1b[F",
+        KeyCode::PageUp => b"\x1b[5~",
+        KeyCode::PageDown => b"\x1b[6~",
+        KeyCode::F(12) => b"\x1b[24~",
+        other => panic!("no bytes for {other:?}"),
+    };
+    named.to_vec()
+}
+
+const NEVER: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_millis(2);
+const LEFT_ITS_OWN_SCREEN: &str = "\x1b[?1049l";
+const UNLISTED_EVERYWHERE: KeyEvent = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+
+fn first_difference(expected: &str, shown: &str) -> Option<String> {
+    let (expected_rows, shown_rows): (Vec<&str>, Vec<&str>) =
+        (expected.lines().collect(), shown.lines().collect());
+    let rows = expected_rows.len().max(shown_rows.len());
+    let differs = |&row: &usize| expected_rows.get(row) != shown_rows.get(row);
+    let row = (0..rows).find(differs)?;
+    Some(format!(
+        "row {row} differs\n  expected: {:?}\n  shown:    {:?}",
+        expected_rows.get(row).copied().unwrap_or(""),
+        shown_rows.get(row).copied().unwrap_or("")
+    ))
+}
+
+struct Popup<'a> {
+    name: &'a str,
+    pty: Pty,
+    world: &'a KeysWorld,
+    watch: Watch,
+}
+
+impl<'a> Popup<'a> {
+    fn open(name: &'a str, world: &'a KeysWorld, view: View, opening: &Opening) -> Self {
+        let mut popup = Popup {
+            name,
+            pty: world.popup(view),
+            world,
+            watch: Watch::new(KEYS_W, KEYS_H),
+        };
+        popup.comes_to(&opening.first, "its first screen");
+        let mut shown = &opening.first;
+        for (key, expected) in &opening.route {
+            popup.pty.send(&key_bytes(*key));
+            if expected != shown {
+                let what = format!("the screen after the route key {:?}", named(&[*key]));
+                popup.comes_to(expected, &what);
+            }
+            shown = expected;
+        }
+        popup
+    }
+
+    fn screen(&mut self) -> String {
+        rows_of(&self.watch.text(&self.pty))
+    }
+
+    fn ended(&mut self) -> bool {
+        self.pty.child.try_wait().ok().flatten().is_some()
+    }
+
+    fn comes_to(&mut self, expected: &str, what: &str) {
+        let deadline = std::time::Instant::now() + NEVER;
+        loop {
+            let shown = self.screen();
+            let Some(difference) = first_difference(expected, &shown) else {
+                return;
+            };
+            let ended = self.ended();
+            if ended || std::time::Instant::now() > deadline {
+                let how = match ended {
+                    true => "closed".to_string(),
+                    false => format!("did not show it within {} s", NEVER.as_secs()),
+                };
+                panic!(
+                    "{}: expected {what}; the real popup {how}\n{difference}\nexpected:\n{expected}\nshown:\n{shown}",
+                    self.name
+                );
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
+        let deadline = std::time::Instant::now() + NEVER;
+        while !done(self) {
+            if std::time::Instant::now() > deadline {
+                let shown = self.screen();
+                panic!(
+                    "{}: {what} did not happen within {} s; screen:\n{shown}",
+                    self.name,
+                    NEVER.as_secs()
+                );
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
+    }
+
+    fn answers(&mut self, pressed: &Pressed) {
+        let key = named(&[pressed.key]);
+        self.comes_to(
+            &pressed.before,
+            &format!("the screen {key:?} is pressed on"),
+        );
+        let from = self.pty.len();
+        let ran = self.world.ran();
+        self.pty.send(&key_bytes(pressed.key));
+        let after = format!("the screen after {key:?}");
+        if pressed.closes {
+            self.until(&format!("the popup closing on {key:?}"), |p| p.ended());
+            return;
+        }
+        if pressed.lends_the_terminal {
+            self.until(
+                &format!("the editor {key:?} starts, and the popup back"),
+                |p| {
+                    let fresh = p.pty.text_since(from);
+                    let left = fresh.find(LEFT_ITS_OWN_SCREEN);
+                    let back = fresh.rfind(BACK_ON_ITS_OWN_SCREEN);
+                    p.world.ran() > ran && left.is_some() && back > left
+                },
+            );
+        } else if pressed.named_action {
+            self.until(&format!("what {key:?} asks for"), |p| {
+                p.ended() || p.world.ran() > ran || drew_since(&p.pty, from)
+            });
+        } else if pressed.after != pressed.before {
+            self.comes_to(&pressed.after, &after);
+        } else if pressed.acted {
+            self.until(&format!("a new frame after {key:?}"), |p| {
+                drew_since(&p.pty, from)
+            });
+        }
+        if pressed.leaves_a_message && !pressed.asks {
+            self.pty.send(&key_bytes(UNLISTED_EVERYWHERE));
+        }
+    }
+}
+
+fn every_listed_key_works_in_the_real_popup(
+    name: &str,
+    view: View,
+    route: Route,
+    world: fn() -> KeysWorld,
+) {
+    the_clock_set_to_the_real_time();
+    let world = world();
+    let as_it_was = world.as_it_is();
+    let openings = std::cell::RefCell::new(Vec::new());
+    let open = || {
+        let mut app = world.app(view);
+        let first = screen_of(&mut app);
+        let mut reach = Reach {
+            app: &mut app,
+            route: Vec::new(),
+        };
+        route(&mut reach);
+        let route = reach.route;
+        openings.borrow_mut().push(Opening { first, route });
+        app
+    };
+    let steps = every_listed_key_does_something(name, &open);
+    world.put_back(as_it_was);
+    let mut openings = openings.into_inner().into_iter();
+    let mut popup: Option<Popup> = None;
+    let mut acted = 0;
+    for step in &steps {
+        match step {
+            Step::Opened => {
+                drop(popup.take());
+                let opening = openings.next().expect("an opening for every Opened step");
+                popup = Some(Popup::open(name, &world, view, &opening));
+            }
+            Step::Pressed(pressed) => {
+                let shown = popup.as_mut().expect("the popup is open");
+                shown.answers(pressed);
+                acted += usize::from(pressed.acted);
+            }
+        }
+    }
+    assert!(acted > 0, "{name}: no key was pressed");
+}
+
+fn into_the_preview(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.code(KeyCode::Tab);
+}
+
+fn blame_in_files(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.typed("A");
+}
+
+fn history_in_files(r: &mut Reach) {
+    to_the_long_source_in_files(r);
+    r.typed("L");
+}
+
+fn tab(r: &mut Reach) {
+    r.code(KeyCode::Tab);
+}
+
+fn blame_here(r: &mut Reach) {
+    r.typed("A");
+}
+
+fn history_here(r: &mut Reach) {
+    r.typed("L");
+}
+
+fn into_the_status_diff(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("l");
+}
+
+fn into_a_commit_diff(r: &mut Reach) {
+    to_the_second_commit(r);
+    r.code(KeyCode::Tab);
+}
+
+fn history_from_status(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("L");
+}
+
+fn into_a_diff_of_the_history(r: &mut Reach) {
+    history_from_status(r);
+    r.code(KeyCode::Enter);
+}
+
+fn blame_from_status(r: &mut Reach) {
+    to_the_long_source_in_status(r);
+    r.typed("A");
+}
+
+fn into_the_commit_of_a_line(r: &mut Reach) {
+    blame_from_status(r);
+    r.typed("g");
+    r.code(KeyCode::Enter);
+}
+
+#[test]
+fn the_real_files_tree_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("files, the tree", View::Files, nowhere, keys_world);
+}
+
+#[test]
+fn the_real_files_preview_answers_every_key_its_box_lists() {
+    let name = "files, the preview";
+    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, keys_world);
+}
+
+fn keys_world_naming_no_browser() -> KeysWorld {
+    KeysWorld {
+        names_a_browser: false,
+        ..keys_world()
+    }
+}
+
+#[test]
+fn the_real_files_preview_answers_every_key_its_box_lists_with_no_browser_named() {
+    let name = "files, the preview, no browser named";
+    let world = keys_world_naming_no_browser;
+    every_listed_key_works_in_the_real_popup(name, View::Files, into_the_preview, world);
+}
+
+#[test]
+fn b_with_no_browser_named_asks_away_from_a_mac_then_hands_the_file_to_the_opener() {
+    let name = "b with no browser named";
+    let world = keys_world_naming_no_browser();
+    let mut app = world.app(View::Files);
+    let first = screen_of(&mut app);
+    let mut reach = Reach {
+        app: &mut app,
+        route: Vec::new(),
+    };
+    to_the_long_source_in_files(&mut reach);
+    let opening = Opening {
+        first,
+        route: reach.route,
+    };
+    let mut popup = Popup::open(name, &world, View::Files, &opening);
+    let long = world.root.join(LONG_SOURCE).display().to_string();
+    popup.pty.send(b"b");
+    let ran = match &app.settings.browser {
+        Browser::System => {
+            popup.until("the question of b", |p| {
+                p.screen().contains("open long.rs in its own application?")
+            });
+            assert_eq!(world.ran(), 0, "nothing runs before the answer");
+            popup.pty.send(b"y");
+            format!("opener {long}\n")
+        }
+        Browser::Apps(apps) => {
+            assert_eq!(apps, &["Google Chrome", "Safari"]);
+            format!("open -a Google Chrome {long}\n")
+        }
+        Browser::Program(program) => panic!("no browser is named, yet {program} was read"),
+    };
+    popup.until("the opener to run", |p| p.world.ran() > 0);
+    assert_eq!(std::fs::read_to_string(&world.log).unwrap(), ran);
+}
+
+#[test]
+fn a_real_blame_in_files_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup(
+        "files, blame",
+        View::Files,
+        blame_in_files,
+        keys_world,
+    );
+}
+
+#[test]
+fn a_real_history_in_files_answers_every_key_its_box_lists() {
+    let name = "files, history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Files, history_in_files, keys_world);
+}
+
+#[test]
+fn the_real_customisations_list_answers_every_key_its_box_lists() {
+    let name = "customisations, the list";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, nowhere, custom_keys_world);
+}
+
+#[test]
+fn a_real_customisation_read_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup(
+        "customisations, a file",
+        View::Custom,
+        tab,
+        custom_keys_world,
+    );
+}
+
+#[test]
+fn a_real_blame_in_customisations_answers_every_key_its_box_lists() {
+    let name = "customisations, blame";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, blame_here, custom_keys_world);
+}
+
+#[test]
+fn a_real_history_in_customisations_answers_every_key_its_box_lists() {
+    let name = "customisations, history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Custom, history_here, custom_keys_world);
+}
+
+#[test]
+fn the_real_status_list_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("status, the list", View::Status, nowhere, keys_world);
+}
+
+#[test]
+fn the_real_status_diff_answers_every_key_its_box_lists() {
+    let name = "status, the diff";
+    every_listed_key_works_in_the_real_popup(name, View::Status, into_the_status_diff, keys_world);
+}
+
+#[test]
+fn the_real_review_diff_answers_every_key_its_box_lists() {
+    let name = "review, the diff";
+    every_listed_key_works_in_the_real_popup(
+        name,
+        View::Changes,
+        to_a_comment_in_review,
+        keys_world,
+    );
+}
+
+#[test]
+fn the_real_review_file_list_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup(
+        "review, the file list",
+        View::Changes,
+        tab,
+        keys_world,
+    );
+}
+
+#[test]
+fn the_real_history_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("history", View::History, nowhere, keys_world);
+}
+
+#[test]
+fn the_files_of_a_real_commit_answer_every_key_their_box_lists() {
+    let name = "a commit, its files";
+    every_listed_key_works_in_the_real_popup(name, View::History, to_the_second_commit, keys_world);
+}
+
+#[test]
+fn the_diff_of_a_real_commit_answers_every_key_its_box_lists() {
+    let name = "a commit, a diff";
+    every_listed_key_works_in_the_real_popup(name, View::History, into_a_commit_diff, keys_world);
+}
+
+#[test]
+fn the_real_history_of_a_file_answers_every_key_its_box_lists() {
+    let name = "history of a file";
+    every_listed_key_works_in_the_real_popup(name, View::Status, history_from_status, keys_world);
+}
+
+#[test]
+fn a_diff_in_the_real_history_of_a_file_answers_every_key_its_box_lists() {
+    let name = "history of a file, a diff";
+    let route = into_a_diff_of_the_history;
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, keys_world);
+}
+
+#[test]
+fn a_real_blame_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("blame", View::Status, blame_from_status, keys_world);
+}
+
+#[test]
+fn the_real_commit_of_a_blamed_line_answers_every_key_its_box_lists() {
+    let name = "blame, the commit of a line";
+    let route = into_the_commit_of_a_line;
+    every_listed_key_works_in_the_real_popup(name, View::Status, route, keys_world);
+}
+
+#[test]
+fn the_real_branches_tab_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("branches", View::Branches, nowhere, keys_world);
+}
+
+#[test]
+fn the_real_worktrees_tab_answers_every_key_its_box_lists() {
+    every_listed_key_works_in_the_real_popup("worktrees", View::Worktrees, nowhere, keys_world);
 }

@@ -1,0 +1,29 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ history of a file                                                    │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  enter →          show what the commit did to the file               │
+│  enter  backspace in the diff, back to the commits                   │
+│  space            in the diff, down 30 rows                          │
+│  esc              back to where L was pressed                        │
+│  B                open the commit on GitHub                          │
+│  y                copy its full sha                                  │
+│  e   E   b   o    open the file                                      │
+│  A                blame the file                                     │
+│                                                                      │
+│ long lines                                                           │
+│  l →   h ←        in the diff, scroll sideways                       │
+│                   h at the left edge goes back to the commits        │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

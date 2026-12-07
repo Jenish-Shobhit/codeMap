@@ -80,6 +80,11 @@ directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
   `--no-ext-diff --no-textconv`, blame with `--no-textconv`.
 - A commit id from git output is kept only if it is 40 or 64 hex digits
   (`is_object_id`) and goes after `--end-of-options`.
+- History and the history of one file read git's log with NUL between
+  fields, and a record of one file's history starts only at a NUL that begins
+  a line, so a commit message cannot be taken for a field or for another
+  commit (`a_file_log_record_starts_only_at_a_nul_that_begins_a_line`,
+  `a_message_with_a_nul_byte_stays_one_commit`).
 - A branch name is refused when it starts with `-`
   (`a_name_that_starts_with_a_dash_is_never_passed_to_git`), and a new one
   when `git check-ref-format --branch` rejects it; otherwise it goes after

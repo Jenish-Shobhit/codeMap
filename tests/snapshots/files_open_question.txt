@@ -18,13 +18,13 @@
 
 
 
-                                           ╭─ open ─────────────────────────────────────────────────────────────────╮
-                                           │                                                                        │
-                                           │ open install.sh in its own application?                                │
-                                           │ the system may run this file instead of showing it                     │
-                                           │                                                                        │
-                                           │ y opens · any other key keeps                                          │
-                                           ╰────────────────────────────────────────────────────────────────────────╯
+                                         ╭─ open ─────────────────────────────────────────────────────────────────────╮
+                                         │                                                                            │
+                                         │  open install.sh in its own application?                                   │
+                                         │  the system may run this file instead of showing it                        │
+                                         │                                                                            │
+                                         │  y opens · any other key keeps                                             │
+                                         ╰────────────────────────────────────────────────────────────────────────────╯
 
 
 

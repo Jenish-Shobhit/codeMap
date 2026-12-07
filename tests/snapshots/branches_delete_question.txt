@@ -19,13 +19,13 @@
 
 
 
-                                           ╭─ delete ───────────────────────────────────────────────────────────────╮
-                                           │                                                                        │
-                                           │ delete the branch local-only?                                          │
-                                           │ 3 commits exist only on this branch and would become unreachable       │
-                                           │                                                                        │
-                                           │ y deletes · any other key keeps                                        │
-                                           ╰────────────────────────────────────────────────────────────────────────╯
+                                         ╭─ delete ───────────────────────────────────────────────────────────────────╮
+                                         │                                                                            │
+                                         │  delete the branch local-only?                                             │
+                                         │  3 commits exist only on this branch and would become unreachable          │
+                                         │                                                                            │
+                                         │  y deletes · any other key keeps                                           │
+                                         ╰────────────────────────────────────────────────────────────────────────────╯
 
 
 

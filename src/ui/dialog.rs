@@ -10,7 +10,8 @@ use crate::theme::Theme;
 use crate::util;
 
 const COMMIT_WIDTH: u16 = 78;
-const QUESTION_WIDTH: u16 = 74;
+const QUESTION_WIDTH: u16 = 78;
+const PADDING: u16 = 2;
 const BODY_ROWS: usize = 6;
 const LABEL: u16 = 9;
 
@@ -46,9 +47,9 @@ impl<'a> Dialog<'a> {
             r.width.saturating_sub(4),
         );
         let inner = Rect::new(
-            r.x + 2,
+            r.x + 1 + PADDING,
             r.y + 1,
-            r.width.saturating_sub(4),
+            r.width.saturating_sub(2 + 2 * PADDING),
             r.height.saturating_sub(2),
         );
         Dialog {
@@ -173,7 +174,7 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
     let width = QUESTION_WIDTH
         .min(area.width.saturating_sub(4))
-        .saturating_sub(4) as usize;
+        .saturating_sub(2 + 2 * PADDING) as usize;
     let lines = |text: &str| wrapped(&util::sanitize_line(text), width.max(1));
     let question = lines(&asked.question());
     let caution = asked.caution().map(|c| lines(&c)).unwrap_or_default();

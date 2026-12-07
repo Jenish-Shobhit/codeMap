@@ -68,6 +68,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The commit box names its keys in words (`enter`, `tab`, `ctrl u`, `esc`), as
   the `?` list and the questions do, and an opened commit, a file's history
   and blame no longer end their top line with `⌫ back` (#53).
+- The commit box and the questions (discard, switch, merge, delete, open)
+  leave two columns between their frame and their text, and a question is as
+  wide as the commit box.
+- The `?` list of every page lists each key that works there and only those,
+  in sections titled in the accent colour, and pages with code or a diff have
+  a `long lines` section. It scrolls with `j` `k` and says `↓ more · j k
+  scroll` when it is taller than the popup, down to a 40 by 8 terminal (#66).
+- `r` in Worktrees says how many worktrees it read, and `e`, `E` and `o` on a
+  worktree whose folder is missing say so on the last row instead of doing
+  nothing (#66).
+- `j` `k`, `ctrl d` `ctrl u`, `PgDn` `PgUp`, `g` `G`, `Home` and `End` move
+  through Review's file list while it has the focus; `PgDn` `PgUp` move 20
+  rows in the Customisations list; `g` `G` `Home` `End` jump to the top and
+  the end of a diff in a file's history; and `Delete` steps back wherever
+  `backspace` does (#66).
+- The number keys do nothing in the Files popup, which has one page, and
+  `tab` does nothing where there is only one pane, such as Branches and
+  Worktrees (#66).
 - The foot of Review's file list no longer repeats the scope the header
   names. It stays when it says something the header does not, such as how
   long ago the turn ended or that there are no commits yet (#53).
@@ -131,6 +149,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where the cursor is: it clears the screen and draws all of it again. An
   editor that cannot start, or that exits with an error, is named on the line
   at the foot of the popup (#70).
+- Outside herdr, or when codeMap is pinned, `ctrl c` typed in the terminal
+  while an editor that leaves the keyboard alone runs (such as
+  `EDITOR="code -w"`) no longer closes codeMap as well. codeMap ignores the
+  interrupt and quit signals from just before the editor starts until it
+  ends, and the editor still gets them, as with git (#73).
 - A test of blame on a long file no longer fails on a slow machine: it counts
   the rows each frame builds instead of timing them (#58).
 - Review's file list moves in the order it is drawn: folder by folder, the
@@ -162,6 +185,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a line break or another hidden character in a file name shows as `·` on
   every page, the line count covers the whole file (`9039+ lines` until it is
   done) and sizes round to the nearest, `4.9 KB` for 5,000 bytes (#85).
+- The diff in a file's history and the diff of a blamed line's commit no
+  longer go blank when `G`, `End`, `space` or `PgDn` moves past their end:
+  the same frame shows their last row.
+
+### Security
+
+- The history of one file reads git's output with NUL between fields, so a commit message cannot be taken for a field.
+- `b` on Linux with no browser named opens a file the way `o` does, after the same check and question.
 
 ## [0.2.0] - 2026-12-04
 

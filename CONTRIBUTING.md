@@ -52,7 +52,7 @@ requires.
 
 | File | What it covers |
 | --- | --- |
-| `tests/views.rs` | golden frames of every view and their states, colours and keys |
+| `tests/views.rs` | golden frames of every view and their states, colours and keys; on every page and pane, every key its `?` box lists does something and every other plain key does nothing (the keys are read from the tables the box is drawn from, `src/ui/help.rs`) |
 | `tests/git_store.rs`, `tests/hook.rs` | turn diffs from checkpoints, the side store writing nothing into the repository, the graph, worktrees, the hook |
 | `tests/git_status.rs` | what Status reads as staged, not staged and untracked, that reading it leaves `.git` untouched, and that many reads at once each see the same index |
 | `tests/git_worktree.rs` | the worktrees of a repository with their branch, upstream, locked and missing states and uncommitted changes, the agents herdr lists placed in them, and that reading them writes into none |
@@ -63,20 +63,50 @@ requires.
 | `tests/git_branch.rs` | listing branches against a local bare `origin`, the default branch, switching, creating, merging and deleting, and the count of commits a deletion would lose |
 | `tests/gh.rs` | reading pull requests: fixture JSON, and a fake `gh` that prints it, fails, prints something else or outlives the timeout |
 | `tests/manifest.rs` | `herdr-plugin.toml` against herdr 0.9.0's link rules |
-| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back, scrolling the Files preview sideways and wrapping it, `o` on a script answered no, reading a file in Customisations, scrolling it and finding an entry by name, and a blame scrolled sideways, wrapped and opened on its line's commit |
+| `tests/pty.rs` | the real binary on a pseudo-terminal: keys, Esc, first-paint time, staging and committing a file, creating and deleting a branch, jumping to another worktree and back, scrolling the Files preview sideways and wrapping it, `o` on a script answered no, `b` with no browser named (it asks and then runs the opener away from a Mac, and hands the file to Chrome on a Mac), reading a file in Customisations, scrolling it and finding an entry by name, and a blame scrolled sideways, wrapped and opened on its line's commit; every key the `?` box lists, pressed on every page and pane of the real binary; and `ctrl c` typed while an outside editor runs, which reaches the editor and not codeMap |
 | `tests/install.rs` | `install.sh` run with `sh` (and `dash` when installed) against a fake release built in a temporary directory, a fake `herdr` and a fake `uname` first on `PATH` (the real `herdr` is never reachable), and temporary `HOME` and XDG directories: install, update, foreign and unreadable plugin listings, checksums, unsafe archives, install folders, interrupts during the relink, `--keys`, `--uninstall`, a script cut at every byte of its last line, and that the script has no comments |
 | `tests/syntax.rs` | the colours of the Files preview: a real-looking sample of every language, strings and comments left open at the end of a file, Rust lifetimes and nested comments, `#` and `//` inside strings and links, JSX, wide and combining characters, CRLF, empty files, spans that fit their line for any text, and lines of 100,000 characters and files of 512 KB coloured in time |
 | `tests/no_comments.rs` | no comments anywhere in our Rust or Python code, the fuzz targets included |
 
 No test runs the real `gh` or touches the network. The Branches tab takes the
-program to run from `Options::gh`, which only `main` fills from `CODEMAP_GH`.
-Tests pass a path that does not exist (`no_gh()`), or a shell script they
+program to run from `Options::gh`, which `settings::options` fills from
+`CODEMAP_GH`. Tests pass a path that does not exist (`no_gh()`), or a shell script they
 write into a temporary directory (`fake_gh`, `gh_printing` in
 `tests/common/mod.rs`); the pseudo-terminal helper sets `CODEMAP_GH` the same
-way for the binary it starts. No test starts a real application for `o`
-either: view tests only look at the action a key returns, the
-pseudo-terminal helper sets `CODEMAP_OPENER` to a program that does not
-exist, and the test of `o` points it at a script that records its arguments.
+way for the binary it starts. No test starts a real application either: view
+tests only look at the action a key returns, the pseudo-terminal helper sets
+`CODEMAP_OPENER`, `CODEMAP_BROWSER` and `EDITOR` to programs that do not
+exist, and the tests of `o`, of the editor and of every key in the box point
+them at scripts that record their arguments, with `code`, `open`,
+`xdg-open`, `pbcopy`, `wl-copy` and `xclip` put first on `PATH` the same
+way, so no key opens an editor, a browser, GitHub or the file manager, or
+touches your clipboard.
+
+The test of every key in the box rehearses each pane in-process first
+(`tests/common/keys_box.rs`): it presses the listed keys in the box's order,
+tries the ones that did nothing again after keys that did something, opens
+the pane again when a key leaves it, and keeps the screen before and after
+each key. The pseudo-terminal test then puts the repository back as it was
+before the rehearsal, at the same paths, and sends the same keys in the same
+order to the real binary. It sends a key only once the real screen is the
+screen the rehearsal pressed it on, and then waits for the screen the
+rehearsal saw next, for the popup to come back from the editor, for the stub
+a key runs, or for the popup to close; a popup that shows anything else for a
+minute fails with both screens. Everything codeMap takes from its
+environment (the browser, the opener, the editor, `HOME` and the config
+folder, the state folder, `gh`, the theme and the platform's rules) comes
+through `Settings::read` and `settings::options` in `src/settings.rs`: the
+binary passes them its own environment, and the rehearsal passes them the
+very variables the popup is started with (`as_the_popup_reads_it` in
+`tests/common/pty.rs`), so on Linux and on a Mac both take the same path
+for `b`, `o` and every other key, and both write a path under the popup's
+home as `~/`. A question that only one platform asks is answered with `esc`
+in the rehearsal, and so in the popup too. The popup runs with `TZ=UTC` and
+the rehearsal's clock is set to the real time, so dates and ages match.
+Nothing waits on a timer, so a slow machine only makes the test slower:
+`CODEMAP_TEST_SLOW_GIT_MS=400 cargo test --test pty` puts a `git` that sleeps
+400 ms before each command first on the popup's `PATH`. `esc` is sent as
+`CSI 27 u`, which cannot run into the next key as a lone escape byte can.
 
 ### Snapshot tests
 
@@ -127,6 +157,30 @@ cargo test --release --test perf -- --ignored --nocapture        # history of 2,
 CODEMAP_BIN=target/release/codemap \
   cargo test --test pty smoke -- --ignored --nocapture           # codeMap on its own repository
 ```
+
+`drive` in `tests/pty.rs` is a tool for looking at real screens: it starts the
+binary on a pseudo-terminal, presses the keys you name and prints the screen
+as text. Try a change on a repository of your own making with it:
+
+```sh
+DRIVE_ARGS="--view status /tmp/some-repo" DRIVE_SIZE=120x30 DRIVE_QUIET=1 DRIVE_LAST=1 \
+  DRIVE_KEYS='j|<tab>|l|<show>|w|<show>' cargo test --test pty drive -- --ignored --nocapture
+```
+
+`DRIVE_ARGS` are the arguments to `codemap`. `DRIVE_KEYS` are keys between `|`:
+a named key (`<esc>` `<enter>` `<tab>` `<bs>` `<space>` `<up>` `<down>`
+`<left>` `<right>` `<home>` `<end>` `<pgup>` `<pgdn>`, `<C-d>` for any control
+key, `<bar>` for `|`), `<show>` to print the screen there, or text to type.
+`DRIVE_SIZE` is the terminal (`164x34` by default), `DRIVE_PAUSE` how long
+the screen must stay still, at the start and after each key, before it is
+read, in milliseconds (450). `DRIVE_QUIET` prints only at `<show>`
+and after the last key, `DRIVE_LAST` the screen once the popup has ended, and
+the line `===== ended: clean (exit 0)` tells a clean end from an error. A
+variable `DRIVE_ENV_<NAME>` sets `NAME` for the binary. The editor,
+`CODEMAP_OPENER`, `CODEMAP_BROWSER`, `code` and `open` are programs that do
+nothing unless you name others that way, so no key opens anything real. Keys
+that write (`space`, `c`, `x`, `n`, `m`, `D`, `enter` on a branch or a
+worktree) write to the repository you name.
 
 ### Fuzzing
 

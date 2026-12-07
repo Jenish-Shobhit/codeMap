@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use codemap::app::{Options, View};
-use codemap::gh::Gh;
 use codemap::herdr::{self, Client, PaneOpen, PluginContext};
 use codemap::run::{self, Trace};
+use codemap::settings::{self, Settings};
 use codemap::store::Store;
 use codemap::theme::Theme;
 
@@ -19,7 +19,7 @@ usage:
   codemap hook                                               (herdr event hook)
   codemap doctor
 
-keys: ? all keys · q or esc closes
+keys: ? lists the keys of this page · q closes · esc steps back, or closes
 ";
 
 struct Args {
@@ -114,19 +114,15 @@ fn ui(args: Args, t0: Instant) -> i32 {
         None
     };
     let opts = Options {
-        path: args.path,
-        view,
         context,
         client,
-        store: Store::from_env(),
-        theme: Theme::load(),
-        gh: Gh::from_env(),
+        ..settings::options(args.path, view, &settings::of_this_process)
     };
     let trace = Trace {
         enabled: args.trace || std::env::var_os("CODEMAP_TRACE_FILE").is_some(),
         t0,
     };
-    match run::run(opts, trace) {
+    match run::run(opts, Settings::from_env(), trace) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("codemap: {e}");
@@ -191,7 +187,9 @@ fn edit() -> i32 {
     let line = std::env::var(codemap::open::EDIT_LINE_ENV)
         .ok()
         .and_then(|l| l.parse().ok());
-    let Some(mut cmd) = codemap::open::editor_command(std::path::Path::new(&path), line) else {
+    let editor = Settings::from_env().editor;
+    let Some(mut cmd) = codemap::open::editor_command(&editor, std::path::Path::new(&path), line)
+    else {
         eprintln!("codemap edit: no editor to run");
         return 1;
     };
@@ -224,7 +222,7 @@ fn doctor() -> i32 {
     );
     let t = Theme::load();
     println!("theme:          {}", t.name);
-    println!("editor:         {}", codemap::open::editor());
+    println!("editor:         {}", Settings::from_env().editor);
     println!("state dir:      {}", store.root.display());
     let cwd = std::env::current_dir().unwrap_or_default();
     match codemap::git::discover(&cwd) {

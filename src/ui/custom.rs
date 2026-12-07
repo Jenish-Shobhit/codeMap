@@ -201,11 +201,11 @@ fn head(buf: &mut Buffer, body: Rect, t: &Theme, name: &str, rights: &[String]) 
     }
 }
 
-fn path_line(buf: &mut Buffer, body: Rect, t: &Theme, item: &Item) {
+fn path_line(buf: &mut Buffer, body: Rect, t: &Theme, shown: &str) {
     if body.height < 2 {
         return;
     }
-    let path = util::plain_line(&util::tilde(&item.path));
+    let path = util::plain_line(shown);
     put(
         buf,
         body.x,
@@ -232,7 +232,7 @@ fn detail(buf: &mut Buffer, body: Rect, app: &mut App, item: &Item) {
     let width = usize::from(body.width);
     let bottom = body.y + body.height;
     head(buf, body, &t, &item.name, std::slice::from_ref(&item.kind));
-    path_line(buf, body, &t, item);
+    path_line(buf, body, &t, &app.tilde(&item.path));
     let mut y = body.y + TEXT_TOP;
     if let Some(desc) = &item.desc {
         for line in description(desc, width.min(MEASURE)) {
@@ -307,7 +307,7 @@ fn inside(buf: &mut Buffer, body: Rect, app: &mut App, item: &Item) {
     let t = app.theme;
     let wraps = app.custom.wraps();
     let kind = item.kind.clone();
-    path_line(buf, body, &t, item);
+    path_line(buf, body, &t, &app.tilde(&item.path));
     let area = Rect::new(
         body.x,
         body.y + TEXT_TOP.min(body.height),

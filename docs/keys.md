@@ -139,27 +139,51 @@ after the change. The ⌃⌥M binding can stay for the terminals that send it.
 ## Inside a popup
 
 The popup takes every key while it is open: nothing reaches herdr or the agent
-until it closes. Inside a popup keys are named in words, as the `?` list and
-the boxes name them: `enter`, `esc`, `backspace`, `ctrl u`. No line of keys sits at the foot of a popup: `?` lists the
-keys of the page that is open, and says what `tab` does there and what the
-Files marks mean. A line you type, such as a `/` search, a review comment or a
-new branch name, appears on the last row with its own keys while you type.
+until it closes. Inside a popup keys are named in words, as the `?` box and
+the questions name them: `enter`, `esc`, `backspace`, `ctrl u`. No line of
+keys sits at the foot of a popup: `?` opens a box with the keys of the page
+that is open, and only those. A line you type, such as a `/` search, a review
+comment or a new branch name, appears on the last row with its own keys while
+you type.
 
-### Every popup
+The sections below follow the box. Each page lists its own section first, then
+the sections it shares with other pages: [every page](#every-page),
+[git tabs](#git-tabs), [on the selected file](#on-the-selected-file),
+[long lines](#long-lines) and [moving](#moving). A key the box lists works on
+that page, and a plain key it does not list does nothing there; a test
+presses every key of every box to keep it so.
+
+### Every page
 
 | Key | Action |
 | --- | --- |
-| `?` | show the keys of this page; `j` `k` scroll them, `?` `q` `esc` `enter` hide them |
+| `?` | show the keys of this page; `j` `k` scroll the box when it is taller than the popup, `?` `q` `esc` `enter` close it |
 | `q` | close |
 | `esc` | step back, see below; with nothing to step back from, close |
 | `ctrl c` | close, even while you type |
-| `tab` or `shift tab` | in Files, Status, Review and an opened commit: switch between the list and the body |
+| `tab` | in Files, Status, Review and an opened commit: switch between the list and the body; `shift tab` does the same |
 | `p` | inside herdr: pin codeMap as a split that follows the focused pane |
 | `T` | inside herdr: open codeMap in its own tab |
 
 `esc` steps back, in this order: out of an opened commit or a commit diff, out
 of a blame or a file's history, out of a line selection in Review, out of the
-preview in Files or the diff in Status.
+preview in Files, the diff in Status or a file read in Customisations.
+
+`delete` does what `backspace` does wherever `backspace` is listed.
+
+### Git tabs
+
+| Key | Action |
+| --- | --- |
+| `1` | Status |
+| `2` | Review |
+| `3` | History |
+| `4` | Branches |
+| `5` | Worktrees |
+
+These work on every page of the Git popup, a blame and a file's history
+included. The Files popup has one page and no number keys; in the
+Customisations popup `1` to `4` pick the scope.
 
 ### Moving
 
@@ -167,26 +191,22 @@ preview in Files or the diff in Status.
 | --- | --- |
 | `j` or `↓` | down one row |
 | `k` or `↑` | up one row |
-| `ctrl d` / `ctrl u` | down / up 15 rows; 10 in the Customisations list |
+| `ctrl d` / `ctrl u` | down / up 15 rows |
 | `PgDn` / `PgUp` | down / up 30 rows |
 | `g` or `Home` | to the first row |
 | `G` or `End` | to the last row |
-| `space` | in the Files preview, a file read in Customisations and a commit diff in History, a file's history or blame: down 30 rows |
 
-In the Files preview and a file read in Customisations a long line that wraps
-takes several rows, and these keys move by rows, not by lines. In blame they
-move the selected line, however many rows it takes.
+They work in every list and every diff. In the Files preview and a file read
+in Customisations a long line that wraps takes several rows, and these keys
+move by rows, not by lines. In blame they move the selected line, however many
+rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
+and 20 for `PgDn` and `PgUp`.
 
-These work in every list and diff, with three exceptions: the Customisations
-list has no `PgDn` `PgUp`; the file list in Review has only `j` `k` `↑` `↓`,
-`enter`, `l` and `→`; a
-commit diff in a file's history has no `g` `G` `Home` `End`.
+### On the selected file
 
-### On a file
-
-These work on the selected file in Files, Customisations, Status and Review.
-`e`, `E`, `b` and `o` also work in a file's history and in blame. In an
-opened commit, `e`, `E`, `b`, `o`, `L` and `A` work on the chosen file.
+These work on the selected file in Files, Customisations, Status and Review,
+and on the file of a blame or a file's history. In an opened commit they work
+on the chosen file.
 
 | Key | Action |
 | --- | --- |
@@ -199,6 +219,34 @@ opened commit, `e`, `E`, `b`, `o`, `L` and `A` work on the chosen file.
 | `L` | the file's history, following renames; only a file inside the repository |
 | `A` | blame the file as it is in the working tree, on the line `e` would open; only a file inside the repository |
 
+### Long lines
+
+These work on every page that shows code or a diff: the Files preview, a file
+read in Customisations, the diffs of Status, Review, an opened commit and a
+file's history, a blame and the commit of a blamed line.
+
+| Key | Action |
+| --- | --- |
+| `l` or `→` | scroll right, 16 columns |
+| `h` or `←` | scroll left; at the left edge, go back: to the tree in Files, to the list in Customisations, to the file list in Status and Review, else to the page the diff was opened from |
+| `0` / `$` | to the first column / to the end of the longest line on screen |
+| `w` | wrap long lines, or stop wrapping them |
+
+The top line says `columns 17–112` once you scroll sideways, and `wrapped`
+while lines wrap. Line numbers stay where they are, and a muted `…` at either
+end of a line means it goes on that way. While lines wrap, `l`, `0` and `$` do
+nothing and `h` goes back at once.
+
+`w` in a diff wraps every diff until codeMap closes. In the Files preview it
+switches the kind of file you are looking at: Markdown and plain text start
+wrapped, code and configuration do not, and codeMap keeps your choice for
+every file of the same kind until it closes. A wrapped line keeps its number
+on its first row only.
+
+On the lines of a blame `→` opens the line's commit, so only `l` and `h`
+scroll sideways and `←` does nothing; `w` there wraps the blame alone. In the
+commit's diff the arrows scroll as in every diff.
+
 ### Files
 
 | Key | Action |
@@ -210,25 +258,30 @@ opened commit, `e`, `E`, `b`, `o`, `L` and `A` work on the chosen file.
 | `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
 | `a` | the next agent with turns in this repository |
 
-In the preview (`tab`, or `l` on a file):
+### Preview
+
+The preview opens with `tab`, or `l` on a file.
 
 | Key | Action |
 | --- | --- |
-| `l` or `→` | scroll right |
-| `h` or `←` | scroll left; at the left edge, back to the tree |
-| `0` / `$` | to the first column / to the end of the longest line on screen |
-| `w` | wrap long lines, or stop wrapping them |
+| `space` | down 30 rows |
 | `backspace` | back to the tree |
 | `enter` | open the file in the editor at the highlighted line |
 
 The top line of the preview says where you are on its right:
 `lines 106–136 of 439`, `columns 17–114 · lines 176–206 of 318`, or
-`wrapped · lines 1–18 of 143`. A muted `…` at either end of a line means it
-goes on that way. Markdown and plain text start wrapped; code and
-configuration do not. `w` switches the kind of file you are looking at, and
-codeMap keeps that choice for every file of the same kind until it closes.
-A wrapped line keeps its number on its first row only. While lines wrap,
-`l`, `h`, `0` and `$` do not scroll sideways.
+`wrapped · lines 1–18 of 143`.
+
+### Marks
+
+| Mark | Meaning |
+| --- | --- |
+| `M` `A` `D` | modified, added, deleted |
+| `R` `C` `?` | renamed, copied, not tracked yet |
+| `●` | a folder with changes inside |
+| `+` | in the preview, a line that was added |
+
+They count what the header names; `s` switches it.
 
 ### Customisations
 
@@ -236,11 +289,17 @@ A wrapped line keeps its number on its first row only. While lines wrap,
 | --- | --- |
 | `1` `2` `3` `4` | project, global, tools, other agents |
 | `h` `l` or `←` `→` | previous, next scope |
+| `j` `k` or `↓` `↑` | move through the list |
+| `ctrl d` / `ctrl u` | down / up 10 rows |
+| `PgDn` / `PgUp` | down / up 20 rows |
+| `g` or `Home` / `G` or `End` | to the first row / to the last row |
 | `enter` | open the file in the editor |
 | `tab` | step into the selected file to read all of it; `tab` again comes back |
 | `/` | find an entry by name: `↑` `↓` pick, `enter` go, `esc` cancel, `ctrl u` clear |
 
-In the file (`tab`):
+### Reading a file
+
+After `tab` on an entry in Customisations:
 
 | Key | Action |
 | --- | --- |
@@ -248,10 +307,6 @@ In the file (`tab`):
 | `ctrl d` / `ctrl u` | down / up 15 rows |
 | `space` or `PgDn` / `PgUp` | down / up 30 rows |
 | `g` or `Home` / `G` or `End` | to the first line / to the last line |
-| `w` | wrap long lines, or stop wrapping them |
-| `l` or `→` | scroll right while lines do not wrap |
-| `h` or `←` | scroll left; at the left edge, back to the list |
-| `0` / `$` | to the first column / to the end of the longest line on screen |
 | `enter` | open the file in the editor at the highlighted line |
 | `esc` or `backspace` | back to the list |
 
@@ -260,25 +315,15 @@ The top line says where you are on its right: `lines 9–33 of 62`, or
 skill, agent, command and memory files show their text; `tab` on any other
 entry says so.
 
-### Git popup
-
-| Key | Action |
-| --- | --- |
-| `1` | Status |
-| `2` | Review |
-| `3` | History |
-| `4` | Branches |
-| `5` | Worktrees |
-
 ### Status
 
 | Key | Action |
 | --- | --- |
 | `space` | stage the selected file, or unstage it; in the diff, the hunk under the cursor |
-| `l` or `→` | in the list: step into the diff |
 | `]` / `[` | in the diff: next / previous hunk |
 | `c` | open the commit box for what is staged |
 | `x` | discard: see below |
+| `l` or `→` | in the list: step into the diff |
 
 `x` discards what is not staged: the selected file's changes, the hunk under
 the cursor, or an untracked file, which it deletes. It asks first, and only
@@ -310,73 +355,75 @@ In the commit box:
 | `S` | submit the comments through herdr's `agent.prompt` |
 | `s` | what counts as changed: last turn, the agent's session, since `HEAD` |
 | `a` | the next agent with turns in this repository |
+| `enter` or `l` `→` | in the file list: go to the file's diff |
 
-After `P` or `S` the popup closes; a pinned codeMap stays. In the file list
-(`tab`), `j` `k` pick a file and `enter`, `l` or `→` goes to its diff.
+The keys from `]` to `S` work in the diff. In the file list (`tab`) the moving
+keys pick a file. After `P` or `S` the popup closes; a pinned codeMap stays.
 
-### Long lines in a diff
-
-These work in every diff of the Git popup: Status, Review, an opened commit,
-a file's history and blame.
+### History
 
 | Key | Action |
 | --- | --- |
-| `l` or `→` | scroll right, 16 columns |
-| `h` or `←` | scroll left; at the left edge, go back: to the file list in Status and Review, else to the page the diff was opened from |
-| `0` / `$` | to the first column / to the end of the longest line on screen |
-| `w` | wrap long lines, or stop wrapping them, in every diff until codeMap closes |
-
-The top line of a diff says `columns 17–112` once you scroll sideways, and
-`wrapped` while lines wrap. The line numbers stay where they are, and a muted
-`…` at either end of a line means it goes on that way. While lines wrap, `l`,
-`0` and `$` do nothing and `h` goes back at once.
-
-### History and a file's history
-
-| Key | Action |
-| --- | --- |
-| `enter` or `→` | open the selected commit: its files on the left, the chosen file's diff on the right; in a file's history, show what the commit did to the file |
-| `/` | in History: find a commit by the words of its message, its author or the start of its sha; `↑` `↓` pick, `enter` goes there, `esc` goes back to where you were |
-| `a` | in History: all branches, or only the current one; the selected commit stays selected when it is still listed |
+| `enter` or `→` | open the selected commit: its files on the left, the chosen file's diff on the right |
 | `B` | open the commit on GitHub, once a branch on `origin` has it |
 | `y` | copy the commit's full sha |
-| `A` | in a file's history: blame the file |
-| `esc` | in a file's history: back to where `L` was pressed |
+| `/` | find a commit by the words of its message, its author or the start of its sha; `↑` `↓` pick, `enter` goes there, `esc` goes back to where you were |
+| `a` | all branches, or only the current one; the selected commit stays selected when it is still listed |
 
-In an opened commit:
+### In a commit
 
 | Key | Action |
 | --- | --- |
 | `j` `k` | choose a file; once in the diff, scroll it |
-| `tab`, `enter`, `→` or `l` | into the diff; `tab` again goes back to the files |
+| `enter` or `l` `→` | in the files: into the diff (`tab` goes back and forth) |
 | `]` / `[` | next / previous hunk |
 | `space` | down 30 rows of the diff |
-| `backspace` or `esc`, or `h` `←` at the left edge of the diff | back to the history, on the same commit |
+| `backspace` | back to the history, on the same commit |
+| `h` or `←` | in the files: back to the history; in the diff, at its left edge |
+| `B` | open the commit on GitHub |
+| `y` | copy the commit's full sha |
 | `e` `E` `b` `o` | open the chosen file |
 | `L` `A` | the chosen file's history, its blame |
 
-In a file's history, `enter`, `backspace` or `esc` in the diff, or `h` `←` at
-its left edge, go back to the commits.
+### History of a file
+
+`L` on a file opens the commits that changed it.
+
+| Key | Action |
+| --- | --- |
+| `enter` or `→` | show what the selected commit did to the file |
+| `enter` or `backspace` | in that diff: back to the commits; `h` `←` at its left edge too |
+| `space` | in the diff: down 30 rows |
+| `esc` | back to where `L` was pressed; in the diff, back to the commits |
+| `B` | open the commit on GitHub, once a branch on `origin` has it |
+| `y` | copy the commit's full sha |
+| `e` `E` `b` `o` | open the file |
+| `A` | blame the file |
 
 ### Blame
 
 | Key | Action |
 | --- | --- |
 | `enter` or `→` | show what the selected line's commit did to the file, with the line marked |
-| `enter` or `backspace`, or `h` `←` at the left edge | in that diff: back to the same line |
-| `l` / `h` | scroll the lines right / left, 16 columns |
-| `0` / `$` | to the first column / to the end of the longest line on screen |
-| `w` | wrap long lines in blame, or stop wrapping them, until codeMap closes |
 | `B` | open the line's commit on GitHub, once a branch on `origin` has it |
 | `y` | copy the commit's full sha |
 | `L` | the file's history |
-| `esc` | close the commit diff, or else go back to where `A` was pressed |
+| `e` `E` `b` | open the file at the selected line |
+| `o` | open the file in its own application |
+| `esc` | back to where `A` was pressed |
 
-On the lines of a blame `→` opens the commit, so only the letters `l` and `h`
-scroll sideways, and `←` does nothing. `w` there wraps the blame alone, and
-while its lines wrap `l`, `h`, `0` and `$` do nothing. In the commit's diff
-the keys of [long lines in a diff](#long-lines-in-a-diff) work as in every
-diff, the arrows too.
+### In the commit of a line
+
+| Key | Action |
+| --- | --- |
+| `backspace` or `enter` | back to the same line of the blame; `h` `←` at the left edge too |
+| `space` | down 30 rows |
+| `B` | open the commit on GitHub |
+| `y` | copy the commit's full sha |
+| `L` | the file's history |
+| `e` `E` `b` | open the file at the selected line |
+| `o` | open the file in its own application |
+| `esc` | close the diff |
 
 ### Branches
 
@@ -396,8 +443,11 @@ diff, the arrows too.
 | `enter` | show the selected worktree in every tab, and follow the agent working in it |
 | `r` | read the worktrees again |
 | `e` / `E` | open the worktree's folder in the editor / in VS Code |
-| `o` | open the worktree's folder in its own application |
+| `o` | open the worktree's folder in the file manager, by the rule `o` follows everywhere |
 | `y` | copy its path |
+
+A worktree whose folder is missing has nothing to open: `e`, `E` and `o` say so
+on the last row.
 
 A question goes ahead only on a plain `y`; any other key, and any pasted text,
 answers no.

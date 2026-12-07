@@ -52,21 +52,6 @@ pub struct Roots {
 }
 
 impl Roots {
-    pub fn from_env(repo: &Path) -> Roots {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"));
-        Roots {
-            repo: repo.to_path_buf(),
-            home,
-            config,
-        }
-    }
-
     pub fn first_scope(&self) -> Scope {
         if self.repo.join(".claude").is_dir() || self.repo.join("CLAUDE.md").is_file() {
             Scope::Project

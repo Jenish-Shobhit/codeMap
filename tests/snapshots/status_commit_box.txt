@@ -19,15 +19,15 @@
 
                                          ╭─ commit to main ───────────────────────────────────────────────────────────╮
                                          │                                                                            │
-                                         │ subject  fix: count from two                                               │
+                                         │  subject  fix: count from two                                              │
                                          │                                                                            │
-                                         │ body     One was never right.                                              │
+                                         │  body     One was never right.                                             │
                                          │                                                                            │
-                                         │          Counting starts at two.█                                          │
+                                         │           Counting starts at two.█                                         │
                                          │                                                                            │
-                                         │ 1 file staged   +1 −1                                                      │
+                                         │  1 file staged   +1 −1                                                     │
                                          │                                                                            │
-                                         │ enter new line   tab subject   ctrl u clear   esc close, keeps the draft   │
+                                         │  enter new line   tab subject   ctrl u clear   esc close, keeps the draft  │
                                          ╰────────────────────────────────────────────────────────────────────────────╯
 
 

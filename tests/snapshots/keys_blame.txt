@@ -1,0 +1,27 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ blame                                                                │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  enter →          what the line's commit did to the file             │
+│  B                the line's commit on GitHub                        │
+│  y                copy the commit's full sha                         │
+│  L                history of the file                                │
+│  e   E   b        open the file at the selected line                 │
+│  o                open the file in its own application               │
+│  esc              back to where A was pressed                        │
+│                                                                      │
+│ long lines                                                           │
+│  l   h            scroll sideways; → opens the commit                │
+│  0   $            first column, end of the longest line              │
+│  w                wrap long lines, or unwrap                         │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

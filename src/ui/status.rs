@@ -41,7 +41,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
-        let text = format!("not a git repository · {}", util::tilde(&app.root));
+        let text = format!("not a git repository · {}", app.tilde(&app.root));
         return Some((text, t.modified));
     }
     if !app.repo_known || !app.status.loaded {
@@ -381,6 +381,10 @@ fn branch_line(app: &App, t: &Theme) -> Line<'static> {
             format!("{} · gone", parts::shown(&up.name)),
             style(t.modified, bg),
         ),
+        Some(up) if up.ahead == 0 && up.behind == 0 => line
+            .push("in step", style(t.muted, bg))
+            .push("  ", style(t.text, bg))
+            .push(parts::shown(&up.name), style(t.muted, bg)),
         Some(up) => line
             .push(format!("↑{}", up.ahead), style(t.add, bg))
             .push(" ", style(t.text, bg))

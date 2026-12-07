@@ -1,0 +1,20 @@
+╭─ keys ───────────────────────────────────────────────────────────────╮
+│ every page                                                           │
+│  ?   q   esc      this list, close, step back                        │
+│  ctrl c           close, even while typing                           │
+│  p   T            pin beside the agent, open in a tab                │
+│                                                                      │
+│ history                                                              │
+│  1 2 3 4 5        status, review, history, branches, worktrees       │
+│  enter →          open the commit: its files and their diffs         │
+│  B                open the commit on GitHub                          │
+│  y                copy the full sha                                  │
+│  /                find a commit by words, author or sha              │
+│  a                all branches, or only this one                     │
+│                                                                      │
+│ moving                                                               │
+│  j ↓   k ↑        down, up one row                                   │
+│  ctrl d  ctrl u   down, up 15 rows                                   │
+│  PgDn  PgUp       down, up 30 rows                                   │
+│  g Home  G End    first row, last row                                │
+╰──────────────────────────────────────────────────────────────────────╯

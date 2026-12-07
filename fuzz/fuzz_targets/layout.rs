@@ -19,7 +19,10 @@ fn runs_fit(row: &Row, width: usize, line: &str) {
         assert!(!run.text.is_empty(), "{line:?} {row:?}");
         column = run.column + run.width;
     }
-    assert!(width == 0 || row.end() <= width, "{line:?} in {width}: {row:?}");
+    assert!(
+        width == 0 || row.end() <= width,
+        "{line:?} in {width}: {row:?}"
+    );
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -34,16 +37,25 @@ fuzz_target!(|data: &[u8]| {
     let from = usize::from(f) * total.max(1) / 255;
     let shown = cut(&line, &spans, from, width);
     let room = width - usize::from(shown.more_after && width > 0);
-    assert!(shown.end() <= room, "{line:?} from {from} in {width}: {shown:?}");
+    assert!(
+        shown.end() <= room,
+        "{line:?} from {from} in {width}: {shown:?}"
+    );
     assert!(from > 0 || !shown.more_before, "{line:?} {shown:?}");
     runs_fit(&shown, width, &line);
-    assert_eq!(rows(&line, &spans, width, Fit::From(from)), vec![shown.clone()]);
+    assert_eq!(
+        rows(&line, &spans, width, Fit::From(from)),
+        vec![shown.clone()]
+    );
 
     let ranges = wrap_ranges(&line, width);
     assert!(!ranges.is_empty(), "{line:?}");
     let mut last = 0;
     for range in &ranges {
-        assert!(range.start >= last && range.end <= line.len(), "{line:?} {ranges:?}");
+        assert!(
+            range.start >= last && range.end <= line.len(),
+            "{line:?} {ranges:?}"
+        );
         assert!(line.is_char_boundary(range.start) && line.is_char_boundary(range.end));
         last = range.end;
         runs_fit(&piece(&line, &spans, range.clone(), width), width, &line);

@@ -9,7 +9,7 @@ use crate::ask::Ask;
 use crate::blame::BlamePage;
 use crate::branches::{BranchesState, Pulls};
 use crate::commit::CommitBox;
-use crate::custom::{self, CustomState, Group, Roots};
+use crate::custom::{self, CustomState, Group};
 use crate::files::{Counted, Entry, FilesState, MAX_FILES};
 use crate::gh::{Gh, PullRequests};
 use crate::git::blame::BlameRead;
@@ -19,6 +19,7 @@ use crate::git::{self, graph, Commit, FileCommit, FileDiff, GraphRow, LineKind, 
 use crate::herdr::{Client, PluginContext};
 use crate::history::{FileHistory, Find};
 use crate::paint::Paint;
+use crate::settings::Settings;
 use crate::sideways::Sideways;
 use crate::status::StatusState;
 use crate::store::{Comment, PaneState, Reviews, Store};
@@ -407,7 +408,6 @@ pub struct App {
     pub branches: BranchesState,
     pub worktrees: WorktreesState,
     pub gh: Gh,
-    pub browser: crate::open::Browser,
     pub reviews: Reviews,
     pub drafts: Vec<Comment>,
     pub input: Option<Input>,
@@ -418,6 +418,7 @@ pub struct App {
     pub started: Instant,
     pub first_paint_ms: Option<f64>,
     pub pinned: bool,
+    pub settings: Settings,
     pub repaint: bool,
     pub paint: RefCell<Paint>,
     pub sideways: Sideways,
@@ -429,6 +430,10 @@ pub struct App {
 
 impl App {
     pub fn new(opts: Options) -> App {
+        App::with_settings(opts, Settings::from_env())
+    }
+
+    pub fn with_settings(opts: Options, settings: Settings) -> App {
         let (tx, rx) = mpsc::channel();
         let agent = opts.context.as_ref().map(AgentInfo::from_context);
         let root = opts
@@ -490,7 +495,6 @@ impl App {
             branches: BranchesState::default(),
             worktrees: WorktreesState::default(),
             gh: opts.gh,
-            browser: crate::open::browser_to_use(),
             reviews: Reviews::default(),
             drafts: Vec::new(),
             input: None,
@@ -500,7 +504,8 @@ impl App {
             outcome: None,
             started: Instant::now(),
             first_paint_ms: None,
-            pinned: false,
+            pinned: settings.pinned,
+            settings,
             repaint: false,
             paint: RefCell::default(),
             sideways: Sideways::default(),
@@ -511,8 +516,12 @@ impl App {
         }
     }
 
+    pub fn tilde(&self, path: &std::path::Path) -> String {
+        self.settings.tilde(path)
+    }
+
     fn successor(&self, root: PathBuf, context: Option<PluginContext>) -> App {
-        let mut next = App::new(Options {
+        let options = Options {
             path: Some(root),
             view: self.view,
             context,
@@ -520,7 +529,8 @@ impl App {
             store: self.store.clone(),
             theme: self.theme,
             gh: self.gh.clone(),
-        });
+        };
+        let mut next = App::with_settings(options, self.settings.clone());
         next.pinned = self.pinned;
         next.sync = self.sync;
         next
@@ -758,7 +768,7 @@ impl App {
             .custom
             .roots
             .clone()
-            .unwrap_or_else(|| Roots::from_env(&self.root));
+            .unwrap_or_else(|| self.settings.roots(&self.root));
         self.custom.roots = Some(roots.clone());
         self.spawn(move |tx| {
             let scanned = custom::Scope::ALL

@@ -46,7 +46,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
-        let text = format!("not a git repository · {}", util::tilde(&app.root));
+        let text = format!("not a git repository · {}", app.tilde(&app.root));
         return Some((text, t.modified));
     }
     if !app.worktrees.loaded {
@@ -91,6 +91,7 @@ fn path_line(
     selected: bool,
     width: usize,
     t: &Theme,
+    home: Option<&std::path::Path>,
 ) -> Line<'static> {
     let bg = if selected { t.active_row } else { t.rail };
     let path = if selected {
@@ -100,10 +101,10 @@ fn path_line(
     };
     let mark = if shown { "● " } else { "  " };
     let room = width.saturating_sub(util::width(mark));
-    Line::new()
-        .bg(bg)
-        .push(mark, style(t.add, bg))
-        .push(util::truncate_left(&shown_path(&checkout.path), room), path)
+    Line::new().bg(bg).push(mark, style(t.add, bg)).push(
+        util::truncate_left(&shown_path(&checkout.path, home), room),
+        path,
+    )
 }
 
 pub fn steady_color(name: &str, t: &Theme) -> Color {
@@ -210,7 +211,8 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
     for (i, entry) in state.entries.iter().enumerate().skip(top).take(fit.max(1)) {
         let selected = i == state.sel;
         let shown = app.shows(&entry.checkout);
-        rail.line(path_line(&entry.checkout, shown, selected, width, &t));
+        let home = app.settings.home.as_deref();
+        rail.line(path_line(&entry.checkout, shown, selected, width, &t, home));
         rail.line(detail_line(state, entry, shown, selected, width, &t));
     }
     top
@@ -226,7 +228,7 @@ fn standing(app: &App, checkout: &Checkout, t: &Theme) -> Line<'static> {
         return Line::new().push(said, style(t.modified, t.body));
     }
     if !app.shows(checkout) {
-        return muted("⏎ shows this worktree in every tab", t);
+        return muted("enter shows this worktree in every tab", t);
     }
     let said = if app.worktrees.entries.len() == 1 {
         "every tab shows this worktree · the repository has no other"
@@ -473,7 +475,10 @@ fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
     let t = app.theme;
     let checkout = &entry.checkout;
     let width = body.width as usize;
-    let path = util::truncate_left(&shown_path(&checkout.path), width);
+    let path = util::truncate_left(
+        &shown_path(&checkout.path, app.settings.home.as_deref()),
+        width,
+    );
     let mut lines = vec![
         Line::new().push(path, bold(style(t.text, t.body))),
         standing(app, checkout, &t),

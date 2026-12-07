@@ -311,7 +311,7 @@ impl App {
         let Some(selected) = self.branches.selected() else {
             return;
         };
-        match branch::deletion(&self.root, &selected.name) {
+        match branch::deletion(&self.root, &selected.name, self.settings.home.as_deref()) {
             Ok(deletion) => self.confirm = Some(Ask::Delete(deletion)),
             Err(e) => self.message = Some(told(&e.0)),
         }
@@ -319,7 +319,8 @@ impl App {
 
     pub(crate) fn delete(&mut self, asked: &Deletion) {
         let done = format!("deleted {} (was {})", asked.branch, short_sha(&asked.tip));
-        let result = branch::delete(&self.root, asked).map(|()| done);
+        let home = self.settings.home.as_deref();
+        let result = branch::delete(&self.root, asked, home).map(|()| done);
         self.after_branch_write(None, result);
     }
 

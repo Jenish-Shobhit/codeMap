@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -48,7 +50,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
 fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
-        let text = format!("not a git repository · {}", util::tilde(&app.root));
+        let text = format!("not a git repository · {}", app.tilde(&app.root));
         return Some((text, t.modified));
     }
     if !app.repo_known || !app.branches.loaded {
@@ -364,7 +366,7 @@ fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
     Line::new().push(text, style(t.muted, t.body))
 }
 
-fn heading(branch: &Branch, width: usize, t: &Theme) -> Line<'static> {
+fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Line<'static> {
     let name = Line::new().push(parts::shown(&branch.name), bold(style(t.text, t.body)));
     if branch.current {
         return name.push("   current branch", style(t.muted, t.body));
@@ -375,7 +377,7 @@ fn heading(branch: &Branch, width: usize, t: &Theme) -> Line<'static> {
     let said = "   checked out in ";
     let room = width.saturating_sub(name.width() + util::width(said));
     name.push(said, style(t.modified, t.body)).push(
-        util::truncate_left(&parts::shown(&util::tilde(path)), room),
+        util::truncate_left(&parts::shown(&util::tilde(path, home)), room),
         style(t.modified, t.body),
     )
 }
@@ -657,7 +659,7 @@ fn detail(app: &App, branch: &Branch, body: Rect) -> Vec<Line<'static>> {
     let width = body.width as usize;
     let now = util::now_unix();
     let mut lines = vec![
-        heading(branch, width, &t),
+        heading(branch, width, &t, app.settings.home.as_deref()),
         Line::new(),
         upstream_line(branch, &t),
     ];

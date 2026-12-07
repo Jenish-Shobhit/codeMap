@@ -106,16 +106,18 @@ at every worktree, its agents and its last commit.
 | `?` | everywhere | list the keys of this page; `j` `k` scroll them |
 | `q` or Escape | everywhere | close; Escape first steps back out of a diff, a blame or a file's history |
 | `j` `k` | everywhere | move |
-| `tab` | Files, Status, Review, a commit | switch between the list and the body |
-| `/` | Files, History | find a file, find a commit |
+| `tab` | Files, Customisations, Status, Review, a commit | switch between the list and the body |
+| `/` | Files, Customisations, History | find a file, an entry, a commit |
 | `e` | on a file | open it in your editor, beside the agent |
-| `o` | on a file or folder | open it in its own application; asks first for anything the system might run |
-| `h` `l` `w` | Files preview, every diff | scroll sideways, wrap long lines |
+| `o` | on a file, folder or worktree | open it in its own application; asks first for anything the system might run |
+| `h` `l` `w` | wherever there is code or a diff | scroll sideways, wrap long lines |
 | `1` to `5` | Git | status, review, history, branches, worktrees |
+| `1` to `4` | Customisations | project, global, tools, other agents |
 | `space` / `c` | Status | stage or unstage / commit what is staged |
 | `v` `c` `P` | Review | select lines, comment, type the comments into the agent's prompt |
 
-[Keys](docs/keys.md#inside-a-popup) has every key.
+[Keys](docs/keys.md#inside-a-popup) has every key, page by page, as the `?`
+list shows them.
 
 ## What it writes
 

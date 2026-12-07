@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use crate::app::{App, Location, Options};
 use crate::herdr::{self, PaneOpen};
 use crate::keys::{self, Action};
 use crate::open::{self, Opener};
+use crate::settings::Settings;
 
 pub struct Trace {
     pub enabled: bool,
@@ -41,11 +43,10 @@ fn enter() -> io::Result<()> {
     Ok(())
 }
 
-pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
+pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
     let t_setup = trace.t0.elapsed();
-    let mut app = App::new(opts);
+    let mut app = App::with_settings(opts, settings);
     app.started = trace.t0;
-    app.pinned = std::env::var("CODEMAP_PINNED").is_ok_and(|v| v == "1");
     app.start();
 
     let default_hook = std::panic::take_hook();
@@ -109,8 +110,10 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
                             }
                         }
                         None => {
-                            let edited =
-                                lend_the_terminal(&mut terminal, || edit_here(&path, at.line))?;
+                            let editor = app.settings.editor.clone();
+                            let edited = lend_the_terminal(&mut terminal, || {
+                                edit_here(&editor, &path, at.line)
+                            })?;
                             app.message = edited.err();
                         }
                     }
@@ -124,17 +127,19 @@ pub fn run(opts: Options, trace: Trace) -> io::Result<i32> {
                     dirty = true;
                 }
                 Action::OwnApp(path) => {
-                    app.message = Some(match open::own_application(&path) {
+                    app.message = Some(match open::own_application(&path, &app.settings.opener) {
                         Ok(done) => done,
                         Err(e) => e,
                     });
                     dirty = true;
                 }
                 Action::Browse(page) => {
-                    app.message = Some(match open::web_page(&page) {
-                        Ok(done) => done,
-                        Err(e) => e,
-                    });
+                    app.message = Some(
+                        match open::web_page(&page, app.settings.platform.opener()) {
+                            Ok(done) => done,
+                            Err(e) => e,
+                        },
+                    );
                     dirty = true;
                 }
                 Action::Copy(text) => {
@@ -281,12 +286,60 @@ where
     Ok(outcome)
 }
 
-fn edit_here(path: &Path, line: Option<u32>) -> Result<(), String> {
-    let Some(mut editor) = open::editor_command(path, line) else {
+fn edit_here(editor: &str, path: &Path, line: Option<u32>) -> Result<(), String> {
+    let Some(editor) = open::editor_command(editor, path, line) else {
         return Err("there is no editor to run".into());
     };
     let program = editor.get_program().to_string_lossy().into_owned();
-    editor_outcome(&program, editor.status())
+    editor_outcome(&program, wait_deaf_to_the_keyboard(editor))
+}
+
+struct KeyboardSignalsIgnored {
+    interrupt: libc::sighandler_t,
+    quit: libc::sighandler_t,
+}
+
+impl KeyboardSignalsIgnored {
+    fn now() -> Self {
+        let ignore = libc::SIG_IGN;
+        let (interrupt, quit) = unsafe {
+            (
+                libc::signal(libc::SIGINT, ignore),
+                libc::signal(libc::SIGQUIT, ignore),
+            )
+        };
+        KeyboardSignalsIgnored { interrupt, quit }
+    }
+
+    fn heard_as_before_by(&self, program: &mut std::process::Command) {
+        let as_before = |was| match was == libc::SIG_IGN {
+            true => libc::SIG_IGN,
+            false => libc::SIG_DFL,
+        };
+        let (interrupt, quit) = (as_before(self.interrupt), as_before(self.quit));
+        unsafe {
+            program.pre_exec(move || {
+                libc::signal(libc::SIGINT, interrupt);
+                libc::signal(libc::SIGQUIT, quit);
+                Ok(())
+            });
+        }
+    }
+}
+
+impl Drop for KeyboardSignalsIgnored {
+    fn drop(&mut self) {
+        unsafe {
+            libc::signal(libc::SIGINT, self.interrupt);
+            libc::signal(libc::SIGQUIT, self.quit);
+        }
+    }
+}
+
+fn wait_deaf_to_the_keyboard(mut program: std::process::Command) -> io::Result<ExitStatus> {
+    let while_it_runs = KeyboardSignalsIgnored::now();
+    while_it_runs.heard_as_before_by(&mut program);
+    program.spawn()?.wait()
 }
 
 fn editor_outcome(program: &str, ran: io::Result<ExitStatus>) -> Result<(), String> {
@@ -317,13 +370,14 @@ fn open_outside(app: &App, opener: Opener, at: &Location) -> Result<String, Stri
     let path = app.root.join(&at.path);
     match opener {
         Opener::VsCode => open::vscode(&path, at.line),
-        Opener::Browser => open::browser(&path, &app.browser),
+        Opener::Browser => open::browser(&path, &app.settings.browser),
         Opener::GitHub => {
             let repo = app.repo.as_ref().ok_or("not a git repository")?;
             let inside = path
                 .strip_prefix(&app.root)
                 .map_err(|_| "this file is not in the repository")?;
-            open::github(repo, &inside.to_string_lossy(), at.dir, at.line)
+            let opener = app.settings.platform.opener();
+            open::github(repo, &inside.to_string_lossy(), at.dir, at.line, opener)
         }
     }
 }

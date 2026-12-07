@@ -4,7 +4,12 @@ use codemap::app::{App, ChangeSet, Focus, InputKind, Location, Msg, Options, Sco
 use codemap::custom::Scope as CustomScope;
 use codemap::keys::{self, Action};
 use codemap::open::{Browser, Opener};
+use codemap::settings::{Platform, Settings};
 use codemap::ui;
+use common::keys_box::{
+    every_listed_key_does_something, keys_the_box_does_not_list_do_nothing, the_box_is_exact,
+    Pressed, Step, KEYS_H, KEYS_W,
+};
 use common::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
@@ -14,7 +19,13 @@ use ratatui::Terminal;
 const W: u16 = 160;
 const H: u16 = 50;
 
+fn new_app(options: Options) -> App {
+    codemap::util::freeze_time(NOW);
+    App::new(options)
+}
+
 fn draw(app: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    codemap::util::freeze_time(NOW);
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| ui::render(f, app)).unwrap();
     terminal.backend().buffer().clone()
@@ -720,7 +731,7 @@ fn not_a_git_repo_state() {
     let t = TempDir::new("plain");
     let state = TempDir::new("plain-state");
     write(t.path(), "tool.py", "def run():\n    return 1\n");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(t.path().to_path_buf()),
         view: View::Changes,
         context: None,
@@ -749,7 +760,7 @@ fn empty_repo_state() {
     let state = TempDir::new("empty-state");
     git(t.path(), &["init", "-q"]);
     write(t.path(), "first.py", "def hello():\n    print('hi')\n");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(t.path().to_path_buf()),
         view: View::Changes,
         context: None,
@@ -801,7 +812,7 @@ fn an_empty_review_names_the_commit_head_is_on_not_the_newest_of_any_branch() {
 fn loading_state_paints_the_frame_first() {
     let pm = panemorph_repo();
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(pm.root.clone()),
         view: View::Changes,
         context: Some(agent_context()),
@@ -999,7 +1010,7 @@ fn files_view_opens_on_the_first_changed_file() {
             }
         )
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -1312,7 +1323,7 @@ struct RailCell {
 
 fn rail_position(app: &mut App, shown: &str) -> (ratatui::buffer::Buffer, u16, u16, u16) {
     let buf = draw(app, W, H);
-    let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
+    let rail = ui::page_areas(buf.area, app).rail;
     let frame = ui::buffer_text(&buf);
     let (row, column) = frame
         .lines()
@@ -2398,7 +2409,7 @@ fn status_repo() -> PmRepo {
 
 fn app_at(root: &std::path::Path, state: &TempDir, view: View) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(root.to_path_buf()),
         view,
         context: None,
@@ -2417,6 +2428,27 @@ fn at(path: &str, line: Option<u32>) -> Location {
         line,
         dir: false,
     }
+}
+
+#[test]
+fn the_status_block_says_in_step_when_the_branch_is_level_with_its_upstream() {
+    let remoted = repo_with_origin();
+    let state = TempDir::new("in-step-state");
+    let root = remoted.root.as_path();
+    let mut app = app_at(root, &state, View::Status);
+    let t = text(&mut app);
+    assert!(t.contains(" main   in step  origin/main"), "{t}");
+    assert!(!t.contains("↑0"), "{t}");
+    assert_eq!(
+        cell_at(&mut app, "in step  origin").map(|(fg, _, _)| fg),
+        Some(dracula().muted)
+    );
+
+    commit_file(root, "app.py", "x = 2\n", "feat: one step ahead");
+    let mut app = app_at(root, &state, View::Status);
+    let t = text(&mut app);
+    assert!(t.contains(" main   ↑1 ↓0  origin/main"), "{t}");
+    assert!(!t.contains("in step"), "{t}");
 }
 
 #[test]
@@ -2603,7 +2635,7 @@ fn status_opens_the_selected_file_at_the_first_change_of_the_shown_diff() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, staged.clone())
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, staged.clone())
@@ -2664,7 +2696,7 @@ fn only_the_git_popup_reads_the_status() {
 #[test]
 fn status_loading_state() {
     let pm = status_repo();
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(pm.root.clone()),
         view: View::Status,
         context: Some(agent_context()),
@@ -2871,7 +2903,7 @@ fn work_repo() -> (TempDir, TempDir) {
 
 fn work_app(root: &std::path::Path, state: &TempDir) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(root.to_path_buf()),
         view: View::Status,
         context: Some(agent_context()),
@@ -3937,7 +3969,7 @@ fn git_options(
 
 fn loaded(options: Options) -> App {
     codemap::util::freeze_time(NOW);
-    let mut app = App::new(options);
+    let mut app = new_app(options);
     app.load_blocking();
     app
 }
@@ -4254,7 +4286,7 @@ fn branches_selection_moves_and_stops_at_both_ends() {
         text(app).contains("no commits that main does not have"),
         "the detail follows the selection"
     );
-    assert_eq!(key(app, KeyCode::Tab), Action::Redraw);
+    assert_eq!(key(app, KeyCode::Tab), Action::None);
     assert_eq!(on_branch(app), "merged");
     assert_eq!(key(app, KeyCode::Char('s')), Action::None);
     assert_eq!(key(app, KeyCode::Esc), Action::Quit);
@@ -4422,7 +4454,7 @@ fn a_worktree_fits_60_by_12_and_40_by_8() {
 fn branches_loading_state() {
     let remoted = branches_repo();
     let state = TempDir::new("branches-loading-state");
-    let mut app = App::new(git_options(&remoted.root, &state, View::Branches, no_gh()));
+    let mut app = new_app(git_options(&remoted.root, &state, View::Branches, no_gh()));
     let t = text(&mut app);
     assert!(t.contains(" status   review   history   branches "), "{t}");
     assert!(t.contains("reading branches…"), "{t}");
@@ -5294,7 +5326,7 @@ fn gh_runs_once_and_only_when_the_branches_tab_is_first_shown() {
     assert_eq!(runs(bin.path()), 1, "once for the popup");
     assert!(text(&mut app).contains("#14 ✓"), "and it is kept");
 
-    let mut direct = App::new(git_options(p, &state, View::Branches, gh));
+    let mut direct = new_app(git_options(p, &state, View::Branches, gh));
     text(&mut direct);
     assert_eq!(runs(bin.path()), 1);
     direct.load_blocking();
@@ -5752,7 +5784,7 @@ fn worktrees_view_lists_each_worktree_its_agents_and_its_changes() {
     let t = rail_and_body(app, &base);
     for needle in [
         " ● <tmp>/work",
-        "⏎ shows this worktree in every tab",
+        "enter shows this worktree in every tab",
         "branch        docs",
         "upstream      origin/docs · 1 commit ahead",
         "agents        ○ pi     idle",
@@ -5797,11 +5829,16 @@ fn a_detached_a_locked_and_a_missing_worktree_say_so_in_words() {
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
-    for absent in ["staged ·", "⏎ show", "working tree clean"] {
+    for absent in ["staged ·", "enter show", "working tree clean"] {
         assert!(!t.contains(absent), "{absent:?} for a missing folder\n{t}");
     }
-    for nothing_to_open in ['e', 'E'] {
-        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::None);
+    for nothing_to_open in ['e', 'E', 'o'] {
+        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::Redraw);
+        let said = app.message.clone().unwrap_or_default();
+        assert!(
+            said.ends_with("/gone is missing · nothing to open"),
+            "{said}"
+        );
     }
     assert_eq!(
         colour_at(app, "the folder is missing"),
@@ -5841,7 +5878,7 @@ fn worktrees_selection_moves_and_stops_at_both_ends() {
     assert_eq!(on_worktree(app), repo.pinned);
     key(app, KeyCode::PageUp);
     assert_eq!(on_worktree(app), repo.main);
-    assert_eq!(key(app, KeyCode::Tab), Action::Redraw);
+    assert_eq!(key(app, KeyCode::Tab), Action::None);
     assert_eq!(app.focus(), Focus::Rail, "one list, nothing to step into");
     assert_eq!(key(app, KeyCode::Char('x')), Action::None);
 }
@@ -5878,7 +5915,7 @@ fn a_short_rail_scrolls_with_the_selected_worktree() {
 fn worktrees_loading_state() {
     let repo = worktrees_repo();
     let state = TempDir::new("worktrees-loading-state");
-    let mut app = App::new(git_options(&repo.main, &state, View::Worktrees, no_gh()));
+    let mut app = new_app(git_options(&repo.main, &state, View::Worktrees, no_gh()));
     let t = text(&mut app);
     assert!(
         t.contains(" status   review   history   branches   worktrees "),
@@ -6123,6 +6160,62 @@ fn r_reads_the_worktrees_again_without_leaving_the_tab() {
     assert!(app.worktrees.loaded, "the list stays while it is read");
     let summary = docs_summary(app, repo);
     assert!(summary.contains("3 files +6"), "{summary}");
+    assert_eq!(app.message.as_deref(), Some("read 4 worktrees again"));
+}
+
+#[test]
+fn delete_steps_back_wherever_backspace_does() {
+    let repo = keys_repo();
+    let mut files = keys_app(&repo, View::Files);
+    files.select_path(LONG_SOURCE);
+    key(&mut files, KeyCode::Tab);
+    assert_eq!(files.files.focus, Focus::Body);
+    assert_eq!(key(&mut files, KeyCode::Delete), Action::Redraw);
+    assert_eq!(files.files.focus, Focus::Rail);
+
+    let mut commit = keys_commit_open(&repo);
+    key(&mut commit, KeyCode::Delete);
+    assert!(!commit.commit_is_open());
+
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-delete-state");
+    let mut custom = custom_app(&roots, state.path());
+    key(&mut custom, KeyCode::Tab);
+    assert!(custom.custom.inside);
+    key(&mut custom, KeyCode::Delete);
+    assert!(!custom.custom.inside);
+}
+
+#[test]
+fn digits_do_nothing_in_the_files_popup_which_has_one_tab() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::Files);
+    app.select_path(LONG_SOURCE);
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.page(), View::Blame);
+    for digit in '1'..='9' {
+        assert_eq!(key(&mut app, KeyCode::Char(digit)), Action::None);
+        assert_eq!(app.page(), View::Blame);
+    }
+}
+
+#[test]
+fn the_moving_keys_move_through_the_file_list_of_review() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::Changes);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.changes.focus, Focus::Rail);
+    let last = app.diffs.len() - 1;
+    assert!(last >= 2, "{last}");
+    key(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.changes.file, last);
+    key(&mut app, KeyCode::Home);
+    assert_eq!(app.changes.file, 0);
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.changes.file, last);
+    ctrl(&mut app, 'u');
+    assert_eq!(app.changes.file, 0);
+    assert_eq!(app.changes.focus, Focus::Rail);
 }
 
 #[test]
@@ -6280,7 +6373,7 @@ fn the_list_stays_on_screen_while_the_worktree_jumped_to_is_read() {
         agents_known: true,
     };
     let state = TempDir::new("worktrees-carried-state");
-    let mut arriving = App::new(git_options(
+    let mut arriving = new_app(git_options(
         &tab.repo.docs,
         &state,
         View::Worktrees,
@@ -6477,8 +6570,17 @@ fn a_worktree_whose_folder_is_missing_cannot_be_shown() {
     assert_eq!(on_worktree(app), gone);
     assert_eq!(app.worktrees.asks, 1, "nothing was read again");
     assert!(text(app).contains("/gone is missing · nothing to show"));
-    for nothing in ['e', 'E', 'b', 'B'] {
-        assert_eq!(key(app, KeyCode::Char(nothing)), Action::None);
+    for nothing_to_open in ['e', 'E', 'o'] {
+        assert_eq!(key(app, KeyCode::Char(nothing_to_open)), Action::Redraw);
+        let said = app.message.clone().unwrap_or_default();
+        assert!(
+            said.ends_with("/gone is missing · nothing to open"),
+            "{said}"
+        );
+    }
+    app.message = None;
+    for not_on_this_tab in ['b', 'B'] {
+        assert_eq!(key(app, KeyCode::Char(not_on_this_tab)), Action::None);
     }
     assert_eq!(
         key(app, KeyCode::Char('y')),
@@ -6488,7 +6590,7 @@ fn a_worktree_whose_folder_is_missing_cannot_be_shown() {
 
     let pinned = tab.repo.pinned.clone();
     select_worktree(app, &pinned);
-    assert!(text(app).contains("⏎ shows this worktree in every tab"));
+    assert!(text(app).contains("enter shows this worktree in every tab"));
     std::fs::remove_dir_all(&pinned).unwrap();
     key(app, KeyCode::Enter);
     let said = app.message.clone().unwrap();
@@ -6954,7 +7056,7 @@ fn shift_b_opens_the_commit_on_github_only_when_origin_has_it() {
         key(&mut files, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("app.py", None))
     );
-    files.browser = a_browser();
+    files.settings.browser = a_browser();
     assert_eq!(
         key(&mut files, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("app.py", None))
@@ -7311,7 +7413,7 @@ fn a_in_the_status_tab_blames_the_working_tree_file_and_escape_comes_back() {
         key(&mut app, KeyCode::Char('E')),
         Action::Open(Opener::VsCode, at("src/main.rs", Some(3)))
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert_eq!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, at("src/main.rs", Some(3)))
@@ -8889,6 +8991,252 @@ fn the_keys_box_names_every_key_the_hint_lines_named() {
     );
 }
 
+fn keys_app(repo: &KeysRepo, view: View) -> App {
+    loaded(Options {
+        context: None,
+        ..git_options(&repo.root, &repo.state, view, no_gh())
+    })
+}
+
+fn keys_status_on_the_long_source(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::Status);
+    let staged = app.status.staged.iter().any(|f| f.path == LONG_SOURCE);
+    select(&mut app, LONG_SOURCE, staged);
+    app
+}
+
+fn keys_review_on_a_comment(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::Changes);
+    if app.drafts.is_empty() {
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Char('c'));
+        chars(&mut app, "check this line");
+        key(&mut app, KeyCode::Enter);
+    }
+    let rows = app.change_rows(app.changes.file);
+    app.changes.row = rows
+        .iter()
+        .position(|row| matches!(row, codemap::app::CRow::Comment(_)))
+        .expect("a comment row");
+    app
+}
+
+#[test]
+fn the_keys_box_of_files_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("files, the tree", &|| keys_app(&repo, View::Files));
+    the_box_is_exact("files, the preview", &|| {
+        let mut app = keys_app(&repo, View::Files);
+        app.select_path(LONG_SOURCE);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.files.focus, Focus::Body);
+        app
+    });
+    let on_the_long_source = || {
+        let mut app = keys_app(&repo, View::Files);
+        app.select_path(LONG_SOURCE);
+        app
+    };
+    the_box_is_exact("files, blame", &|| {
+        opened_with(on_the_long_source(), 'A', View::Blame)
+    });
+    the_box_is_exact("files, history of a file", &|| {
+        opened_with(on_the_long_source(), 'L', View::History)
+    });
+}
+
+fn opened_with(mut app: App, pressed: char, page: View) -> App {
+    key(&mut app, KeyCode::Char(pressed));
+    assert_eq!(app.page(), page, "{:?}", app.message);
+    app
+}
+
+#[test]
+fn the_keys_box_of_customisations_is_exact() {
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-state");
+    the_box_is_exact("customisations, the list", &|| {
+        custom_app(&roots, state.path())
+    });
+    the_box_is_exact("customisations, a file", &|| {
+        let mut app = custom_app(&roots, state.path());
+        key(&mut app, KeyCode::Tab);
+        assert!(app.custom.inside, "{:?}", app.message);
+        app
+    });
+    the_box_is_exact("customisations, blame", &|| {
+        opened_with(custom_app(&roots, state.path()), 'A', View::Blame)
+    });
+    the_box_is_exact("customisations, history of a file", &|| {
+        opened_with(custom_app(&roots, state.path()), 'L', View::History)
+    });
+}
+
+#[test]
+fn the_keys_box_of_status_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("status, the list", &|| keys_app(&repo, View::Status));
+    the_box_is_exact("status, the diff", &|| {
+        let mut app = keys_status_on_the_long_source(&repo);
+        key(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.status.focus, Focus::Body);
+        app
+    });
+}
+
+#[test]
+fn the_keys_box_of_review_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("review, the diff", &|| {
+        let app = keys_review_on_a_comment(&repo);
+        assert_eq!(app.changes.focus, Focus::Body);
+        app
+    });
+    the_box_is_exact("review, the file list", &|| {
+        let mut app = keys_app(&repo, View::Changes);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.changes.focus, Focus::Rail);
+        app
+    });
+}
+
+fn keys_commit_open(repo: &KeysRepo) -> App {
+    let mut app = keys_app(repo, View::History);
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == SECOND_COMMIT)
+        .expect("the second commit is listed");
+    app.select_commit(at);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    app
+}
+
+#[test]
+fn the_keys_box_of_history_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("history", &|| keys_app(&repo, View::History));
+    the_box_is_exact("a commit, its files", &|| keys_commit_open(&repo));
+    the_box_is_exact("a commit, a diff", &|| {
+        let mut app = keys_commit_open(&repo);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.history.focus, Focus::Body);
+        app
+    });
+}
+
+fn keys_file_history(repo: &KeysRepo) -> App {
+    let mut app = keys_status_on_the_long_source(repo);
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    app
+}
+
+#[test]
+fn the_keys_box_of_the_history_of_a_file_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("history of a file, the commits", &|| {
+        keys_file_history(&repo)
+    });
+    the_box_is_exact("history of a file, a diff", &|| {
+        let mut app = keys_file_history(&repo);
+        key(&mut app, KeyCode::Enter);
+        assert!(app.shown_history().show_diff);
+        app
+    });
+}
+
+fn keys_blame(repo: &KeysRepo) -> App {
+    let mut app = keys_status_on_the_long_source(repo);
+    key(&mut app, KeyCode::Char('A'));
+    assert_eq!(app.page(), View::Blame);
+    app
+}
+
+#[test]
+fn the_keys_box_of_blame_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("blame", &|| keys_blame(&repo));
+    the_box_is_exact("blame, the commit of a line", &|| {
+        let mut app = keys_blame(&repo);
+        key(&mut app, KeyCode::Char('g'));
+        key(&mut app, KeyCode::Enter);
+        assert!(blame_page(&app).diff.is_some());
+        draw(&mut app, KEYS_W, KEYS_H);
+        app
+    });
+}
+
+#[test]
+fn the_keys_box_of_branches_and_worktrees_is_exact() {
+    let repo = keys_repo();
+    the_box_is_exact("branches", &|| keys_app(&repo, View::Branches));
+    the_box_is_exact("worktrees", &|| keys_app(&repo, View::Worktrees));
+}
+
+#[test]
+fn a_diff_sent_past_its_end_shows_its_last_row_in_the_very_next_frame() {
+    let repo = keys_repo();
+    let mut history = keys_file_history(&repo);
+    key(&mut history, KeyCode::Enter);
+    key(&mut history, KeyCode::Char('G'));
+    let t = ui::buffer_text(&draw(&mut history, KEYS_W, KEYS_H));
+    assert!(t.contains("let line_73"), "{t}");
+    let mut blame = keys_blame(&repo);
+    key(&mut blame, KeyCode::Enter);
+    key(&mut blame, KeyCode::Char('G'));
+    let t = ui::buffer_text(&draw(&mut blame, KEYS_W, KEYS_H));
+    assert!(t.contains("let line_120"), "{t}");
+}
+
+const TALL_ENOUGH_FOR_EVERY_BOX: u16 = 90;
+
+fn the_keys_box_alone(mut app: App) -> String {
+    key(&mut app, KeyCode::Char('?'));
+    let buf = draw(&mut app, W, TALL_ENOUGH_FOR_EVERY_BOX);
+    let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+    let corner = (0..buf.area.height)
+        .flat_map(|y| (0..buf.area.width.saturating_sub(8)).map(move |x| (x, y)))
+        .find(|&(x, y)| at(x, y) == "╭" && row_from(&buf, x + 1, y).starts_with("─ keys "))
+        .expect("the keys box is drawn");
+    let (left, top) = corner;
+    let right = (left..buf.area.width).find(|&x| at(x, top) == "╮").unwrap();
+    let bottom = (top..buf.area.height)
+        .find(|&y| at(left, y) == "╰")
+        .unwrap();
+    let mut out = String::new();
+    for y in top..=bottom {
+        let row: String = (left..=right).map(|x| at(x, y)).collect();
+        out.push_str(row.trim_end());
+        out.push('\n');
+    }
+    assert!(!out.contains("more"), "the whole box fits\n{out}");
+    out
+}
+
+#[test]
+fn the_keys_box_of_each_main_page_draws_as_its_golden_frame() {
+    let repo = keys_repo();
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("custom-keys-frames");
+    for (name, app) in [
+        ("keys_files", keys_app(&repo, View::Files)),
+        ("keys_customisations", custom_app(&roots, state.path())),
+        ("keys_status", keys_app(&repo, View::Status)),
+        ("keys_review", keys_app(&repo, View::Changes)),
+        ("keys_history", keys_app(&repo, View::History)),
+        ("keys_a_commit", keys_commit_open(&repo)),
+        ("keys_history_of_a_file", keys_file_history(&repo)),
+        ("keys_blame", keys_blame(&repo)),
+        ("keys_branches", keys_app(&repo, View::Branches)),
+        ("keys_worktrees", keys_app(&repo, View::Worktrees)),
+    ] {
+        snapshot(name, &the_keys_box_alone(app));
+    }
+}
+
 fn header_of(app: &mut App) -> String {
     text(app).lines().next().unwrap_or_default().to_string()
 }
@@ -8916,7 +9264,7 @@ fn the_header_names_what_counts_as_changed_in_every_scope() {
     let plain = repo_with(&[("a.py", "x = 1\n")]);
     write(plain.path(), "a.py", "x = 2\n");
     let state = TempDir::new("no-checkpoint-state");
-    let mut app = App::new(Options {
+    let mut app = new_app(Options {
         path: Some(plain.path().to_path_buf()),
         view: View::Files,
         context: Some(agent_context()),
@@ -9676,7 +10024,7 @@ fn files_preview_says_what_a_picture_is() {
         "files_picture",
         &without_the_time(&below_the_header(&mut app, repo.path())),
     );
-    app.browser = a_browser();
+    app.settings.browser = a_browser();
     assert!(matches!(
         key(&mut app, KeyCode::Char('b')),
         Action::Open(Opener::Browser, _)
@@ -9826,8 +10174,13 @@ fn o_works_on_status_review_customisations_and_worktrees() {
     select_worktree(app, &gone);
     assert_eq!(
         key(app, KeyCode::Char('o')),
-        Action::None,
+        Action::Redraw,
         "a missing worktree has nothing to open, as with e"
+    );
+    let said = app.message.clone().unwrap_or_default();
+    assert!(
+        said.ends_with("/gone is missing · nothing to open"),
+        "{said}"
     );
 }
 
@@ -9983,7 +10336,8 @@ fn a_browser() -> Browser {
 #[test]
 fn b_with_no_browser_named_follows_the_rule_of_o() {
     let (repo, _state, mut app) = script_repo();
-    app.browser = Browser::System;
+    app.settings = Settings::read(Platform::Other, &nothing_named);
+    assert_eq!(app.settings.browser, Browser::System);
     let script = repo.path().join("install.sh");
     assert_eq!(key(&mut app, KeyCode::Char('b')), Action::Redraw);
     let t = text(&mut app);
@@ -10028,7 +10382,7 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
         Browser::Apps(vec!["Google Chrome".into(), "Safari".into()]),
     ] {
         let (_repo, _state, mut app) = script_repo();
-        app.browser = browser.clone();
+        app.settings.browser = browser.clone();
         assert_eq!(
             key(&mut app, KeyCode::Char('b')),
             Action::Open(Opener::Browser, at("install.sh", None)),
@@ -10036,6 +10390,53 @@ fn b_with_a_browser_named_hands_it_the_file_without_a_question() {
         );
         assert!(app.confirm.is_none());
     }
+}
+
+fn nothing_named(_: &str) -> Option<std::ffi::OsString> {
+    None
+}
+
+#[test]
+fn the_walk_answers_a_question_that_b_asks_on_one_platform_only_and_goes_on() {
+    let repo = keys_repo();
+    let away_from_a_mac = Settings::read(Platform::Other, &nothing_named);
+    let open = || {
+        let mut app = keys_app(&repo, View::Files);
+        app.settings = away_from_a_mac.clone();
+        app.select_path(LONG_SOURCE);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.files.focus, Focus::Body);
+        app
+    };
+    let steps = every_listed_key_does_something("files, no browser named away from a mac", &open);
+    let pressed: Vec<&Pressed> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Pressed(pressed) => Some(pressed),
+            Step::Opened => None,
+        })
+        .collect();
+    let b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
+    let asked = pressed
+        .iter()
+        .position(|pressed| pressed.key == b && pressed.asks)
+        .expect("b asks before it hands a source file to the system");
+    assert!(pressed[asked]
+        .after
+        .contains("open long.rs in its own application?"));
+    assert!(!pressed[asked].named_action && pressed[asked].acted);
+    let answer = pressed[asked + 1];
+    assert_eq!(
+        answer.key.code,
+        KeyCode::Esc,
+        "the walk answers the question"
+    );
+    assert!(answer.acted && !answer.asks && !answer.named_action);
+    assert!(
+        pressed.len() > asked + 2,
+        "the walk goes on after the answer"
+    );
+    keys_the_box_does_not_list_do_nothing("files, no browser named away from a mac", &open);
 }
 
 struct Rng(u64);
@@ -10706,7 +11107,7 @@ fn keys_on_a_pipe_or_a_link_to_nothing_say_why_and_hand_nothing_on() {
     let kinds = kinds_repo();
     let state = TempDir::new("kinds-keys-state");
     let mut app = kinds_app(&kinds, &state);
-    app.browser = Browser::Apps(vec!["Nothing Real".into()]);
+    app.settings.browser = Browser::Apps(vec!["Nothing Real".into()]);
     text(&mut app);
     for (path, refused) in [
         ("fifo", "fifo is a pipe · nothing to"),
