@@ -120,7 +120,7 @@ fn names(files: &[String]) -> String {
     let shown: Vec<String> = files
         .iter()
         .take(MOST_NAMED)
-        .map(|f| util::plain_line(f))
+        .map(|f| util::shown_name(f))
         .collect();
     let left = files.len() - shown.len();
     match (shown.as_slice(), left) {
@@ -185,6 +185,7 @@ fn in_conflict_refusal(files: usize) -> String {
 }
 
 fn being_rebased(name: &str) -> String {
+    let name = util::shown_name(name);
     format!("{name} is being rebased: finish or stop the rebase in a terminal first")
 }
 
@@ -371,7 +372,7 @@ impl App {
         };
         let name = selected.name.clone();
         if selected.current {
-            self.message = Some(format!("already on {name}"));
+            self.message = Some(format!("already on {}", util::shown_name(&name)));
             return;
         }
         if self.stopped_by(self.switch_refusal()) {
@@ -388,9 +389,10 @@ impl App {
     }
 
     pub(crate) fn switch_to(&mut self, name: &str) {
+        let shown = util::shown_name(name);
         let result = branch::switch(&self.root, name)
-            .map(|()| format!("switched to {name}"))
-            .map_err(|e| GitError(refused(&e.0, "switch", name)));
+            .map(|()| format!("switched to {shown}"))
+            .map_err(|e| GitError(refused(&e.0, "switch", &shown)));
         self.after_branch_write(Some(name), result);
     }
 
@@ -416,9 +418,10 @@ impl App {
             self.message = Some("a branch needs a name · nothing created".into());
             return;
         }
-        let from = self.head_label();
+        let from = util::shown_name(&self.head_label());
+        let shown = util::shown_name(name);
         let result = branch::create(&self.root, name)
-            .map(|()| format!("created {name} from {from} and switched to it"));
+            .map(|()| format!("created {shown} from {from} and switched to it"));
         self.after_branch_write(Some(name), result);
     }
 
@@ -432,7 +435,8 @@ impl App {
         let name = selected.name.clone();
         if selected.current {
             self.message = Some(format!(
-                "{name} is the current branch · a branch does not merge into itself"
+                "{} is the current branch · a branch does not merge into itself",
+                util::shown_name(&name)
             ));
             return;
         }
@@ -450,20 +454,21 @@ impl App {
     }
 
     pub(crate) fn merge(&mut self, name: &str) {
-        let into = self.head_label();
+        let into = util::shown_name(&self.head_label());
+        let shown = util::shown_name(name);
         let result = branch::merge(&self.root, name).map(|merged| match merged {
-            Merged::AlreadyUpToDate => format!("{into} already has everything on {name}"),
-            Merged::FastForward => format!("fast-forwarded {into} to {name}"),
-            Merged::Commit => format!("merged {name} into {into}"),
+            Merged::AlreadyUpToDate => format!("{into} already has everything on {shown}"),
+            Merged::FastForward => format!("fast-forwarded {into} to {shown}"),
+            Merged::Commit => format!("merged {shown} into {into}"),
             Merged::Conflicts(files) => format!(
-                "the merge of {name} stopped on conflicts in {} · the Status tab (1) lists them",
+                "the merge of {shown} stopped on conflicts in {} · the Status tab (1) lists them",
                 util::plural(files, "file", "files")
             ),
-            Merged::Unfinished(why) => {
-                format!("the merge of {name} is not committed · the Status tab (1) shows it\n{why}")
-            }
+            Merged::Unfinished(why) => format!(
+                "the merge of {shown} is not committed · the Status tab (1) shows it\n{why}"
+            ),
         });
-        let by = format!("the merge of {name}");
+        let by = format!("the merge of {shown}");
         let result = result.map_err(|e| GitError(refused(&e.0, "merge", &by)));
         self.after_branch_write(Some(name), result);
     }
@@ -485,7 +490,11 @@ impl App {
     }
 
     pub(crate) fn delete(&mut self, asked: &Deletion) {
-        let done = format!("deleted {} (was {})", asked.branch, short_sha(&asked.tip));
+        let done = format!(
+            "deleted {} (was {})",
+            util::shown_name(&asked.branch),
+            short_sha(&asked.tip)
+        );
         let home = self.settings.home.as_deref();
         let result = branch::delete(&self.root, asked, home).map(|()| done);
         self.after_branch_write(None, result);

@@ -73,7 +73,7 @@ impl Folder {
         owned(fd).map(Folder)
     }
 
-    fn kind_without_following(&self, name: &CStr) -> io::Result<Kind> {
+    fn about_without_following(&self, name: &CStr) -> io::Result<libc::stat> {
         let mut about = std::mem::MaybeUninit::<libc::stat>::uninit();
         let status = unsafe {
             libc::fstatat(
@@ -84,8 +84,11 @@ impl Folder {
             )
         };
         done(status)?;
-        let about = unsafe { about.assume_init() };
-        Ok(Kind::of(about.st_mode))
+        Ok(unsafe { about.assume_init() })
+    }
+
+    fn kind_without_following(&self, name: &CStr) -> io::Result<Kind> {
+        Ok(Kind::of(self.about_without_following(name)?.st_mode))
     }
 
     fn remove_entry_that_is_not_a_folder(&self, name: &CStr) -> io::Result<()> {
@@ -123,6 +126,11 @@ impl Reached {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    pub fn seen(&self) -> Option<Seen> {
+        let about = self.folder.about_without_following(&self.last).ok()?;
+        Some(Seen::of(&about))
     }
 
     pub fn remove(&self) -> io::Result<()> {
@@ -166,23 +174,27 @@ pub fn reach(root: &Path, parts: &[&str]) -> Result<Reached, Blocked> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
-    entry: (u64, u64),
-    mode: u32,
-    size: u64,
-    written: (i64, i64),
-    changed: (i64, i64),
+    entry: (libc::dev_t, libc::ino_t),
+    mode: libc::mode_t,
+    size: libc::off_t,
+    written: (libc::time_t, libc::c_long),
+    changed: (libc::time_t, libc::c_long),
+}
+
+impl Seen {
+    fn of(about: &libc::stat) -> Seen {
+        Seen {
+            entry: (about.st_dev, about.st_ino),
+            mode: about.st_mode,
+            size: about.st_size,
+            written: (about.st_mtime, about.st_mtime_nsec),
+            changed: (about.st_ctime, about.st_ctime_nsec),
+        }
+    }
 }
 
 pub fn seen(root: &Path, rel: &str) -> Option<Seen> {
-    use std::os::unix::fs::MetadataExt;
-    let about = std::fs::symlink_metadata(root.join(rel)).ok()?;
-    Some(Seen {
-        entry: (about.dev(), about.ino()),
-        mode: about.mode(),
-        size: about.size(),
-        written: (about.mtime(), about.mtime_nsec()),
-        changed: (about.ctime(), about.ctime_nsec()),
-    })
+    reach(root, &parts_of(rel)?).ok()?.seen()
 }
 
 pub fn same_entry(a: &Path, b: &Path) -> bool {

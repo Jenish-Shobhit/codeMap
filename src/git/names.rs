@@ -11,7 +11,10 @@ pub fn another_reads_the_same(listed: &[u8], shown: &str) -> bool {
 }
 
 pub fn not_exact(shown: &str) -> String {
-    format!("{shown} is not the exact name (it holds bytes that are not text) · use git for it")
+    format!(
+        "{} is not the exact name (it holds bytes that are not text) · use git for it",
+        crate::util::shown_name(shown)
+    )
 }
 
 #[cfg(test)]

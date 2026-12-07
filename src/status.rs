@@ -118,6 +118,9 @@ impl Discard {
             ),
             Discard::File(file) => match (file.status, file.kind_change()) {
                 (_, Some(change)) => kind_question(&file.path, change),
+                (FileStatus::Untracked, _) if file.is_link() => {
+                    Question::naming("delete the untracked link ", &file.path, "?")
+                }
                 (FileStatus::Untracked, _) => {
                     Question::naming("delete the untracked file ", &file.path, "?")
                 }
@@ -149,21 +152,17 @@ impl Discard {
                 "discarded hunk {} of {} in {}",
                 at + 1,
                 file.hunks.len(),
-                file.path
+                util::shown_name(&file.path)
             ),
-            Discard::File(file) => match (file.status, file.kind_change()) {
-                (_, Some(change)) => format!("{} is a {} again", file.path, change.was.noun()),
-                (FileStatus::Untracked, _) => format!("deleted {}", file.path),
-                (FileStatus::Deleted, _) => format!("restored {}", file.path),
-                _ => format!("discarded the changes to {}", file.path),
-            },
-        }
-    }
-
-    fn run(&self, root: &std::path::Path) -> Result<(), GitError> {
-        match self {
-            Discard::File(file) => write::discard_file(root, file),
-            Discard::Hunk(file, at) => write::discard_hunk(root, file, *at),
+            Discard::File(file) => {
+                let name = util::shown_name(&file.path);
+                match (file.status, file.kind_change()) {
+                    (_, Some(change)) => format!("{name} is a {} again", change.was.noun()),
+                    (FileStatus::Untracked, _) => format!("deleted {name}"),
+                    (FileStatus::Deleted, _) => format!("restored {name}"),
+                    _ => format!("discarded the changes to {name}"),
+                }
+            }
         }
     }
 }
@@ -411,7 +410,11 @@ impl StatusState {
     }
 
     pub fn still_in_conflict(&self) -> Option<String> {
-        let names: Vec<&str> = self.conflicts.iter().map(InConflict::path).collect();
+        let names: Vec<String> = self
+            .conflicts
+            .iter()
+            .map(|c| util::shown_name(c.path()))
+            .collect();
         let (one, many) = ("file is still in conflict", "files are still in conflict");
         match names.len() {
             0 => None,
@@ -436,6 +439,7 @@ fn still_has_conflict_marks(root: &std::path::Path, rel: &str) -> bool {
 }
 
 fn inside_the_submodule(verb: &str, path: &str) -> String {
+    let path = util::shown_name(path);
     format!("nothing to {verb} here: the changes are inside the submodule {path}")
 }
 
@@ -487,14 +491,10 @@ impl App {
             (true, Target::Hunk(h)) => write::unstage_hunk(&root, &file, h),
         };
         let verb = if staged { "unstaged" } else { "staged" };
+        let name = util::shown_name(&file.path);
         let done = match target {
-            Target::File => format!("{verb} {}", file.path),
-            Target::Hunk(h) => format!(
-                "{verb} hunk {} of {} in {}",
-                h + 1,
-                file.hunks.len(),
-                file.path
-            ),
+            Target::File => format!("{verb} {name}"),
+            Target::Hunk(h) => format!("{verb} hunk {} of {} in {name}", h + 1, file.hunks.len()),
         };
         let place = self.status.place();
         self.after_write(&place, result.map(|()| done));
@@ -504,7 +504,7 @@ impl App {
         if let Target::Hunk(_) = target {
             self.message = Some(format!(
                 "{} is in conflict: a hunk cannot be staged alone, only the whole file",
-                entry.path()
+                util::shown_name(entry.path())
             ));
             return;
         }
@@ -520,9 +520,9 @@ impl App {
     }
 
     pub(crate) fn resolve(&mut self, entry: &InConflict) {
-        let path = entry.path();
+        let path = util::shown_name(entry.path());
         let done = match (
-            conflict::in_folder(&self.root, path),
+            conflict::in_folder(&self.root, entry.path()),
             entry.conflict.is_a_deletion(),
         ) {
             (false, _) => format!("{path} deleted"),
@@ -545,25 +545,24 @@ impl App {
 
     fn row_read_again(&mut self, listed: &FileDiff) -> Option<FileDiff> {
         let place = self.status.place();
-        self.status.seen_when_asked = Some(on_disk::seen(&self.root, &listed.path));
         self.reload_status();
         self.status.restore(&place);
         let now = self.status.place();
         let same_row = now.group == place.group && now.path == place.path;
         let row = self.status.selected().filter(|_| same_row).cloned();
-        if row.is_none() {
-            self.message = Some(format!(
-                "{} changed since the list was read · nothing asked",
-                listed.path
-            ));
+        match &row {
+            Some(row) => self.status.seen_when_asked = Some(on_disk::seen(&self.root, &row.path)),
+            None => {
+                self.message = Some(format!(
+                    "{} changed since the list was read · nothing asked",
+                    util::shown_name(&listed.path)
+                ))
+            }
         }
         row
     }
 
-    fn still_as_asked(&mut self, asked: &Discard) -> Result<(), GitError> {
-        let Discard::File(file) = asked else {
-            return Ok(());
-        };
+    fn as_asked(&mut self, file: &FileDiff) -> Result<write::Expect, GitError> {
         let then = self.status.seen_when_asked.take();
         let stops_at = match file.status {
             FileStatus::Untracked => write::delete_stops_at(&self.root, &file.path),
@@ -572,25 +571,31 @@ impl App {
         if let Some(why) = stops_at {
             return Err(GitError(why));
         }
-        let same_on_disk = then == Some(on_disk::seen(&self.root, &file.path));
-        if same_on_disk && self.unstaged_row_now(&file.path)?.as_ref() == Some(file) {
-            return Ok(());
+        let same_row = self.unstaged_row_now(&file.path)?.as_ref() == Some(file);
+        match then {
+            Some(seen) if same_row => Ok(write::Expect::AsSeen(seen)),
+            _ => Err(write::changed_since_asked(
+                &file.path,
+                write::nothing_done(file),
+            )),
         }
-        let kept = match file.status {
-            FileStatus::Untracked => "nothing deleted",
-            _ => "nothing discarded",
-        };
-        Err(GitError(format!(
-            "{} changed since the question was asked · {kept}",
-            file.path
-        )))
+    }
+
+    fn discard_as_asked(&mut self, asked: &Discard) -> Result<(), GitError> {
+        match asked {
+            Discard::File(file) => {
+                let expect = self.as_asked(file)?;
+                write::discard_file_if(&self.root, file, expect)
+            }
+            Discard::Hunk(file, at) => write::discard_hunk(&self.root, file, *at),
+        }
     }
 
     fn discard_stops_at(&self, file: &FileDiff, target: Target) -> Option<String> {
         if let Some(entry) = self.status.selected_conflict() {
             return Some(format!(
                 "{} is in conflict: resolve it first, or stop the {} in a terminal",
-                entry.path(),
+                util::shown_name(entry.path()),
                 self.status.noun()
             ));
         }
@@ -608,7 +613,7 @@ impl App {
             Target::File if restores_from_index(file) => write::restore_stops_at(&self.root, file),
             Target::File => Some(format!(
                 "{} is new to the index · there is nothing to restore it from",
-                file.path
+                util::shown_name(&file.path)
             )),
         }
     }
@@ -647,9 +652,7 @@ impl App {
     }
 
     pub(crate) fn discard(&mut self, asked: &Discard) {
-        let result = self
-            .still_as_asked(asked)
-            .and_then(|()| asked.run(&self.root));
+        let result = self.discard_as_asked(asked);
         let place = self.status.place();
         self.after_write(&place, result.map(|()| asked.done()));
         self.reload_review();
@@ -667,7 +670,7 @@ impl App {
             None => "commit".to_string(),
         };
         match self.repo.as_ref().and_then(|r| r.branch.as_deref()) {
-            Some(branch) => format!("{what} to {branch}"),
+            Some(branch) => format!("{what} to {}", util::shown_name(branch)),
             None => format!("{what} on a detached HEAD"),
         }
     }
