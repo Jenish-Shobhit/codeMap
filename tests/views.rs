@@ -10646,7 +10646,7 @@ fn files_tree_marks_links_submodules_and_pipes_and_names_what_it_does_not_read()
         ),
         (
             "to-outside",
-            "link to a file outside this folder · …".to_string(),
+            "link to a file outside this folder · ".to_string(),
         ),
         ("fifo", "a pipe · nothing to show".to_string()),
         ("vendor/lib", format!("submodule · at {}", &kinds.head[..7])),
@@ -10659,10 +10659,15 @@ fn files_tree_marks_links_submodules_and_pipes_and_names_what_it_does_not_read()
     app.select_path("to-outside");
     let note = body_note(&mut app);
     assert!(note.ends_with("/secret.txt"), "{note}");
-    let near_end = format!("{}", secret.display());
+    let whole = format!("{}", secret.display());
+    let named = note.rsplit("· ").next().unwrap();
+    assert!(whole.ends_with(named.trim_start_matches('…')), "{note}");
+    let narrow = draw(&mut app, 110, H);
+    let body = ui::areas(narrow.area, app.view).body;
+    let cut = row_from(&narrow, body.x, body.y + 2);
     assert!(
-        near_end.ends_with(note.rsplit('…').next().unwrap()),
-        "{note}"
+        cut.contains("link to a file outside this folder · …") && cut.ends_with("/secret.txt"),
+        "{cut}"
     );
     app.select_path("to-nothing");
     let note = cell_at(&mut app, "this link points at nothing").map(|c| c.0);
