@@ -1522,4 +1522,261 @@ mod tests {
         assert_eq!(human_size(24 * 1024), "24 KB");
         assert_eq!(human_size(3 * 1024 * 1024 / 2), "1.5 MB");
     }
+
+    #[test]
+    fn sizes_round_to_the_nearest_with_one_decimal_below_ten() {
+        const KB: u64 = 1024;
+        const MB: u64 = 1024 * KB;
+        const GB: u64 = 1024 * MB;
+        for (bytes, said) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1000 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (1075, "1.0 KB"),
+            (1076, "1.1 KB"),
+            (5000, "4.9 KB"),
+            (9949, "9.7 KB"),
+            (9950, "9.7 KB"),
+            (10188, "9.9 KB"),
+            (10189, "10 KB"),
+            (12 * KB, "12 KB"),
+            (999 * KB, "999 KB"),
+            (1_000_000, "977 KB"),
+            (MB - 513, "1023 KB"),
+            (MB - 512, "1.0 MB"),
+            (MB - 1, "1.0 MB"),
+            (MB, "1.0 MB"),
+            (MB + 1, "1.0 MB"),
+            (10 * MB + 2, "10 MB"),
+            (GB - 1, "1.0 GB"),
+            (GB, "1.0 GB"),
+            (5 * GB / 2, "2.5 GB"),
+            (2048 * GB, "2.0 TB"),
+            (u64::MAX, "16777216 TB"),
+        ] {
+            assert_eq!(human_size(bytes), said, "{bytes} bytes");
+        }
+    }
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let path =
+                std::env::temp_dir().join(format!("codemap-files-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Folder(path.canonicalize().unwrap())
+        }
+
+        fn file(&self, rel: &str, text: &str) {
+            let path = self.0.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn link(&self, rel: &str, target: &str) {
+            std::os::unix::fs::symlink(target, self.0.join(rel)).unwrap();
+        }
+
+        fn pipe(&self, rel: &str) {
+            let made = std::process::Command::new("mkfifo")
+                .arg(self.0.join(rel))
+                .status()
+                .unwrap();
+            assert!(made.success());
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("it returns")
+    }
+
+    #[test]
+    fn a_cut_preview_counts_the_lines_of_the_whole_file_up_to_its_cap() {
+        let folder = Folder::new("count");
+        let line = "the quick brown fox jumps over the lazy dog\n";
+        let lines = PREVIEW_BYTES as usize / line.len() * 3;
+        folder.file("big.txt", &line.repeat(lines));
+        folder.file("open.txt", &format!("{}last", line.repeat(lines)));
+        let shown = preview(&folder.0, "big.txt");
+        assert!(shown.truncated);
+        assert!(shown.lines() < lines);
+        assert_eq!(shown.total(), Total::AtLeast(shown.lines()));
+        assert_eq!(shown.total().said(), format!("{}+ lines", shown.lines()));
+        assert_eq!(
+            count_lines(&folder.0, "big.txt", COUNTED_BYTES),
+            Some(Total::Lines(lines))
+        );
+        assert_eq!(
+            count_lines(&folder.0, "open.txt", COUNTED_BYTES),
+            Some(Total::Lines(lines + 1)),
+            "a last line with no line break counts"
+        );
+        let cap = 10 * line.len() as u64 + 5;
+        assert_eq!(
+            count_lines(&folder.0, "big.txt", cap),
+            Some(Total::AtLeast(10))
+        );
+        let exactly = 10 * line.len() as u64;
+        folder.file("ten.txt", &line.repeat(10));
+        assert_eq!(
+            count_lines(&folder.0, "ten.txt", exactly),
+            Some(Total::Lines(10)),
+            "a file that ends at the cap is counted whole"
+        );
+        assert_eq!(Total::Lines(1).said(), "1 line");
+        assert_eq!(Total::Lines(180789).number(), "180789");
+        assert_eq!(Total::AtLeast(9039).number(), "9039+");
+    }
+
+    #[test]
+    fn a_preview_reads_through_a_link_only_to_a_file_inside_the_folder() {
+        let outside = Folder::new("outside");
+        outside.file("secret.txt", "not for the preview\n");
+        let folder = Folder::new("links");
+        folder.file("base.txt", "base\n");
+        folder.file("linkdir/inner.txt", "inner\n");
+        folder.link("to-file", "base.txt");
+        folder.link("to-inner", "linkdir/../linkdir/inner.txt");
+        folder.link("to-folder", "linkdir");
+        folder.link("to-nothing", "nowhere");
+        let secret = outside.0.join("secret.txt");
+        folder.link("to-outside", secret.to_str().unwrap());
+        folder.link("sneaky", "linkdir/../../");
+        folder.pipe("fifo");
+        let text = |rel: &str| match preview(&folder.0, rel).body {
+            Body::Text(lines) => lines,
+            other => panic!("{rel}: {other:?}"),
+        };
+        assert_eq!(text("to-file"), ["base"]);
+        assert_eq!(text("to-inner"), ["inner"]);
+        let not_shown = |rel: &str| match preview(&folder.0, rel).body {
+            Body::NotShown(Entry::Link(link)) => (link.target, link.leads),
+            other => panic!("{rel}: {other:?}"),
+        };
+        assert_eq!(not_shown("to-folder"), ("linkdir".into(), Leads::Folder));
+        assert_eq!(not_shown("to-nothing"), ("nowhere".into(), Leads::Nothing));
+        assert_eq!(
+            not_shown("to-outside"),
+            (secret.display().to_string(), Leads::File)
+        );
+        assert_eq!(
+            not_shown("sneaky"),
+            ("linkdir/../../".into(), Leads::Folder)
+        );
+        let root = folder.0.clone();
+        let pipe = within(move || preview(&root, "fifo"));
+        assert_eq!(pipe.body, Body::NotShown(Entry::Pipe));
+        let root = folder.0.clone();
+        assert_eq!(
+            within(move || count_lines(&root, "fifo", COUNTED_BYTES)),
+            None
+        );
+        assert_eq!(count_lines(&folder.0, "to-outside", COUNTED_BYTES), None);
+    }
+
+    #[test]
+    fn keys_that_hand_a_file_on_refuse_a_pipe_and_a_link_to_nothing() {
+        let folder = Folder::new("refusal");
+        folder.file("base.txt", "base\n");
+        folder.link("to-file", "base.txt");
+        folder.link("to-nothing", "nowhere");
+        folder.link("loop", "loop");
+        folder.pipe("fifo");
+        folder.link("to-fifo", "fifo");
+        let root = folder.0.clone();
+        let said = within(move || {
+            [
+                "base.txt",
+                "to-file",
+                "to-nothing",
+                "loop",
+                "fifo",
+                "to-fifo",
+                "gone",
+            ]
+            .map(|rel| refusal(&root.join(rel), "edit"))
+        });
+        assert_eq!(
+            said,
+            [
+                None,
+                None,
+                Some("to-nothing points at nothing".into()),
+                Some("loop points at nothing".into()),
+                Some("fifo is a pipe · nothing to edit".into()),
+                Some("to-fifo leads to a pipe · nothing to edit".into()),
+                None,
+            ]
+        );
+        assert_eq!(
+            refusal(Path::new("/dev/null"), "open"),
+            Some("null is a device · nothing to open".into())
+        );
+    }
+
+    #[test]
+    fn rows_carry_what_each_entry_is_and_find_and_the_count_see_them() {
+        let link = |target: &str, leads| {
+            Entry::Link(Link {
+                target: target.into(),
+                leads,
+            })
+        };
+        let tree = Tree::of(vec![
+            ("src/main.rs".into(), Entry::File),
+            ("shared".into(), link("../shared", Leads::Folder)),
+            ("old".into(), link("gone", Leads::Nothing)),
+            (
+                "vendor/lib".into(),
+                Entry::Submodule(Some("1a2b".repeat(10))),
+            ),
+            ("run/fifo".into(), Entry::Pipe),
+            ("run/sock".into(), Entry::Socket),
+        ]);
+        assert_eq!(tree.len(), 6);
+        let open: BTreeSet<String> = ["run", "vendor"].map(String::from).into();
+        let rows = tree.rows(&open);
+        let marks: Vec<(String, Option<String>)> = rows
+            .iter()
+            .filter(|r| !r.dir)
+            .map(|r| (r.name().to_string(), r.entry.mark()))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("fifo".into(), Some("pipe".into())),
+                ("sock".into(), Some("socket".into())),
+                ("lib".into(), Some("submodule".into())),
+                ("old".into(), Some("→ nothing".into())),
+                ("shared".into(), Some("→ ../shared".into())),
+            ]
+        );
+        assert_eq!(
+            rows.iter().find(|r| r.name() == "lib").unwrap().kind(),
+            FileKind::Folder
+        );
+        let found = tree.matches("fifo");
+        assert_eq!(found[0].entry, Entry::Pipe);
+        assert_eq!(
+            tree.matches("shared")[0].entry.mark().unwrap(),
+            "→ ../shared"
+        );
+        let hostile = link("a\u{1b}[31m\u{202e}b\nc", Leads::File);
+        assert_eq!(hostile.mark().unwrap(), "→ a·[31m·b·c");
+    }
 }

@@ -220,16 +220,18 @@ pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
     Ok(listed)
 }
 
+const HERE: &str = "./";
+
 pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     let mut cmd = git_cmd(root);
-    cmd.args(["--literal-pathspecs", "check-ignore", "-z", "--stdin"])
+    cmd.args(["check-ignore", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| GitError(format!("git: {e}")))?;
     let input: Vec<u8> = paths
         .iter()
-        .flat_map(|path| path.bytes().chain([0]))
+        .flat_map(|path| HERE.bytes().chain(path.bytes()).chain([0]))
         .collect();
     let stdin = child.stdin.take();
     let writer = std::thread::spawn(move || {
@@ -244,7 +246,9 @@ pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     const SOME_IGNORED: i32 = 0;
     const NONE_IGNORED: i32 = 1;
     match output.status.code() {
-        Some(SOME_IGNORED | NONE_IGNORED) => Ok(nul_separated(&output.stdout).collect()),
+        Some(SOME_IGNORED | NONE_IGNORED) => Ok(nul_separated(&output.stdout)
+            .filter_map(|path| path.strip_prefix(HERE).map(str::to_string))
+            .collect()),
         _ => stdout_of(output).map(|_| Vec::new()),
     }
 }
@@ -605,6 +609,38 @@ mod tests {
         );
         assert_eq!((w[0].locked.as_ref(), w[0].prunable.as_ref()), (None, None));
         assert!(w[4].bare && !w[3].bare);
+    }
+
+    #[test]
+    fn the_index_names_submodules_by_their_mode_and_untracked_repositories_by_a_slash() {
+        let sha = "49c30a32667e70b91b8985f10920783cef88b6d6";
+        let staged = format!(
+            "100644 {sha} 0\tsrc/a.rs\0160000 {sha} 0\tvendor/lib\0120000 {sha} 0\tlink\0\
+             100644 {sha} 1\tboth.rs\0100644 {sha} 2\tboth.rs\0160000 nothex 0\tfake\0\
+             no tab here\0160000 {sha} 0\t\0"
+        );
+        assert_eq!(
+            parse_staged(staged.as_bytes()),
+            [
+                Listed::Path("src/a.rs".into()),
+                Listed::Submodule("vendor/lib".into(), Some(sha.into())),
+                Listed::Path("link".into()),
+                Listed::Path("both.rs".into()),
+                Listed::Path("both.rs".into()),
+                Listed::Path("fake".into()),
+            ]
+        );
+        let untracked = format!("new.txt\0nested/\0160000 {sha} 0\tforged\0/\0tab\there\0");
+        assert_eq!(
+            parse_untracked(untracked.as_bytes()),
+            [
+                Listed::Path("new.txt".into()),
+                Listed::Submodule("nested".into(), None),
+                Listed::Path(format!("160000 {sha} 0\tforged")),
+                Listed::Path("tab\there".into()),
+            ],
+            "an untracked name that looks like an index line stays a name"
+        );
     }
 
     #[test]
