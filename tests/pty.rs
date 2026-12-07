@@ -2234,7 +2234,7 @@ fn status_shows_a_mode_line_endings_and_a_link_as_they_changed_and_writes_only_t
     press(&mut p, b" ", "unstaged out");
     assert_eq!(git(root, &["ls-files", "--", "out"]), "");
     untouched("after unstaging");
-    press(&mut p, b"x", "delete the untracked file out?");
+    press(&mut p, b"x", "delete the untracked link out?");
     press(&mut p, b"y", "deleted out");
     assert!(std::fs::symlink_metadata(root.join("out")).is_err());
     untouched("after discarding");

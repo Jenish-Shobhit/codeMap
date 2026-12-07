@@ -143,7 +143,7 @@ pub fn opener_named(platform: Platform, chosen: Option<String>) -> String {
 pub fn own_application(path: &Path, opener: &str) -> Result<String, String> {
     let name = path
         .file_name()
-        .map(|name| crate::util::plain_line(&name.to_string_lossy()))
+        .map(|name| crate::util::shown_name(&name.to_string_lossy()))
         .unwrap_or_default();
     if !path.is_absolute() {
         return Err(format!("could not open {name}: not a full path"));
@@ -194,7 +194,7 @@ pub fn browser_launches(with: &Browser, file: &Path) -> Vec<(String, Vec<OsStrin
 pub fn browser(path: &Path, with: &Browser) -> Result<String, String> {
     let name = path
         .file_name()
-        .map(|name| crate::util::plain_line(&name.to_string_lossy()))
+        .map(|name| crate::util::shown_name(&name.to_string_lossy()))
         .unwrap_or_default();
     let real = match std::fs::canonicalize(path) {
         Ok(real) => real,

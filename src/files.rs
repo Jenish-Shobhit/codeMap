@@ -162,7 +162,7 @@ impl Entry {
         match self {
             Entry::File => None,
             Entry::Link(link) if link.leads == Leads::Nothing => Some("→ nothing".into()),
-            Entry::Link(link) => Some(format!("→ {}", util::plain_line(&link.target))),
+            Entry::Link(link) => Some(format!("→ {}", util::shown_name(&link.target))),
             Entry::Submodule(_) => Some("submodule".into()),
             Entry::Repository => Some("repository".into()),
             Entry::Unreadable(why) => Some(cannot_be_read(why)),
@@ -188,7 +188,7 @@ impl Entry {
 }
 
 pub fn refusal(path: &Path, verb: &str) -> Option<String> {
-    let name = util::plain_line(&path.file_name()?.to_string_lossy());
+    let name = util::shown_name(&path.file_name()?.to_string_lossy());
     if let Some(why) = folder_that_cannot_be_read(path) {
         return Some(format!(
             "{name} {} · nothing to {verb}",
@@ -1048,7 +1048,7 @@ impl App {
             let said = cannot_be_read(why);
             self.message = Some(format!(
                 "{} {said} · nothing to open",
-                util::plain_line(name)
+                util::shown_name(name)
             ));
         } else if !row.dir {
             self.files.focus = Focus::Body;
