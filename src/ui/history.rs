@@ -299,12 +299,11 @@ fn opened_in_a_file(buf: &mut Buffer, body: Rect, app: &mut App) {
         area.width,
     );
     let scroll = shown.diff_scroll;
-    let total = diff::commit_files(buf, area, files, scroll, app.sideways.place(), &mut painter);
+    let top = diff::commit_files(buf, area, files, scroll, app.sideways.place(), &mut painter);
     let (room, longest) = (painter.room(), painter.longest);
     drop(painter);
     app.sideways.seen(room, longest);
-    let shown = app.shown_history_mut();
-    shown.diff_scroll = shown.diff_scroll.min(total.saturating_sub(1));
+    app.shown_history_mut().diff_scroll = top;
 }
 
 pub const FACTS_BETWEEN: &str = " · ";

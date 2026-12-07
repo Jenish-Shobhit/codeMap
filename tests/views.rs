@@ -8367,17 +8367,22 @@ fn every_moving_key_works_in_the_diff_of_a_line() {
         draw(app, W, H);
         blame_page(app).diff.as_ref().unwrap().scroll
     };
-    assert_eq!(scroll(&mut app, KeyCode::Char('j')), landed + 1);
-    assert_eq!(scroll(&mut app, KeyCode::Down), landed + 2);
-    assert_eq!(scroll(&mut app, KeyCode::Char('k')), landed + 1);
-    assert_eq!(scroll(&mut app, KeyCode::Up), landed);
-    assert_eq!(scroll(&mut app, KeyCode::Char(' ')), landed + 30);
-    assert_eq!(scroll(&mut app, KeyCode::PageUp), landed);
-    assert_eq!(scroll(&mut app, KeyCode::PageDown), landed + 30);
     let end = scroll(&mut app, KeyCode::Char('G'));
-    assert!(end > landed + 30);
+    assert_eq!(
+        end, landed,
+        "a line near the end lands as far down as the diff goes"
+    );
     assert!(text(&mut app).contains("\"old 263\""));
+    assert_eq!(scroll(&mut app, KeyCode::Char('j')), end);
+    assert_eq!(scroll(&mut app, KeyCode::Char('k')), end - 1);
     assert_eq!(scroll(&mut app, KeyCode::Home), 0);
+    assert_eq!(scroll(&mut app, KeyCode::Char('j')), 1);
+    assert_eq!(scroll(&mut app, KeyCode::Down), 2);
+    assert_eq!(scroll(&mut app, KeyCode::Char('k')), 1);
+    assert_eq!(scroll(&mut app, KeyCode::Up), 0);
+    assert_eq!(scroll(&mut app, KeyCode::Char(' ')), 30);
+    assert_eq!(scroll(&mut app, KeyCode::PageUp), 0);
+    assert_eq!(scroll(&mut app, KeyCode::PageDown), 30);
     assert_eq!(scroll(&mut app, KeyCode::End), end);
     assert_eq!(scroll(&mut app, KeyCode::Char('g')), 0);
     ctrl(&mut app, 'd');
@@ -11700,4 +11705,144 @@ fn find_says_how_many_commits_it_searched_when_not_every_commit_is_loaded() {
         !narrow[0].contains('…'),
         "a shorter form, not a cut one: {narrow:?}"
     );
+}
+
+const SCROLLED_W: u16 = 120;
+const SCROLLED_H: u16 = 20;
+
+fn long_line(n: usize) -> String {
+    format!("line {n:02} {}\n", "word ".repeat(30))
+}
+
+fn repo_with_a_long_and_a_short_change() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("short.txt", "one\n")]);
+    let p = repo.path();
+    let long: String = (1..=60).map(long_line).collect();
+    write(p, "long.txt", &long);
+    write(p, "short.txt", "two\n");
+    git(p, &["add", "-A"]);
+    git(
+        p,
+        &["commit", "-q", "-m", "feat: a long and a short change"],
+    );
+    (repo, TempDir::new("scrolled-state"))
+}
+
+fn pane_rows(app: &mut App) -> Vec<String> {
+    app.message = None;
+    let buf = draw(app, SCROLLED_W, SCROLLED_H);
+    let body = ui::page_areas(buf.area, app).body;
+    (body.y..body.y + body.height)
+        .map(|y| row_from(&buf, body.x, y))
+        .collect()
+}
+
+fn ends_on_its_last_line(rows: &[String], what: &str) {
+    let last = rows.last().unwrap();
+    assert!(
+        last.contains("line 60"),
+        "{what}: the last line sits on the last row\n{rows:#?}"
+    );
+    let above = &rows[rows.len() - 2];
+    assert!(above.contains("line 59"), "{what}\n{rows:#?}");
+}
+
+fn ends_on_its_last_wrapped_row(app: &mut App, what: &str) {
+    let rows = pane_rows(app);
+    let at = rows
+        .iter()
+        .rposition(|r| r.contains("line 60"))
+        .unwrap_or_else(|| panic!("{what}: the last line is shown\n{rows:#?}"));
+    let empty_below = rows.iter().rev().take_while(|r| r.is_empty()).count();
+    let rows_of_a_line = rows[at..].len() - empty_below;
+    assert!(
+        rows_of_a_line > 1,
+        "{what}: the last line is wrapped\n{rows:#?}"
+    );
+    assert!(
+        empty_below < rows_of_a_line,
+        "{what}: no whole line more would fit under the last one\n{rows:#?}"
+    );
+    key(app, KeyCode::Char('j'));
+    assert_eq!(pane_rows(app), rows, "{what}: nothing further to scroll");
+}
+
+fn opened_on_the_long_change(repo: &TempDir, state: &TempDir) -> App {
+    let mut app = app_at(repo.path(), state, View::History);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    assert_eq!(app.open_commit_file().unwrap().path, "long.txt");
+    app
+}
+
+#[test]
+fn every_diff_stops_scrolling_when_its_last_line_reaches_the_bottom() {
+    let (repo, state) = repo_with_a_long_and_a_short_change();
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Tab);
+    for end in [KeyCode::Char('G'), KeyCode::End, KeyCode::PageDown] {
+        key(&mut app, KeyCode::Char('g'));
+        for _ in 0..4 {
+            key(&mut app, end);
+        }
+        let rows = pane_rows(&mut app);
+        assert!(rows[0].starts_with("long.txt"), "{rows:#?}");
+        ends_on_its_last_line(&rows, "a commit's diff");
+    }
+    key(&mut app, KeyCode::Char('k'));
+    let up = pane_rows(&mut app);
+    assert!(
+        up.last().unwrap().contains("line 59"),
+        "one row up from the end is one row up\n{up:#?}"
+    );
+
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Tab);
+    let short = pane_rows(&mut app);
+    for scroll in [KeyCode::Char('G'), KeyCode::PageDown, KeyCode::Char('j')] {
+        key(&mut app, scroll);
+        assert_eq!(pane_rows(&mut app), short, "a short diff never scrolls");
+    }
+
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Char('L'));
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_history().show_diff);
+    key(&mut app, KeyCode::Char('G'));
+    ends_on_its_last_line(&pane_rows(&mut app), "the history of a file");
+
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Char('A'));
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Enter);
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Char('G'));
+    ends_on_its_last_line(&pane_rows(&mut app), "blame's commit");
+}
+
+#[test]
+fn a_wrapped_diff_stops_with_its_last_wrapped_row_at_the_bottom() {
+    let (repo, state) = repo_with_a_long_and_a_short_change();
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('G'));
+    ends_on_its_last_wrapped_row(&mut app, "a commit's diff");
+
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Char('L'));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('G'));
+    ends_on_its_last_wrapped_row(&mut app, "the history of a file");
+
+    let mut app = opened_on_the_long_change(&repo, &state);
+    key(&mut app, KeyCode::Char('A'));
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Enter);
+    pane_rows(&mut app);
+    key(&mut app, KeyCode::Char('w'));
+    key(&mut app, KeyCode::Char('G'));
+    ends_on_its_last_wrapped_row(&mut app, "blame's commit");
 }

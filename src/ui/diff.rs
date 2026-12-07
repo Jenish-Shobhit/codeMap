@@ -589,6 +589,21 @@ impl<'a> Rows<'a> {
         }
     }
 
+    fn height(&self, index: usize, painter: &mut Painter) -> usize {
+        match self.at(index) {
+            Some(Row::Line(f, h, l)) => {
+                let file = &self.files[f];
+                painter.height(&file.path, &file.hunks[h], l)
+            }
+            _ => 1,
+        }
+    }
+
+    pub fn top_in(&self, wanted: usize, room: u16, painter: &mut Painter) -> usize {
+        let room = usize::from(room);
+        pane_top(self.count(), wanted, room, |i| self.height(i, painter))
+    }
+
     pub fn file_at(&self, index: usize) -> Option<usize> {
         match self.at(index)? {
             Row::Head(f)
@@ -609,6 +624,7 @@ pub fn draw_rows(
     painter: &mut Painter,
 ) -> usize {
     let t = painter.t;
+    let top = rows.top_in(top, area.height, painter);
     let bottom = area.y.saturating_add(area.height);
     let mut y = area.y;
     let mut row = rows.at(top);
@@ -666,7 +682,7 @@ pub fn draw_rows(
         y = y.saturating_add(used.max(1));
         row = rows.next(here);
     }
-    rows.count()
+    top
 }
 
 pub fn draw_lines(buf: &mut Buffer, area: Rect, lines: &[Line]) -> u16 {
@@ -708,7 +724,7 @@ pub fn commit_files(
 ) -> usize {
     let t = painter.t;
     let rows = Rows::new(files, files.len() > 1);
-    let scroll = scroll.min(rows.count().saturating_sub(1));
+    let scroll = rows.top_in(scroll, below(area, 2).height, painter);
     let shown = rows.file_at(scroll).unwrap_or(0);
     let Some(file) = files.get(shown) else {
         put(
@@ -771,6 +787,20 @@ pub fn commit_line(
         usize::from(width),
         style(t.text, t.body),
     ))
+}
+
+pub fn pane_top(
+    count: usize,
+    wanted: usize,
+    room: usize,
+    height: impl FnMut(usize) -> usize,
+) -> usize {
+    if room > 0 && wanted.saturating_add(room) <= count {
+        return wanted;
+    }
+    count
+        .checked_sub(1)
+        .map_or(0, |last| wanted.min(keep_in_view(0, last, room, height)))
 }
 
 pub fn keep_in_view(
@@ -891,6 +921,20 @@ rename to new.rs
         assert_eq!(keep_in_view(0, 6, 8, tall), 4);
         assert_eq!(keep_in_view(0, 4, 3, tall), 4, "a row taller than the room");
         assert_eq!(keep_in_view(2, 2, 0, one), 2);
+    }
+
+    #[test]
+    fn a_pane_stops_when_the_last_row_reaches_its_bottom() {
+        let one = |_: usize| 1;
+        assert_eq!(pane_top(5, 3, 10, one), 0, "a short text never scrolls");
+        assert_eq!(pane_top(30, 7, 10, one), 7);
+        assert_eq!(pane_top(30, 25, 10, one), 20);
+        assert_eq!(pane_top(30, usize::MAX, 10, one), 20);
+        assert_eq!(pane_top(0, 4, 10, one), 0, "nothing to show");
+        let tall = |row: usize| if row >= 27 { 4 } else { 1 };
+        assert_eq!(pane_top(30, 99, 10, tall), 28, "two rows of four fit");
+        assert_eq!(pane_top(30, 99, 3, tall), 29, "a row taller than the pane");
+        assert_eq!(pane_top(30, 99, 0, one), 29);
     }
 
     #[test]

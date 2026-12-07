@@ -517,11 +517,11 @@ fn diff(buf: &mut Buffer, body: Rect, page: &mut BlamePage, t: &Theme, look: &mu
         shown.landed = true;
     }
     let place = look.sideways.place();
-    let total = diff::commit_files(buf, area, files, shown.scroll, place, &mut painter);
+    let top = diff::commit_files(buf, area, files, shown.scroll, place, &mut painter);
     let (room, longest) = (painter.room(), painter.longest);
     drop(painter);
     look.sideways.seen(room, longest);
-    shown.scroll = shown.scroll.min(total.saturating_sub(1));
+    shown.scroll = top;
 }
 
 struct Look<'a> {

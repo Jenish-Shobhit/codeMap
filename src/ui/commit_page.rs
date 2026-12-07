@@ -7,7 +7,6 @@ use super::parts;
 use super::{bold, put, style, Areas, Line};
 use crate::app::{App, Focus};
 use crate::git::{Commit, FileDiff};
-use crate::history::diff_row_count;
 use crate::theme::Theme;
 use crate::util;
 
@@ -19,8 +18,6 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     if let Some(listed) = app.open_commit_files().map(<[FileDiff]>::len) {
         app.history.file = app.history.file.min(listed.saturating_sub(1));
     }
-    let rows = app.open_commit_file().map_or(0, diff_row_count);
-    app.history.diff_scroll = app.history.diff_scroll.min(rows.saturating_sub(1));
     let sel = app
         .history
         .sel
@@ -30,12 +27,19 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         _ => String::new(),
     };
     app.sideways.follow(&owner);
-    if let Some((room, longest)) = draw(buf, a, app) {
-        app.sideways.seen(room, longest);
+    if let Some(drawn) = draw(buf, a, app) {
+        app.sideways.seen(drawn.room, drawn.longest);
+        app.history.diff_scroll = drawn.top;
     }
 }
 
-fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<(usize, usize)> {
+struct Drawn {
+    room: usize,
+    longest: usize,
+    top: usize,
+}
+
+fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
     let t = app.theme;
     let sel = app
         .history
@@ -87,8 +91,17 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<(usize, usize)> {
         Focus::Body => bold(style(t.accent, t.body)),
         Focus::Rail => bold(style(t.text, t.body)),
     };
-    let scroll = app.history.diff_scroll;
+    let area = diff::below(body, 2);
+    let digits = diff::digits_of([file]);
+    let mut painter = Painter::new(
+        &t,
+        app.paint.borrow_mut(),
+        digits,
+        &app.sideways,
+        area.width,
+    );
     let rows = diff::Rows::new(std::slice::from_ref(file), false);
+    let scroll = rows.top_in(app.history.diff_scroll, area.height, &mut painter);
     let hunk = rows.hunk_at(scroll).map_or(1, |(_, h)| h + 1);
     let right = diff::facts_at_the_right(
         app.sideways.place(),
@@ -104,17 +117,12 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<(usize, usize)> {
     Line::new()
         .extend(head)
         .draw(buf, body.x, body.y, body.width);
-    let area = diff::below(body, 2);
-    let digits = diff::digits_of([file]);
-    let mut painter = Painter::new(
-        &t,
-        app.paint.borrow_mut(),
-        digits,
-        &app.sideways,
-        area.width,
-    );
-    diff::one_file(buf, area, file, scroll, &mut painter);
-    Some((painter.room(), painter.longest))
+    let top = diff::one_file(buf, area, file, scroll, &mut painter);
+    Some(Drawn {
+        room: painter.room(),
+        longest: painter.longest,
+        top,
+    })
 }
 
 fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {
