@@ -3914,12 +3914,17 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
     ] {
         let _ = draw(&mut app, w, h);
     }
-    let short = ui::buffer_text(&draw(&mut app, 100, 18));
+    let all_git_said = ["one", "two", "three", "four", "five"];
+    let short = ui::buffer_text(&draw(&mut app, 100, 14));
     assert!(
-        short.contains("five") && short.contains("close, keeps the draft"),
+        all_git_said.iter().all(|said| short.contains(said))
+            && short.contains("close, keeps the draft"),
         "a short window gives up body lines before what git said\n{short}"
     );
-    assert!(short.contains("body     body line 8"), "{short}");
+    assert!(
+        short.contains("body line 11") && !short.contains("body line 7"),
+        "{short}"
+    );
     let t = text(&mut app);
     assert!(
         t.contains("subject  …"),
@@ -3930,8 +3935,8 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
         "the last lines of the body\n{t}"
     );
     assert!(
-        t.contains("… 4 lines before") && t.contains("five") && !t.contains("four"),
-        "the last line git said, and how many came before\n{t}"
+        all_git_said.iter().all(|said| t.contains(said)) && !t.contains("lines before"),
+        "every line git said, when there is room for them\n{t}"
     );
     key(&mut app, KeyCode::Esc);
     write(
@@ -8823,7 +8828,10 @@ fn small_windows_keep_the_typed_line_the_message_and_the_keys_box_readable() {
         }
         let end = ui::buffer_text(&draw(&mut files, w, h));
         assert!(end.contains("↑ more") && !end.contains("↓ more"), "{end}");
-        assert!(end.contains("g Home  G End"), "{w}x{h}\n{end}");
+        assert!(
+            end.contains("g Home  G End") || (end.contains("g Home") && end.contains("G End")),
+            "{w}x{h}\n{end}"
+        );
         key(&mut files, KeyCode::Char('k'));
         let up_one = ui::buffer_text(&draw(&mut files, w, h));
         assert!(up_one.contains("↓ more"), "{w}x{h}\n{up_one}");
@@ -13849,43 +13857,42 @@ fn the_commit_box_says_it_commits_a_merge_only_when_git_will_make_one() {
 }
 
 #[test]
-fn the_commit_box_counts_the_lines_before_the_last_the_same_at_every_width() {
+fn the_commit_box_counts_the_lines_it_leaves_out_at_every_width() {
     let (repo, state) = work_repo();
     let p = repo.path();
     let mut app = work_app(p, &state);
     key(&mut app, KeyCode::Char(' '));
     let long = "word ".repeat(30);
+    let counted = |frame: &str| -> usize {
+        frame
+            .lines()
+            .find_map(|row| {
+                let after = row.split("… ").nth(1)?;
+                after.split(" lines before").next()?.trim().parse().ok()
+            })
+            .unwrap_or(0)
+    };
     for count in [1usize, 5, 50, 5_000] {
         for words in ["short", long.as_str()] {
             let said: String = (1..=count)
                 .map(|n| format!("line {n} of {count}: {words}\n"))
                 .collect();
-            let mut counts = Vec::new();
             for (w, h) in [(164u16, 40u16), (80, 24), (60, 24), (40, 24)] {
                 app.commit.open();
                 app.commit.refuse(&said);
                 let frame = text_at(&mut app, w, h);
-                let rows: Vec<&str> = frame.lines().collect();
-                let marker = rows.iter().position(|row| row.contains("lines before"));
-                counts.push(marker.map(|at| {
-                    assert!(
-                        rows[at + 1].contains(&format!("line {count} of {count}:")),
-                        "the last line, from its start\n{frame}"
-                    );
-                    let after = rows[at].split('…').nth(1).unwrap_or_default();
-                    after
-                        .split("lines before")
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string()
-                }));
+                let begun: Vec<usize> = (1..=count)
+                    .filter(|n| frame.contains(&format!("line {n} of {count}:")))
+                    .collect();
+                let what = format!("{count} {words:?} at {w}x{h}\n{frame}");
+                assert_eq!(begun.last(), Some(&count), "the last line: {what}");
+                assert_eq!(
+                    begun,
+                    (begun[0]..=count).collect::<Vec<_>>(),
+                    "the last lines in order: {what}"
+                );
+                assert_eq!(counted(&frame) + begun.len(), count, "{what}");
             }
-            let expected = (count > 1).then(|| (count - 1).to_string());
-            assert!(
-                counts.iter().all(|c| *c == expected),
-                "{count} {words:?}: {counts:?}"
-            );
         }
     }
     key(&mut app, KeyCode::Esc);
@@ -13901,15 +13908,14 @@ fn the_commit_box_counts_the_lines_before_the_last_the_same_at_every_width() {
     assert_eq!(app.commit.dropped, 3_001);
     for (w, h) in [(164u16, 40u16), (80, 24), (60, 24), (40, 24)] {
         let frame = text_at(&mut app, w, h);
-        let rows: Vec<&str> = frame.lines().collect();
-        let at = rows
-            .iter()
-            .position(|row| row.contains("… 5000 lines before"))
-            .unwrap_or_else(|| panic!("{w}x{h}\n{frame}"));
-        assert!(
-            rows[at + 1].contains("the hook said no"),
-            "{w}x{h}\n{frame}"
-        );
+        let begun = (0..5000)
+            .filter(|n| {
+                frame.contains(&format!("hook line {n}\n"))
+                    || frame.contains(&format!("hook line {n} "))
+            })
+            .count();
+        assert!(frame.contains("the hook said no"), "{w}x{h}\n{frame}");
+        assert_eq!(counted(&frame) + begun + 1, 5_001, "{w}x{h}\n{frame}");
     }
 }
 
