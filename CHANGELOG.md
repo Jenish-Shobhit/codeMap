@@ -244,6 +244,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of git's quoted `"on a USB stick \033[31mred"`: the list is read
   with NUL between fields, so a line break in a reason or a folder name no
   longer splits it, and shows as `·` (#87).
+- A long file name in Status and on a folder's page in Files is cut one cell
+  short, so it never runs into its count, as in `name with spaces.t… +1` (#87).
 
 ### Security
 

@@ -12886,3 +12886,56 @@ fn a_lock_reason_shows_as_git_kept_it_with_hidden_characters_as_dots() {
     );
     assert!(!t.contains("\\033") && !t.contains("\"on a"), "{t}");
 }
+
+fn rows_with_a_count(app: &mut App, w: u16, h: u16) -> (Vec<String>, String) {
+    let buf = draw(app, w, h);
+    let areas = ui::page_areas(buf.area, app);
+    let area = match areas.body.width {
+        0 => areas.rail,
+        _ if app.page() == View::Files => areas.body,
+        _ => areas.rail,
+    };
+    let rows = (area.y..area.y + area.height)
+        .filter_map(|y| {
+            let row: String = row_from(&buf, area.x, y)
+                .chars()
+                .take(usize::from(area.width))
+                .collect();
+            let at = row.find(['+', '−'])?;
+            let lead = row[..at].trim_start();
+            let marked = ["M ", "A ", "? ", "D ", "U "]
+                .iter()
+                .any(|mark| lead.starts_with(mark));
+            marked.then(|| row[..at].to_string())
+        })
+        .collect();
+    (rows, ui::buffer_text(&buf))
+}
+
+#[test]
+fn a_cut_name_always_leaves_a_cell_before_its_count() {
+    let long = format!("src/{}.txt", "L".repeat(70));
+    let spaced = "src/a name with spaces that goes on for a while.txt";
+    let repo = repo_with(&[(spaced, "one\n"), ("src/keep.txt", "keep\n")]);
+    write(repo.path(), spaced, "one\ntwo\n");
+    write(repo.path(), &long, "new\n");
+    git(repo.path(), &["add", "--", &long]);
+    write(repo.path(), &long, "new\nnewer\n");
+    let state = TempDir::new("gap-state");
+    let mut status = app_at(repo.path(), &state, View::Status);
+    let mut files = app_at(repo.path(), &state, View::Files);
+    files.select_path("src");
+    key(&mut files, KeyCode::Tab);
+    for w in 40..150u16 {
+        for (page, app) in [("status", &mut status), ("files", &mut files)] {
+            let (rows, frame) = rows_with_a_count(app, w, 30);
+            assert!(rows.len() >= 2, "{page} {w}\n{frame}");
+            for row in rows {
+                assert!(
+                    row.ends_with(' '),
+                    "{page} at {w}: the name runs into its count in {row:?}\n{frame}"
+                );
+            }
+        }
+    }
+}

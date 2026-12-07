@@ -177,7 +177,10 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
                 format!("{} ", d.status.letter()),
                 style(status_color(&t, d.status), t.body),
             )
-            .push(util::pad(&inside(d), name_w), style(t.text, t.body))
+            .push(
+                parts::name_column(&inside(d), name_w),
+                style(t.text, t.body),
+            )
             .extend(parts::fill_to(counts, counts_w, style(t.text, t.body)))
             .extend(parts::bar(
                 d.adds(),

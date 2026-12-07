@@ -374,7 +374,7 @@ fn file_line(
             format!("{} ", file.status.letter()),
             style(status_color(t, file.status), bg),
         )
-        .push(util::pad(&name, columns.name), name_style);
+        .push(parts::name_column(&name, columns.name), name_style);
     if file.binary {
         return line.push(util::pad("bin", columns.counts), style(t.modified, bg));
     }
