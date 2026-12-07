@@ -222,7 +222,9 @@ and port. The `customisations` fuzz target plants a marker in each of these,
 in `type` and in a leading assignment or option word, and fails if one shows.
 In the Project and Other agents scopes, a file or folder in the repository
 whose resolved path leaves it is listed as "links outside the repository"
-and not read; Global and Tools follow links. Walks enter each folder at most
+and not read; Global and Tools follow links. A skill, agent or command that
+is a link to nothing is listed with the path the link names, and a skill
+folder without `SKILL.md` by its name; nothing is read from either. Walks enter each folder at most
 once and stop at 8 levels and 4,000 entries. The Files popup shows any file.
 
 ### Text reaches an agent only on `P` or `S`

@@ -235,6 +235,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for codeMap says so in words that fit, never cut mid-word (#83).
 - A count of one says so: `1 line, 1 key` for a settings file, and `1 plugin`,
   `1 server`, `read 1 worktree again` and `0 of 1 check passed` (#87).
+- Customisations lists a skill, agent or command that is a link to nothing,
+  and a skill folder without `SKILL.md`, in its section and its count, marked
+  in the warning colour; the right side says `this link points at nothing ·
+  <target>` or `this skill folder has no SKILL.md`. Before, they were left
+  out without a word (#87).
 
 ### Security
 

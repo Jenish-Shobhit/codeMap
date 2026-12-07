@@ -71,6 +71,7 @@ pub struct Item {
     pub desc: Option<String>,
     pub facts: Vec<(String, String)>,
     pub readable: bool,
+    pub broken: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -614,7 +615,10 @@ fn described(
     name: String,
     extra: &[(&str, &str)],
 ) -> Option<Item> {
-    let text = match r.opened_as(path, TEXT_BYTES, Charge::Walk)? {
+    let Some(opened) = r.opened_as(path, TEXT_BYTES, Charge::Walk) else {
+        return link_to_nothing(path, kind, name);
+    };
+    let text = match opened {
         Ok(text) => text,
         Err(why) => return Some(unread_item(path, name, kind.to_string(), why)),
     };
@@ -641,12 +645,55 @@ fn described(
     })
 }
 
+const POINTS_AT_NOTHING: &str = "points at nothing";
+const NO_SKILL_FILE: &str = "no SKILL.md";
+
+fn link_to_nothing(path: &Path, kind: &str, name: String) -> Option<Item> {
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if !is_link || std::fs::metadata(path).is_ok() {
+        return None;
+    }
+    let target = std::fs::read_link(path)
+        .map(|t| t.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(Item {
+        name,
+        hint: POINTS_AT_NOTHING.to_string(),
+        kind: kind.to_string(),
+        path: path.to_path_buf(),
+        desc: Some(format!("this link {POINTS_AT_NOTHING} · {target}")),
+        broken: true,
+        ..Default::default()
+    })
+}
+
+fn skill_folder_without_its_file(folder: &Path, file: &Path, kind: &str) -> Option<Item> {
+    let a_folder = std::fs::metadata(folder).is_ok_and(|m| m.is_dir());
+    let file_missing =
+        std::fs::symlink_metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    (a_folder && file_missing).then(|| Item {
+        name: file_name(folder),
+        hint: NO_SKILL_FILE.to_string(),
+        kind: kind.to_string(),
+        path: folder.to_path_buf(),
+        dir: true,
+        desc: Some(format!("this skill folder has {NO_SKILL_FILE}")),
+        broken: true,
+        ..Default::default()
+    })
+}
+
 fn skills(r: &Reader, dir: &Path, where_: &str) -> Vec<Item> {
+    let kind = format!("skill · {where_}");
     r.entries(&dir.join("skills"))
         .into_iter()
         .filter_map(|d| {
+            if let Some(item) = link_to_nothing(&d, &kind, file_name(&d)) {
+                return Some(item);
+            }
             let file = d.join("SKILL.md");
-            described(r, &file, &format!("skill · {where_}"), file_name(&d), &[])
+            described(r, &file, &kind, file_name(&d), &[])
+                .or_else(|| skill_folder_without_its_file(&d, &file, &kind))
         })
         .collect()
 }
@@ -2752,5 +2799,85 @@ mod tests {
             let item = &named(&groups, "Settings").items[0];
             assert_eq!(fact_of(item, "Size"), Some(settings), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_link_to_nothing_and_a_skill_folder_without_its_file_are_listed_and_not_read() {
+        let f = Fixture::new("broken");
+        f.write(
+            "repo/.claude/skills/good/SKILL.md",
+            "---\ndescription: fine\n---\n",
+        );
+        std::fs::create_dir_all(f.0.join("repo/.claude/skills/empty")).unwrap();
+        f.write("repo/.claude/skills/notes.txt", "not a skill\n");
+        f.write("repo/.claude/commands/ship.md", "Ship it.\n");
+        f.write("repo/.claude/agents/planner.md", "Plans.\n");
+        let link = |target: &str, at: &str| {
+            std::os::unix::fs::symlink(target, f.0.join(at)).unwrap();
+        };
+        link("missing.md", "repo/.claude/commands/gone.md");
+        link("../nowhere", "repo/.claude/skills/ghost");
+        link("lost-for\u{1b}[31mever.md", "repo/.claude/agents/lost.md");
+        let groups = scan(Scope::Project, &f.roots());
+
+        let shown = |title: &str| -> Vec<(String, String, bool)> {
+            named(&groups, title)
+                .items
+                .iter()
+                .map(|i| (i.name.clone(), i.hint.clone(), i.broken))
+                .collect()
+        };
+        let broken = |name: &str, hint: &str| (name.to_string(), hint.to_string(), true);
+        let fine = |name: &str, hint: &str| (name.to_string(), hint.to_string(), false);
+        assert_eq!(
+            shown("Skills"),
+            [
+                broken("empty", "no SKILL.md"),
+                broken("ghost", "points at nothing"),
+                fine("good", "fine"),
+            ]
+        );
+        assert_eq!(
+            shown("Commands"),
+            [
+                broken("/gone", "points at nothing"),
+                fine("/ship", "Ship it."),
+            ]
+        );
+        assert_eq!(
+            shown("Agents"),
+            [
+                broken("lost", "points at nothing"),
+                fine("planner", "Plans.")
+            ]
+        );
+
+        let item = |title: &str, name: &str| -> Item {
+            named(&groups, title)
+                .items
+                .iter()
+                .find(|i| i.name == name)
+                .cloned()
+                .unwrap()
+        };
+        let gone = item("Commands", "/gone");
+        assert_eq!(
+            gone.desc.as_deref(),
+            Some("this link points at nothing · missing.md")
+        );
+        assert!(!gone.readable && gone.facts.is_empty());
+        let empty = item("Skills", "empty");
+        assert_eq!(
+            empty.desc.as_deref(),
+            Some("this skill folder has no SKILL.md")
+        );
+        assert!(empty.dir && !empty.readable);
+        let lost = item("Agents", "lost");
+        let said = lost.desc.unwrap_or_default();
+        assert!(!said.contains('\u{1b}'), "{said:?}");
+        assert!(
+            said.starts_with("this link points at nothing · lost-for"),
+            "{said:?}"
+        );
     }
 }

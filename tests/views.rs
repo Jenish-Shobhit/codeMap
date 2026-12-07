@@ -12826,3 +12826,39 @@ fn a_long_message_wraps_over_several_rows_in_a_narrow_popup() {
         assert!(frame.contains("staged"), "the list stays above\n{frame}");
     }
 }
+
+#[test]
+fn customisations_list_a_link_to_nothing_and_a_skill_folder_without_its_file_in_the_warning_colour()
+{
+    let (tmp, roots) = custom_roots();
+    let project = tmp.path().join("demo/.claude");
+    std::os::unix::fs::symlink("missing.md", project.join("commands/gone.md")).unwrap();
+    std::fs::create_dir_all(project.join("skills/half")).unwrap();
+    let state = TempDir::new("custom-broken-state");
+    let mut app = custom_app(&roots, state.path());
+    let t = text(&mut app);
+    for (section, counted) in [(" Commands ", "2"), (" Skills ", "2")] {
+        let row = t
+            .lines()
+            .find(|row| row.starts_with(section))
+            .unwrap_or_else(|| panic!("{section}\n{t}"));
+        let rail = row.split("  ").filter(|part| !part.is_empty()).nth(1);
+        assert_eq!(rail.map(str::trim), Some(counted), "{row:?}");
+    }
+    assert!(listed(&t, "/gone", "points at nothing"), "{t}");
+    assert!(listed(&t, "half", "no SKILL.md"), "{t}");
+    let warning = app.theme.modified;
+    assert_eq!(look_in(&mut app, true, "points at nothing").fg, warning);
+    assert_eq!(look_in(&mut app, true, "no SKILL.md").fg, warning);
+    assert_ne!(look_in(&mut app, true, "Ship the branch.").fg, warning);
+    while selected_name(&app).as_deref() != Some("/gone") {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let t = text(&mut app);
+    assert!(
+        t.contains("this link points at nothing · missing.md"),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.message.as_deref(), Some("gone.md points at nothing"));
+}
