@@ -220,12 +220,16 @@ fn reading_the_status_writes_nothing_into_the_repository() {
     let state = TempDir::new("status-state");
     let info = git::discover(p).unwrap();
     let scratch = Store::new(state.path()).shadow(&info).dir;
-    let status = git::status(&info, &scratch).unwrap();
-    assert_eq!(shown(&status.staged), ["M staged.py +1 -1"]);
-    assert_eq!(
-        shown(&status.unstaged),
-        ["M edited.py +1 -1", "? untracked.py +1 -0"]
-    );
+    for _ in 0..2 {
+        let status = git::status(&info, &scratch).unwrap();
+        assert_eq!(shown(&status.staged), ["M staged.py +1 -1"]);
+        assert_eq!(
+            shown(&status.unstaged),
+            ["M edited.py +1 -1", "? untracked.py +1 -0"]
+        );
+        assert_eq!(git::diff_head(&info, &scratch).unwrap().len(), 3);
+        only_this_process_keeps_a_copy(&scratch);
+    }
 
     let after = fingerprint(p);
     assert_eq!(
@@ -233,8 +237,34 @@ fn reading_the_status_writes_nothing_into_the_repository() {
         ".git changed: codeMap wrote into the repo"
     );
     assert_eq!(before.1, after.1, "git status changed");
-    let left_behind: Vec<_> = std::fs::read_dir(&scratch).unwrap().flatten().collect();
-    assert!(left_behind.is_empty(), "{left_behind:?}");
+}
+
+fn only_this_process_keeps_a_copy(scratch: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let names = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(scratch), ["index-copies"]);
+    let folder = scratch.join("index-copies");
+    let mode = std::fs::symlink_metadata(&folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "only you can open the folder");
+    let ours = std::process::id();
+    let kept = names(&folder);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let serial = kept[0].rsplit('.').next().unwrap();
+    assert_eq!(
+        kept,
+        [
+            format!("index.kept.{ours}.{serial}"),
+            format!("index.source.{ours}.{serial}")
+        ]
+    );
 }
 
 #[test]
@@ -317,8 +347,7 @@ fn many_reads_of_one_repository_at_once_all_see_the_same_index() {
         wrong.join("\n")
     );
 
-    let left_behind: Vec<_> = std::fs::read_dir(&scratch).unwrap().flatten().collect();
-    assert!(left_behind.is_empty(), "{left_behind:?}");
+    only_this_process_keeps_a_copy(&scratch);
     let after = fingerprint(p);
     assert_eq!(before.0, after.0, ".git changed while reading");
     assert_eq!(before.1, after.1, "git status changed while reading");
@@ -338,23 +367,44 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
     let ended_id = ended.id();
     ended.wait().unwrap();
     let left_behind = format!("index.status.{ended_id}.3");
+    let kept_by_it = format!("index.kept.{ended_id}.4");
+    let its_source = format!("index.source.{ended_id}.4");
+    let its_lock = format!("index.kept.{ended_id}.4.lock");
     let being_read = format!("index.head.{}.999999", std::process::id());
-    for name in [
-        left_behind.as_str(),
-        being_read.as_str(),
-        "index.status",
-        "notes.txt",
-    ] {
-        write(&scratch, name, "not an index\n");
+    let copies = scratch.join("index-copies");
+    for folder in [&scratch, &copies] {
+        for name in [
+            left_behind.as_str(),
+            kept_by_it.as_str(),
+            its_source.as_str(),
+            its_lock.as_str(),
+            being_read.as_str(),
+            "index.status",
+            "notes.txt",
+        ] {
+            write(folder, name, "not an index\n");
+        }
     }
     assert_eq!(changed(&git::status(&info, &scratch).unwrap()), (0, 0));
-    let mut kept: Vec<String> = std::fs::read_dir(&scratch)
-        .unwrap()
-        .flatten()
-        .map(|file| file.file_name().to_string_lossy().into_owned())
-        .collect();
-    kept.sort();
-    assert_eq!(kept, [being_read.as_str(), "index.status", "notes.txt"]);
+    let names = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with(&format!("index.kept.{}.", std::process::id())))
+            .filter(|name| !name.starts_with(&format!("index.source.{}.", std::process::id())))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(&scratch),
+        ["index-copies", being_read.as_str(), "index.status", "notes.txt"]
+    );
+    assert_eq!(
+        names(&copies),
+        [being_read.as_str(), "index.status", "notes.txt"]
+    );
 }
 
 #[test]
@@ -1196,11 +1246,12 @@ impl Reader {
         let status = self.status();
         let root = &self.info.root;
         assert_eq!(status_lines(&status), plain_status(root), "{}", root.display());
-        let since_head: Vec<String> = git::diff_head(&self.info, &self.scratch)
+        let mut since_head: Vec<String> = git::diff_head(&self.info, &self.scratch)
             .unwrap()
             .into_iter()
             .map(|f| f.path)
             .collect();
+        since_head.dedup();
         assert_eq!(since_head, plain_since_head(root), "{}", root.display());
         status
     }
