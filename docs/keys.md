@@ -205,10 +205,12 @@ Customisations popup `1` to `4` pick the scope.
 | `g` or `Home` | to the first row |
 | `G` or `End` | to the last row |
 
-They work in every list and every diff. In the Files preview and a file read
-in Customisations a long line that wraps takes several rows, and these keys
-move by rows, not by lines. In blame they move the selected line, however many
-rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
+They work in every list and every diff. In the Files preview, a file read in
+Customisations, every diff and a commit's message a long line that wraps takes
+several rows, and these keys move by rows, not by lines. In the diffs of
+Status and Review, `j` first shows the rest of a line taller than the pane,
+then moves to the next line. In blame they move the selected line, however
+many rows it takes. The Customisations list moves 10 rows for `ctrl d` and `ctrl u`
 and 20 for `PgDn` and `PgUp`.
 
 ### On the selected file

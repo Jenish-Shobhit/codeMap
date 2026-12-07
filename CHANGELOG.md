@@ -332,6 +332,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the message row of an opened commit the `?` box lists only what works
   there: `]` `[` and the long-lines keys are gone, since the message always
   wraps, and `tab` says it goes into the message (#99).
+- While long lines wrap, every diff (Status, Review, an opened commit, a
+  file's history and the commit of a blamed line) and a commit's message
+  scroll by rows, so a line taller than the pane reads to its end. Before, the
+  pane stopped at the top of that line and `j`, `PgDn` and `ctrl d` did
+  nothing. `G` ends with the last row at the bottom, and `]` `[` put the hunk's
+  heading at the top (#98).
+- `G` in the Files preview and in a file read in Customisations ends with the
+  last row at the bottom of the pane; before, it ended on the last line alone
+  at the top of an almost empty pane (#98).
 
 ### Security
 
