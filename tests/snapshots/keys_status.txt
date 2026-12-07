@@ -11,6 +11,7 @@
 │  ]   [            in the diff, next or previous hunk                 │
 │  c                commit what is staged                              │
 │  x                discard what is not staged, after a question       │
+│  r                read the status again                              │
 │  l →              in the list, step into the diff                    │
 │                                                                      │
 │ on the selected file                                                 │

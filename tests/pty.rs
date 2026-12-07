@@ -92,9 +92,11 @@ fn keys_first_paint_and_escape() {
     p.send(b"\x1b");
     let status = p.wait_exit(NEVER).expect("Esc closes the popup");
     assert!(status.success());
-    let out = p.text();
-    assert!(out.contains("\x1b[?1049l"), "left the alternate screen");
-    assert!(out.contains("\x1b[?25h"), "cursor shown again");
+    assert!(
+        p.wait_for_written("\x1b[?1049l", NEVER),
+        "left the alternate screen"
+    );
+    assert!(p.wait_for_written("\x1b[?25h", NEVER), "cursor shown again");
 
     let first_byte = p
         .first_byte
@@ -322,7 +324,7 @@ fn status_tab_stages_a_file_and_commits_it() {
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
-        p.text().contains("\x1b[?2004l"),
+        p.wait_for_written("\x1b[?2004l", NEVER),
         "paste marking is off again"
     );
 }
@@ -403,7 +405,7 @@ fn branches_tab_creates_a_branch_switches_back_and_deletes_it() {
     p.send(b"q");
     assert!(p.wait_exit(NEVER).expect("q quits").success());
     assert!(
-        p.text().contains("\x1b[?2004l"),
+        p.wait_for_written("\x1b[?2004l", NEVER),
         "paste marking is off again"
     );
     assert_eq!(
@@ -3244,6 +3246,92 @@ fn moves_pressed_while_the_real_history_reads_apply_once_it_has_read() {
     assert!(
         screen.contains("commit 1"),
         "enter opened nothing\n{screen}"
+    );
+    quits_with_q(p);
+}
+
+fn git_whose_history_waits_for(
+    gate: &std::path::Path,
+    asked: &std::path::Path,
+    stubs: &std::path::Path,
+) {
+    let script = format!(
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = --topo-order ]; then\n    echo history >> '{}'\n    while [ ! -e '{}' ]; do sleep 0.01; done\n  fi\ndone\nexec '{}' \"$@\"\n",
+        asked.display(),
+        gate.display(),
+        the_real_git().display()
+    );
+    executable(&stubs.join("git"), &script);
+}
+
+fn times_asked(asked: &std::path::Path) -> usize {
+    std::fs::read_to_string(asked)
+        .map(|log| log.lines().count())
+        .unwrap_or(0)
+}
+
+fn asked_until(asked: &std::path::Path, times: usize) {
+    let deadline = std::time::Instant::now() + NEVER;
+    while times_asked(asked) < times {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "git log was never asked again"
+        );
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+#[test]
+fn r_reads_the_real_history_again_while_its_keys_keep_working() {
+    let repo = repo_with(&[("file-0.txt", "0\n")]);
+    for n in 1..=3 {
+        let file = format!("file-{n}.txt");
+        commit_file(repo.path(), &file, "work\n", &format!("commit {n}"));
+    }
+    let stubs = TempDir::new("pty-read-again-git");
+    let gate = stubs.path().join("open");
+    let asked = stubs.path().join("asked");
+    std::fs::write(&gate, "").unwrap();
+    git_whose_history_waits_for(&gate, &asked, stubs.path());
+    let state = TempDir::new("pty-read-again-state");
+    let path = format!(
+        "{}:{}",
+        stubs.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "history"],
+        &[("CODEMAP_STATE_DIR", &state_s), ("PATH", &path)],
+        120,
+        16,
+    );
+    wait_for_all(&p, &["history · 4 commits", "commit 3"]);
+    let before = times_asked(&asked);
+    std::fs::remove_file(&gate).unwrap();
+    commit_file(repo.path(), "file-4.txt", "work\n", "commit 4");
+
+    p.send(b"r");
+    asked_until(&asked, before + 1);
+    press(&mut p, b"j\r", "A file-2.txt");
+    let waiting = p.screen();
+    assert!(!waiting.contains("reading history…"), "{waiting}");
+    p.send(b"r");
+    press(&mut p, b"?", "close, even while typing");
+    press_until_gone(&mut p, b"\x1b", "close, even while typing");
+    std::fs::write(&gate, "").unwrap();
+    let screen = wait_for_all(&p, &["read 5 commits again", "A file-2.txt"]);
+    assert!(
+        !screen.contains("file-4.txt"),
+        "the open commit stays\n{screen}"
+    );
+    press(&mut p, b"\x7f", "history · 5 commits");
+    let screen = wait_for_all(&p, &["commit 4", "commit 2"]);
+    assert_eq!(
+        times_asked(&asked),
+        before + 1,
+        "one read for two r\n{screen}"
     );
     quits_with_q(p);
 }

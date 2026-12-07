@@ -11,6 +11,7 @@
 │  y                copy the full sha                                  │
 │  /                find a commit by words, author or sha              │
 │  a                all branches, or only this one                     │
+│  r                read the history again                             │
 │                                                                      │
 │ moving                                                               │
 │  j ↓   k ↑        down, up one row                                   │

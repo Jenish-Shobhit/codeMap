@@ -17011,6 +17011,227 @@ fn a_file_that_did_not_change_is_discarded_as_asked() {
     assert!(!p.join("notes.md").exists());
 }
 
+fn selected_status_path(app: &App) -> String {
+    app.status
+        .selected()
+        .map(|file| file.path.clone())
+        .unwrap_or_default()
+}
+
+fn selected_sha(app: &App) -> String {
+    app.selected_commit()
+        .map(|commit| commit.sha.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn r_reads_the_status_again_and_keeps_the_file_the_scroll_and_the_pane() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    select(&mut app, "f.txt", false);
+    key(&mut app, KeyCode::Char('l'));
+    press(&mut app, &[KeyCode::Char('j'); 4]);
+    let (scroll, top) = (app.status.scroll, app.status.top);
+    assert!(scroll > 0);
+    git(p, &["add", "a.py"]);
+    write(p, "later.md", "written by the agent\n");
+    assert!(!text(&mut app).contains("later.md"), "not by itself");
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("read 6 files again"));
+    assert_eq!(selected_status_path(&app), "f.txt");
+    assert!(!app.status.selected_is_staged());
+    assert_eq!(
+        (app.status.focus, app.status.scroll, app.status.top),
+        (Focus::Body, scroll, top)
+    );
+    let staged: Vec<&str> = app.status.staged.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(staged, ["a.py"]);
+    let t = text(&mut app);
+    assert!(t.contains("? later.md"), "{t}");
+    assert!(t.contains("read 6 files again"), "{t}");
+}
+
+#[test]
+fn r_reads_the_review_again_and_keeps_the_file_and_the_row() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = app_at(p, &state, View::Changes);
+    let at = app.diffs.iter().position(|f| f.path == "f.txt").unwrap();
+    app.select_file(at);
+    press(&mut app, &[KeyCode::Char('j'); 5]);
+    let row = app.changes.row;
+    assert!(row > 0);
+    let before = app.diffs.len();
+    write(p, "a-later.md", "written by the agent\n");
+    write(p, "b.py", "y = 3\n");
+    assert!(!text(&mut app).contains("a-later.md"), "not by itself");
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    let said = format!("read {} files again", before + 1);
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert_eq!(selected_review_path(&app), "f.txt");
+    assert_eq!((app.changes.row, app.changes.focus), (row, Focus::Body));
+    let b = app.diffs.iter().find(|f| f.path == "b.py").unwrap();
+    assert!(
+        b.hunks[0].lines.iter().any(|l| l.text.contains("y = 3")),
+        "{b:?}"
+    );
+    let t = text(&mut app);
+    assert!(t.contains("a-later.md"), "{t}");
+}
+
+#[test]
+fn r_reads_the_history_again_and_keeps_the_selected_and_the_open_commit() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    let state = TempDir::new("read-again-history");
+    let mut app = app_at(p, &state, View::History);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    let chosen = selected_sha(&app);
+    commit_file(p, "f1.txt", "three\n", "the agent's first commit");
+    assert!(!text(&mut app).contains("the agent's first commit"));
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("read 10 commits again"));
+    assert_eq!((selected_sha(&app), app.history.sel), (chosen.clone(), 3));
+    let t = text(&mut app);
+    assert!(t.contains("the agent's first commit"), "{t}");
+    assert!(t.contains("history · 10 commits"), "{t}");
+
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Tab);
+    assert!(app.commit_is_open());
+    let file = app.open_commit_file().map(|f| f.path.clone());
+    commit_file(p, "f2.txt", "three\n", "the agent's second commit");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("read 11 commits again"));
+    assert!(app.commit_is_open(), "the commit stays open");
+    assert_eq!((selected_sha(&app), app.history.sel), (chosen, 4));
+    assert_eq!(app.open_commit_file().map(|f| f.path.clone()), file);
+    assert_eq!(app.history.focus, Focus::Body);
+}
+
+#[test]
+fn r_reads_the_history_of_a_file_again_and_keeps_the_selected_commit() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    let state = TempDir::new("read-again-file-history");
+    let mut app = app_at(p, &state, View::Files);
+    app.select_path("f0.txt");
+    key(&mut app, KeyCode::Char('L'));
+    assert!(app.file_history.is_some());
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Enter]);
+    let chosen = selected_sha(&app);
+    assert!(app.shown_history().show_diff);
+    commit_file(p, "f0.txt", "9\n", "change 9");
+    assert!(!text(&mut app).contains("change 9"));
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("read 10 commits again"));
+    assert_eq!((selected_sha(&app), app.shown_history().sel), (chosen, 2));
+    assert!(app.shown_history().show_diff, "its diff stays open");
+    key(&mut app, KeyCode::Enter);
+    let t = text(&mut app);
+    assert!(t.contains("change 9"), "{t}");
+}
+
+#[test]
+fn r_reads_the_branches_again_and_keeps_the_selected_branch() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    let state = TempDir::new("read-again-branches");
+    let mut app = app_at(p, &state, View::Branches);
+    select_branch(&mut app, "branch-3");
+    let at = app.branches.sel;
+    git(p, &["branch", "a-new-branch"]);
+    assert!(!text(&mut app).contains("a-new-branch"));
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some("read 7 branches again"));
+    assert_eq!(on_branch(&app), "branch-3");
+    assert_ne!(app.branches.sel, at, "by name, not by row");
+    let t = text(&mut app);
+    assert!(t.contains("a-new-branch"), "{t}");
+}
+
+#[test]
+fn r_is_typed_in_a_find_and_in_the_commit_box_and_reads_nothing_on_files() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = app_at(p, &state, View::History);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.input.as_ref().map(|i| i.text.as_str()), Some("r"));
+    assert_eq!(app.message, None);
+
+    git(p, &["add", "a.py"]);
+    let mut app = work_app(p, &state);
+    key(&mut app, KeyCode::Char('c'));
+    assert!(app.commit.open);
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(app.commit.subject, "r");
+    assert_eq!(app.message, None);
+
+    let mut files = app_at(p, &state, View::Files);
+    assert_eq!(key(&mut files, KeyCode::Char('r')), Action::None);
+    assert_eq!(files.message, None);
+}
+
+fn polled_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done(app) {
+        assert!(std::time::Instant::now() < deadline, "never {what}");
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn read_in_the_background(root: &std::path::Path, state: &TempDir, view: View) -> App {
+    let mut app = app_not_yet_read(root, state, view);
+    app.start();
+    polled_until(&mut app, "read", |app| {
+        app.repo_known && app.diffs_loaded && app.history_loaded && app.status.loaded
+    });
+    app
+}
+
+#[test]
+fn keys_pressed_while_a_page_reads_again_act_at_once_and_r_asks_only_once() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    let state = TempDir::new("read-again-in-the-background");
+    let mut app = read_in_the_background(p, &state, View::History);
+    commit_file(p, "f1.txt", "three\n", "the agent's commit");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert_eq!(key(&mut app, KeyCode::Char('j')), Action::Redraw);
+    let chosen = selected_sha(&app);
+    assert_eq!(app.history.sel, 1, "j moved at once");
+    let t = text(&mut app);
+    assert!(t.contains("history · 9 commits"), "the list stays\n{t}");
+    assert!(!t.contains("reading history…"), "{t}");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::None, "one read");
+    polled_until(&mut app, "said it read again", |app| app.message.is_some());
+    assert_eq!(app.message.as_deref(), Some("read 10 commits again"));
+    assert_eq!((selected_sha(&app), app.history.sel), (chosen, 2));
+
+    let (work, work_state) = work_repo();
+    let mut app = read_in_the_background(work.path(), &work_state, View::Changes);
+    let listed = app.diffs.len();
+    write(work.path(), "a-later.md", "written by the agent\n");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    key(&mut app, KeyCode::Char('}'));
+    let chosen = selected_review_path(&app);
+    let t = text(&mut app);
+    assert!(!t.contains("reading git status…"), "{t}");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::None, "one read");
+    polled_until(&mut app, "said it read again", |app| app.message.is_some());
+    let said = format!("read {} files again", listed + 1);
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert_eq!(selected_review_path(&app), chosen);
+}
+
 const BODY_MARKS: [&str; 6] = ["↑↓ more", "↑ more", "↓ more", "↑↓", "↑", "↓"];
 
 fn without_a_mark(row: &str) -> &str {

@@ -273,9 +273,12 @@ fn handle_now(app: &mut App, key: KeyEvent) -> Action {
                 None => Action::None,
             };
         }
-        KeyCode::Char('r') if !ctrl && app.view == View::Worktrees => {
-            app.read_worktrees_again();
-            return Action::Redraw;
+        KeyCode::Char('r') if !ctrl && app.reads_again_here() => {
+            let read = !still_reading(app) && app.read_again();
+            return match read || had_message {
+                true => Action::Redraw,
+                false => Action::None,
+            };
         }
         KeyCode::Char('y') if !ctrl && app.view == View::Worktrees => {
             return match app.worktrees.selected() {

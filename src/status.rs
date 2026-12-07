@@ -222,6 +222,12 @@ impl StatusState {
         self.len() == 0
     }
 
+    pub fn changed_files(&self) -> usize {
+        let paths: std::collections::HashSet<&str> =
+            self.files().map(|file| file.path.as_str()).collect();
+        paths.len()
+    }
+
     pub fn files(&self) -> impl Iterator<Item = &FileDiff> {
         self.conflicts
             .iter()
@@ -352,6 +358,13 @@ impl StatusState {
             },
             scroll: self.scroll,
             top: self.top,
+        }
+    }
+
+    pub fn place_as_it_is(&self) -> Place {
+        Place {
+            hunk: None,
+            ..self.place()
         }
     }
 

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `r` reads the page again on Status, Review, History, a file's history and
+  Branches, as it already did on Worktrees. The page stays on screen while it
+  is read, the selected row, the scroll and an open commit stay where they
+  were, and the last row says what was read, as in `read 6 files again`. A
+  second `r` before the first read is back does nothing (#123).
 - The commit box scrolls, so a long message stays workable. Its body wraps
   long lines between words and follows the caret, its first and last rows
   end with `↑ more` or `↓ more` when there is more above or below, and what

@@ -15,6 +15,7 @@
 │  y                copy the full sha                                  │
 │  e   E   b   o    open the chosen file                               │
 │  L   A            history of the chosen file, blame                  │
+│  r                read the history again                             │
 │                                                                      │
 │ moving                                                               │
 │  j ↓   k ↑        down, up one row                                   │

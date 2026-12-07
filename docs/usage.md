@@ -46,6 +46,13 @@ left edge come back to the list. Review opens on its file list there. Tabs
 that do not fit are cut, the others before the one you are on, and a long
 folder in the header keeps its last names, as in `…/work/repo`.
 
+A Git tab shows what git said when it was read. When the agent edits, stages
+or commits while you look, `r` reads the page again: Status, Review, History,
+a file's history, Branches or Worktrees. The page stays on screen while it is
+read; the selected row, the scroll and an open commit stay where they were
+while they are still there, and the last row says what was read, as in
+`read 6 files again`. A second `r` before the first read is back does nothing.
+
 The screenshots show [paneMorph](https://github.com/Jenish-Shobhit/paneMorph)'s
 code with one recorded agent turn. They are rendered from the real UI by
 `cargo run --example screenshots`, and CI checks that they are current. The
