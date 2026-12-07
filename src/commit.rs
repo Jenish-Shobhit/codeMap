@@ -1,3 +1,5 @@
+use crate::util;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Field {
     #[default]
@@ -62,8 +64,10 @@ impl CommitBox {
             Field::Body => lines,
         };
         let body = self.field == Field::Body;
-        self.text()
-            .extend(kept.chars().filter(|c| typed(*c) || (body && *c == '\n')));
+        self.text().extend(kept.chars().filter_map(|c| match c {
+            '\n' if body => Some(c),
+            c => util::as_pasted(c),
+        }));
         self.problem.clear();
     }
 
@@ -221,15 +225,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_tab_is_one_space_in_the_subject_and_in_the_body_where_tab_is_not_typed() {
+        let mut b = typing("");
+        b.paste("a\tb");
+        assert_eq!(b.subject, "a b");
+        b.other_field();
+        b.paste("\tfirst\n\t\tsecond\u{0}\u{7f}");
+        assert_eq!(b.body, " first\n  second");
+        assert_eq!(
+            b.message(),
+            Some(("a b".to_string(), " first\n  second".to_string()))
+        );
+    }
+
+    #[test]
     fn pasted_text_is_text_and_a_pasted_subject_stays_on_one_line() {
         let mut b = typing("");
         b.paste("fix: one\n\n  two\u{1b}[31m\tthree\r\n");
-        assert_eq!(b.subject, "fix: one two[31mthree");
+        assert_eq!(b.subject, "fix: one two[31m three");
         b.other_field();
         b.paste("a\u{7}b\r\nc\rd");
         assert_eq!(b.body, "ab\nc\nd");
         b.type_char('\n');
         b.type_char('\u{1b}');
+        b.type_char('\t');
         assert_eq!(b.body, "ab\nc\nd", "control characters are not typed");
     }
 }

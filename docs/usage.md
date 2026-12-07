@@ -256,6 +256,8 @@ lines they add and remove. Type the subject, press `tab` for the body and
 commit. If git refuses, the box shows the last lines git or a hook printed,
 where the reason usually is, counts the lines before them, and keeps your
 text. `esc` closes the box and keeps the draft until a commit succeeds.
+Pasted text keeps its line breaks in the body and is one line in the subject;
+a pasted tab becomes one space, and other hidden characters are left out.
 
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the

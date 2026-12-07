@@ -12992,3 +12992,37 @@ fn a_submodule_row_says_its_state_and_space_stages_only_a_new_commit() {
     let staged = git(repo.path(), &["diff", "--cached", "--name-only"]);
     assert_eq!(staged, "newcommits\n");
 }
+
+#[test]
+fn a_pasted_tab_or_line_break_in_a_find_or_branch_line_is_a_space_and_never_a_key() {
+    let repo = repo_with(&[("a b c.txt", "one\n"), ("other.txt", "two\n")]);
+    let state = TempDir::new("paste-state");
+    let pasted = "a\tb\r\nc\u{7}";
+    for (view, opens) in [
+        (View::Files, '/'),
+        (View::History, '/'),
+        (View::Branches, 'n'),
+        (View::Custom, '/'),
+    ] {
+        let mut app = app_at(repo.path(), &state, view);
+        draw(&mut app, 100, 20);
+        key(&mut app, KeyCode::Char(opens));
+        let focus = app.focus();
+        assert_eq!(keys::paste(&mut app, pasted), Action::Redraw, "{view:?}");
+        let input = app.input.as_ref().unwrap_or_else(|| panic!("{view:?}"));
+        assert_eq!(input.text, "a b c", "{view:?}");
+        assert_eq!(app.focus(), focus, "{view:?}: a pasted tab moves nothing");
+        assert_eq!(app.page(), view);
+    }
+    let (repo, state) = work_repo();
+    let mut status = work_app(repo.path(), &state);
+    key(&mut status, KeyCode::Char(' '));
+    key(&mut status, KeyCode::Char('c'));
+    assert!(status.commit.open);
+    keys::paste(&mut status, "fix:\tone\ttwo");
+    assert_eq!(status.commit.subject, "fix: one two");
+    assert_eq!(status.commit.field, codemap::commit::Field::Subject);
+    key(&mut status, KeyCode::Tab);
+    keys::paste(&mut status, "\tindented\nnext");
+    assert_eq!(status.commit.body, " indented\nnext");
+}

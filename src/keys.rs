@@ -8,6 +8,7 @@ use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
 use crate::sideways::Moved;
+use crate::util;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -247,7 +248,7 @@ pub fn paste(app: &mut App, text: &str) -> Action {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     input
         .text
-        .extend(lines.join(" ").chars().filter(|c| !c.is_control()));
+        .extend(lines.join(" ").chars().filter_map(util::as_pasted));
     let typed = input.text.clone();
     match input.kind {
         InputKind::Filter => app.update_filter(&typed),

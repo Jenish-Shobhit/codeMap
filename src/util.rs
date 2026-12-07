@@ -346,6 +346,14 @@ fn in_ranges(ranges: &[(char, char)], c: char) -> bool {
         .any(|(first, last)| (*first..=*last).contains(&c))
 }
 
+pub fn as_pasted(c: char) -> Option<char> {
+    match c {
+        '\t' => Some(' '),
+        c if c.is_control() => None,
+        c => Some(c),
+    }
+}
+
 pub fn is_hidden_or_control(c: char) -> bool {
     if SHOWN_JOINERS_AND_EMOJI_STYLE.contains(&c) {
         return false;

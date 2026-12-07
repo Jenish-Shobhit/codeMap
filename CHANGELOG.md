@@ -252,6 +252,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `submodule · has files not tracked`, in place of `Subproject commit` lines.
   `space` stages a submodule only when it is on a new commit; otherwise, and
   for `x`, the message line says the changes are inside the submodule (#87).
+- A tab pasted into the commit box becomes one space, in the subject and in
+  the body, where `tab` moves between the two; before, `a<tab>b` was committed
+  as `ab`. The same goes for the find lines and the new-branch line (#87).
 
 ### Security
 
