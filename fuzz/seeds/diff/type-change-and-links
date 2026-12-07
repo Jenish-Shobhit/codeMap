@@ -1,0 +1,27 @@
+diff --git a/item b/item
+deleted file mode 100644
+index 3333333..0000000
+--- a/item
++++ /dev/null
+@@ -1 +0,0 @@
+-plain text
+diff --git a/item b/item
+new file mode 120000
+index 0000000..4444444
+--- /dev/null
++++ b/item
+@@ -0,0 +1 @@
++other/target.txt
+\ No newline at end of file
+diff --git a/link b/link
+index 5555555..6666666 120000
+--- a/link
++++ b/link
+@@ -1 +1 @@
+-a.txt
+\ No newline at end of file
++b.txt
+\ No newline at end of file
+diff --git a/lib b/lib
+old mode 100644
+new mode 160000
