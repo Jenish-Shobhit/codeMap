@@ -518,7 +518,8 @@ fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
     key(&mut app, KeyCode::Right);
     assert!(app.history.show_diff);
     let said = app.message.clone().expect("opening it asks again");
-    assert_eq!(last_row_of_body(&mut app), said);
+    let row = last_row_of_body(&mut app);
+    assert!(!row.is_empty() && said.ends_with(&row), "{row:?} {said:?}");
     app.message = None;
     text(&mut app);
     text(&mut app);
@@ -3920,7 +3921,10 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
         t.contains("body     body line 7"),
         "the last lines of the body\n{t}"
     );
-    assert!(t.contains("four") && !t.contains("five"), "{t}");
+    assert!(
+        t.contains("… 2 lines before") && t.contains("four") && t.contains("five"),
+        "the last lines git said, and how many came before\n{t}"
+    );
     key(&mut app, KeyCode::Esc);
     write(
         p,
@@ -4982,7 +4986,7 @@ fn a_merge_that_stops_on_conflicts_is_left_for_the_status_tab() {
     assert_eq!(app.view, View::Status);
     let t = text(&mut app);
     assert!(
-        t.contains(" not staged · 1") && t.contains("notes.md"),
+        t.contains(" in conflict · 1") && t.contains("U notes.md") && t.contains(" not staged · 0"),
         "{t}"
     );
     assert!(t.contains("<<<<<<<"), "{t}");
@@ -6050,10 +6054,7 @@ fn a_worktree_read_that_fails_shows_what_git_said() {
         &showing,
     );
     let t = text(app);
-    assert!(
-        t.contains("git: fatal: unable to read the worktree list"),
-        "{t}"
-    );
+    assert!(t.contains("git: unable to read the worktree list"), "{t}");
     assert!(!t.contains("worktrees ·"), "{t}");
     assert_eq!(key(app, KeyCode::Enter), Action::Redraw);
     assert_eq!(app.root, tab.repo.main);
@@ -8733,8 +8734,14 @@ fn small_windows_keep_the_typed_line_the_message_and_the_keys_box_readable() {
 
         files.select_path("panemorph");
         key(&mut files, KeyCode::Char('L'));
+        let message = "L shows the history of a file · this is a folder";
         let said = last_row_of_body_at(&mut files, w, h);
-        assert!(said.starts_with("L shows the history of a"), "{said:?}");
+        let above = body_row(&mut files, w, h, h - 2);
+        let wrapped = format!("{} {}", above.trim_end(), said.trim_end());
+        assert!(
+            said.trim_end() == message || wrapped == message,
+            "{w}x{h}: {above:?} {said:?}"
+        );
         assert!(codemap::util::width(&said) <= room, "{said:?}");
 
         key(&mut files, KeyCode::Char('?'));

@@ -4,7 +4,7 @@ use ratatui::layout::Rect;
 use super::{bold, fill, frame, parts, put, style, Line};
 use crate::app::App;
 use crate::ask::Ask;
-use crate::commit::Field;
+use crate::commit::{Field, PROBLEM_ROWS};
 use crate::git::FileDiff;
 use crate::theme::Theme;
 use crate::util;
@@ -91,11 +91,24 @@ fn field<'a>(label: &str, text: String, active: bool, t: &Theme) -> Line<'a> {
     }
 }
 
+fn inner_width(area: Rect, width: u16) -> usize {
+    width
+        .min(area.width.saturating_sub(4))
+        .saturating_sub(2 + 2 * PADDING) as usize
+}
+
 pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
     let t = app.theme;
     let commit = &app.commit;
     let body: Vec<&str> = commit.body.split('\n').collect();
-    let around_body = 7 + commit.problem.len();
+    let problem = parts::said_rows(
+        "",
+        &commit.problem.join("\n"),
+        inner_width(area, COMMIT_WIDTH),
+        PROBLEM_ROWS,
+        parts::Keep::Last,
+    );
+    let around_body = 7 + problem.len();
     let fits = (area.height as usize).saturating_sub(around_body + 4);
     let body_rows = body.len().min(BODY_ROWS).min(fits).max(1);
     let rows = around_body + body_rows;
@@ -130,8 +143,8 @@ pub fn commit_box(buf: &mut Buffer, area: Rect, app: &App) {
         state = state.push(" · committing…", style(t.muted, t.rail));
     }
     d.row(state);
-    for said in &commit.problem {
-        d.row(Line::new().push(util::sanitize_line(said), style(t.del, t.rail)));
+    for said in problem {
+        d.row(Line::new().push(said, style(t.del, t.rail)));
     }
     d.gap();
     let (enter, tab) = if on_subject {
@@ -172,9 +185,7 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 }
 
 pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
-    let width = QUESTION_WIDTH
-        .min(area.width.saturating_sub(4))
-        .saturating_sub(2 + 2 * PADDING) as usize;
+    let width = inner_width(area, QUESTION_WIDTH);
     let lines = |text: &str| wrapped(&util::sanitize_line(text), width.max(1));
     let question = lines(&asked.question());
     let caution = asked.caution().map(|c| lines(&c)).unwrap_or_default();

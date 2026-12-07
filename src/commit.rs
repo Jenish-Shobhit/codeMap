@@ -6,7 +6,8 @@ pub enum Field {
 }
 
 pub const EMPTY_SUBJECT: &str = "an empty subject does not commit · write one first";
-const PROBLEM_LINES: usize = 4;
+pub const PROBLEM_ROWS: usize = 4;
+const MOST_PROBLEM_LINES: usize = 2_000;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CommitBox {
@@ -100,13 +101,13 @@ impl CommitBox {
 
     pub fn refuse(&mut self, why: &str) {
         self.busy = false;
-        self.problem = why
+        let lines: Vec<&str> = why
             .lines()
             .map(str::trim_end)
             .filter(|line| !line.trim().is_empty())
-            .take(PROBLEM_LINES)
-            .map(str::to_string)
             .collect();
+        let skipped = lines.len().saturating_sub(MOST_PROBLEM_LINES);
+        self.problem = lines[skipped..].iter().map(|l| l.to_string()).collect();
     }
 
     pub fn committed(&mut self) {
@@ -194,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn a_problem_shows_its_first_lines_until_the_next_edit() {
+    fn a_problem_keeps_its_lines_until_the_next_edit() {
         let mut b = typing("subject");
         b.busy = true;
         b.refuse("\nAuthor identity unknown\n\n*** Please tell me who you are.\n\nRun\n  a\n  b\n");
@@ -205,9 +206,15 @@ mod tests {
                 "Author identity unknown",
                 "*** Please tell me who you are.",
                 "Run",
-                "  a"
+                "  a",
+                "  b"
             ]
         );
+        let noise: String = (0..3000).map(|n| format!("line {n}\n")).collect();
+        b.refuse(&noise);
+        assert_eq!(b.problem.len(), 2_000);
+        assert_eq!(b.problem.last().map(String::as_str), Some("line 2999"));
+        b.refuse("hook said no");
         b.type_char('!');
         assert!(b.problem.is_empty());
         assert_eq!(b.subject, "subject!");
