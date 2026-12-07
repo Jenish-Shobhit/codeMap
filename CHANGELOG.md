@@ -255,6 +255,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A tab pasted into the commit box becomes one space, in the subject and in
   the body, where `tab` moves between the two; before, `a<tab>b` was committed
   as `ab`. The same goes for the find lines and the new-branch line (#87).
+- A file that became a link, a link that became a file, or either that became
+  a submodule is one `T` row, counted once, and says `now a link`, `now a file`
+  or `now a submodule` beside its counts, in Status, Review, an opened commit,
+  the history of a file, blame's commit and the files that differ in Branches.
+  Before, it was a `D` and an `A` row of the same name, counted twice. `space`
+  stages and unstages the path as a whole. `x` asks `l2f is a file now.
+  Discard it and bring the link back? Its text will be lost.` and then says
+  `l2f is a link again`; before, it asked only about "the deletion", or said
+  the path was new to the index (#94).
 
 ### Security
 

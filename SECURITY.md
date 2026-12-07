@@ -58,7 +58,8 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   on the subject runs `git commit`, which also finishes a stopped merge,
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
-  never a folder, and a link, not its target. `x` is refused on a file in
+  never a folder, and a link, not its target; a path that became a link or a
+  file gets back what the index holds, a link as a link. `x` is refused on a file in
   conflict. On a submodule `space` stages only the commit it is on now, and
   only when that commit changed; `x` is refused.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent

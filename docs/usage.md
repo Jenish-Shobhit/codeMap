@@ -189,7 +189,9 @@ new`. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
-against the index, with untracked files marked `?`. Each title carries the
+against the index, with untracked files marked `?` and a file that became a
+link, a link that became a file, or either that became a submodule marked `T`
+as git marks it: one row, counted once. Each title carries the
 lines its files add and remove, and each file its own counts and a bar sized
 against the largest change in the lists. A file that is partly staged is in
 both lists, each time with its own diff. `j` and `k` move through both lists,
@@ -200,8 +202,8 @@ both lists, each time with its own diff. `j` and `k` move through both lists,
 list. In the diff, `]` and `[` move between hunks, the heading of the hunk
 under the cursor is bold, and `space` stages or unstages that hunk alone.
 Where one hunk means nothing on its own (an untracked, added, deleted, renamed
-or binary file), `space` takes the whole file, and the top line counts no
-hunks.
+or binary file, or a `T` row), `space` takes the whole file, and the top line
+counts no hunks.
 
 ### Reading a diff
 
@@ -220,8 +222,9 @@ of one word stands out in a long line. The cursor row has its own band.
 
 A change that is not in the text is said in words beside the counts:
 `now runs as a program (100644 → 100755)` or `no longer runs as a program`
-for a change of mode (`mode 100644 → 120000`, `now a link` or `now a
-submodule` for others), `line endings changed · LF → CRLF` when only the line
+for a change of mode (`mode 100664 → 100755`, and `now a link`, `now a file`
+or `now a submodule` when the path changed kind), `line endings changed · LF →
+CRLF` when only the line
 endings changed, and `link → target` for a link. A change of mode with no
 text says the same in place of the diff. Where a removed and an added line
 differ only by a carriage return at the end, a muted `␍` marks the side that
@@ -262,7 +265,11 @@ a pasted tab becomes one space, and other hidden characters are left out.
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
 file. It always asks first, names what will be lost, and goes ahead only on
-`y`. It leaves staged changes alone: unstage them first.
+`y`. It leaves staged changes alone: unstage them first. On a `T` row it puts
+back what the index holds and says what the folder holds now: `l2f is a file
+now. Discard it and bring the link back? Its text will be lost.`, then `l2f is
+a link again`. A link is put back as a link; the file it points at is never
+read or changed.
 
 Status never pushes, pulls, fetches, stashes or amends, and never touches a
 branch other than by the commit you make.
