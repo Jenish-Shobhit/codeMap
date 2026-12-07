@@ -526,3 +526,45 @@ fn a_repository_inside_that_is_not_tracked_reads_apart_from_a_submodule() {
         ]
     );
 }
+
+fn names_under(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_index_copies_a_popup_kept_are_removed_when_it_ends_and_a_read_after_makes_them_again() {
+    let repo = repo_with(&[("a.py", "x = 1\n"), ("b.py", "y = 1\n")]);
+    write(repo.path(), "a.py", "x = 2\n");
+    let state = TempDir::new("forget-state");
+    let store = store_in(&state);
+    let info = git::discover(repo.path()).unwrap();
+    let scratch = store.shadow(&info).dir;
+    let copies = scratch.join("index-copies");
+    let read = || {
+        let status = git::status(&info, &scratch).unwrap();
+        let paths: Vec<String> = status.unstaged.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(paths, ["a.py"]);
+    };
+    read();
+    let ours = format!(".{}.", std::process::id());
+    let kept = names_under(&copies);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept.iter().all(|name| name.contains(&ours)), "{kept:?}");
+    git::forget_kept_index_copies();
+    assert!(
+        names_under(&copies).is_empty(),
+        "{:?}",
+        names_under(&copies)
+    );
+    read();
+    assert_eq!(names_under(&copies).len(), 2);
+}
