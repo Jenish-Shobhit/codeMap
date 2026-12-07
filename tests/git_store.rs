@@ -17,7 +17,7 @@ fn discover_reports_root_head_and_branch() {
     assert_eq!(info.branch.as_deref(), Some("main"));
     assert!(!info.is_empty());
     let files = git::list_files(repo.path()).unwrap();
-    assert_eq!(files, vec!["src/app.py"]);
+    assert_eq!(files, vec![git::Listed::Path("src/app.py".into())]);
 }
 
 #[test]
@@ -38,7 +38,10 @@ fn a_walk_outside_git_follows_no_link_and_stops_at_its_depth() {
     write(t.path(), &format!("{}deep.py", "d/".repeat(40)), "y = 1\n");
     std::os::unix::fs::symlink(".", t.path().join("loop")).unwrap();
     std::os::unix::fs::symlink(".", t.path().join("again")).unwrap();
-    assert_eq!(git::walk_files(t.path(), 100), vec!["a.py"]);
+    assert_eq!(
+        git::walk_files(t.path(), 100),
+        vec!["a.py", "again", "loop"]
+    );
 }
 
 #[test]
@@ -303,4 +306,104 @@ fn a_snapshot_does_not_wait_on_an_exclude_file_that_is_a_pipe() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("the snapshot is taken in time");
     assert!(done.is_ok(), "{done:?}");
+}
+
+fn socket_at(path: &std::path::Path) -> std::os::unix::net::UnixListener {
+    let short = std::env::temp_dir().join(format!("cm{}.s", std::process::id()));
+    let _ = std::fs::remove_file(&short);
+    let listener = std::os::unix::net::UnixListener::bind(&short).unwrap();
+    std::fs::rename(&short, path).unwrap();
+    listener
+}
+
+fn described(entry: &codemap::files::Entry, head: &str) -> String {
+    use codemap::files::Entry;
+    match entry {
+        Entry::File => "file".to_string(),
+        Entry::Link(link) => format!("link {} {:?}", link.target, link.leads),
+        Entry::Submodule(Some(at)) if at == head => "submodule at HEAD".to_string(),
+        Entry::Submodule(at) => format!("submodule {at:?}"),
+        Entry::Pipe => "pipe".to_string(),
+        Entry::Socket => "socket".to_string(),
+        Entry::Device => "device".to_string(),
+    }
+}
+
+#[test]
+fn the_listing_marks_every_kind_of_entry_without_following_links() {
+    let outside = TempDir::new("outside");
+    write(outside.path(), "secret.txt", "secret\n");
+    let secret = outside.path().join("secret.txt");
+    let repo = repo_with(&[
+        ("a.txt", "a\n"),
+        ("linkdir/inner.txt", "inner\n"),
+        ("deleted.txt", "soon gone\n"),
+        ("became-a-folder", "a file at first\n"),
+        (".gitignore", "*.ignored\n"),
+    ]);
+    let root = repo.path();
+    for (name, target) in [
+        ("to-file", "a.txt"),
+        ("to-folder", "linkdir"),
+        ("to-nothing", "nowhere"),
+        ("to-outside", secret.to_str().unwrap()),
+        ("to-itself", "."),
+    ] {
+        std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+    }
+    for pipe in [
+        "fifo",
+        "linkdir/fifo",
+        "quiet.ignored",
+        ":(literal)odd.ignored",
+    ] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join(pipe))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    let _listening = socket_at(&root.join("sock"));
+    std::fs::remove_file(root.join("deleted.txt")).unwrap();
+    std::fs::remove_file(root.join("became-a-folder")).unwrap();
+    write(root, "became-a-folder/inside.txt", "inside\n");
+    let head = git(root, &["rev-parse", "HEAD"]).trim().to_string();
+    let gitlink = format!("160000,{head},vendor/lib");
+    git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    std::fs::create_dir_all(root.join("vendor/lib")).unwrap();
+    write(root, "nested/README", "nested\n");
+    git(&root.join("nested"), &["init", "-q"]);
+    let base = root.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(codemap::files::listing(&base, true));
+    });
+    let mut listed = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the listing opens no pipe");
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    let shown: Vec<(&str, String)> = listed
+        .iter()
+        .map(|(path, entry)| (path.as_str(), described(entry, &head)))
+        .collect();
+    let to_outside = format!("link {} File", secret.display());
+    assert_eq!(
+        shown,
+        [
+            (".gitignore", "file".to_string()),
+            ("a.txt", "file".to_string()),
+            ("became-a-folder/inside.txt", "file".to_string()),
+            ("fifo", "pipe".to_string()),
+            ("linkdir/fifo", "pipe".to_string()),
+            ("linkdir/inner.txt", "file".to_string()),
+            ("nested", "submodule None".to_string()),
+            ("sock", "socket".to_string()),
+            ("to-file", "link a.txt File".to_string()),
+            ("to-folder", "link linkdir Folder".to_string()),
+            ("to-itself", "link . Folder".to_string()),
+            ("to-nothing", "link nowhere Nothing".to_string()),
+            ("to-outside", to_outside),
+            ("vendor/lib", "submodule at HEAD".to_string()),
+        ]
+    );
 }

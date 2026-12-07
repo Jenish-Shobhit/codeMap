@@ -1,20 +1,23 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs::FileType;
 use std::ops::Range;
-use std::path::Path;
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::app::{App, Focus, Location};
 use crate::binary::{self, Binary};
 use crate::contents::{self, Unread};
-use crate::git::{FileDiff, LineKind};
+use crate::git::{self, FileDiff, LineKind, Listed};
 use crate::syntax::{self, Lang, Span};
 use crate::ui::text;
 use crate::util;
 
 pub const MAX_FILES: usize = 20_000;
 pub const PREVIEW_BYTES: u64 = 512 * 1024;
+pub const COUNTED_BYTES: u64 = 64 * 1024 * 1024;
 pub const MATCH_LIMIT: usize = 200;
 pub const REVEAL_LIMIT: usize = 40;
 pub const SIDEWAYS_STEP: usize = 16;
@@ -26,6 +29,7 @@ pub struct Row {
     pub path: String,
     pub depth: usize,
     pub dir: bool,
+    pub entry: Entry,
 }
 
 impl Row {
@@ -34,8 +38,125 @@ impl Row {
     }
 
     pub fn kind(&self) -> FileKind {
-        FileKind::of(self.name(), self.dir)
+        FileKind::of(self.name(), self.dir || self.entry.is_a_folder())
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Entry {
+    #[default]
+    File,
+    Link(Link),
+    Submodule(Option<String>),
+    Pipe,
+    Socket,
+    Device,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub target: String,
+    pub leads: Leads,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leads {
+    File,
+    Folder,
+    Nothing,
+    Other,
+}
+
+impl Link {
+    pub fn read(path: &Path) -> Link {
+        let target = std::fs::read_link(path)
+            .map(|target| target.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let leads = match std::fs::metadata(path) {
+            Ok(reached) if reached.is_file() => Leads::File,
+            Ok(reached) if reached.is_dir() => Leads::Folder,
+            Ok(_) => Leads::Other,
+            Err(_) => Leads::Nothing,
+        };
+        Link { target, leads }
+    }
+}
+
+impl Entry {
+    fn of(path: &Path, is: FileType) -> Option<Entry> {
+        if is.is_file() {
+            Some(Entry::File)
+        } else if is.is_symlink() {
+            Some(Entry::Link(Link::read(path)))
+        } else if is.is_fifo() {
+            Some(Entry::Pipe)
+        } else if is.is_socket() {
+            Some(Entry::Socket)
+        } else if is.is_block_device() || is.is_char_device() {
+            Some(Entry::Device)
+        } else {
+            None
+        }
+    }
+
+    pub fn at(path: &Path) -> Option<Entry> {
+        let about = std::fs::symlink_metadata(path).ok()?;
+        Entry::of(path, about.file_type())
+    }
+
+    pub fn is_a_folder(&self) -> bool {
+        match self {
+            Entry::Link(link) => link.leads == Leads::Folder,
+            Entry::Submodule(_) => true,
+            Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => false,
+        }
+    }
+
+    pub fn noun(&self) -> Option<&'static str> {
+        match self {
+            Entry::Pipe => Some("a pipe"),
+            Entry::Socket => Some("a socket"),
+            Entry::Device => Some("a device"),
+            Entry::File | Entry::Link(_) | Entry::Submodule(_) => None,
+        }
+    }
+
+    pub fn mark(&self) -> Option<String> {
+        match self {
+            Entry::File => None,
+            Entry::Link(link) if link.leads == Leads::Nothing => Some("→ nothing".into()),
+            Entry::Link(link) => Some(format!("→ {}", util::plain_line(&link.target))),
+            Entry::Submodule(_) => Some("submodule".into()),
+            Entry::Pipe => Some("pipe".into()),
+            Entry::Socket => Some("socket".into()),
+            Entry::Device => Some("device".into()),
+        }
+    }
+
+    pub fn points_at_nothing(&self) -> bool {
+        matches!(
+            self,
+            Entry::Link(Link {
+                leads: Leads::Nothing,
+                ..
+            })
+        )
+    }
+}
+
+pub fn refusal(path: &Path, verb: &str) -> Option<String> {
+    let name = util::plain_line(&path.file_name()?.to_string_lossy());
+    let entry = Entry::at(path)?;
+    if entry.points_at_nothing() {
+        return Some(format!("{name} points at nothing"));
+    }
+    let (is, reached) = match entry {
+        Entry::Link(_) => ("leads to", Entry::at(&std::fs::canonicalize(path).ok()?)?),
+        entry => ("is", entry),
+    };
+    reached
+        .noun()
+        .map(|noun| format!("{name} {is} {noun} · nothing to {verb}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,12 +228,35 @@ struct Children {
 pub struct Tree {
     files: Vec<String>,
     children: BTreeMap<String, Children>,
+    not_plain_files: HashMap<String, Entry>,
 }
 
 impl Tree {
-    pub fn new(mut files: Vec<String>) -> Tree {
-        files.sort();
-        files.dedup();
+    pub fn new(files: Vec<String>) -> Tree {
+        Tree::of(files.into_iter().map(|file| (file, Entry::File)).collect())
+    }
+
+    pub fn of(mut listed: Vec<(String, Entry)>) -> Tree {
+        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        listed.dedup_by(|a, b| a.0 == b.0);
+        let mut not_plain_files = HashMap::new();
+        let mut files = Vec::with_capacity(listed.len());
+        for (path, entry) in listed {
+            if entry != Entry::File {
+                not_plain_files.insert(path.clone(), entry);
+            }
+            files.push(path);
+        }
+        let mut tree = Tree::folders_of(files);
+        tree.not_plain_files = not_plain_files;
+        tree
+    }
+
+    pub fn entry(&self, path: &str) -> Entry {
+        self.not_plain_files.get(path).cloned().unwrap_or_default()
+    }
+
+    fn folders_of(files: Vec<String>) -> Tree {
         let mut children: BTreeMap<String, Children> = BTreeMap::new();
         for file in &files {
             let mut child = file.as_str();
@@ -132,7 +276,11 @@ impl Tree {
                 is_file = false;
             }
         }
-        Tree { files, children }
+        Tree {
+            files,
+            children,
+            not_plain_files: HashMap::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -172,17 +320,23 @@ impl Tree {
                 path: sub.clone(),
                 depth,
                 dir: true,
+                entry: Entry::File,
             });
             if open.contains(sub) {
                 self.push_children(sub, depth + 1, open, rows);
             }
         }
         for file in &children.files {
-            rows.push(Row {
-                path: file.clone(),
-                depth,
-                dir: false,
-            });
+            rows.push(self.file_row(file, depth));
+        }
+    }
+
+    fn file_row(&self, path: &str, depth: usize) -> Row {
+        Row {
+            path: path.to_string(),
+            depth,
+            dir: false,
+            entry: self.entry(path),
         }
     }
 
@@ -201,13 +355,104 @@ impl Tree {
         scored
             .into_iter()
             .take(MATCH_LIMIT)
-            .map(|(_, f)| Row {
-                path: f.clone(),
-                depth: 0,
-                dir: false,
-            })
+            .map(|(_, f)| self.file_row(f, 0))
             .collect()
     }
+}
+
+pub fn listing(root: &Path, tracked: bool) -> Vec<(String, Entry)> {
+    let listed = match tracked {
+        true => git::list_files(root).unwrap_or_default(),
+        false => git::walk_files(root, MAX_FILES + 1)
+            .into_iter()
+            .map(Listed::Path)
+            .collect(),
+    };
+    let mut on_disk = OnDisk::read(root, &listed);
+    let mut entries: Vec<(String, Entry)> = listed
+        .into_iter()
+        .filter_map(|listed| on_disk.entry_of(root, listed))
+        .collect();
+    if tracked {
+        entries.extend(on_disk.pipes_sockets_and_devices_git_does_not_ignore(root));
+    }
+    entries
+}
+
+struct OnDisk {
+    kinds: HashMap<String, FileType>,
+}
+
+impl OnDisk {
+    fn read(root: &Path, listed: &[Listed]) -> OnDisk {
+        let mut folders: BTreeSet<&str> = BTreeSet::from([""]);
+        for path in listed.iter().map(Listed::path) {
+            let mut folder = util::parent_dir(path);
+            while !folder.is_empty() && folders.insert(folder) {
+                folder = util::parent_dir(folder);
+            }
+        }
+        let mut kinds = HashMap::with_capacity(listed.len());
+        for folder in folders {
+            let Ok(inside) = std::fs::read_dir(root.join(folder)) else {
+                continue;
+            };
+            for item in inside.flatten() {
+                let Ok(is) = item.file_type() else {
+                    continue;
+                };
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                let path = match folder {
+                    "" => name.into_owned(),
+                    folder => format!("{folder}/{name}"),
+                };
+                kinds.insert(path, is);
+            }
+        }
+        OnDisk { kinds }
+    }
+
+    fn entry_of(&mut self, root: &Path, listed: Listed) -> Option<(String, Entry)> {
+        let full = root.join(listed.path());
+        let is = match self.kinds.remove(listed.path()) {
+            Some(is) => is,
+            None => match std::fs::symlink_metadata(&full) {
+                Ok(about) => about.file_type(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(_) => return Some((listed.path().to_string(), Entry::File)),
+            },
+        };
+        match listed {
+            Listed::Submodule(path, at) if is.is_dir() => Some((path, Entry::Submodule(at))),
+            listed => Some((listed.path().to_string(), Entry::of(&full, is)?)),
+        }
+    }
+
+    fn pipes_sockets_and_devices_git_does_not_ignore(self, root: &Path) -> Vec<(String, Entry)> {
+        let found: Vec<(String, Entry)> = self
+            .kinds
+            .into_iter()
+            .filter(|(_, is)| is_a_pipe_socket_or_device(*is))
+            .filter_map(|(path, is)| Some((path.clone(), Entry::of(&root.join(&path), is)?)))
+            .collect();
+        if found.is_empty() {
+            return found;
+        }
+        let paths: Vec<String> = found.iter().map(|(path, _)| path.clone()).collect();
+        let ignored: HashSet<String> = git::ignored(root, &paths)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        found
+            .into_iter()
+            .filter(|(path, _)| !ignored.contains(path))
+            .collect()
+    }
+}
+
+fn is_a_pipe_socket_or_device(is: FileType) -> bool {
+    is.is_fifo() || is.is_socket() || is.is_block_device() || is.is_char_device()
 }
 
 pub fn in_dir(file: &str, dir: &str) -> bool {
@@ -233,6 +478,37 @@ pub enum Body {
     Empty,
     NotRegular,
     Unreadable(String),
+    NotShown(Entry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Total {
+    Lines(usize),
+    AtLeast(usize),
+}
+
+impl Total {
+    pub fn number(&self) -> String {
+        match self {
+            Total::Lines(n) => n.to_string(),
+            Total::AtLeast(n) => format!("{n}+"),
+        }
+    }
+
+    pub fn said(&self) -> String {
+        match self {
+            Total::Lines(n) => util::plural(*n, "line", "lines"),
+            Total::AtLeast(n) => format!("{n}+ lines"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    pub path: String,
+    pub modified: Option<SystemTime>,
+    pub size: u64,
+    pub total: Total,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,14 +519,43 @@ pub struct Preview {
     pub truncated: bool,
     pub body: Body,
     pub colours: Vec<Vec<Span>>,
+    pub counted: Option<Total>,
 }
 
 impl Preview {
+    fn not_shown(rel: &str, entry: Entry, modified: Option<SystemTime>) -> Preview {
+        Preview {
+            path: rel.to_string(),
+            size: 0,
+            modified,
+            truncated: false,
+            body: Body::NotShown(entry),
+            colours: Vec::new(),
+            counted: None,
+        }
+    }
+
     pub fn lines(&self) -> usize {
         match &self.body {
             Body::Text(lines) => lines.len(),
             _ => 0,
         }
+    }
+
+    pub fn total(&self) -> Total {
+        match (self.counted, self.truncated) {
+            (Some(counted), _) => counted,
+            (None, false) => Total::Lines(self.lines()),
+            (None, true) => Total::AtLeast(self.lines()),
+        }
+    }
+
+    fn waits_for_its_count(&self) -> bool {
+        self.truncated && self.counted.is_none() && matches!(self.body, Body::Text(_))
+    }
+
+    fn is_counted_by(&self, counted: &Counted) -> bool {
+        (&self.path, self.modified, self.size) == (&counted.path, counted.modified, counted.size)
     }
 
     pub fn colours_of_line(&self, i: usize) -> &[Span] {
@@ -376,9 +681,40 @@ fn body_of(name: &str, bytes: &[u8], truncated: bool) -> Body {
     Body::Text(lines)
 }
 
-pub fn preview(root: &Path, rel: &str) -> Preview {
+fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    let reached = std::fs::canonicalize(path).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    reached.starts_with(&root).then_some(reached)
+}
+
+fn what_to_read(root: &Path, rel: &str) -> Result<PathBuf, Entry> {
     let full = root.join(rel);
+    match Entry::at(&full) {
+        Some(Entry::Link(link)) => match link.leads {
+            Leads::File => inside(root, &full).ok_or(Entry::Link(link)),
+            Leads::Other => Ok(full),
+            Leads::Folder | Leads::Nothing => Err(Entry::Link(link)),
+        },
+        Some(entry @ (Entry::Pipe | Entry::Socket | Entry::Device)) => Err(entry),
+        Some(Entry::File | Entry::Submodule(_)) | None => Ok(full),
+    }
+}
+
+pub fn count_lines(root: &Path, rel: &str, cap: u64) -> Option<Total> {
+    let counted = contents::count_lines(&what_to_read(root, rel).ok()?, cap).ok()?;
+    let lines = usize::try_from(counted.lines).ok()?;
+    Some(match counted.whole {
+        true => Total::Lines(lines),
+        false => Total::AtLeast(lines),
+    })
+}
+
+pub fn preview(root: &Path, rel: &str) -> Preview {
     let modified = modified_at(root, rel);
+    let full = match what_to_read(root, rel) {
+        Ok(full) => full,
+        Err(entry) => return Preview::not_shown(rel, entry, modified),
+    };
     let name = rel.rsplit('/').next().unwrap_or(rel);
     let stat_size = || std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
     let (size, truncated, body) = match contents::head(&full, PREVIEW_BYTES) {
@@ -398,6 +734,7 @@ pub fn preview(root: &Path, rel: &str) -> Preview {
         truncated,
         body,
         colours,
+        counted: None,
     }
 }
 
@@ -407,13 +744,26 @@ fn modified_at(root: &Path, rel: &str) -> Option<SystemTime> {
         .ok()
 }
 
-pub fn human_size(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else if n < 1024 * 1024 {
-        format!("{} KB", n / 1024)
-    } else {
-        format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
+const SIZE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+const SIZE_STEP: u128 = 1024;
+
+pub fn human_size(bytes: u64) -> String {
+    let bytes = u128::from(bytes);
+    if bytes < SIZE_STEP {
+        return format!("{bytes} B");
+    }
+    let mut unit = 1;
+    loop {
+        let size = SIZE_STEP.pow(unit as u32);
+        let tenths = (bytes * 10 + size / 2) / size;
+        if tenths < 100 {
+            return format!("{}.{} {}", tenths / 10, tenths % 10, SIZE_UNITS[unit]);
+        }
+        let whole = (bytes + size / 2) / size;
+        if whole < SIZE_STEP || unit + 1 == SIZE_UNITS.len() {
+            return format!("{whole} {}", SIZE_UNITS[unit]);
+        }
+        unit += 1;
     }
 }
 
@@ -651,17 +1001,50 @@ impl App {
     }
 
     pub fn ensure_preview(&mut self) {
-        let Some(path) = self.selected_file_row().filter(|r| !r.dir).map(|r| r.path) else {
+        let Some(row) = self.selected_file_row().filter(|r| !r.dir) else {
             self.files.preview = None;
             return;
         };
+        let modified = modified_at(&self.root, &row.path);
         let current = self
             .files
             .preview
             .as_ref()
-            .is_some_and(|p| p.path == path && p.modified == modified_at(&self.root, &path));
-        if !current {
-            self.files.preview = Some(preview(&self.root, &path));
+            .is_some_and(|p| p.path == row.path && p.modified == modified);
+        if current {
+            return;
+        }
+        let shown = match row.entry {
+            Entry::Submodule(at) => Preview::not_shown(&row.path, Entry::Submodule(at), modified),
+            _ => preview(&self.root, &row.path),
+        };
+        if shown.waits_for_its_count() {
+            self.count_lines_of(&shown);
+        }
+        self.files.preview = Some(shown);
+    }
+
+    fn count_lines_of(&self, shown: &Preview) {
+        let root = self.root.clone();
+        let (path, modified, size) = (shown.path.clone(), shown.modified, shown.size);
+        self.spawn(move |tx| {
+            if let Some(total) = count_lines(&root, &path, COUNTED_BYTES) {
+                let counted = Counted {
+                    path,
+                    modified,
+                    size,
+                    total,
+                };
+                let _ = tx.send(crate::app::Msg::Lines(counted));
+            }
+        });
+    }
+
+    pub fn lines_counted(&mut self, counted: Counted) {
+        if let Some(shown) = self.files.preview.as_mut() {
+            if shown.is_counted_by(&counted) {
+                shown.counted = Some(counted.total);
+            }
         }
     }
 
@@ -1021,6 +1404,7 @@ mod tests {
             path: path.into(),
             depth: 0,
             dir,
+            entry: Entry::File,
         };
         assert_eq!(
             row(".github/workflows/ci.yml", false).kind(),
@@ -1137,5 +1521,262 @@ mod tests {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(24 * 1024), "24 KB");
         assert_eq!(human_size(3 * 1024 * 1024 / 2), "1.5 MB");
+    }
+
+    #[test]
+    fn sizes_round_to_the_nearest_with_one_decimal_below_ten() {
+        const KB: u64 = 1024;
+        const MB: u64 = 1024 * KB;
+        const GB: u64 = 1024 * MB;
+        for (bytes, said) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1000 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (1075, "1.0 KB"),
+            (1076, "1.1 KB"),
+            (5000, "4.9 KB"),
+            (9949, "9.7 KB"),
+            (9950, "9.7 KB"),
+            (10188, "9.9 KB"),
+            (10189, "10 KB"),
+            (12 * KB, "12 KB"),
+            (999 * KB, "999 KB"),
+            (1_000_000, "977 KB"),
+            (MB - 513, "1023 KB"),
+            (MB - 512, "1.0 MB"),
+            (MB - 1, "1.0 MB"),
+            (MB, "1.0 MB"),
+            (MB + 1, "1.0 MB"),
+            (10 * MB + 2, "10 MB"),
+            (GB - 1, "1.0 GB"),
+            (GB, "1.0 GB"),
+            (5 * GB / 2, "2.5 GB"),
+            (2048 * GB, "2.0 TB"),
+            (u64::MAX, "16777216 TB"),
+        ] {
+            assert_eq!(human_size(bytes), said, "{bytes} bytes");
+        }
+    }
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let path =
+                std::env::temp_dir().join(format!("codemap-files-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Folder(path.canonicalize().unwrap())
+        }
+
+        fn file(&self, rel: &str, text: &str) {
+            let path = self.0.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn link(&self, rel: &str, target: &str) {
+            std::os::unix::fs::symlink(target, self.0.join(rel)).unwrap();
+        }
+
+        fn pipe(&self, rel: &str) {
+            let made = std::process::Command::new("mkfifo")
+                .arg(self.0.join(rel))
+                .status()
+                .unwrap();
+            assert!(made.success());
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("it returns")
+    }
+
+    #[test]
+    fn a_cut_preview_counts_the_lines_of_the_whole_file_up_to_its_cap() {
+        let folder = Folder::new("count");
+        let line = "the quick brown fox jumps over the lazy dog\n";
+        let lines = PREVIEW_BYTES as usize / line.len() * 3;
+        folder.file("big.txt", &line.repeat(lines));
+        folder.file("open.txt", &format!("{}last", line.repeat(lines)));
+        let shown = preview(&folder.0, "big.txt");
+        assert!(shown.truncated);
+        assert!(shown.lines() < lines);
+        assert_eq!(shown.total(), Total::AtLeast(shown.lines()));
+        assert_eq!(shown.total().said(), format!("{}+ lines", shown.lines()));
+        assert_eq!(
+            count_lines(&folder.0, "big.txt", COUNTED_BYTES),
+            Some(Total::Lines(lines))
+        );
+        assert_eq!(
+            count_lines(&folder.0, "open.txt", COUNTED_BYTES),
+            Some(Total::Lines(lines + 1)),
+            "a last line with no line break counts"
+        );
+        let cap = 10 * line.len() as u64 + 5;
+        assert_eq!(
+            count_lines(&folder.0, "big.txt", cap),
+            Some(Total::AtLeast(10))
+        );
+        let exactly = 10 * line.len() as u64;
+        folder.file("ten.txt", &line.repeat(10));
+        assert_eq!(
+            count_lines(&folder.0, "ten.txt", exactly),
+            Some(Total::Lines(10)),
+            "a file that ends at the cap is counted whole"
+        );
+        assert_eq!(Total::Lines(1).said(), "1 line");
+        assert_eq!(Total::Lines(180789).number(), "180789");
+        assert_eq!(Total::AtLeast(9039).number(), "9039+");
+    }
+
+    #[test]
+    fn a_preview_reads_through_a_link_only_to_a_file_inside_the_folder() {
+        let outside = Folder::new("outside");
+        outside.file("secret.txt", "not for the preview\n");
+        let folder = Folder::new("links");
+        folder.file("base.txt", "base\n");
+        folder.file("linkdir/inner.txt", "inner\n");
+        folder.link("to-file", "base.txt");
+        folder.link("to-inner", "linkdir/../linkdir/inner.txt");
+        folder.link("to-folder", "linkdir");
+        folder.link("to-nothing", "nowhere");
+        let secret = outside.0.join("secret.txt");
+        folder.link("to-outside", secret.to_str().unwrap());
+        folder.link("sneaky", "linkdir/../../");
+        folder.pipe("fifo");
+        let text = |rel: &str| match preview(&folder.0, rel).body {
+            Body::Text(lines) => lines,
+            other => panic!("{rel}: {other:?}"),
+        };
+        assert_eq!(text("to-file"), ["base"]);
+        assert_eq!(text("to-inner"), ["inner"]);
+        let not_shown = |rel: &str| match preview(&folder.0, rel).body {
+            Body::NotShown(Entry::Link(link)) => (link.target, link.leads),
+            other => panic!("{rel}: {other:?}"),
+        };
+        assert_eq!(not_shown("to-folder"), ("linkdir".into(), Leads::Folder));
+        assert_eq!(not_shown("to-nothing"), ("nowhere".into(), Leads::Nothing));
+        assert_eq!(
+            not_shown("to-outside"),
+            (secret.display().to_string(), Leads::File)
+        );
+        assert_eq!(
+            not_shown("sneaky"),
+            ("linkdir/../../".into(), Leads::Folder)
+        );
+        let root = folder.0.clone();
+        let pipe = within(move || preview(&root, "fifo"));
+        assert_eq!(pipe.body, Body::NotShown(Entry::Pipe));
+        let root = folder.0.clone();
+        assert_eq!(
+            within(move || count_lines(&root, "fifo", COUNTED_BYTES)),
+            None
+        );
+        assert_eq!(count_lines(&folder.0, "to-outside", COUNTED_BYTES), None);
+    }
+
+    #[test]
+    fn keys_that_hand_a_file_on_refuse_a_pipe_and_a_link_to_nothing() {
+        let folder = Folder::new("refusal");
+        folder.file("base.txt", "base\n");
+        folder.link("to-file", "base.txt");
+        folder.link("to-nothing", "nowhere");
+        folder.link("loop", "loop");
+        folder.pipe("fifo");
+        folder.link("to-fifo", "fifo");
+        let root = folder.0.clone();
+        let said = within(move || {
+            [
+                "base.txt",
+                "to-file",
+                "to-nothing",
+                "loop",
+                "fifo",
+                "to-fifo",
+                "gone",
+            ]
+            .map(|rel| refusal(&root.join(rel), "edit"))
+        });
+        assert_eq!(
+            said,
+            [
+                None,
+                None,
+                Some("to-nothing points at nothing".into()),
+                Some("loop points at nothing".into()),
+                Some("fifo is a pipe · nothing to edit".into()),
+                Some("to-fifo leads to a pipe · nothing to edit".into()),
+                None,
+            ]
+        );
+        assert_eq!(
+            refusal(Path::new("/dev/null"), "open"),
+            Some("null is a device · nothing to open".into())
+        );
+    }
+
+    #[test]
+    fn rows_carry_what_each_entry_is_and_find_and_the_count_see_them() {
+        let link = |target: &str, leads| {
+            Entry::Link(Link {
+                target: target.into(),
+                leads,
+            })
+        };
+        let tree = Tree::of(vec![
+            ("src/main.rs".into(), Entry::File),
+            ("shared".into(), link("../shared", Leads::Folder)),
+            ("old".into(), link("gone", Leads::Nothing)),
+            (
+                "vendor/lib".into(),
+                Entry::Submodule(Some("1a2b".repeat(10))),
+            ),
+            ("run/fifo".into(), Entry::Pipe),
+            ("run/sock".into(), Entry::Socket),
+        ]);
+        assert_eq!(tree.len(), 6);
+        let open: BTreeSet<String> = ["run", "vendor"].map(String::from).into();
+        let rows = tree.rows(&open);
+        let marks: Vec<(String, Option<String>)> = rows
+            .iter()
+            .filter(|r| !r.dir)
+            .map(|r| (r.name().to_string(), r.entry.mark()))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("fifo".into(), Some("pipe".into())),
+                ("sock".into(), Some("socket".into())),
+                ("lib".into(), Some("submodule".into())),
+                ("old".into(), Some("→ nothing".into())),
+                ("shared".into(), Some("→ ../shared".into())),
+            ]
+        );
+        assert_eq!(
+            rows.iter().find(|r| r.name() == "lib").unwrap().kind(),
+            FileKind::Folder
+        );
+        let found = tree.matches("fifo");
+        assert_eq!(found[0].entry, Entry::Pipe);
+        assert_eq!(
+            tree.matches("shared")[0].entry.mark().unwrap(),
+            "→ ../shared"
+        );
+        let hostile = link("a\u{1b}[31m\u{202e}b\nc", Leads::File);
+        assert_eq!(hostile.mark().unwrap(), "→ a·[31m·b·c");
     }
 }

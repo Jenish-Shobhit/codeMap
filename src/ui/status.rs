@@ -291,7 +291,7 @@ fn file_line(
     t: &Theme,
 ) -> Line<'static> {
     let bg = if mark.selected { t.active_row } else { t.rail };
-    let name = parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path));
+    let name = parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path));
     let name_style = if mark.selected && mark.focused {
         bold(style(t.text, bg))
     } else {
@@ -490,7 +490,7 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
                 rail.line(title_line(title, group, &columns, &t))
             }
             ListRow::Folder(folder) => {
-                rail.line(Line::new().push(parts::shown(folder), style(t.muted, t.rail)))
+                rail.line(Line::new().push(parts::shown_name(folder), style(t.muted, t.rail)))
             }
             ListRow::File(i) => {
                 let mark = Mark {

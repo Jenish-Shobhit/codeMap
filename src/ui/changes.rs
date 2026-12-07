@@ -71,14 +71,6 @@ fn notice(app: &App) -> Option<(String, Color)> {
     Some((said, t.muted))
 }
 
-fn human(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else {
-        format!("{} KB", n / 1024)
-    }
-}
-
 fn reviewed_of(done: usize, total: usize, t: &Theme) -> Vec<Span> {
     if total == 0 {
         return Vec::new();
@@ -171,7 +163,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         let size = std::fs::metadata(app.root.join(&f.path))
             .map(|m| m.len())
             .unwrap_or(0);
-        let said = format!("binary · {}", human(size));
+        let said = format!("binary · {}", crate::files::human_size(size));
         put(
             buf,
             body.x,
@@ -361,7 +353,7 @@ impl Columns {
 }
 
 fn name_of(file: &FileDiff) -> String {
-    parts::shown(file.path.rsplit('/').next().unwrap_or(&file.path))
+    parts::shown_name(file.path.rsplit('/').next().unwrap_or(&file.path))
 }
 
 fn counts_of(file: &FileDiff, t: &Theme, bg: Color) -> Vec<Span> {
@@ -530,7 +522,7 @@ fn visible(rows: &[ListRow], selected: usize, top: usize, height: usize) -> (usi
 }
 
 fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let left = vec![(parts::shown(name), style(t.muted, t.rail))];
+    let left = vec![(parts::shown_name(name), style(t.muted, t.rail))];
     let right = match more_above {
         true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
         false => Vec::new(),

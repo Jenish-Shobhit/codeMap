@@ -3,7 +3,7 @@
  ▸ docs/                                             1   #!/bin/sh
    install.sh                                        2   set -eu
    notes.txt                                         3
-   report.pdf                                 A      4   set_defaults() {
+   report.pdf → install.sh                    A      4   set_defaults() {
                                                      5     repository=Jenish-Shobhit/codeMap
                                                      6   }
 

@@ -118,6 +118,10 @@ impl App {
         let at = self.location()?;
         let named = self.root.join(&at.path);
         let selected = shown(&name_of(&named));
+        if let Some(why) = crate::files::refusal(&named, "open") {
+            self.message = Some(why);
+            return None;
+        }
         match judge(&named) {
             Judged::Opens(real) => Some(real),
             Judged::Asks(real, why) => {

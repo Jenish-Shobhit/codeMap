@@ -15,6 +15,10 @@ pub fn shown(outside_text: &str) -> String {
     util::plain_line(&util::sanitize_line(outside_text))
 }
 
+pub fn shown_name(file_name: &str) -> String {
+    util::plain_line(file_name)
+}
+
 pub fn chip(name: &str, fill: Color, t: &Theme) -> Span {
     (format!(" {} ", shown(name)), style(t.on_accent, fill))
 }

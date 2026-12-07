@@ -91,6 +91,38 @@ pub fn whole_text(path: &Path, cap: u64) -> Result<String, Unread> {
     whole(path, cap).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCount {
+    pub lines: u64,
+    pub whole: bool,
+}
+
+const COUNTING_CHUNK: usize = 256 * 1024;
+
+pub fn count_lines(path: &Path, cap: u64) -> Result<LineCount, Unread> {
+    let (file, _) = open_regular(path)?;
+    let mut counting = file.take(cap);
+    let mut chunk = vec![0u8; COUNTING_CHUNK];
+    let (mut breaks, mut read, mut last) = (0u64, 0u64, b'\n');
+    loop {
+        let got = match counting.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(got) => got,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(unread(e)),
+        };
+        breaks += chunk[..got].iter().filter(|b| **b == b'\n').count() as u64;
+        read += got as u64;
+        last = chunk[got - 1];
+    }
+    let whole = read < cap || counting.into_inner().read(&mut [0u8; 1]).map_err(unread)? == 0;
+    let unfinished_last_line = u64::from(whole && last != b'\n');
+    Ok(LineCount {
+        lines: breaks + unfinished_last_line,
+        whole,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

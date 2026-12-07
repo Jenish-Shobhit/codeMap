@@ -402,7 +402,7 @@ fn bottom_line(app: &App, width: u16) -> Option<Line<'static>> {
     }
     app.message
         .as_ref()
-        .map(|said| Line::new().push(said.clone(), style(t.text2, t.body)))
+        .map(|said| Line::new().push(util::plain_line(said), style(t.text2, t.body)))
 }
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {
@@ -413,6 +413,7 @@ fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {
         InputKind::Comment {
             path, start, end, ..
         } => {
+            let path = parts::shown_name(path);
             let anchor = if end > start {
                 format!("{path}:{start}-{end}")
             } else {

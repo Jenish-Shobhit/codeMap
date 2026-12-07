@@ -10,7 +10,7 @@ use crate::blame::BlamePage;
 use crate::branches::{BranchesState, Pulls};
 use crate::commit::CommitBox;
 use crate::custom::{self, CustomState, Group, Roots};
-use crate::files::{FilesState, MAX_FILES};
+use crate::files::{Counted, Entry, FilesState, MAX_FILES};
 use crate::gh::{Gh, PullRequests};
 use crate::git::blame::BlameRead;
 use crate::git::branch::{Branches, Unique};
@@ -193,9 +193,10 @@ pub struct RepoLoad {
 pub enum Msg {
     Repo(Box<RepoLoad>),
     Files {
-        files: Vec<String>,
+        files: Vec<(String, Entry)>,
         truncated: bool,
     },
+    Lines(Counted),
     Custom {
         scanned: Vec<(custom::Scope, Vec<Group>)>,
         first: custom::Scope,
@@ -665,11 +666,12 @@ impl App {
                 self.custom.set_scope(first);
             }
             Msg::Files { files, truncated } => {
-                self.files.tree = crate::files::Tree::new(files);
+                self.files.tree = crate::files::Tree::of(files);
                 self.files.truncated = truncated;
                 self.files.loaded = true;
                 self.place_files();
             }
+            Msg::Lines(counted) => self.lines_counted(counted),
             Msg::Changes(set) => {
                 let set = *set;
                 if set.scope != self.scope {
@@ -741,11 +743,7 @@ impl App {
         let root = self.root.clone();
         let tracked = self.repo.is_some();
         self.spawn(move |tx| {
-            let mut files = if tracked {
-                git::list_files(&root).unwrap_or_default()
-            } else {
-                git::walk_files(&root, MAX_FILES + 1)
-            };
+            let mut files = crate::files::listing(&root, tracked);
             let truncated = files.len() > MAX_FILES;
             files.truncate(MAX_FILES);
             let _ = tx.send(Msg::Files { files, truncated });
