@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
@@ -394,6 +395,7 @@ pub struct App {
     pub scope_info: ScopeInfo,
     pub pane_key: Option<String>,
     pub diffs: Vec<FileDiff>,
+    pub listed_for_their_conflict: Vec<String>,
     pub diffs_loaded: bool,
     pub diff_error: Option<String>,
     pub agents: Vec<AgentRow>,
@@ -477,6 +479,7 @@ impl App {
             scope_info: ScopeInfo::default(),
             pane_key: None,
             diffs: Vec::new(),
+            listed_for_their_conflict: Vec::new(),
             diffs_loaded: false,
             diff_error: None,
             agents: Vec::new(),
@@ -715,8 +718,7 @@ impl App {
                 self.scope_info = set.info;
                 self.agents = set.agents;
                 match set.diffs {
-                    Ok(mut d) => {
-                        crate::status::by_folder_then_path(&mut d);
+                    Ok(d) => {
                         self.diffs = d;
                         self.diff_error = None;
                     }
@@ -725,11 +727,16 @@ impl App {
                         self.diff_error = Some(e);
                     }
                 }
+                self.listed_for_their_conflict.clear();
+                self.list_the_files_in_conflict();
                 self.diffs_loaded = true;
                 self.select_again(shown);
                 self.place_files();
             }
-            Msg::Status(result) => self.status.load(result),
+            Msg::Status(result) => {
+                self.status.load(result);
+                self.review_the_files_in_conflict();
+            }
             Msg::History {
                 reach,
                 commits,
@@ -843,6 +850,7 @@ impl App {
         self.paint.get_mut().forget();
         self.status
             .load(git::status(&repo, &scratch).map_err(|e| e.0));
+        self.review_the_files_in_conflict();
     }
 
     pub fn reload_review(&mut self) {
@@ -1059,6 +1067,33 @@ impl App {
         self.diffs.get(self.changes.file).map(|f| f.path.clone())
     }
 
+    fn list_the_files_in_conflict(&mut self) {
+        let listed_before: HashSet<String> = self.listed_for_their_conflict.drain(..).collect();
+        self.diffs.retain(|f| !listed_before.contains(&f.path));
+        if self.diff_error.is_none() {
+            let changed: HashSet<&str> = self.diffs.iter().map(|f| f.path.as_str()).collect();
+            let unchanged: Vec<FileDiff> = self
+                .status
+                .conflicts
+                .iter()
+                .filter(|entry| !changed.contains(entry.path()))
+                .map(|entry| git::diff::unchanged(entry.path()))
+                .collect();
+            self.listed_for_their_conflict = unchanged.iter().map(|f| f.path.clone()).collect();
+            self.diffs.extend(unchanged);
+        }
+        crate::status::by_folder_then_path(&mut self.diffs);
+    }
+
+    fn review_the_files_in_conflict(&mut self) {
+        let shown = self.selected_diff_path();
+        let before = self.listed_for_their_conflict.clone();
+        self.list_the_files_in_conflict();
+        if self.listed_for_their_conflict != before {
+            self.select_again(shown);
+        }
+    }
+
     fn select_again(&mut self, path: Option<String>) {
         let found = path.and_then(|p| self.diffs.iter().position(|f| f.path == p));
         match (found, self.diffs.len()) {
@@ -1117,16 +1152,16 @@ impl App {
         let Some(f) = self.diffs.get(self.changes.file) else {
             return;
         };
-        let Some(hi) = self.hunk_at_row(self.changes.row) else {
-            return;
-        };
-        let hash = f.hunks[hi].hash();
         let path = f.path.clone();
         if self.status.conflict_of(&path).is_some() {
             let said = format!("{path} is in conflict: resolve it first, then review it");
             self.message = Some(said);
             return;
         }
+        let Some(hi) = self.hunk_at_row(self.changes.row) else {
+            return;
+        };
+        let hash = f.hunks[hi].hash();
         let now = self.reviews.toggle(&path, &hash);
         let _ = self.store.save_reviews(&self.repo_key(), &self.reviews);
         if now {

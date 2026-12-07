@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
@@ -189,6 +191,17 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         );
         return;
     }
+    if let Some(entry) = conflict.filter(|_| f.hunks.is_empty()) {
+        let said = entry.about();
+        super::said(
+            buf,
+            diff::below(body, 2),
+            "",
+            &said,
+            style(t.conflict, t.body),
+        );
+        return;
+    }
     if f.hunks.is_empty() {
         let (said, unread) = without_hunks(f);
         let color = if unread { t.modified } else { t.muted };
@@ -321,7 +334,8 @@ fn progress(done: usize, total: usize, width: usize, t: &Theme) -> Line<'static>
 struct FileRow<'a> {
     file: &'a FileDiff,
     selected: bool,
-    in_conflict: bool,
+    conflict: Option<&'a InConflict>,
+    words_width: usize,
     done: usize,
     total: usize,
 }
@@ -407,28 +421,71 @@ fn widest(files: &[FileDiff], counts: &[(usize, usize)], t: &Theme) -> Widest {
     }
 }
 
+fn without_a_change(file: &FileDiff) -> bool {
+    file.hunks.is_empty() && !file.binary
+}
+
+fn words_of_conflicts_without_a_change(rows: &[(&FileDiff, Option<&InConflict>)]) -> usize {
+    rows.iter()
+        .filter(|(file, _)| without_a_change(file))
+        .filter_map(|(_, conflict)| conflict.map(|entry| util::width(entry.conflict.words())))
+        .max()
+        .unwrap_or(0)
+}
+
+struct Words<'a> {
+    said: &'a str,
+    widest: usize,
+    look: Style,
+}
+
+fn name_and_words(name: &str, name_look: Style, words: Words, columns: Columns) -> Vec<Span> {
+    let after_letter = columns.name + columns.counts + columns.gap + columns.reviewed;
+    let name_wants = util::width(name) + 1;
+    let name_column = columns.name.min(
+        after_letter
+            .saturating_sub(words.widest + 1)
+            .max(name_wants),
+    );
+    let name = util::truncate_left(name, name_column.saturating_sub(1));
+    let words_room = after_letter - name_column;
+    vec![
+        (util::pad(&name, name_column), name_look),
+        (util::truncate(words.said, words_room), words.look),
+    ]
+}
+
 fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
     let FileRow {
         file,
         selected,
-        in_conflict,
+        conflict,
+        words_width,
         done,
         total,
     } = row;
-    let (letter, letter_color) = match in_conflict {
-        true => ('U', t.conflict),
-        false => (file.status.letter(), status_color(t, file.status)),
+    let (letter, letter_color) = match conflict {
+        Some(_) => ('U', t.conflict),
+        None => (file.status.letter(), status_color(t, file.status)),
     };
     let bg = if selected { t.active_row } else { t.rail };
-    let name = util::truncate_left(&name_of(file), columns.name_room());
     let name_look = match selected {
         true => bold(style(t.text, bg)),
         false => style(t.text, bg),
     };
-    let mut line = Line::new()
+    let line = Line::new()
         .bg(bg)
-        .push(format!("{letter} "), style(letter_color, bg))
-        .push(util::pad(&name, columns.name), name_look);
+        .push(format!("{letter} "), style(letter_color, bg));
+    if let Some(entry) = conflict.filter(|_| without_a_change(file)) {
+        let words = Words {
+            said: entry.conflict.words(),
+            widest: words_width,
+            look: style(t.text2, bg),
+        };
+        return line.extend(name_and_words(&name_of(file), name_look, words, columns));
+    }
+    let name = util::truncate_left(&name_of(file), columns.name_room());
+    let mut line = line.push(util::pad(&name, columns.name), name_look);
     if columns.counts > 0 {
         let counts = counts_of(file, t, bg);
         let pad = columns.counts.saturating_sub(parts::spans_width(&counts));
@@ -488,11 +545,19 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
             style(t.muted, t.rail),
         )],
     };
-    let in_conflict = app
+    let in_conflict = app.status.conflicts.len();
+    let by_path: HashMap<&str, &InConflict> = app
+        .status
+        .conflicts
+        .iter()
+        .map(|entry| (entry.path(), entry))
+        .collect();
+    let listed: Vec<(&FileDiff, Option<&InConflict>)> = app
         .diffs
         .iter()
-        .filter(|f| app.status.conflict_of(&f.path).is_some())
-        .count();
+        .map(|f| (f, by_path.get(f.path.as_str()).copied()))
+        .collect();
+    let words_width = words_of_conflicts_without_a_change(&listed);
     let said = format!(
         "{noun} · {}",
         util::plural(app.diffs.len(), "file", "files")
@@ -517,10 +582,12 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
             Slot::Folder { name, more_above } => folder_line(name, more_above, width, &t),
             Slot::File(i) => {
                 let (done, total) = counts[i];
+                let (file, conflict) = listed[i];
                 let row = FileRow {
-                    file: &app.diffs[i],
+                    file,
                     selected: i == app.changes.file,
-                    in_conflict: app.status.conflict_of(&app.diffs[i].path).is_some(),
+                    conflict,
+                    words_width,
                     done,
                     total,
                 };
