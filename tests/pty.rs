@@ -2492,3 +2492,41 @@ fn the_test_screen_joins_a_mark_or_a_joiner_to_its_cell_and_keeps_a_wide_charact
         ]
     );
 }
+
+#[test]
+fn a_link_that_became_a_file_is_one_row_and_x_then_y_brings_the_link_back() {
+    let repo = repo_with(&[("target.txt", "the target\n"), ("keep.txt", "k\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    std::os::unix::fs::symlink("target.txt", root.join("l2f")).unwrap();
+    git(root, &["add", "l2f"]);
+    git(root, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(root.join("l2f")).unwrap();
+    write(root, "l2f", "now a file\n");
+    let state = TempDir::new("pty-kind-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        120,
+        24,
+    );
+    let screen = wait_for_all(&p, &["0 staged · 1 not staged", " T l2f", "now a file"]);
+    assert!(
+        !screen.contains(" D l2f") && !screen.contains(" A l2f"),
+        "{screen}"
+    );
+    press(&mut p, b"x", "Discard it and bring the link back?");
+    press(&mut p, b"y", "l2f is a link again");
+    assert_eq!(
+        std::fs::read_link(root.join("l2f")).unwrap(),
+        std::path::Path::new("target.txt")
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "the target\n"
+    );
+    assert_eq!(git(root, &["status", "--porcelain=v1"]), "");
+    quits_with_q(p);
+}

@@ -1,0 +1,43 @@
+diff --git a/file2sub b/file2sub
+deleted file mode 100644
+index 8e27be7..0000000
+--- a/file2sub
++++ /dev/null
+@@ -1 +0,0 @@
+-text
+diff --git a/file2sub b/file2sub
+new file mode 160000
+index 0000000..455a534
+--- /dev/null
++++ b/file2sub
+@@ -0,0 +1 @@
++Subproject commit 455a534335efe12abf7c3413244b73723e24d27f
+diff --git a/link2sub b/link2sub
+deleted file mode 120000
+index 4cbb553..0000000
+--- a/link2sub
++++ /dev/null
+@@ -1 +0,0 @@
+-target.txt
+\ No newline at end of file
+diff --git a/link2sub b/link2sub
+new file mode 160000
+index 0000000..455a534
+--- /dev/null
++++ b/link2sub
+@@ -0,0 +1 @@
++Subproject commit 455a534335efe12abf7c3413244b73723e24d27f
+diff --git a/sub2file b/sub2file
+deleted file mode 160000
+index 71df0da..0000000
+--- a/sub2file
++++ /dev/null
+@@ -1 +0,0 @@
+-Subproject commit 71df0da54a6ca338e83cf80b2cee45a97d6994d7
+diff --git a/sub2file b/sub2file
+new file mode 100644
+index 0000000..3f899ea
+--- /dev/null
++++ b/sub2file
+@@ -0,0 +1 @@
++now a file

@@ -13026,3 +13026,101 @@ fn a_pasted_tab_or_line_break_in_a_find_or_branch_line_is_a_space_and_never_a_ke
     keys::paste(&mut status, "\tindented\nnext");
     assert_eq!(status.commit.body, " indented\nnext");
 }
+
+fn kinds_changed_repo() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("f2l.txt", "plain file\n"), ("target.txt", "the target\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    std::os::unix::fs::symlink("target.txt", p.join("l2f")).unwrap();
+    git(p, &["add", "l2f"]);
+    git(p, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(p.join("f2l.txt")).unwrap();
+    std::os::unix::fs::symlink("target.txt", p.join("f2l.txt")).unwrap();
+    git(p, &["add", "f2l.txt"]);
+    std::fs::remove_file(p.join("l2f")).unwrap();
+    write(p, "l2f", "now a file\n");
+    (repo, TempDir::new("kinds-state"))
+}
+
+fn is_a_link_to_the_target(repo: &std::path::Path, name: &str) -> bool {
+    std::fs::read_link(repo.join(name)).is_ok_and(|to| to == std::path::Path::new("target.txt"))
+}
+
+#[test]
+fn a_change_of_kind_is_one_row_and_x_says_what_it_loses() {
+    let (repo, state) = kinds_changed_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let shown = text(&mut app);
+    assert!(shown.contains("1 staged · 1 not staged"), "{shown}");
+    for row in [" T f2l.txt ", " T l2f "] {
+        assert_eq!(shown.matches(row).count(), 1, "{row}\n{shown}");
+    }
+    assert!(!shown.contains(" D l2f") && !shown.contains(" A l2f"));
+    assert_eq!(
+        heading(&mut app),
+        "f2l.txt   +1 −1   now a link (100644 → 120000)    staged"
+    );
+    select(&mut app, "l2f", false);
+    assert_eq!(
+        heading(&mut app),
+        "l2f   +1 −1   now a file (120000 → 100644)    not staged"
+    );
+    app.status.focus = Focus::Body;
+    assert_eq!(app.status.target(), Some(codemap::status::Target::File));
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(
+        question(&mut app),
+        [
+            "l2f is a file now. Discard it and bring the link back? Its text will be",
+            "lost.",
+            "this cannot be undone",
+            "y discards · any other key keeps"
+        ]
+    );
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.message.as_deref(), Some("nothing discarded"));
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert_eq!(on_disk(p, "l2f"), "now a file\n", "a paste is no answer");
+    key(&mut app, KeyCode::Char('x'));
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.message.as_deref(), Some("l2f is a link again"));
+    assert!(is_a_link_to_the_target(p, "l2f"));
+    assert_eq!(on_disk(p, "target.txt"), "the target\n");
+    assert_eq!(porcelain(p), ["T  f2l.txt"]);
+
+    select(&mut app, "f2l.txt", true);
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.as_deref(), Some("unstaged f2l.txt"));
+    assert_eq!(porcelain(p), [" T f2l.txt"]);
+    select(&mut app, "f2l.txt", false);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(
+        question(&mut app)[0],
+        "f2l.txt is a link now. Discard the link and bring the file back?"
+    );
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.message.as_deref(), Some("f2l.txt is a file again"));
+    assert!(std::fs::symlink_metadata(p.join("f2l.txt"))
+        .unwrap()
+        .is_file());
+    assert_eq!(on_disk(p, "f2l.txt"), "plain file\n");
+    assert_eq!(on_disk(p, "target.txt"), "the target\n");
+    assert_eq!(porcelain(p), Vec::<String>::new());
+}
+
+#[test]
+fn a_commit_that_changed_kinds_counts_each_path_once() {
+    let (repo, state) = kinds_changed_repo();
+    let p = repo.path();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "kinds"]);
+    let mut app = app_at(p, &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    let shown = text(&mut app);
+    assert!(shown.contains("2 files "), "{shown}");
+    for row in [" T f2l.txt ", " T l2f "] {
+        assert_eq!(shown.matches(row).count(), 1, "{row}\n{shown}");
+    }
+}
