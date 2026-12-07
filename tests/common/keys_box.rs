@@ -150,6 +150,11 @@ fn tab_or_scope_shown(app: &App) -> Option<KeyEvent> {
     Some(KeyEvent::new(KeyCode::Char(digit), KeyModifiers::NONE))
 }
 
+fn in_an_order_of_their_own(mut keys: Vec<KeyEvent>) -> Vec<KeyEvent> {
+    keys.sort_by_key(|key| format!("{key:?}"));
+    keys
+}
+
 pub fn named(keys: &[KeyEvent]) -> Vec<String> {
     keys.iter()
         .map(|k| match k.modifiers.difference(KeyModifiers::SHIFT) {
@@ -248,10 +253,11 @@ pub fn every_listed_key_does_something(name: &str, open: &dyn Fn() -> App) -> Ve
     let app = open();
     let start = where_keys_go(&app);
     let shown = tab_or_scope_shown(&app);
-    let pending: Vec<KeyEvent> = ui::help::keys_here(&app)
+    let listed = ui::help::keys_here(&app)
         .into_iter()
         .filter(|k| Some(*k) != shown)
         .collect();
+    let pending = in_an_order_of_their_own(listed);
     assert!(!pending.is_empty(), "{name}: the box lists no keys");
     let mut presses = Presses {
         open,
