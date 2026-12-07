@@ -663,7 +663,7 @@ mod tests {
             ":100644 100644 b3c5a95 b3c5a95 R100",
             "old.txt",
             "new.txt",
-            ":100644 100755 1111111 1111111 T",
+            ":100644 120000 1111111 2222222 T",
             "tool.sh",
             "-\t-\tbin.dat",
             "0\t1\tgone.txt",
@@ -682,7 +682,7 @@ mod tests {
                 "D gone.txt +0 -1",
                 "A bin.dat binary",
                 "R new.txt +0 -0",
-                "M tool.sh +0 -0",
+                "T tool.sh +0 -0",
             ],
             "the biggest change first"
         );
