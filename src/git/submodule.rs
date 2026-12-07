@@ -1,4 +1,4 @@
-use super::diff::{self, FileDiff, Modes, SUBMODULE};
+use super::diff::{self, FileDiff, FileStatus, Modes, SUBMODULE};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Submodule {
@@ -105,13 +105,16 @@ pub fn mark(staged: &mut [FileDiff], unstaged: &mut Vec<FileDiff>, entries: &[En
     for entry in entries {
         if entry.staged {
             if let Some(file) = staged.iter_mut().find(|f| f.path == entry.path) {
-                without_its_text(file, Submodule::of_a_staged_commit());
+                if file.status != FileStatus::KindChanged {
+                    without_its_text(file, Submodule::of_a_staged_commit());
+                }
             }
         }
         if !entry.inside.changed() {
             continue;
         }
         match unstaged.iter_mut().find(|f| f.path == entry.path) {
+            Some(file) if file.status == FileStatus::KindChanged => {}
             Some(file) => without_its_text(file, entry.inside),
             None => unstaged.push(FileDiff {
                 modes: Modes {

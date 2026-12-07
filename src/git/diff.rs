@@ -577,6 +577,7 @@ fn one_change_of_kind(gone: FileDiff, came: FileDiff) -> FileDiff {
             old: gone.modes.old,
             new: came.modes.new,
         },
+        submodule: None,
     }
 }
 
