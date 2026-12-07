@@ -518,8 +518,18 @@ pub fn commit(root: &Path, subject: &str, body: &str) -> Result<String, GitError
         cmd.args(["-m", body.trim_end()]);
     }
     let output = cmd.output().map_err(|e| GitError(format!("git: {e}")))?;
+    if refused_in_silence(&output) {
+        return Err(GitError(String::new()));
+    }
     said("commit", &output)?;
     run(root, &["rev-parse", "--short", "HEAD"]).map(|sha| sha.trim().to_string())
+}
+
+fn refused_in_silence(output: &Output) -> bool {
+    let said_nothing = [&output.stdout, &output.stderr]
+        .into_iter()
+        .all(|bytes| String::from_utf8_lossy(bytes).trim().is_empty());
+    said_nothing && output.status.code().is_some_and(|code| code != 0)
 }
 
 #[cfg(test)]

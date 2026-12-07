@@ -717,7 +717,29 @@ fn first_lines(lines: &[&SaidLine], total: usize, width: usize, most: usize) -> 
     shown
 }
 
-fn last_line(
+fn whole_lines_from_the_end(lines: &[&SaidLine], others: usize, most: usize) -> (usize, usize) {
+    let (mut taken, mut used) = (0, 0);
+    for line in lines.iter().rev() {
+        let hidden = others + lines.len() - taken - 1;
+        if used + line.rows.len() + usize::from(hidden > 0) > most {
+            break;
+        }
+        used += line.rows.len();
+        taken += 1;
+    }
+    (taken, used)
+}
+
+fn last_line_alone(last: &SaidLine, hidden: usize, width: usize, most: usize) -> Vec<String> {
+    if last.rows.len() <= most || hidden == 0 || most < 2 {
+        return start_of(last, most, width);
+    }
+    std::iter::once(lines_counted(hidden, "before", width))
+        .chain(start_of(last, most - 1, width))
+        .collect()
+}
+
+fn last_lines(
     lines: &[&SaidLine],
     total: usize,
     before: usize,
@@ -727,12 +749,28 @@ fn last_line(
     let Some(last) = lines.last() else {
         return Vec::new();
     };
-    match before + total - 1 {
-        0 => start_of(last, most, width),
-        hidden => std::iter::once(lines_counted(hidden, "before", width))
-            .chain(start_of(last, most - 1, width))
-            .collect(),
+    let others = before + total - lines.len();
+    let (taken, used) = whole_lines_from_the_end(lines, others, most);
+    if taken == 0 {
+        return last_line_alone(last, others + lines.len() - 1, width, most);
     }
+    let above = lines.len() - taken;
+    let room = most - used;
+    let mut shown = Vec::new();
+    match above
+        .checked_sub(1)
+        .map(|next| (lines[next], others + next))
+    {
+        Some((next, 0)) => shown.extend(start_of(next, room, width)),
+        Some((next, hidden)) if room >= 2 => {
+            shown.push(lines_counted(hidden, "before", width));
+            shown.extend(start_of(next, room - 1, width));
+        }
+        _ if others + above > 0 => shown.push(lines_counted(others + above, "before", width)),
+        _ => {}
+    }
+    shown.extend(every_row(&lines[above..]));
+    shown
 }
 
 pub fn said_rows(lead: &str, said: &str, width: usize, most: usize, keep: Keep) -> Vec<String> {
@@ -766,7 +804,7 @@ pub fn said_rows(lead: &str, said: &str, width: usize, most: usize, keep: Keep) 
             .map(|line| start_of(line, 1, width))
             .unwrap_or_default(),
         (_, Keep::First) => first_lines(&kept, total, width, most),
-        (_, Keep::Last { .. }) => last_line(&kept, total, before, width, most),
+        (_, Keep::Last { .. }) => last_lines(&kept, total, before, width, most),
     }
 }
 
@@ -863,7 +901,12 @@ mod tests {
         let last = Keep::Last { dropped_before: 0 };
         assert_eq!(
             said_rows("", &noise, 40, 4, last),
-            ["… 199 lines before", "noise line 199"]
+            [
+                "… 197 lines before",
+                "noise line 197",
+                "noise line 198",
+                "noise line 199"
+            ]
         );
         assert_eq!(said_rows("", &noise, 40, 1, last), ["noise line 199"]);
         assert_eq!(
@@ -968,15 +1011,25 @@ mod tests {
         let wide: String = (1..=5)
             .map(|n| format!("wide line {n} of 5: {words}\n"))
             .collect();
+        let last_words = format!("wide line 5 of 5: {words}");
         for width in [30, 50, 70, 74] {
             let rows = said_rows("", &wide, width, 4, Keep::Last { dropped_before: 0 });
-            assert_eq!(rows[0], "… 4 lines before", "{width}: {rows:?}");
-            assert!(rows[1].starts_with("wide line 5 of 5"), "{rows:?}");
+            let counted: usize = rows[0]
+                .strip_prefix("… ")
+                .and_then(|rest| rest.strip_suffix(" lines before"))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("{width}: {rows:?}"));
+            let begun = rows.iter().filter(|r| r.starts_with("wide line")).count();
+            assert_eq!(counted + begun, 5, "{width}: {rows:?}");
+            let from_five = rows.iter().position(|r| r.starts_with("wide line 5"));
+            let fits = from_five.is_some_and(|at| rows[at..].join(" ") == last_words);
+            assert_eq!(fits, width > 30, "{width}: {rows:?}");
         }
         assert_eq!(
             said_rows("", &wide, 74, 4, Keep::Last { dropped_before: 0 }),
             [
-                "… 4 lines before",
+                "… 3 lines before",
+                "wide line 4 of 5: aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee…",
                 "wide line 5 of 5: aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee",
                 "ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii",
             ]
@@ -988,10 +1041,29 @@ mod tests {
             };
             assert_eq!(
                 said_rows("", &short, width, 4, dropped),
-                ["… 3005 lines before", "short line 5"],
+                [
+                    "… 3003 lines before",
+                    "short line 3",
+                    "short line 4",
+                    "short line 5"
+                ],
                 "{width}"
             );
         }
+        assert_eq!(
+            said_rows("", &short, 40, 5, Keep::Last { dropped_before: 0 }),
+            [
+                "short line 1",
+                "short line 2",
+                "short line 3",
+                "short line 4",
+                "short line 5"
+            ]
+        );
+        assert_eq!(
+            said_rows("", &short, 40, 2, Keep::Last { dropped_before: 0 }),
+            ["… 4 lines before", "short line 5"]
+        );
         assert_eq!(
             said_rows("", "one line\n", 40, 4, Keep::Last { dropped_before: 0 }),
             ["one line"]

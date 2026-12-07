@@ -1459,3 +1459,21 @@ fn an_untracked_name_the_disk_takes_for_a_tracked_file_is_neither_deleted_nor_st
     );
     assert_eq!(before, (whole_status(p), fingerprint(p).0, tree_bytes(p)));
 }
+
+#[test]
+fn a_commit_a_hook_refuses_without_a_word_comes_back_with_no_words_of_codemaps_own() {
+    let repo = repo_with(&[("a.py", "x = 1\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    for silent_hook in ["pre-commit", "commit-msg"] {
+        hook(p, silent_hook, "#!/bin/sh\nexit 1\n");
+        write(p, "a.py", "x = 2\n");
+        git(p, &["add", "a.py"]);
+        let head = git(p, &["rev-parse", "HEAD"]);
+        let err = write::commit(p, "fix: count from two", "").unwrap_err();
+        assert_eq!(err.0, "", "{silent_hook}");
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
+        assert_eq!(porcelain(p), ["M  a.py"]);
+        std::fs::remove_file(p.join(".git/hooks").join(silent_hook)).unwrap();
+    }
+}

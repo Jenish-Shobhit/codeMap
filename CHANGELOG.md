@@ -372,6 +372,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A worktree whose folder name holds a line break is read like any other.
   Before, it showed as `folder missing` and its branch as checked out
   nowhere (#110).
+- A question box in a small popup keeps its answer line whole at every size
+  codeMap draws: it gives up its margins, padding and empty rows first, then
+  the answer line takes a shorter form such as `y deletes · other keys keep`
+  or two rows, and a warning such as `this cannot be undone` takes a shorter
+  form before it goes. The question is cut last, around the file's name, and a
+  long path loses its start, never the name. Before, at 40x8 the answer line
+  was gone and at 40x10 it read `any other key kee…` (#111).
+- The commit box keeps its keys and the end of what you type at every size;
+  before, the key line was gone below about 76x12 (#111).
+- After a refused commit the box shows as many of the last lines as it has
+  rows for, wraps a long line while there is room, and counts the lines it
+  leaves out. A hook that refuses without a word reads `a hook refused the
+  commit and said nothing`. Before, five or more lines showed only the last,
+  a long line was cut without `…`, and a silent hook showed `git commit exited
+  with exit status: 1` (#111).
+- The `?` box wraps what a key does under its own column in a narrow popup,
+  and scrolls with every moving key: `j` `k`, `ctrl d` `ctrl u`, `PgDn` `PgUp`,
+  `g` `G`. Before, below 74 columns it cut the words off (#111).
 
 ### Security
 

@@ -13,6 +13,37 @@ pub struct Opening {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub before: String,
+    pub name: String,
+    pub after: String,
+}
+
+impl Question {
+    pub fn naming(before: impl Into<String>, name: &str, after: impl Into<String>) -> Question {
+        Question {
+            before: before.into(),
+            name: name.to_string(),
+            after: after.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Question {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}{}", self.before, self.name, self.after)
+    }
+}
+
+impl PartialEq<&str> for Question {
+    fn eq(&self, said: &&str) -> bool {
+        said.strip_prefix(self.before.as_str())
+            .and_then(|rest| rest.strip_prefix(self.name.as_str()))
+            .is_some_and(|rest| rest == self.after)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     Discard(Discard),
     Resolve(InConflict),
@@ -40,42 +71,59 @@ impl Ask {
         }
     }
 
-    pub fn question(&self) -> String {
+    pub fn question(&self) -> Question {
         match self {
             Ask::Discard(discard) => discard.question(),
-            Ask::Resolve(entry) => format!(
-                "{} still has conflict marks. Mark it as resolved anyway?",
-                entry.path()
+            Ask::Resolve(entry) => Question::naming(
+                "",
+                entry.path(),
+                " still has conflict marks. Mark it as resolved anyway?",
             ),
-            Ask::Switch { branch } => format!("switch to {branch} while the agent is working?"),
-            Ask::Merge { branch, into, .. } => format!("merge {branch} into {into}?"),
-            Ask::Delete(deletion) => format!("delete the branch {}?", deletion.branch),
-            Ask::Open(opening) => format!("open {} in its own application?", opening.name),
+            Ask::Switch { branch } => {
+                Question::naming("switch to ", branch, " while the agent is working?")
+            }
+            Ask::Merge { branch, into, .. } => {
+                Question::naming("merge ", branch, format!(" into {into}?"))
+            }
+            Ask::Delete(deletion) => Question::naming("delete the branch ", &deletion.branch, "?"),
+            Ask::Open(opening) => {
+                Question::naming("open ", &opening.name, " in its own application?")
+            }
         }
     }
 
     pub fn caution(&self) -> Option<String> {
+        self.cautions().into_iter().next()
+    }
+
+    pub fn cautions(&self) -> Vec<String> {
+        const AGENT_WORKING: &str = "the agent is working here";
         match self {
-            Ask::Discard(_) => Some("this cannot be undone".into()),
-            Ask::Resolve(_) => None,
-            Ask::Switch { .. } => {
-                Some("the agent is working here: switching moves the files under it".into())
+            Ask::Discard(_) => vec!["this cannot be undone".into()],
+            Ask::Resolve(_) => Vec::new(),
+            Ask::Switch { .. } => vec![
+                format!("{AGENT_WORKING}: switching moves the files under it"),
+                AGENT_WORKING.into(),
+            ],
+            Ask::Merge {
+                agent_working: true,
+                ..
+            } => vec![
+                format!("{AGENT_WORKING}: merging changes the files under it"),
+                AGENT_WORKING.into(),
+            ],
+            Ask::Merge { .. } => Vec::new(),
+            Ask::Delete(deletion) => unreachable_commits(deletion.only_here),
+            Ask::Open(opening) => {
+                let what = match opening.folder {
+                    true => "folder",
+                    false => "file",
+                };
+                vec![
+                    format!("the system may run this {what} instead of showing it"),
+                    format!("the system may run this {what}"),
+                ]
             }
-            Ask::Merge { agent_working, .. } => agent_working
-                .then(|| "the agent is working here: merging changes the files under it".into()),
-            Ask::Delete(deletion) => match deletion.only_here {
-                0 => None,
-                1 => {
-                    Some("1 commit exists only on this branch and would become unreachable".into())
-                }
-                many => Some(format!(
-                    "{many} commits exist only on this branch and would become unreachable"
-                )),
-            },
-            Ask::Open(opening) => Some(match opening.folder {
-                true => "the system may run this folder instead of showing it".into(),
-                false => "the system may run this file instead of showing it".into(),
-            }),
         }
     }
 
@@ -90,6 +138,13 @@ impl Ask {
         }
     }
 
+    pub fn short_verb(&self) -> &'static str {
+        match self {
+            Ask::Resolve(_) => "marks resolved",
+            _ => self.verb(),
+        }
+    }
+
     pub fn declined(&self) -> &'static str {
         match self {
             Ask::Discard(_) => "nothing discarded",
@@ -100,6 +155,18 @@ impl Ask {
             Ask::Open(_) => "nothing opened",
         }
     }
+}
+
+fn unreachable_commits(only_here: usize) -> Vec<String> {
+    let (commits, exist) = match only_here {
+        0 => return Vec::new(),
+        1 => ("1 commit".to_string(), "exists"),
+        many => (format!("{many} commits"), "exist"),
+    };
+    vec![
+        format!("{commits} {exist} only on this branch and would become unreachable"),
+        format!("{commits} would become unreachable"),
+    ]
 }
 
 impl App {

@@ -22,7 +22,8 @@ This uses the [default bindings](keys.md#the-default-bindings).
    commit box: type the subject and press `enter` to commit.
 
 `?` lists the keys of the page you are on, and only those: every key it
-lists works there. `j` `k` scroll the list when it is taller than the popup.
+lists works there. `j` `k` and the other moving keys scroll the list when it
+is taller than the popup.
 No line of keys sits at the foot of a popup, so the list and the diff reach
 the last row. [Keys](keys.md#inside-a-popup) has the same lists, page by
 page.
@@ -291,9 +292,13 @@ lines they add and remove. Type the subject, press `tab` for the body and
 `enter` in the subject to commit; in the body `enter` starts a new line, and
 `ctrl u` clears the field. Your hooks and signing settings apply as with any
 commit. If git refuses, the box shows what git or a hook printed and keeps
-your text. When that is too long for the box, it shows the last line, where
-the reason usually is, and counts the lines before it, the same count at any
-width. `esc` closes the box and keeps the draft until a commit succeeds.
+your text. When that is too long for the box, it shows the last lines, where
+the reason usually is, as many as it has rows for, and counts the lines it
+leaves out above them. A hook that refuses without printing anything reads
+`a hook refused the commit and said nothing`. In a small popup the box gives
+up its empty rows and the body's earlier lines first; the keys and the end of
+what you type stay. `esc` closes the box and keeps the draft until a commit
+succeeds.
 Pasted text keeps its line breaks in the body and is one line in the subject;
 a pasted tab becomes one space, and other hidden characters are left out.
 
