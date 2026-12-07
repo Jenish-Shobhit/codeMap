@@ -9,6 +9,21 @@ use ratatui::layout::Rect;
 pub const KEYS_W: u16 = 100;
 pub const KEYS_H: u16 = 30;
 
+thread_local! {
+    static KEYS_SIZE: std::cell::Cell<(u16, u16)> = const { std::cell::Cell::new((KEYS_W, KEYS_H)) };
+}
+
+pub fn keys_size() -> (u16, u16) {
+    KEYS_SIZE.with(std::cell::Cell::get)
+}
+
+pub fn with_keys_size<T>(size: (u16, u16), walk: impl FnOnce() -> T) -> T {
+    let before = KEYS_SIZE.with(|kept| kept.replace(size));
+    let walked = walk();
+    KEYS_SIZE.with(|kept| kept.set(before));
+    walked
+}
+
 const STEPS_OF_A_WALK: usize = 800;
 const STEPS_BEFORE_STARTING_AGAIN: usize = 40;
 
@@ -57,7 +72,8 @@ impl WhereKeysGo {
 
 fn drawn(app: &mut App) -> Buffer {
     codemap::util::freeze_time(super::the_clock());
-    let area = Rect::new(0, 0, KEYS_W, KEYS_H);
+    let (w, h) = keys_size();
+    let area = Rect::new(0, 0, w, h);
     let mut buf = Buffer::empty(area);
     ui::render_buf(&mut buf, area, app);
     buf
