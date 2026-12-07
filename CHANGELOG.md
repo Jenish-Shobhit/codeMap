@@ -85,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `backspace` does (#66).
 - The number keys do nothing in the Files popup, which has one page, and
   `tab` does nothing where there is only one pane, such as Branches and
-  Worktrees (#66).
+  Worktrees while their details fit (#66).
 - The foot of Review's file list no longer repeats the scope the header
   names. It stays when it says something the header does not, such as how
   long ago the turn ended or that there are no commits yet (#53).
@@ -353,6 +353,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deletes it after the question, as it does any untracked file; before, it
   said the file was tracked. Its refusals read like the others, with `·`
   (#109).
+- A row in Branches and Worktrees keeps what is under way to the last. Its
+  other columns give way first, then the name is cut in its middle, then the
+  words shorten step by step, `rebasing · 25 of 50 · 1 file in conflict` down
+  to `rebasing 25/50` and `rebasing`. Before, a narrow row said only `1 in
+  conflict`, or was cut in the middle of a word or after a lone `·` (#110).
+- The details in Branches and Worktrees say what is under way in full words
+  on rows of their own, first under the name, and wrap long text between its
+  parts. Each list of files shows some of its files before it says `and 9
+  more`; before, `and 18 more` could stand with no file above it (#110).
+- Long details in Branches and Worktrees scroll as Status does: `tab` steps
+  in, `j` `k`, the page keys and `g` `G` scroll, and `tab`, `esc`, `h` or `←`
+  go back to the list. `↑ more` and `↓ more` mark rows hidden above and below
+  in the details and in both lists. Details that fit work as before (#110).
+- Branch names and a worktree's branch are cut in their middle, keeping
+  their start and end, so two long names that differ only at the end still
+  read apart at 80 columns (#110).
+- A worktree whose folder name holds a line break is read like any other.
+  Before, it showed as `folder missing` and its branch as checked out
+  nowhere (#110).
 
 ### Security
 
