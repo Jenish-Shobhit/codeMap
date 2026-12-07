@@ -1,6 +1,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
@@ -368,6 +368,7 @@ fn paths(files: &[FileDiff]) -> impl ExactSizeIterator<Item = &str> {
 
 const IN_CONFLICT: &str = "in conflict";
 const STAGED: &str = "staged";
+const NOT_STAGED: &str = "not staged";
 
 fn by_folder_of<'a>(rows: &mut Vec<ListRow>, paths: impl Iterator<Item = &'a str>, first: usize) {
     let mut folder = None;
@@ -398,7 +399,7 @@ fn list_rows(status: &StatusState) -> Vec<ListRow> {
     let first_not_staged = conflicts + status.staged.len();
     group(
         &mut rows,
-        "not staged",
+        NOT_STAGED,
         paths(&status.unstaged),
         first_not_staged,
     );
@@ -696,6 +697,257 @@ fn conflict_line(entry: &InConflict, name_room: usize, mark: Mark, t: &Theme) ->
         .push(entry.conflict.words(), style(t.text2, bg))
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Unseen {
+    folder: bool,
+    group: bool,
+    above: bool,
+    below: bool,
+}
+
+impl Unseen {
+    fn any(self) -> bool {
+        self.folder || self.group || self.above || self.below
+    }
+
+    fn more(self) -> &'static str {
+        match (self.above, self.below) {
+            (true, true) => "↑↓",
+            (true, false) => "↑",
+            (false, true) => "↓",
+            (false, false) => "",
+        }
+    }
+}
+
+fn is_marked_above(slot: &Slot) -> bool {
+    matches!(
+        slot,
+        Slot::Title {
+            more_above: true,
+            ..
+        } | Slot::Folder {
+            more_above: true,
+            ..
+        }
+    )
+}
+
+pub(super) fn what_the_rows_cannot_show(
+    rows: &[ListRow],
+    top: usize,
+    height: usize,
+    slots: &[Slot],
+) -> Vec<Unseen> {
+    if height == 0 || rows.is_empty() {
+        return vec![Unseen::default(); slots.len()];
+    }
+    let window = laid_out(rows, top, height);
+    let above = window.hides_rows_above() && !slots.iter().any(is_marked_above);
+    let below = window.end < rows.len() && !slots.contains(&Slot::MoreBelow);
+    let last = slots.len().saturating_sub(1);
+    let (mut title_seen, mut folder_seen) = (false, false);
+    let mut unseen = Vec::with_capacity(slots.len());
+    for (at, slot) in slots.iter().enumerate() {
+        unseen.push(match slot {
+            Slot::File(_) => Unseen {
+                folder: !folder_seen,
+                group: !title_seen,
+                above: above && at == 0,
+                below: below && at == last,
+            },
+            _ => Unseen::default(),
+        });
+        match slot {
+            Slot::Title { .. } => (title_seen, folder_seen) = (true, false),
+            Slot::Folder { .. } => folder_seen = true,
+            _ => {}
+        }
+    }
+    unseen
+}
+
+const GROUP_WORDS: [(Group, &str); 2] = [(Group::Staged, STAGED), (Group::NotStaged, NOT_STAGED)];
+
+fn group_words(group: Group, t: &Theme, bg: Color) -> Option<Span> {
+    let (_, words) = GROUP_WORDS.iter().find(|(named, _)| *named == group)?;
+    let color = match group {
+        Group::Staged => t.add,
+        _ => t.modified,
+    };
+    Some((words.to_string(), style(color, bg)))
+}
+
+struct Alone<'a> {
+    letter: Span,
+    path: &'a str,
+    name_look: Style,
+    bg: Color,
+    unseen: Unseen,
+}
+
+struct Piece {
+    given_up_at: usize,
+    spans: Vec<Span>,
+}
+
+const BESIDE_A_PIECE: &str = "  ";
+
+fn pieces_after_giving_up(pieces: &[Piece], levels: usize, look: Style) -> Vec<Span> {
+    let mut right: Vec<Span> = Vec::new();
+    let shown = pieces
+        .iter()
+        .filter(|piece| piece.given_up_at > levels && !piece.spans.is_empty());
+    for piece in shown {
+        if !right.is_empty() {
+            right.push((BESIDE_A_PIECE.into(), look));
+        }
+        right.extend(piece.spans.iter().cloned());
+    }
+    right
+}
+
+fn alone_line(row: Alone, pieces: &[Piece], width: usize, t: &Theme) -> Line<'static> {
+    let look = style(t.text, row.bg);
+    let shown = match row.unseen.folder {
+        true => parts::shown_name(row.path),
+        false => parts::shown_name(util::file_name(row.path)),
+    };
+    let lead = util::width(&row.letter.0);
+    let room_beside = |right: &[Span]| width.saturating_sub(lead + beside(&[], right));
+    let whole_name_in = |room: usize| match row.unseen.folder {
+        true => util::path_end(&shown, room),
+        false => (util::width(&shown) <= room).then(|| shown.clone()),
+    };
+    let most_given_up = pieces.iter().map(|p| p.given_up_at).max().unwrap_or(0);
+    let fitted = (0..most_given_up).find_map(|levels| {
+        let right = pieces_after_giving_up(pieces, levels, look);
+        whole_name_in(room_beside(&right)).map(|name| (name, right))
+    });
+    let (name, right) = fitted.unwrap_or_else(|| {
+        let right = pieces_after_giving_up(pieces, most_given_up.saturating_sub(1), look);
+        let room = room_beside(&right);
+        let name = match row.unseen.folder {
+            true => util::truncate_left(&shown, room),
+            false => util::truncate(&shown, room),
+        };
+        (name, right)
+    });
+    let left = vec![row.letter, (name, row.name_look)];
+    Line::new()
+        .bg(row.bg)
+        .extend(diff::spread(left, right, width, look))
+}
+
+const FIRST_GIVEN_UP: usize = 1;
+const THEN: usize = 2;
+const NEVER_GIVEN_UP: usize = 3;
+
+fn more_piece(unseen: Unseen, t: &Theme, bg: Color) -> Piece {
+    let spans = match unseen.more() {
+        "" => Vec::new(),
+        more => vec![(more.to_string(), style(t.text2, bg))],
+    };
+    Piece {
+        given_up_at: NEVER_GIVEN_UP,
+        spans,
+    }
+}
+
+fn file_alone(
+    file: &FileDiff,
+    group: Group,
+    unseen: Unseen,
+    mark: Mark,
+    around: &Around,
+) -> Line<'static> {
+    let t = around.t;
+    let bg = if mark.selected { t.active_row } else { t.rail };
+    let counts = match file.binary {
+        true => vec![("bin".to_string(), style(t.modified, bg))],
+        false => parts::counts(file.adds(), file.dels(), t, bg),
+    };
+    let pieces = match unseen.group {
+        true => [
+            Piece {
+                given_up_at: FIRST_GIVEN_UP,
+                spans: counts,
+            },
+            Piece {
+                given_up_at: THEN,
+                spans: group_words(group, t, bg).into_iter().collect(),
+            },
+            more_piece(unseen, t, bg),
+        ],
+        false => [
+            Piece {
+                given_up_at: THEN,
+                spans: counts,
+            },
+            Piece {
+                given_up_at: FIRST_GIVEN_UP,
+                spans: match (file.binary, around.bar) {
+                    (true, _) | (false, 0) => Vec::new(),
+                    (false, cells) => {
+                        parts::bar(file.adds(), file.dels(), around.largest, cells, t, bg)
+                    }
+                },
+            },
+            more_piece(unseen, t, bg),
+        ],
+    };
+    let row = Alone {
+        letter: (
+            format!("{} ", file.status.letter()),
+            style(status_color(t, file.status), bg),
+        ),
+        path: &file.path,
+        name_look: name_look(&mark, t, bg),
+        bg,
+        unseen,
+    };
+    alone_line(row, &pieces, around.width, t)
+}
+
+fn conflict_alone(
+    entry: &InConflict,
+    unseen: Unseen,
+    mark: Mark,
+    around: &Around,
+) -> Line<'static> {
+    let t = around.t;
+    let bg = if mark.selected { t.active_row } else { t.rail };
+    let pieces = [
+        Piece {
+            given_up_at: THEN,
+            spans: vec![(entry.conflict.words().to_string(), style(t.text2, bg))],
+        },
+        more_piece(unseen, t, bg),
+    ];
+    let row = Alone {
+        letter: ("U ".to_string(), style(t.conflict, bg)),
+        path: entry.path(),
+        name_look: name_look(&mark, t, bg),
+        bg,
+        unseen,
+    };
+    alone_line(row, &pieces, around.width, t)
+}
+
+struct Around<'a> {
+    t: &'a Theme,
+    width: usize,
+    largest: usize,
+    bar: usize,
+}
+
+fn name_look(mark: &Mark, t: &Theme, bg: Color) -> Style {
+    match mark.selected && mark.focused {
+        true => bold(style(t.text, bg)),
+        false => style(t.text, bg),
+    }
+}
+
 fn conflict_name_room(conflicts: &[InConflict], width: usize, columns: &Columns) -> usize {
     let words = conflicts
         .iter()
@@ -951,7 +1203,11 @@ enum TopRow {
     Progress,
 }
 
-fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line<'static>>> {
+const A_FILE_WITH_ITS_TITLE_AND_FOLDER: usize = 3;
+
+fn top_lines(app: &App, width: usize, height: usize, t: &Theme) -> Vec<Option<Line<'static>>> {
+    let a_file_shown = app.status.selected().is_some();
+    let room = height.saturating_sub(usize::from(a_file_shown));
     let changed = !app.status.is_empty();
     let rows = [
         (TopRow::Branch, Some(branch_line(app, t))),
@@ -969,8 +1225,14 @@ fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line
     let mut shown: Vec<(TopRow, Option<Line<'static>>)> = rows
         .into_iter()
         .filter_map(|(kept, line)| line.map(|line| (kept, Some(line))))
-        .chain([(TopRow::Gap, None)])
         .collect();
+    let left_under_a_gap = match a_file_shown {
+        true => A_FILE_WITH_ITS_TITLE_AND_FOLDER,
+        false => 0,
+    };
+    if shown.len() + 1 + left_under_a_gap <= height {
+        shown.push((TopRow::Gap, None));
+    }
     while shown.len() > room {
         let Some(first_to_go) = shown
             .iter()
@@ -992,9 +1254,7 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
     let width = usize::from(area.width.saturating_sub(1));
     let mut rail = Rail::new(buf, area, t);
-    let the_file_row = usize::from(app.status.selected().is_some());
-    let room_above = usize::from(area.height).saturating_sub(the_file_row);
-    for line in top_lines(app, width, room_above, &t) {
+    for line in top_lines(app, width, usize::from(area.height), &t) {
         match line {
             Some(line) => rail.line(line),
             None => rail.blank(),
@@ -1011,7 +1271,14 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
     let columns = Columns::fit(width, widest);
     let largest = changed().map(|f| f.adds() + f.dels()).max().unwrap_or(0);
     let conflict_names = conflict_name_room(&app.status.conflicts, width, &columns);
-    for slot in slots {
+    let unseen = what_the_rows_cannot_show(&rows, top, height, &slots);
+    let around = Around {
+        t: &t,
+        width,
+        largest,
+        bar: columns.bar,
+    };
+    for (slot, unseen) in slots.into_iter().zip(unseen) {
         let line = match slot {
             Slot::Title { title, more_above } => {
                 let group = match title.starts_with(STAGED) {
@@ -1032,7 +1299,11 @@ fn list(buf: &mut Buffer, area: Rect, app: &mut App) {
                     focused,
                 };
                 match app.status.conflicts.get(i) {
+                    Some(entry) if unseen.any() => conflict_alone(entry, unseen, mark, &around),
                     Some(entry) => conflict_line(entry, conflict_names, mark, &t),
+                    None if unseen.any() => {
+                        file_alone(files[i], app.status.group_of(i), unseen, mark, &around)
+                    }
                     None => file_line(files[i], &columns, largest, mark, &t),
                 }
             }

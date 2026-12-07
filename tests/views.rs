@@ -13937,7 +13937,9 @@ fn without_marks(row: &str) -> String {
 }
 
 fn names_the_file(row: &str, name: &str) -> bool {
-    row.split_whitespace().nth(1) == Some(name)
+    row.split_whitespace()
+        .nth(1)
+        .is_some_and(|said| said == name || said.ends_with(&format!("/{name}")))
 }
 
 fn group_title_of(app: &App) -> &'static str {
