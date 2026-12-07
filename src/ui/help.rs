@@ -3,7 +3,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
-use super::{bold, fill, frame, put, style};
+use super::{bold, draw_box, put, style};
 use crate::app::{App, Focus, View};
 use crate::util;
 
@@ -613,8 +613,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
     let last_top = rows.len().saturating_sub(room);
     app.help_scroll = app.help_scroll.min(last_top);
     let top = app.help_scroll;
-    fill(buf, r, t.rail);
-    frame(buf, r, style(t.rule, t.rail));
+    draw_box(buf, r, t.rail, style(t.rule, t.rail));
     put(buf, x + 2, y, " keys ", bold(style(t.text, t.rail)), w - 4);
     let key_w = (HELP_SAYS_X - HELP_KEY_X - 1).min(w.saturating_sub(HELP_KEY_X + 1));
     let says_w = w.saturating_sub(HELP_SAYS_X + 2);

@@ -187,7 +187,52 @@ pub fn discard_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), Git
 }
 
 pub fn restores_from_index(file: &FileDiff) -> bool {
-    matches!(file.status, FileStatus::Modified | FileStatus::Deleted)
+    matches!(
+        file.status,
+        FileStatus::Modified | FileStatus::Deleted | FileStatus::KindChanged
+    )
+}
+
+fn on_disk(path: &Path) -> Option<std::fs::FileType> {
+    std::fs::symlink_metadata(path).ok().map(|m| m.file_type())
+}
+
+fn kind_word(kind: std::fs::FileType) -> &'static str {
+    match kind {
+        _ if kind.is_symlink() => "a link",
+        _ if kind.is_dir() => "a folder",
+        _ => "a file",
+    }
+}
+
+pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    let inside = Path::new(&file.path);
+    let mut above: Vec<&Path> = inside
+        .ancestors()
+        .skip(1)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    above.reverse();
+    for folder in above {
+        match on_disk(&root.join(folder)) {
+            Some(kind) if !kind.is_dir() || kind.is_symlink() => {
+                return Some(format!(
+                    "{} is {} now · codeMap will not replace it",
+                    folder.display(),
+                    kind_word(kind)
+                ));
+            }
+            _ => {}
+        }
+    }
+    let kept_by_git = file.modes.old == Some(diff::SUBMODULE);
+    match on_disk(&root.join(inside)) {
+        Some(kind) if kind.is_dir() && !kept_by_git => Some(format!(
+            "{} is a folder now · codeMap will not delete a folder",
+            file.path
+        )),
+        _ => None,
+    }
 }
 
 pub fn discard_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
@@ -199,6 +244,9 @@ pub fn discard_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
             "{} is new to the index: there is nothing to restore it from",
             file.path
         )));
+    }
+    if let Some(why) = restore_stops_at(root, file) {
+        return Err(GitError(why));
     }
     run_cmd(on_paths(root, &["restore", "--worktree"], &[&file.path])).map(drop)
 }

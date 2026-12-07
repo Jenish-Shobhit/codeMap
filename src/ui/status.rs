@@ -109,7 +109,7 @@ fn without_hunks(file: &FileDiff) -> String {
         FileStatus::Renamed => "renamed, content unchanged",
         FileStatus::Deleted => "deleted",
         FileStatus::Added | FileStatus::Untracked => "empty file",
-        FileStatus::Modified | FileStatus::Copied => "no text changes",
+        FileStatus::Modified | FileStatus::Copied | FileStatus::KindChanged => "no text changes",
     }
     .to_string()
 }

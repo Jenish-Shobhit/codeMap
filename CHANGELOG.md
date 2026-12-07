@@ -255,6 +255,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A tab pasted into the commit box becomes one space, in the subject and in
   the body, where `tab` moves between the two; before, `a<tab>b` was committed
   as `ab`. The same goes for the find lines and the new-branch line (#87).
+- A file that became a link, a link that became a file, or either that became
+  a submodule is one `T` row, counted once, and says `now a link`, `now a file`
+  or `now a submodule` beside its counts, in Status, Review, an opened commit,
+  the history of a file, blame's commit and the files that differ in Branches.
+  Before, it was a `D` and an `A` row of the same name, counted twice. `space`
+  stages and unstages the path as a whole. `x` asks `l2f is a file now.
+  Discard it and bring the link back? Its text will be lost.` and then says
+  `l2f is a link again`; before, it asked only about "the deletion", or said
+  the path was new to the index (#94).
+- Files lists a folder it cannot read, marked `cannot be read (no
+  permission)`, and `enter`, `l`, `e` and `o` on it say so; before, it was
+  left out of the tree. The counts leave it out. A folder with a repository of
+  its own that is not tracked is marked `repository` and says `a repository of
+  its own · not tracked here`, as Status does; before, it was called a
+  submodule, `not added yet` (#101).
+- A carriage return inside a line of a file shows as a muted `␍`, one column
+  wide, in a diff, the Files preview, blame and a commit's message; before,
+  `alpha\rbeta` read `alphabeta` (#102).
+- A commit that `git replace` put in place of another says `replaced with git
+  replace` as a quiet note; before, `replaced` was drawn as a local branch.
+  Any other mark git puts on a commit that is not a branch or a tag is a note
+  too (#102).
+- A box drawn over wide text, such as Chinese or Japanese, keeps its left
+  border; before, a character the edge cut was drawn over it. This holds for
+  the keys box, every question and the commit box (#102).
+- A merge commit's page says what it merged into what and that its diff is
+  against the first parent: `merge of feature into 1a2b3c4 · diff against the
+  first parent` (#102).
 
 ### Security
 

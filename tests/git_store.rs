@@ -321,8 +321,10 @@ fn described(entry: &codemap::files::Entry, head: &str) -> String {
     match entry {
         Entry::File => "file".to_string(),
         Entry::Link(link) => format!("link {} {:?}", link.target, link.leads),
-        Entry::Submodule(Some(at)) if at == head => "submodule at HEAD".to_string(),
-        Entry::Submodule(at) => format!("submodule {at:?}"),
+        Entry::Submodule(at) if at == head => "submodule at HEAD".to_string(),
+        Entry::Submodule(at) => format!("submodule {at}"),
+        Entry::Repository => "a repository of its own".to_string(),
+        Entry::Unreadable(why) => format!("cannot be read ({why})"),
         Entry::Pipe => "pipe".to_string(),
         Entry::Socket => "socket".to_string(),
         Entry::Device => "device".to_string(),
@@ -396,13 +398,130 @@ fn the_listing_marks_every_kind_of_entry_without_following_links() {
             ("fifo", "pipe".to_string()),
             ("linkdir/fifo", "pipe".to_string()),
             ("linkdir/inner.txt", "file".to_string()),
-            ("nested", "submodule None".to_string()),
+            ("nested", "a repository of its own".to_string()),
             ("sock", "socket".to_string()),
             ("to-file", "link a.txt File".to_string()),
             ("to-folder", "link linkdir Folder".to_string()),
             ("to-itself", "link . Folder".to_string()),
             ("to-nothing", "link nowhere Nothing".to_string()),
             ("to-outside", to_outside),
+            ("vendor/lib", "submodule at HEAD".to_string()),
+        ]
+    );
+}
+
+fn listed_with_words(root: &std::path::Path, tracked: bool) -> Vec<(String, String)> {
+    let mut listed = codemap::files::listing(root, tracked);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    listed
+        .into_iter()
+        .map(|(path, entry)| (path, described(&entry, "")))
+        .collect()
+}
+
+fn plain(path: &str) -> (String, String) {
+    (path.to_string(), "file".to_string())
+}
+
+fn not_read(path: &str) -> (String, String) {
+    (
+        path.to_string(),
+        "cannot be read (no permission)".to_string(),
+    )
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_listed_and_counted_as_no_files() {
+    let repo = repo_with(&[
+        ("a.txt", "a\n"),
+        ("tracked/in.txt", "in\n"),
+        (".gitignore", "ignored-locked/\n"),
+    ]);
+    let root = repo.path();
+    for file in [
+        "locked/hidden.txt",
+        "deep/er/locked/hidden.txt",
+        "ignored-locked/hidden.txt",
+        "open/b.txt",
+    ] {
+        write(root, file, "x\n");
+    }
+    let mut guards = Vec::new();
+    for folder in ["locked", "deep/er/locked", "ignored-locked", "tracked"] {
+        match NoPermission::on(&root.join(folder)) {
+            Some(guard) => guards.push(guard),
+            None => return,
+        }
+    }
+    let listed = listed_with_words(root, true);
+    assert_eq!(
+        listed,
+        [
+            plain(".gitignore"),
+            plain("a.txt"),
+            not_read("deep/er/locked"),
+            not_read("locked"),
+            plain("open/b.txt"),
+            plain("tracked/in.txt"),
+        ]
+    );
+    let tree = codemap::files::Tree::of(codemap::files::listing(root, true));
+    assert_eq!(tree.len(), 4);
+    assert_eq!(tree.count_under("deep"), 0);
+    assert_eq!(tree.unread_folders_under("deep"), 1);
+    assert_eq!(tree.count_under(""), 4);
+    assert!(tree
+        .matches("locked")
+        .iter()
+        .any(|row| row.path == "locked"));
+    let refused = codemap::files::refusal(&root.join("locked"), "edit");
+    assert_eq!(
+        refused.as_deref(),
+        Some("locked cannot be read (no permission) · nothing to edit")
+    );
+    drop(guards);
+}
+
+#[test]
+fn a_plain_folder_lists_a_folder_it_cannot_read_beside_the_rest() {
+    let t = TempDir::new("plain-unread");
+    for file in ["a.txt", "locked/hidden.txt", "open/b.txt"] {
+        write(t.path(), file, "x\n");
+    }
+    let Some(guard) = NoPermission::on(&t.path().join("locked")) else {
+        return;
+    };
+    assert_eq!(
+        listed_with_words(t.path(), false),
+        [plain("a.txt"), not_read("locked"), plain("open/b.txt")]
+    );
+    assert_eq!(git::walk_files(t.path(), 100), ["a.txt", "open/b.txt"]);
+    drop(guard);
+}
+
+#[test]
+fn a_repository_inside_that_is_not_tracked_reads_apart_from_a_submodule() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    let head = git(root, &["rev-parse", "HEAD"]).trim().to_string();
+    write(root, "nested/n.txt", "n\n");
+    git(&root.join("nested"), &["init", "-q"]);
+    let gitlink = format!("160000,{head},vendor/lib");
+    git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    std::fs::create_dir_all(root.join("vendor/lib")).unwrap();
+    write(root, "plain/p.txt", "p\n");
+    let mut listed = codemap::files::listing(root, true);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    let shown: Vec<(&str, String)> = listed
+        .iter()
+        .map(|(path, entry)| (path.as_str(), described(entry, &head)))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a.txt", "file".to_string()),
+            ("nested", "a repository of its own".to_string()),
+            ("plain/p.txt", "file".to_string()),
             ("vendor/lib", "submodule at HEAD".to_string()),
         ]
     );

@@ -918,3 +918,35 @@ fn a_file_the_size_of_the_preview_cap_is_coloured_quickly() {
         }
     }
 }
+
+#[test]
+fn a_carriage_return_inside_a_line_is_marked_and_the_colours_around_it_kept() {
+    use codemap::syntax::with_returns_marked;
+    let line = codemap::util::file_text_line("let s = \"a\rb\";");
+    assert_eq!(line, "let s = \"a␍b\";");
+    let spans = highlight(Lang::Rust, [line.as_str()]).remove(0);
+    let marked = with_returns_marked(&line, spans);
+    let kinds: Vec<(&str, Kind)> = marked
+        .iter()
+        .map(|span| (&line[span.start..span.end], span.kind))
+        .collect();
+    assert!(kinds.contains(&("␍", Kind::Marker)), "{kinds:?}");
+    assert!(kinds.contains(&("\"a", Kind::String)), "{kinds:?}");
+    assert!(kinds.contains(&("b\"", Kind::String)), "{kinds:?}");
+    assert!(marked.windows(2).all(|pair| pair[0].end <= pair[1].start));
+    let marker = |start: usize| Span {
+        start,
+        end: start + "␍".len(),
+        kind: Kind::Marker,
+    };
+    assert_eq!(
+        with_returns_marked("x␍y␍", Vec::new()),
+        [marker(1), marker(5)]
+    );
+    let none = vec![Span {
+        start: 0,
+        end: 3,
+        kind: Kind::Keyword,
+    }];
+    assert_eq!(with_returns_marked("let x", none.clone()), none);
+}

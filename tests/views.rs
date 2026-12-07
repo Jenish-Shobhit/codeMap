@@ -13026,3 +13026,447 @@ fn a_pasted_tab_or_line_break_in_a_find_or_branch_line_is_a_space_and_never_a_ke
     keys::paste(&mut status, "\tindented\nnext");
     assert_eq!(status.commit.body, " indented\nnext");
 }
+
+fn kinds_changed_repo() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("f2l.txt", "plain file\n"), ("target.txt", "the target\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    std::os::unix::fs::symlink("target.txt", p.join("l2f")).unwrap();
+    git(p, &["add", "l2f"]);
+    git(p, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(p.join("f2l.txt")).unwrap();
+    std::os::unix::fs::symlink("target.txt", p.join("f2l.txt")).unwrap();
+    git(p, &["add", "f2l.txt"]);
+    std::fs::remove_file(p.join("l2f")).unwrap();
+    write(p, "l2f", "now a file\n");
+    (repo, TempDir::new("kinds-state"))
+}
+
+fn is_a_link_to_the_target(repo: &std::path::Path, name: &str) -> bool {
+    std::fs::read_link(repo.join(name)).is_ok_and(|to| to == std::path::Path::new("target.txt"))
+}
+
+#[test]
+fn a_change_of_kind_is_one_row_and_x_says_what_it_loses() {
+    let (repo, state) = kinds_changed_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let shown = text(&mut app);
+    assert!(shown.contains("1 staged · 1 not staged"), "{shown}");
+    for row in [" T f2l.txt ", " T l2f "] {
+        assert_eq!(shown.matches(row).count(), 1, "{row}\n{shown}");
+    }
+    assert!(!shown.contains(" D l2f") && !shown.contains(" A l2f"));
+    assert_eq!(
+        heading(&mut app),
+        "f2l.txt   +1 −1   now a link (100644 → 120000)    staged"
+    );
+    select(&mut app, "l2f", false);
+    assert_eq!(
+        heading(&mut app),
+        "l2f   +1 −1   now a file (120000 → 100644)    not staged"
+    );
+    app.status.focus = Focus::Body;
+    assert_eq!(app.status.target(), Some(codemap::status::Target::File));
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(
+        question(&mut app),
+        [
+            "l2f is a file now. Discard it and bring the link back? Its text will be",
+            "lost.",
+            "this cannot be undone",
+            "y discards · any other key keeps"
+        ]
+    );
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.message.as_deref(), Some("nothing discarded"));
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(keys::paste(&mut app, "y"), Action::Redraw);
+    assert_eq!(on_disk(p, "l2f"), "now a file\n", "a paste is no answer");
+    key(&mut app, KeyCode::Char('x'));
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.message.as_deref(), Some("l2f is a link again"));
+    assert!(is_a_link_to_the_target(p, "l2f"));
+    assert_eq!(on_disk(p, "target.txt"), "the target\n");
+    assert_eq!(porcelain(p), ["T  f2l.txt"]);
+
+    select(&mut app, "f2l.txt", true);
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.as_deref(), Some("unstaged f2l.txt"));
+    assert_eq!(porcelain(p), [" T f2l.txt"]);
+    select(&mut app, "f2l.txt", false);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(
+        question(&mut app)[0],
+        "f2l.txt is a link now. Discard the link and bring the file back?"
+    );
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.message.as_deref(), Some("f2l.txt is a file again"));
+    assert!(std::fs::symlink_metadata(p.join("f2l.txt"))
+        .unwrap()
+        .is_file());
+    assert_eq!(on_disk(p, "f2l.txt"), "plain file\n");
+    assert_eq!(on_disk(p, "target.txt"), "the target\n");
+    assert_eq!(porcelain(p), Vec::<String>::new());
+}
+
+#[test]
+fn a_commit_that_changed_kinds_counts_each_path_once() {
+    let (repo, state) = kinds_changed_repo();
+    let p = repo.path();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "kinds"]);
+    let mut app = app_at(p, &state, View::History);
+    key(&mut app, KeyCode::Enter);
+    let shown = text(&mut app);
+    assert!(shown.contains("2 files "), "{shown}");
+    for row in [" T f2l.txt ", " T l2f "] {
+        assert_eq!(shown.matches(row).count(), 1, "{row}\n{shown}");
+    }
+}
+
+#[test]
+fn files_lists_a_folder_it_cannot_read_and_a_repository_of_its_own() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    for file in ["locked/hidden.txt", "deep/er/hidden.txt", "open/b.txt"] {
+        write(root, file, "x\n");
+    }
+    write(root, "nested/n.txt", "n\n");
+    git(&root.join("nested"), &["init", "-q"]);
+    let Some(locked) = NoPermission::on(&root.join("locked")) else {
+        return;
+    };
+    let Some(deep) = NoPermission::on(&root.join("deep/er")) else {
+        return;
+    };
+    let state = TempDir::new("unread-state");
+    let mut app = app_at(root, &state, View::Files);
+    let rows = rail_rows_at(&mut app, W, H);
+    for row in [
+        "files · 3",
+        "  locked cannot be read (no permission)",
+        "  nested repository",
+        "▸ deep/",
+    ] {
+        assert!(rows.iter().any(|r| r.contains(row)), "{row}: {rows:#?}");
+    }
+    let t = app.theme;
+    let warned = cell_at(&mut app, "cannot be read (no").map(|c| c.0);
+    assert_eq!(warned, Some(t.modified));
+    app.select_path("locked");
+    assert!(body_header(&mut app).starts_with("locked"));
+    let note = body_note(&mut app);
+    assert!(
+        note.contains("folder · cannot be read (no permission)"),
+        "{note}"
+    );
+    assert_eq!(key(&mut app, KeyCode::Enter), Action::Redraw);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("locked cannot be read (no permission) · nothing to edit")
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(app.files.focus, Focus::Rail);
+    assert_eq!(
+        app.message.as_deref(),
+        Some("locked cannot be read (no permission) · nothing to open")
+    );
+    app.select_path("nested");
+    let note = body_note(&mut app);
+    assert!(
+        note.contains("a repository of its own · not tracked here"),
+        "{note}"
+    );
+    app.select_path("deep");
+    let header = body_header(&mut app);
+    assert!(
+        header.starts_with("deep/   0 files · 1 folder cannot be read"),
+        "{header}"
+    );
+    app.files.filter = Some("lock".into());
+    let found = rail_rows_at(&mut app, W, H);
+    assert!(
+        found.iter().any(|r| r.contains("locked cannot be read")),
+        "{found:#?}"
+    );
+    drop((locked, deep));
+}
+
+fn returns_drawn(app: &mut App) -> Vec<Color> {
+    let buf = draw(app, W, H);
+    (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .filter(|at| buf[*at].symbol() == "␍")
+        .map(|at| buf[at].fg)
+        .collect()
+}
+
+#[test]
+fn a_carriage_return_inside_a_line_is_one_muted_cell_in_a_diff_the_preview_and_blame() {
+    let repo = repo_with(&[
+        ("lonecr.txt", "alpha beta\nsecond\n"),
+        ("cronly.txt", "x\n"),
+    ]);
+    let p = repo.path();
+    write(p, "lonecr.txt", "alpha\rbeta\nsecond\n");
+    write(p, "cronly.txt", "one\rtwo\rthree\r");
+    let state = TempDir::new("returns-state");
+    let mut app = app_at(p, &state, View::Status);
+    let t = app.theme;
+    select(&mut app, "lonecr.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter().any(|r| r.ends_with("+ alpha␍beta")),
+        "{rows:#?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.ends_with("− alpha beta")),
+        "{rows:#?}"
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted]);
+    select(&mut app, "cronly.txt", false);
+    let rows = body_rows(&mut app);
+    assert!(
+        rows.iter().any(|r| r.ends_with("+ one␍two␍three")),
+        "{rows:#?}"
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted, t.muted]);
+
+    let mut files = app_at(p, &state, View::Files);
+    files.select_path("cronly.txt");
+    assert!(body_header(&mut files).starts_with("cronly.txt   14 B · 1 line"));
+    let shown = text(&mut files);
+    assert!(shown.contains("1 + one␍two␍three"), "{shown}");
+    assert_eq!(returns_drawn(&mut files), [t.muted, t.muted]);
+
+    select(&mut app, "lonecr.txt", false);
+    assert_eq!(key(&mut app, KeyCode::Char('A')), Action::Redraw);
+    assert_eq!(app.page(), View::Blame);
+    assert!(
+        text(&mut app).contains("1 › alpha␍beta"),
+        "{}",
+        text(&mut app)
+    );
+    assert_eq!(returns_drawn(&mut app), [t.muted]);
+}
+
+#[test]
+fn a_replaced_commit_carries_a_quiet_note_and_no_branch() {
+    let repo = repo_with(&[("a.txt", "one\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a.txt", "two\n");
+    git(p, &["commit", "-q", "-a", "-m", "to be replaced"]);
+    let replaced = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    git(p, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    write(p, "a.txt", "other\n");
+    git(p, &["commit", "-q", "-a", "-m", "the replacement"]);
+    let replacement = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    git(p, &["checkout", "-q", "main"]);
+    git(p, &["replace", &replaced, &replacement]);
+    let state = TempDir::new("replaced-state");
+    let mut app = app_at(p, &state, View::History);
+    let t = app.theme;
+    let buf = draw(&mut app, W, H);
+    let areas = ui::page_areas(buf.area, &app);
+    let (y, row) = row_of_commit(&buf, areas.rail.width, &replaced[..7]);
+    assert!(row.contains("replaced with git replace"), "{row}");
+    let chips = chip_runs(&buf, areas.rail.width, y, t.on_accent);
+    assert_eq!(chips, [(t.branch, " main ".to_string())]);
+    let note = (0..areas.rail.width)
+        .find(|&x| buf[(x, y)].symbol() == "w" && row_from(&buf, x, y).starts_with("with git"))
+        .map(|x| buf[(x, y)].fg);
+    assert_eq!(note, Some(t.muted));
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.sha == replaced)
+        .unwrap();
+    app.history.sel = at;
+    key(&mut app, KeyCode::Enter);
+    let shown = text(&mut app);
+    assert!(shown.contains("replaced with git replace"), "{shown}");
+}
+
+fn cell_is_wide(buf: &ratatui::buffer::Buffer, x: u16, y: u16) -> bool {
+    codemap::util::width(buf[(x, y)].symbol()) > 1
+}
+
+fn box_edges(buf: &ratatui::buffer::Buffer) -> (u16, u16, u16, u16) {
+    let area = buf.area;
+    let (left, top) = (0..area.height)
+        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+        .find(|&at| buf[at].symbol() == "╭")
+        .expect("a box is drawn");
+    let right = (left..area.width)
+        .find(|&x| buf[(x, top)].symbol() == "╮")
+        .unwrap();
+    let bottom = (top..area.height)
+        .find(|&y| buf[(left, y)].symbol() == "╰")
+        .unwrap();
+    (left, right, top, bottom)
+}
+
+fn wide_text_cut_at(buf: &ratatui::buffer::Buffer, edges: (u16, u16, u16, u16)) -> usize {
+    let (left, _, top, bottom) = edges;
+    (top..=bottom)
+        .filter(|&y| cell_is_wide(buf, left - 1, y))
+        .count()
+}
+
+fn the_box_is_whole(buf: &ratatui::buffer::Buffer, what: &str) -> (u16, u16, u16, u16) {
+    let edges = box_edges(buf);
+    let (left, right, top, bottom) = edges;
+    for y in top..=bottom {
+        for x in [left, right] {
+            let edge = buf[(x, y)].symbol();
+            assert!("╭╮╰╯│".contains(edge), "{what}: {edge:?} at {x},{y}");
+        }
+        assert!(!cell_is_wide(buf, left - 1, y), "{what}: row {y}");
+    }
+    edges
+}
+
+#[test]
+fn every_box_drawn_over_wide_text_keeps_its_borders_whole() {
+    let wide = "日本語のテキスト".repeat(30);
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    write(p, "staged.txt", "staged\n");
+    git(p, &["add", "."]);
+    write(p, "wide.txt", &format!("{wide}\n").repeat(40));
+    let state = TempDir::new("wide-boxes-state");
+    let mut app = app_at(p, &state, View::Status);
+    let mut cut = 0;
+    for w in [300, 301] {
+        for (what, opens, closes) in [
+            ("keys", KeyCode::Char('?'), KeyCode::Esc),
+            ("question", KeyCode::Char('x'), KeyCode::Char('n')),
+            ("commit", KeyCode::Char('c'), KeyCode::Esc),
+        ] {
+            select(&mut app, "wide.txt", false);
+            app.status.focus = Focus::Rail;
+            key(&mut app, opens);
+            let drawn = draw(&mut app, w, 34);
+            let edges = the_box_is_whole(&drawn, what);
+            key(&mut app, closes);
+            let under = draw(&mut app, w, 34);
+            cut += wide_text_cut_at(&under, edges);
+        }
+    }
+    assert!(cut > 0, "wide text lies under a left edge");
+}
+
+#[test]
+fn a_wide_character_a_box_edge_cuts_is_blanked_and_the_rest_kept() {
+    let area = ratatui::layout::Rect::new(0, 0, 12, 3);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    for y in 0..3 {
+        buf.set_string(0, y, "日本語日本語", ratatui::style::Style::default());
+    }
+    let r = ratatui::layout::Rect::new(3, 0, 6, 3);
+    ui::blank_wide_characters_cut_by(&mut buf, r);
+    let cells: Vec<&str> = (0..12).map(|x| buf[(x, 1)].symbol()).collect();
+    assert_eq!(
+        cells,
+        ["日", " ", " ", " ", "語", " ", "日", " ", " ", " ", "語", " "]
+    );
+}
+
+fn merges_repo() -> (TempDir, [String; 2]) {
+    let repo = repo_with(&[("base.txt", "base\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    for (branch, file) in [
+        ("feature", "feature.txt"),
+        ("other", "other.txt"),
+        ("third", "third.txt"),
+    ] {
+        git(p, &["checkout", "-q", "-b", branch, "main"]);
+        write(p, file, "work\n");
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", &format!("{branch} work")]);
+    }
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "main.txt", "main\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "main work"]);
+    let before_the_merge = git(p, &["rev-parse", "--short=7", "HEAD"])
+        .trim()
+        .to_string();
+    git(
+        p,
+        &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    let merge = git(p, &["rev-parse", "--short=7", "HEAD"])
+        .trim()
+        .to_string();
+    git(
+        p,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge two",
+            "other",
+            "third",
+        ],
+    );
+    (repo, [before_the_merge, merge])
+}
+
+fn open_commit_with_subject(app: &mut App, subject: &str) -> String {
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == subject)
+        .unwrap();
+    app.history.sel = at;
+    key(app, KeyCode::Enter);
+    let shown = text(app);
+    key(app, KeyCode::Esc);
+    shown
+}
+
+#[test]
+fn a_merge_commit_says_what_it_merged_and_what_its_diff_is_against() {
+    let (repo, [before_the_merge, merge]) = merges_repo();
+    let state = TempDir::new("merges-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    let two = open_commit_with_subject(&mut app, "merge feature");
+    assert!(
+        two.contains(&format!(" merge of feature into {before_the_merge}\n")),
+        "{two}"
+    );
+    assert!(two.contains(" diff against the first parent "), "{two}");
+    assert!(two.contains("1 file "), "{two}");
+    let octopus = open_commit_with_subject(&mut app, "merge two");
+    assert!(
+        octopus.contains(&format!(" merge of other and third into {merge}\n")),
+        "{octopus}"
+    );
+    assert!(octopus.contains("2 files "), "{octopus}");
+    for plain in ["initial", "main work", "feature work"] {
+        let shown = open_commit_with_subject(&mut app, plain);
+        assert!(
+            !shown.contains("merge of") && !shown.contains("first parent"),
+            "{shown}"
+        );
+    }
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == "merge feature")
+        .unwrap();
+    app.history.sel = at;
+    key(&mut app, KeyCode::Enter);
+    let wide = text_at(&mut app, 240, 20);
+    let whole =
+        format!(" merge of feature into {before_the_merge} · diff against the first parent");
+    assert!(wide.contains(&whole), "{wide}");
+}

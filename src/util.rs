@@ -269,14 +269,37 @@ pub fn extension_of(name: &str) -> Option<String> {
     (!stem.is_empty() && !extension.is_empty()).then(|| extension.to_ascii_lowercase())
 }
 
+pub const CARRIAGE_RETURN: &str = "␍";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Returns {
+    Dropped,
+    Shown,
+}
+
 pub fn sanitize_line(s: &str) -> String {
+    cleaned(s, Returns::Dropped)
+}
+
+pub fn file_text_line(s: &str) -> String {
+    cleaned(s, Returns::Shown)
+}
+
+fn ends_the_line(rest: &str) -> bool {
+    rest.bytes().all(|b| b == b'\n')
+}
+
+fn cleaned(s: &str, returns: Returns) -> String {
     let mut out = String::with_capacity(s.len());
     let mut col = 0;
-    for c in s.chars() {
+    for (at, c) in s.char_indices() {
         if c == '\t' {
             let n = 4 - (col % 4);
             out.push_str(&" ".repeat(n));
             col += n;
+        } else if c == '\r' && returns == Returns::Shown && !ends_the_line(&s[at + 1..]) {
+            out.push_str(CARRIAGE_RETURN);
+            col += 1;
         } else if c == '\r' || c == '\n' {
             continue;
         } else if c.is_control() {
@@ -645,5 +668,22 @@ mod tests {
         assert_eq!(plural(0, "line", "lines"), "0 lines");
         assert_eq!(plural(1, "line", "lines"), "1 line");
         assert_eq!(plural(2, "line", "lines"), "2 lines");
+    }
+
+    #[test]
+    fn a_carriage_return_inside_file_text_is_one_marked_cell() {
+        for (raw, shown) in [
+            ("alpha\rbeta", "alpha␍beta"),
+            ("one\rtwo\rthree\r", "one␍two␍three"),
+            ("ends\r", "ends"),
+            ("ends\r\n", "ends"),
+            ("two\r\r", "two␍"),
+            ("\r\tx", "␍   x"),
+            ("a\tb", "a   b"),
+        ] {
+            assert_eq!(file_text_line(raw), shown, "{raw:?}");
+        }
+        assert_eq!(width(&file_text_line("alpha\rbeta")), 10);
+        assert_eq!(sanitize_line("alpha\rbeta"), "alphabeta");
     }
 }

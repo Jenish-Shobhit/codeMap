@@ -1,0 +1,46 @@
+diff --git a/f2l.txt b/f2l.txt
+deleted file mode 100644
+index c6817f7..0000000
+--- a/f2l.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-plain file
+diff --git a/f2l.txt b/f2l.txt
+new file mode 120000
+index 0000000..4cbb553
+--- /dev/null
++++ b/f2l.txt
+@@ -0,0 +1 @@
++target.txt
+\ No newline at end of file
+diff --git a/l2f b/l2f
+deleted file mode 120000
+index 4cbb553..0000000
+--- a/l2f
++++ /dev/null
+@@ -1 +0,0 @@
+-target.txt
+\ No newline at end of file
+diff --git a/l2f b/l2f
+new file mode 100644
+index 0000000..3f899ea
+--- /dev/null
++++ b/l2f
+@@ -0,0 +1 @@
++now a file
+diff --git a/linkt b/linkt
+index 8d14cbf..19acdd8 120000
+--- a/linkt
++++ b/linkt
+@@ -1 +1 @@
+-a.txt
+\ No newline at end of file
++b.txt
+\ No newline at end of file
+diff --git a/sub b/sub
+index 71df0da..b92ea8b 160000
+--- a/sub
++++ b/sub
+@@ -1 +1 @@
+-Subproject commit 71df0da54a6ca338e83cf80b2cee45a97d6994d7
++Subproject commit b92ea8bbebd977f8a8ece052813d21d55d0e91e6

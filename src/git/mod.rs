@@ -181,14 +181,45 @@ fn found(root: PathBuf, git_dir: PathBuf, common_dir: PathBuf, bare: bool) -> Re
 pub enum Listed {
     Path(String),
     Submodule(String, Option<String>),
+    Unreadable(String),
 }
 
 impl Listed {
     pub fn path(&self) -> &str {
         match self {
-            Listed::Path(path) | Listed::Submodule(path, _) => path,
+            Listed::Path(path) | Listed::Submodule(path, _) | Listed::Unreadable(path) => path,
         }
     }
+}
+
+const COULD_NOT_OPEN: &str = "warning: could not open directory '";
+const END_OF_THE_NAME: &str = "': ";
+
+pub fn parse_unreadable(warnings: &[u8]) -> Vec<Listed> {
+    String::from_utf8_lossy(warnings)
+        .split('\n')
+        .filter_map(|line| {
+            let named = line.strip_prefix(COULD_NOT_OPEN)?;
+            let (folder, _) = named.rsplit_once(END_OF_THE_NAME)?;
+            let folder = folder.trim_end_matches('/');
+            stays_inside(folder).then(|| Listed::Unreadable(folder.to_string()))
+        })
+        .collect()
+}
+
+fn stays_inside(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+fn holds_a_listed_path(folder: &str, listed: &[Listed]) -> bool {
+    let inside = format!("{folder}/");
+    let from = listed.partition_point(|other| other.path() < inside.as_str());
+    listed
+        .get(from)
+        .is_some_and(|other| other.path().starts_with(&inside))
 }
 
 const GITLINK_MODE: &str = "160000";
@@ -225,11 +256,21 @@ pub fn parse_untracked(out: &[u8]) -> Vec<Listed> {
         .collect()
 }
 
+fn with_warnings(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), GitError> {
+    let output = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| GitError(format!("git: {e}")))?;
+    let warnings = output.stderr.clone();
+    Ok((stdout_of(output)?, warnings))
+}
+
 pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
     let ls = |args: &[&str]| {
         let mut cmd = git_cmd(root);
         cmd.args(args);
-        run_cmd(cmd)
+        with_warnings(cmd)
     };
     let (staged, untracked) = std::thread::scope(|scope| {
         let untracked = scope.spawn(|| ls(&["ls-files", "-z", "--others", "--exclude-standard"]));
@@ -239,8 +280,16 @@ pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
             .unwrap_or_else(|_| Err(GitError("git ls-files stopped".into())));
         (staged, untracked)
     });
-    let mut listed = parse_staged(&staged?);
-    listed.extend(parse_untracked(&untracked?));
+    let (untracked, warnings) = untracked?;
+    let mut listed = parse_staged(&staged?.0);
+    listed.extend(parse_untracked(&untracked));
+    listed.sort_by(|a, b| a.path().cmp(b.path()));
+    listed.dedup_by(|a, b| a.path() == b.path());
+    let unreadable: Vec<Listed> = parse_unreadable(&warnings)
+        .into_iter()
+        .filter(|folder| !holds_a_listed_path(folder.path(), &listed))
+        .collect();
+    listed.extend(unreadable);
     listed.sort_by(|a, b| a.path().cmp(b.path()));
     listed.dedup_by(|a, b| a.path() == b.path());
     Ok(listed)
@@ -299,7 +348,18 @@ const WALK_DEPTH: usize = 32;
 const WALK_FOLDERS: usize = 50_000;
 
 pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
+    walk(root, limit)
+        .into_iter()
+        .filter_map(|listed| match listed {
+            Listed::Path(path) => Some(path),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn walk(root: &Path, limit: usize) -> Vec<Listed> {
     let mut out = Vec::new();
+    let mut unreadable = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 1)];
     let mut folders_left = WALK_FOLDERS;
     while let Some((dir, depth)) = stack.pop() {
@@ -308,6 +368,13 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
         }
         folders_left -= 1;
         let Ok(entries) = std::fs::read_dir(&dir) else {
+            if let Some(rel) = dir
+                .strip_prefix(root)
+                .ok()
+                .filter(|rel| *rel != Path::new(""))
+            {
+                unreadable.push(Listed::Unreadable(rel.to_string_lossy().into_owned()));
+            }
             continue;
         };
         let mut entries: Vec<_> = entries.flatten().collect();
@@ -328,14 +395,19 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
                     out.push(rel.to_string_lossy().into_owned());
                 }
                 if out.len() >= limit {
-                    out.sort();
-                    return out;
+                    break;
                 }
             }
         }
+        if out.len() >= limit {
+            break;
+        }
     }
     out.sort();
-    out
+    let mut walked: Vec<Listed> = out.into_iter().map(Listed::Path).collect();
+    walked.extend(unreadable);
+    walked.sort_by(|a, b| a.path().cmp(b.path()));
+    walked
 }
 
 pub fn diff_trees(root: &Path, from: &str, to: &str) -> Result<Vec<FileDiff>, GitError> {
@@ -776,6 +848,40 @@ mod tests {
             ],
             "an untracked name that looks like an index line stays a name"
         );
+    }
+
+    #[test]
+    fn a_folder_git_could_not_open_is_named_from_its_warning() {
+        let warnings = "warning: could not open directory 'locked/': Permission denied\n\
+             warning: could not open directory 'deep/er/': Permission denied\n\
+             warning: could not open directory 'it': s/': Permission denied\n\
+             warning: could not open directory '../outside/': Permission denied\n\
+             warning: could not open directory '/abs/': Permission denied\n\
+             warning: could not open directory '/': Permission denied\n\
+             warning: could not open directory 'no end\n\
+             warning: something else 'x/': Permission denied\n\
+             fatal: could not open directory 'other/': Permission denied\n";
+        assert_eq!(
+            parse_unreadable(warnings.as_bytes()),
+            [
+                Listed::Unreadable("locked".into()),
+                Listed::Unreadable("deep/er".into()),
+                Listed::Unreadable("it': s".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_holds_listed_paths_is_not_also_a_row() {
+        let listed = [
+            Listed::Path("a.txt".into()),
+            Listed::Path("tracked/inside.txt".into()),
+            Listed::Path("trackedness".into()),
+        ];
+        assert!(holds_a_listed_path("tracked", &listed));
+        assert!(!holds_a_listed_path("track", &listed));
+        assert!(!holds_a_listed_path("a.txt", &listed));
+        assert!(!holds_a_listed_path("zzz", &listed));
     }
 
     #[test]

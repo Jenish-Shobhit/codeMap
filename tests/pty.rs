@@ -2492,3 +2492,87 @@ fn the_test_screen_joins_a_mark_or_a_joiner_to_its_cell_and_keeps_a_wide_charact
         ]
     );
 }
+
+#[test]
+fn a_link_that_became_a_file_is_one_row_and_x_then_y_brings_the_link_back() {
+    let repo = repo_with(&[("target.txt", "the target\n"), ("keep.txt", "k\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    std::os::unix::fs::symlink("target.txt", root.join("l2f")).unwrap();
+    git(root, &["add", "l2f"]);
+    git(root, &["commit", "-q", "-m", "a link"]);
+    std::fs::remove_file(root.join("l2f")).unwrap();
+    write(root, "l2f", "now a file\n");
+    let state = TempDir::new("pty-kind-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        120,
+        24,
+    );
+    let screen = wait_for_all(&p, &["0 staged · 1 not staged", " T l2f", "now a file"]);
+    assert!(
+        !screen.contains(" D l2f") && !screen.contains(" A l2f"),
+        "{screen}"
+    );
+    press(&mut p, b"x", "Discard it and bring the link back?");
+    press(&mut p, b"y", "l2f is a link again");
+    assert_eq!(
+        std::fs::read_link(root.join("l2f")).unwrap(),
+        std::path::Path::new("target.txt")
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("target.txt")).unwrap(),
+        "the target\n"
+    );
+    assert_eq!(git(root, &["status", "--porcelain=v1"]), "");
+    quits_with_q(p);
+}
+
+#[test]
+fn files_lists_a_folder_it_cannot_read_and_every_key_says_so() {
+    let repo = repo_with(&[("a.txt", "alpha words\n")]);
+    let root = repo.path();
+    write(root, "locked/hidden.txt", "hidden\n");
+    write(root, "zz.txt", "after the locked folder\n");
+    let Some(guard) = NoPermission::on(&root.join("locked")) else {
+        return;
+    };
+    let state = TempDir::new("pty-unread-state");
+    let bin = TempDir::new("pty-unread-bin");
+    let (opener, opened) = recording_opener(bin.path());
+    let (editor, edited) = recording_editor(bin.path());
+    let state_s = state.path().display().to_string();
+    let opener_s = opener.display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "files"],
+        &[
+            ("CODEMAP_STATE_DIR", &state_s),
+            (codemap::open::OPENER_ENV, &opener_s),
+            ("CODEMAP_BROWSER", "/nonexistent/browser"),
+            ("EDITOR", &editor),
+        ],
+        160,
+        20,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " files · 2",
+            "locked cannot be read (no permission)",
+            "zz.txt",
+        ],
+    );
+    find_in_files(&mut p, "locked", "folder · cannot be read (no permission)");
+    let refused = "locked cannot be read (no permission) · nothing to";
+    press(&mut p, b"\r", &format!("{refused} edit"));
+    press(&mut p, b"l", &format!("{refused} open"));
+    press(&mut p, b"o", &format!("{refused} open"));
+    press(&mut p, b"e", &format!("{refused} edit"));
+    assert!(!edited.exists() && !opened.exists());
+    quits_with_q(p);
+    drop(guard);
+}

@@ -1,0 +1,62 @@
+diff --git a/c.txt b/c.txt
+deleted file mode 100644
+index f2ad6c7..0000000
+--- a/c.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-c
+diff --git a/c.txt b/c.txt
+new file mode 120000
+index 0000000..c59d9b6
+--- /dev/null
++++ b/c.txt
+@@ -0,0 +1 @@
++d
+\ No newline at end of file
+diff --git a/d b/d
+deleted file mode 100644
+index 4bcfe98..0000000
+--- a/d
++++ /dev/null
+@@ -1 +0,0 @@
+-d
+diff --git a/d/new.txt b/d/new.txt
+new file mode 100644
+index 0000000..4935e88
+--- /dev/null
++++ b/d/new.txt
+@@ -0,0 +1 @@
++in
+diff --git a/e b/e
+new file mode 100644
+index 0000000..f73f309
+--- /dev/null
++++ b/e
+@@ -0,0 +1 @@
++file
+diff --git a/e/f b/e/f
+deleted file mode 100644
+index 5be24b7..0000000
+--- a/e/f
++++ /dev/null
+@@ -1 +0,0 @@
+-inside
+diff --git a/moved.txt b/moved.txt
+deleted file mode 100644
+index b2f931a..0000000
+--- a/moved.txt
++++ /dev/null
+@@ -1,5 +0,0 @@
+-one
+-two
+-three
+-four
+-five
+diff --git a/renamed.txt b/renamed.txt
+new file mode 120000
+index 0000000..f632129
+--- /dev/null
++++ b/renamed.txt
+@@ -0,0 +1 @@
++c.txt
+\ No newline at end of file

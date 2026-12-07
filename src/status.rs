@@ -3,6 +3,7 @@ use crate::ask::Ask;
 use crate::commit::EMPTY_SUBJECT;
 use crate::contents;
 use crate::git::conflict::{self, InConflict};
+use crate::git::diff::{Kind, KindChange};
 use crate::git::progress::{self, Doing};
 use crate::git::tip::Tip;
 use crate::git::write::{self, restores_from_index, takes_hunks};
@@ -85,6 +86,19 @@ fn changed_lines(hunks: &[Hunk]) -> String {
     util::plural(lines, "changed line", "changed lines")
 }
 
+fn kind_question(path: &str, change: KindChange) -> String {
+    let (was, now) = (change.was.noun(), change.now.noun());
+    match change.now {
+        Kind::File => {
+            format!(
+                "{path} is a file now. Discard it and bring the {was} back? Its text will be lost."
+            )
+        }
+        Kind::Link => format!("{path} is a link now. Discard the link and bring the {was} back?"),
+        Kind::Submodule => format!("{path} is a {now} now. Discard it and bring the {was} back?"),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discard {
     File(FileDiff),
@@ -101,9 +115,12 @@ impl Discard {
                 at + 1,
                 file.hunks.len()
             ),
-            Discard::File(file) => match file.status {
-                FileStatus::Untracked => format!("delete the untracked file {}?", file.path),
-                FileStatus::Deleted => format!("discard the deletion of {}?", file.path),
+            Discard::File(file) => match (file.status, file.kind_change()) {
+                (_, Some(change)) => kind_question(&file.path, change),
+                (FileStatus::Untracked, _) => {
+                    format!("delete the untracked file {}?", file.path)
+                }
+                (FileStatus::Deleted, _) => format!("discard the deletion of {}?", file.path),
                 _ if file.hunks.is_empty() => format!("discard the changes to {}?", file.path),
                 _ => format!("discard {} in {}?", changed_lines(&file.hunks), file.path),
             },
@@ -125,9 +142,10 @@ impl Discard {
                 file.hunks.len(),
                 file.path
             ),
-            Discard::File(file) => match file.status {
-                FileStatus::Untracked => format!("deleted {}", file.path),
-                FileStatus::Deleted => format!("restored {}", file.path),
+            Discard::File(file) => match (file.status, file.kind_change()) {
+                (_, Some(change)) => format!("{} is a {} again", file.path, change.was.noun()),
+                (FileStatus::Untracked, _) => format!("deleted {}", file.path),
+                (FileStatus::Deleted, _) => format!("restored {}", file.path),
                 _ => format!("discarded the changes to {}", file.path),
             },
         }
@@ -482,7 +500,12 @@ impl App {
         }
         let asked = match target {
             Target::Hunk(h) => Discard::Hunk(file, h),
-            Target::File if file.status == FileStatus::Untracked || restores_from_index(&file) => {
+            Target::File if file.status == FileStatus::Untracked => Discard::File(file),
+            Target::File if restores_from_index(&file) => {
+                if let Some(why) = write::restore_stops_at(&self.root, &file) {
+                    self.message = Some(why);
+                    return;
+                }
                 Discard::File(file)
             }
             Target::File => {

@@ -7,7 +7,7 @@ use ratatui::style::{Color, Style};
 use super::parts::{self, Span};
 use super::text::{self, Row as TextRow, MORE};
 use super::{bold, put, style, Line};
-use crate::git::diff::{LINK, PLAIN_FILE, PROGRAM, SUBMODULE};
+use crate::git::diff::{Kind, LINK, PLAIN_FILE, PROGRAM, SUBMODULE};
 use crate::git::{DiffLine, FileDiff, FileStatus, Hunk, LineEndings, LineKind};
 use crate::paint::Paint;
 use crate::sideways::Sideways;
@@ -83,11 +83,13 @@ pub fn spread(left: Vec<Span>, right: Vec<Span>, width: usize, look: Style) -> V
 
 pub fn mode_words(old: u32, new: u32) -> String {
     let numbers = format!("{old:06o} → {new:06o}");
+    let became_a_file = Kind::of(new) == Some(Kind::File) && Kind::of(old) != Some(Kind::File);
     match (old, new) {
         (PLAIN_FILE, PROGRAM) => format!("now runs as a program ({numbers})"),
         (PROGRAM, PLAIN_FILE) => format!("no longer runs as a program ({numbers})"),
         (_, LINK) => format!("now a link ({numbers})"),
         (_, SUBMODULE) => format!("now a submodule ({numbers})"),
+        _ if became_a_file => format!("now a file ({numbers})"),
         _ => format!("mode {numbers}"),
     }
 }
@@ -143,7 +145,7 @@ pub fn without_text(file: &FileDiff) -> Option<String> {
         return Some(inside.words());
     }
     match file.status {
-        FileStatus::Modified | FileStatus::Copied => {
+        FileStatus::Modified | FileStatus::Copied | FileStatus::KindChanged => {
             file.mode_change().map(|(old, new)| mode_words(old, new))
         }
         _ if file.is_repository() => Some(REPOSITORY.to_string()),
@@ -977,8 +979,43 @@ rename to new.rs
             mode_words(0o120000, 0o160000),
             "now a submodule (120000 → 160000)"
         );
-        assert_eq!(mode_words(0o120000, 0o100644), "mode 120000 → 100644");
+        assert_eq!(
+            mode_words(0o120000, 0o100644),
+            "now a file (120000 → 100644)"
+        );
+        assert_eq!(
+            mode_words(0o160000, 0o100755),
+            "now a file (160000 → 100755)"
+        );
+        assert_eq!(
+            mode_words(0o160000, 0o120000),
+            "now a link (160000 → 120000)"
+        );
+        assert_eq!(
+            mode_words(0o100755, 0o160000),
+            "now a submodule (100755 → 160000)"
+        );
         assert_eq!(mode_words(0o100664, 0o100755), "mode 100664 → 100755");
+        assert_eq!(
+            mode_words(0o040000, 0o100644),
+            "now a file (040000 → 100644)"
+        );
+    }
+
+    #[test]
+    fn a_change_of_kind_says_what_the_path_became_beside_its_counts() {
+        let link_to_file = "diff --git a/l2f b/l2f\ndeleted file mode 120000\nindex 4cbb553..0000000\n--- a/l2f\n+++ /dev/null\n@@ -1 +0,0 @@\n-target.txt\n\\ No newline at end of file\ndiff --git a/l2f b/l2f\nnew file mode 100644\nindex 0000000..3f899ea\n--- /dev/null\n+++ b/l2f\n@@ -0,0 +1 @@\n+now a file\n";
+        let file = &diff::parse(link_to_file)[0];
+        assert_eq!(
+            kind_of_change(file).as_deref(),
+            Some("now a file (120000 → 100644)")
+        );
+        let t = Theme::from_config_text("");
+        let said: String = path_and_counts(file, &t, Style::default())
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(said, "l2f   +1 −1   now a file (120000 → 100644)");
     }
 
     #[test]

@@ -67,15 +67,22 @@ break or another hidden character in a name shows as `·`.
 
 Links, submodules, pipes and sockets are in the tree too, each with a muted
 mark after its name: `→ target` for a link, `→ nothing` in the warning colour
-for a link that points at nothing, and `submodule`, `pipe`, `socket` or
-`device`. A link to a folder is one row that does not open. The preview shows
+for a link that points at nothing, and `submodule`, `repository`, `pipe`,
+`socket` or `device`. A submodule is a folder git tracks as a commit; a
+repository is a folder with its own repository that this one does not track
+(Status shows it as `? nested/`), and its preview says `a repository of its
+own · not tracked here`. A folder codeMap cannot read is listed where its
+name sorts, marked `cannot be read (no permission)` in the warning colour, and
+says so in the preview and on `enter`, `l`, `e` and `o`; the counts leave it
+out, and a folder that holds one says `1 folder cannot be read` after its
+count. A link to a folder is one row that does not open. The preview shows
 the file a link leads to when that file is inside the worktree; otherwise it
 says what the link is and where it points (`link to a file outside this
 folder · /etc/hosts`, `link to a folder · lib`, `this link points at nothing
 · old.txt`) and reads nothing. A submodule says the commit it is at
 (`submodule · at 1a2b3c4`), and a pipe, socket or device says what it is.
-`e`, `o` and `b` on a link to nothing, a pipe, a socket or a device say why
-they do nothing. In a deep tree the indent stops growing, so every name keeps
+`e`, `o` and `b` on a link to nothing, a pipe, a socket, a device or a
+folder that cannot be read say why they do nothing. In a deep tree the indent stops growing, so every name keeps
 at least 12 columns.
 
 The preview shows code, configuration and Markdown in colours from the same
@@ -189,7 +196,9 @@ new`. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
-against the index, with untracked files marked `?`. Each title carries the
+against the index, with untracked files marked `?` and a file that became a
+link, a link that became a file, or either that became a submodule marked `T`
+as git marks it: one row, counted once. Each title carries the
 lines its files add and remove, and each file its own counts and a bar sized
 against the largest change in the lists. A file that is partly staged is in
 both lists, each time with its own diff. `j` and `k` move through both lists,
@@ -200,8 +209,8 @@ both lists, each time with its own diff. `j` and `k` move through both lists,
 list. In the diff, `]` and `[` move between hunks, the heading of the hunk
 under the cursor is bold, and `space` stages or unstages that hunk alone.
 Where one hunk means nothing on its own (an untracked, added, deleted, renamed
-or binary file), `space` takes the whole file, and the top line counts no
-hunks.
+or binary file, or a `T` row), `space` takes the whole file, and the top line
+counts no hunks.
 
 ### Reading a diff
 
@@ -220,12 +229,14 @@ of one word stands out in a long line. The cursor row has its own band.
 
 A change that is not in the text is said in words beside the counts:
 `now runs as a program (100644 → 100755)` or `no longer runs as a program`
-for a change of mode (`mode 100644 → 120000`, `now a link` or `now a
-submodule` for others), `line endings changed · LF → CRLF` when only the line
+for a change of mode (`mode 100664 → 100755`, and `now a link`, `now a file`
+or `now a submodule` when the path changed kind), `line endings changed · LF →
+CRLF` when only the line
 endings changed, and `link → target` for a link. A change of mode with no
 text says the same in place of the diff. Where a removed and an added line
 differ only by a carriage return at the end, a muted `␍` marks the side that
-has it. A new link, not yet tracked, shows as git will add it: one line, the
+has it. A carriage return inside a line is a muted `␍` too, one column wide,
+in a diff, the Files preview, blame and a commit's message: `alpha␍beta`. A new link, not yet tracked, shows as git will add it: one line, the
 path it points at; codeMap never reads the file it leads to. A repository
 inside the worktree is listed as git lists it, `nested/`, and says it is a
 repository of its own.
@@ -262,7 +273,11 @@ a pasted tab becomes one space, and other hidden characters are left out.
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
 file. It always asks first, names what will be lost, and goes ahead only on
-`y`. It leaves staged changes alone: unstage them first.
+`y`. It leaves staged changes alone: unstage them first. On a `T` row it puts
+back what the index holds and says what the folder holds now: `l2f is a file
+now. Discard it and bring the link back? Its text will be lost.`, then `l2f is
+a link again`. A link is put back as a link; the file it points at is never
+read or changed.
 
 Status never pushes, pulls, fetches, stashes or amends, and never touches a
 branch other than by the commit you make.
@@ -363,7 +378,9 @@ most recent are only part of the history. All branches means the local
 branches, the remote branches, the tags and `HEAD`; stashes and notes are not
 listed. The header counts every local branch, listed or not. In a shallow
 clone the oldest commit git has says `shallow · history ends here`, since the
-commits before it were not copied.
+commits before it were not copied. A commit that `git replace` put in place of
+another says `replaced with git replace`; any other mark git puts on a commit
+that is not a branch or a tag is shown the same quiet way, never as a chip.
 
 On the right, the selected commit: its whole subject and message, the short
 sha, author, date and age, all its chips over as many rows as they need, the
@@ -374,7 +391,11 @@ chosen file's diff on the right, drawn [as in Status](#reading-a-diff). `j`
 jump between hunks, `l` `h` scroll long lines sideways, and `backspace`,
 `esc`, or `h` at the left edge go back to the history on the same commit.
 `e`, `E`, `b` and `o` open the chosen file, `L` shows its history and `A` its
-blame.
+blame. A merge commit says under its sha what it merged into what, by branch
+name when one points at the parent and by short sha otherwise, and that its
+files and diff are against the first parent: `merge of feature into 1a2b3c4 ·
+diff against the first parent`. An octopus merge names every parent it
+merged.
 
 When the commit's message is longer than its subject, the left side shows the
 first lines of the message under the subject, as many as leave room for six

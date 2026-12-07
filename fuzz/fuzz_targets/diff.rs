@@ -1,8 +1,8 @@
 #![no_main]
 
-use codemap::git::diff;
+use codemap::git::diff::{self, Kind};
 use codemap::git::write::{lone_hunk_patch, takes_hunks, Onto};
-use codemap::git::{FileDiff, LineKind};
+use codemap::git::{FileDiff, FileStatus, LineKind};
 use codemap::paint::{Paint, CARRIAGE_RETURN};
 use codemap::status;
 use codemap::ui::text::columns;
@@ -60,6 +60,27 @@ fn check_kinds(file: &FileDiff) {
     if file.line_endings().is_some() {
         assert!(file.adds() > 0 && file.adds() == file.dels());
     }
+    if file.status == FileStatus::KindChanged {
+        let change = file.kind_change().expect("a change of kind names both kinds");
+        assert_ne!(change.was, change.now);
+        assert!(file.old_path.is_none() && !takes_hunks(file));
+    }
+}
+
+fn check_joined_halves(files: &[FileDiff]) {
+    for pair in files.windows(2) {
+        let (gone, came) = (&pair[0], &pair[1]);
+        let kinds = (
+            gone.modes.old.and_then(Kind::of),
+            came.modes.new.and_then(Kind::of),
+        );
+        let halves = gone.status == FileStatus::Deleted
+            && came.status == FileStatus::Added
+            && gone.path == came.path;
+        if let (true, (Some(was), Some(now))) = (halves, kinds) {
+            assert_eq!(was, now, "two halves of one change of kind were left apart");
+        }
+    }
 }
 
 fn fits(text: &str, range: std::ops::Range<usize>) {
@@ -103,6 +124,7 @@ fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     let files = diff::parse(&text);
     assert!(files.len() <= text.matches("diff --git ").count());
+    check_joined_halves(&files);
     for file in &files {
         let lines: usize = file.hunks.iter().map(|h| h.lines.len()).sum();
         assert!(file.adds() + file.dels() <= lines);

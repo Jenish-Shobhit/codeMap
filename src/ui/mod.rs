@@ -698,6 +698,36 @@ fn fit_typed(prompt: String, text: &str, keys: &'static str, width: usize) -> Ty
     }
 }
 
+fn is_wide(buf: &Buffer, x: u16, y: u16) -> bool {
+    util::width(buf[(x, y)].symbol()) > 1
+}
+
+pub fn blank_wide_characters_cut_by(buf: &mut Buffer, r: Rect) {
+    let r = r.intersection(buf.area);
+    if r.width == 0 {
+        return;
+    }
+    let area_end = buf.area.x + buf.area.width;
+    let last = r.x + r.width - 1;
+    for y in r.y..r.y + r.height {
+        if r.x > buf.area.x && is_wide(buf, r.x - 1, y) {
+            buf[(r.x - 1, y)].set_symbol(" ");
+        }
+        if is_wide(buf, last, y) {
+            buf[(last, y)].set_symbol(" ");
+            if last + 1 < area_end {
+                buf[(last + 1, y)].set_symbol(" ");
+            }
+        }
+    }
+}
+
+pub fn draw_box(buf: &mut Buffer, r: Rect, bg: Color, border: Style) {
+    blank_wide_characters_cut_by(buf, r);
+    fill(buf, r, bg);
+    frame(buf, r, border);
+}
+
 fn frame(buf: &mut Buffer, r: Rect, st: Style) {
     if r.width < 2 || r.height < 2 {
         return;

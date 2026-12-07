@@ -855,3 +855,171 @@ fn staging_unstaging_and_discarding_an_untracked_link_act_on_the_link_and_never_
     untouched("after discarding");
     assert_eq!(porcelain(p), none());
 }
+
+fn link(repo: &Path, name: &str, target: &str) {
+    let _ = std::fs::remove_file(repo.join(name));
+    std::os::unix::fs::symlink(target, repo.join(name)).unwrap();
+}
+
+struct Kinds {
+    repo: TempDir,
+    outside: TempDir,
+}
+
+impl Kinds {
+    fn target(&self) -> String {
+        self.outside.path().join("target.txt").display().to_string()
+    }
+
+    fn target_is_untouched(&self) {
+        let target = self.outside.path().join("target.txt");
+        assert!(std::fs::symlink_metadata(&target).unwrap().is_file());
+        assert_eq!(text(std::fs::read(&target).unwrap()), "the target\n");
+    }
+}
+
+fn kinds_changed() -> Kinds {
+    let outside = TempDir::new("write-kind-target");
+    write(outside.path(), "target.txt", "the target\n");
+    let repo = repo_with(&[("f2l.txt", "plain file\n")]);
+    let kinds = Kinds { repo, outside };
+    let p = kinds.repo.path();
+    link(p, "l2f", &kinds.target());
+    git(p, &["add", "l2f"]);
+    git(p, &["commit", "-q", "-m", "a link"]);
+    link(p, "f2l.txt", &kinds.target());
+    std::fs::remove_file(p.join("l2f")).unwrap();
+    write(p, "l2f", "now a file\n");
+    kinds
+}
+
+#[test]
+fn a_change_of_kind_is_one_path_that_stages_and_unstages_whole() {
+    let kinds = kinds_changed();
+    let p = kinds.repo.path();
+    assert_eq!(porcelain(p), [" T f2l.txt", " T l2f"]);
+    assert_eq!(
+        shown(&status_of(p).unstaged),
+        ["T f2l.txt +1 -1", "T l2f +1 -1"]
+    );
+    for name in ["f2l.txt", "l2f"] {
+        let file = unstaged(p, name);
+        assert!(!takes_hunks(&file), "{name}");
+        let before = (fingerprint(p), tree_bytes(p));
+        for refused in [
+            write::stage_hunk(p, &file, 0),
+            write::discard_hunk(p, &file, 1),
+        ] {
+            assert!(refused.is_err(), "{name}");
+        }
+        assert_eq!(before, (fingerprint(p), tree_bytes(p)), "{name}");
+        write::stage_file(p, &file).unwrap();
+    }
+    assert_eq!(porcelain(p), ["T  f2l.txt", "T  l2f"]);
+    assert!(ls_stage(p, "f2l.txt").starts_with("120000 "));
+    assert!(ls_stage(p, "l2f").starts_with("100644 "));
+    assert_eq!(text(in_index(p, "f2l.txt")), kinds.target());
+    assert_eq!(text(in_index(p, "l2f")), "now a file\n");
+    assert_eq!(
+        shown(&status_of(p).staged),
+        ["T f2l.txt +1 -1", "T l2f +1 -1"]
+    );
+    for name in ["f2l.txt", "l2f"] {
+        let file = staged(p, name);
+        assert!(write::unstage_hunk(p, &file, 0).is_err(), "{name}");
+        write::unstage_file(p, &file).unwrap();
+    }
+    assert_eq!(porcelain(p), [" T f2l.txt", " T l2f"]);
+    kinds.target_is_untouched();
+}
+
+#[test]
+fn discarding_a_change_of_kind_puts_back_what_the_index_holds() {
+    let kinds = kinds_changed();
+    let p = kinds.repo.path();
+    let l2f = unstaged(p, "l2f");
+    assert!(write::restore_stops_at(p, &l2f).is_none());
+    write::discard_file(p, &l2f).unwrap();
+    assert!(std::fs::symlink_metadata(p.join("l2f"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(
+        std::fs::read_link(p.join("l2f"))
+            .unwrap()
+            .display()
+            .to_string(),
+        kinds.target()
+    );
+    write::discard_file(p, &unstaged(p, "f2l.txt")).unwrap();
+    assert!(std::fs::symlink_metadata(p.join("f2l.txt"))
+        .unwrap()
+        .is_file());
+    assert_eq!(text(on_disk(p, "f2l.txt")), "plain file\n");
+    assert_eq!(porcelain(p), none());
+    kinds.target_is_untouched();
+}
+
+#[test]
+fn discard_reads_what_the_folder_holds_now() {
+    let repo = repo_with(&[
+        ("became-a-folder", "one\n"),
+        ("became-a-repository", "two\n"),
+        ("under/a-link.txt", "three\n"),
+        ("under-a-file/x.txt", "four\n"),
+    ]);
+    let p = repo.path();
+    let outside = TempDir::new("write-kind-outside");
+    write(outside.path(), "a-link.txt", "outside\n");
+    std::fs::remove_file(p.join("became-a-folder")).unwrap();
+    write(p, "became-a-folder/kept.txt", "kept\n");
+    let inner = p.join("became-a-repository");
+    std::fs::remove_file(&inner).unwrap();
+    write(&inner, "inner.txt", "inner\n");
+    git(&inner, &["init", "-q"]);
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    std::fs::remove_dir_all(p.join("under")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), p.join("under")).unwrap();
+    std::fs::remove_dir_all(p.join("under-a-file")).unwrap();
+    write(p, "under-a-file", "an untracked file\n");
+    let status = status_of(p);
+    let before = (fingerprint(p).0, tree_bytes(p));
+    let told: Vec<(String, String)> = status
+        .unstaged
+        .iter()
+        .filter(|f| write::restores_from_index(f))
+        .map(|f| {
+            let why = write::discard_file(p, f).unwrap_err().0;
+            assert_eq!(write::restore_stops_at(p, f), Some(why.clone()));
+            (format!("{} {}", f.status.letter(), f.path), why)
+        })
+        .collect();
+    let folder = "is a folder now · codeMap will not delete a folder";
+    let replace = "now · codeMap will not replace it";
+    assert_eq!(
+        told,
+        [
+            (
+                "D became-a-folder".to_string(),
+                format!("became-a-folder {folder}")
+            ),
+            (
+                "T became-a-repository".into(),
+                format!("became-a-repository {folder}")
+            ),
+            (
+                "D under-a-file/x.txt".into(),
+                format!("under-a-file is a file {replace}")
+            ),
+            (
+                "D under/a-link.txt".into(),
+                format!("under is a link {replace}")
+            ),
+        ]
+    );
+    assert_eq!(before, (fingerprint(p).0, tree_bytes(p)));
+    assert_eq!(text(on_disk(p, "became-a-folder/kept.txt")), "kept\n");
+    assert_eq!(text(on_disk(&inner, "inner.txt")), "inner\n");
+    assert_eq!(text(on_disk(outside.path(), "a-link.txt")), "outside\n");
+}

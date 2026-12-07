@@ -6,11 +6,12 @@ use super::diff::{self, Painter};
 use super::parts::{self, Span};
 use super::{bold, commit_page, put, style, Areas, Line, Rail};
 use crate::app::{App, HISTORY_LIMIT};
-use crate::git::graph::{Fit, Glyph, Mark, Reach, HEAD_COMMIT};
+use crate::git::graph::{self, Fit, Glyph, Mark, Reach, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::paint::Paint;
 use crate::sideways::Sideways;
+use crate::syntax::Kind;
 use crate::theme::Theme;
 use crate::util;
 use std::cell::RefCell;
@@ -155,15 +156,27 @@ pub fn commit_line(row: Row, width: usize, now: i64, t: &Theme, bg: Color) -> Li
 }
 
 pub const SHALLOW_END: &str = "shallow · history ends here";
+pub const REPLACED: &str = "replaced with git replace";
 
-fn shallow_note(c: &Commit, t: &Theme, bg: Color) -> Option<Span> {
-    c.history_ends_here()
-        .then(|| (format!("  {SHALLOW_END}"), style(t.muted, bg)))
+fn words_of(note: &str) -> String {
+    match note {
+        graph::SHALLOW_END => SHALLOW_END.to_string(),
+        graph::REPLACED => REPLACED.to_string(),
+        other => parts::shown(other),
+    }
 }
 
-pub fn shallow_line(c: &Commit, t: &Theme, bg: Color) -> Option<Line<'static>> {
-    c.history_ends_here()
-        .then(|| Line::new().push(SHALLOW_END, style(t.muted, bg)))
+fn said_notes(c: &Commit) -> Option<String> {
+    let notes: Vec<String> = c.notes().into_iter().map(words_of).collect();
+    (!notes.is_empty()).then(|| notes.join(" · "))
+}
+
+fn notes_beside(c: &Commit, t: &Theme, bg: Color) -> Option<Span> {
+    said_notes(c).map(|said| (format!("  {said}"), style(t.muted, bg)))
+}
+
+pub fn notes_line(c: &Commit, t: &Theme, bg: Color) -> Option<Line<'static>> {
+    said_notes(c).map(|said| Line::new().push(said, style(t.muted, bg)))
 }
 
 fn rename_note(file: &FileHistory, i: usize, t: &Theme, bg: Color) -> Option<Span> {
@@ -336,7 +349,7 @@ pub fn body_preview(
 ) -> Vec<Line<'static>> {
     let mut rows: Vec<BodyRow> = Vec::new();
     for (line, paragraph) in body.lines().enumerate() {
-        let wrapped = parts::wrap(&parts::shown(paragraph), width);
+        let wrapped = parts::wrap(&parts::shown_text(paragraph), width);
         let last = wrapped.len().saturating_sub(1);
         rows.extend(wrapped.into_iter().enumerate().map(|(i, text)| BodyRow {
             line,
@@ -356,7 +369,13 @@ pub fn body_preview(
         .map_or(0, |row| row.line + usize::from(row.ends_its_line));
     let mut out: Vec<Line> = rows
         .into_iter()
-        .map(|row| Line::new().push(row.text, style(t.text, bg)))
+        .map(|row| {
+            Line::new().extend(parts::returns_muted(
+                &row.text,
+                style(t.text, bg),
+                style(t.syntax_style(Kind::Marker).fg.unwrap_or(t.muted), bg),
+            ))
+        })
         .collect();
     if cut {
         let hidden = body.lines().count().saturating_sub(whole_lines);
@@ -475,7 +494,7 @@ fn side(
     for chips in parts::chip_rows(&c.chips(), w, w, t, t.body) {
         top.push(Line::new().extend(chips));
     }
-    top.extend(shallow_line(c, t, t.body));
+    top.extend(notes_line(c, t, t.body));
     let listed = files.map_or(1, |f| f.len().min(FILES_IN_THE_SIDE + 1));
     let below = match in_a_file {
         true => 2 + FEWEST_DIFF_LINES,
@@ -637,7 +656,7 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: plain_dot(&t, bg),
             commit: c,
-            note: rename_note(file, i, &t, bg).or_else(|| shallow_note(c, &t, bg)),
+            note: rename_note(file, i, &t, bg).or_else(|| notes_beside(c, &t, bg)),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));
@@ -679,7 +698,7 @@ fn find_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: plain_dot(&t, bg),
             commit: c,
-            note: shallow_note(c, &t, bg),
+            note: notes_beside(c, &t, bg),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));
@@ -724,7 +743,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
         let row = Row {
             graph: graph_spans(&glyphs, &t, bg),
             commit: c,
-            note: shallow_note(c, &t, bg),
+            note: notes_beside(c, &t, bg),
             selected,
         };
         r.line(commit_line(row, width, now, &t, bg));

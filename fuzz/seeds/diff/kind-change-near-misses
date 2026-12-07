@@ -1,0 +1,51 @@
+diff --git a/l b/l
+new file mode 120000
+index 0000000..4444444
+--- /dev/null
++++ b/l
+@@ -0,0 +1 @@
++t
+\ No newline at end of file
+diff --git a/l b/l
+deleted file mode 100644
+index 3333333..0000000
+--- a/l
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+diff --git a/e b/e
+deleted file mode 100644
+index e69de29..0000000
+diff --git a/e b/e
+new file mode 120000
+index 0000000..4444444
+--- /dev/null
++++ b/e
+@@ -0,0 +1 @@
++t
+\ No newline at end of file
+diff --git a/p b/p
+deleted file mode 100644
+index 3333333..0000000
+--- a/p
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+diff --git a/p b/p
+new file mode 100755
+index 0000000..4444444
+--- /dev/null
++++ b/p
+@@ -0,0 +1 @@
++y
+diff --git a/b b/b
+deleted file mode 100644
+index 1111111..0000000
+Binary files a/b and /dev/null differ
+diff --git a/b b/b
+new file mode 160000
+index 0000000..2222222
+--- /dev/null
++++ b/b
+@@ -0,0 +1 @@
++Subproject commit 49c30a32667e70b91b8985f10920783cef88b6d6

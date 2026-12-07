@@ -1,7 +1,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
-use super::{bold, fill, frame, parts, put, style, Line};
+use super::{bold, draw_box, parts, put, style, Line};
 use crate::app::App;
 use crate::ask::Ask;
 use crate::commit::{Field, PROBLEM_ROWS};
@@ -36,8 +36,7 @@ impl<'a> Dialog<'a> {
     fn open(buf: &'a mut Buffer, area: Rect, title: &str, size: (u16, u16), t: &Theme) -> Self {
         let (width, rows) = size;
         let r = centred(area, rows, width);
-        fill(buf, r, t.rail);
-        frame(buf, r, style(t.rule, t.rail));
+        draw_box(buf, r, t.rail, style(t.rule, t.rail));
         put(
             buf,
             r.x + 2,
