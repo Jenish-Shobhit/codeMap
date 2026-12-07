@@ -17727,7 +17727,10 @@ fn the_commit_box_keeps_its_width_and_place_when_tab_moves_between_subject_and_b
 fn subject_shown(app: &mut App) -> String {
     let rows = written(&box_titled(&draw(app, 80, 24), "commit").expect("the commit box"));
     rows.into_iter()
-        .find_map(|row| row.strip_prefix("subject").map(|rest| rest.trim().to_string()))
+        .find_map(|row| {
+            row.strip_prefix("subject")
+                .map(|rest| rest.trim().to_string())
+        })
         .expect("the subject row")
 }
 
@@ -17779,11 +17782,19 @@ fn backspace_and_delete_take_whole_characters_off_the_line(app: &mut App, kind: 
     assert_eq!(typed_line(app), Some("bc"), "{kind}: the family goes whole");
     chars(app, "e\u{301}");
     key(app, KeyCode::Delete);
-    assert_eq!(typed_line(app), Some("bc"), "{kind}: the letter and its mark");
+    assert_eq!(
+        typed_line(app),
+        Some("bc"),
+        "{kind}: the letter and its mark"
+    );
     key(app, KeyCode::Delete);
     key(app, KeyCode::Backspace);
     key(app, KeyCode::Delete);
-    assert_eq!(typed_line(app), Some(""), "{kind}: nothing before the start");
+    assert_eq!(
+        typed_line(app),
+        Some(""),
+        "{kind}: nothing before the start"
+    );
 }
 
 #[test]

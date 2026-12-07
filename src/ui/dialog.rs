@@ -1073,12 +1073,15 @@ mod tests {
                         body,
                         problem: problem_rows > 0,
                     };
-                    let (on_subject, subject_lost) =
-                        share_rows(room, &wanted(true), problem_rows);
+                    let (on_subject, subject_lost) = share_rows(room, &wanted(true), problem_rows);
                     let (on_body, body_lost) = share_rows(room, &wanted(false), problem_rows);
                     let what = format!("{room} rows, {problem_rows} refused, body {body}");
                     assert_eq!(subject_lost, body_lost, "{what}");
-                    assert_eq!(rows_of_shown(&on_subject), rows_of_shown(&on_body), "{what}");
+                    assert_eq!(
+                        rows_of_shown(&on_subject),
+                        rows_of_shown(&on_body),
+                        "{what}"
+                    );
                 }
             }
         }

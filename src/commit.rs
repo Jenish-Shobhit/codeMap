@@ -591,10 +591,7 @@ mod tests {
         }
         assert_eq!(split_at_the_caret(&b).1, "x");
         b.backspace();
-        assert_eq!(
-            b.subject, "e\u{301}日x",
-            "backspace takes the family whole"
-        );
+        assert_eq!(b.subject, "e\u{301}日x", "backspace takes the family whole");
     }
 
     fn after(step: fn(&mut CommitBox), b: &CommitBox) -> CommitBox {
@@ -660,7 +657,11 @@ mod tests {
         assert_eq!(split_at_the_caret(&b), ("abcd", "f"));
         b.end();
         b.delete();
-        assert_eq!(split_at_the_caret(&b), ("abcdf", ""), "nothing after the end");
+        assert_eq!(
+            split_at_the_caret(&b),
+            ("abcdf", ""),
+            "nothing after the end"
+        );
         b.home();
         b.delete();
         assert_eq!(split_at_the_caret(&b), ("", "bcdf"));
@@ -671,7 +672,11 @@ mod tests {
         body.end();
         body.refuse("hook said no");
         body.delete();
-        assert_eq!(split_at_the_caret(&body), ("first", "second"), "the lines join");
+        assert_eq!(
+            split_at_the_caret(&body),
+            ("first", "second"),
+            "the lines join"
+        );
         assert!(body.problem.is_empty(), "an edit clears the refusal");
         assert_eq!(body.subject, "subject", "the other field stays");
     }
