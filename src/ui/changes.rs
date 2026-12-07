@@ -5,7 +5,7 @@ use ratatui::style::Color;
 use super::diff::{self, Code, Painter, RowMark};
 use super::files::status_color;
 use super::parts::{self, Span};
-use super::status::{by_folder, conflict_chip, top_showing, ListRow};
+use super::status::{by_folder, conflict_chip, folder_line, more_below, visible, Slot};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::conflict::InConflict;
@@ -19,8 +19,6 @@ const MOST_A_NAME_ASKS_THE_COLUMNS_FOR: usize = 24;
 const FULLY_REVIEWED: usize = 5;
 const BEFORE_REVIEWED: usize = 4;
 const COMMENT_MARK: &str = "▎ ";
-const MORE_ABOVE: &str = "↑ more";
-const MORE_BELOW: &str = "↓ more";
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app);
@@ -456,110 +454,6 @@ fn foot(app: &App) -> Option<String> {
     (!app.scope_info.rail.is_empty()).then(|| app.scope_info.rail.clone())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Window {
-    top: usize,
-    end: usize,
-    above: bool,
-    below: bool,
-}
-
-fn window(rows: &[ListRow], selected: usize, top: usize, height: usize) -> Window {
-    let n = rows.len();
-    let plain = |top: usize| Window {
-        top,
-        end: (top + height).min(n),
-        above: false,
-        below: false,
-    };
-    if n <= height {
-        return plain(0);
-    }
-    if height < 3 {
-        return plain(top_showing(rows, selected, top, height).min(n));
-    }
-    let top = top_showing(rows, selected, top, height - 2);
-    let last_top = match rows[n - height] {
-        ListRow::File(_) => n - height + 1,
-        _ => n - height,
-    };
-    if top >= last_top {
-        return Window {
-            top: last_top,
-            end: n,
-            above: true,
-            below: false,
-        };
-    }
-    let named_above = usize::from(top > 0 && matches!(rows[top], ListRow::File(_)));
-    Window {
-        top,
-        end: top + height - 1 - named_above,
-        above: top > 0,
-        below: true,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Slot<'a> {
-    Folder { name: &'a str, more_above: bool },
-    File(usize),
-    MoreBelow,
-}
-
-fn folder_of(row: &ListRow) -> Option<&str> {
-    match row {
-        ListRow::Folder(name) => Some(name),
-        _ => None,
-    }
-}
-
-fn visible(rows: &[ListRow], selected: usize, top: usize, height: usize) -> (usize, Vec<Slot<'_>>) {
-    let w = window(rows, selected, top, height);
-    let shown = &rows[w.top..w.end];
-    let mut slots = Vec::with_capacity(height);
-    if w.above && matches!(shown.first(), Some(ListRow::File(_))) {
-        let name = rows[..w.top].iter().rev().find_map(folder_of).unwrap_or("");
-        slots.push(Slot::Folder {
-            name,
-            more_above: true,
-        });
-    }
-    for (k, row) in shown.iter().enumerate() {
-        match row {
-            ListRow::Folder(name) => slots.push(Slot::Folder {
-                name,
-                more_above: w.above && k == 0,
-            }),
-            ListRow::File(i) => slots.push(Slot::File(*i)),
-            ListRow::Title(_) | ListRow::Gap => {}
-        }
-    }
-    if w.below {
-        slots.push(Slot::MoreBelow);
-    }
-    (w.top, slots)
-}
-
-fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let left = vec![(parts::shown_name(name), style(t.muted, t.rail))];
-    let right = match more_above {
-        true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
-        false => Vec::new(),
-    };
-    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
-}
-
-fn more_below(width: usize, t: &Theme) -> Line<'static> {
-    let right = vec![(MORE_BELOW.to_string(), style(t.text2, t.rail))];
-    Line::new().extend(diff::spread(
-        Vec::new(),
-        right,
-        width,
-        style(t.text, t.rail),
-    ))
-}
-
 fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     if area.width == 0 {
         return;
@@ -633,6 +527,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
                 file_line(row, columns, &t)
             }
             Slot::MoreBelow => more_below(width, &t),
+            Slot::Title { .. } | Slot::Gap => continue,
         };
         r.line(line);
     }
@@ -660,6 +555,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::status::ListRow;
     use super::*;
 
     fn file(path: &str) -> FileDiff {
@@ -694,6 +590,8 @@ mod tests {
                 Slot::Folder { name, .. } => name.to_string(),
                 Slot::File(i) => i.to_string(),
                 Slot::MoreBelow => "↓".into(),
+                Slot::Title { title, .. } => title.to_string(),
+                Slot::Gap => String::new(),
             })
             .collect()
     }
@@ -794,13 +692,21 @@ mod tests {
             told(&slots)
         };
         assert_eq!(step(0), ["./", "0", "1", "2", "↓"]);
-        assert_eq!(step(3), ["./ ↑", "1", "2", "3", "↓"], "the folder above");
+        assert_eq!(
+            step(3),
+            ["./ ↑", "2", "3", "src/", "↓"],
+            "the folder above, and a row of context below"
+        );
         assert_eq!(step(5), ["./ ↑", "3", "src/", "4", "5"], "the end");
         assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "stays");
         assert_eq!(step(0), ["./", "0", "1", "2", "↓"], "back to the top");
         assert_eq!(step(4), ["./ ↑", "3", "src/", "4", "5"], "a jump");
-        assert_eq!(step(2), ["./ ↑", "2", "3", "src/", "↓"]);
-        assert_eq!(step(1), ["./ ↑", "1", "2", "3", "↓"]);
+        assert_eq!(
+            step(2),
+            ["./ ↑", "1", "2", "3", "↓"],
+            "a row of context above"
+        );
+        assert_eq!(step(1), ["./", "0", "1", "2", "↓"]);
     }
 
     #[test]
