@@ -151,26 +151,102 @@ pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
     })
 }
 
-pub fn list_files(root: &Path) -> Result<Vec<String>, GitError> {
-    let mut cmd = git_cmd(root);
-    cmd.args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--deduplicate",
-    ]);
-    let out = run_cmd(cmd)?;
-    let mut files: Vec<String> = out
-        .split(|b| *b == 0)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    Path(String),
+    Submodule(String, Option<String>),
+}
+
+impl Listed {
+    pub fn path(&self) -> &str {
+        match self {
+            Listed::Path(path) | Listed::Submodule(path, _) => path,
+        }
+    }
+}
+
+const GITLINK_MODE: &str = "160000";
+
+fn nul_separated(out: &[u8]) -> impl Iterator<Item = String> + '_ {
+    out.split(|b| *b == 0)
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).into_owned())
+}
+
+pub fn parse_staged(out: &[u8]) -> Vec<Listed> {
+    nul_separated(out)
+        .filter_map(|record| {
+            let (about, path) = record.split_once('\t')?;
+            let mut words = about.split(' ');
+            let (mode, object) = (words.next()?, words.next()?);
+            let path = path.to_string();
+            Some(match mode == GITLINK_MODE && graph::is_object_id(object) {
+                true => Listed::Submodule(path, Some(object.to_string())),
+                false => Listed::Path(path),
+            })
+        })
+        .filter(|listed| !listed.path().is_empty())
+        .collect()
+}
+
+pub fn parse_untracked(out: &[u8]) -> Vec<Listed> {
+    nul_separated(out)
+        .map(|path| match path.strip_suffix('/') {
+            Some(repository) => Listed::Submodule(repository.to_string(), None),
+            None => Listed::Path(path),
+        })
+        .filter(|listed| !listed.path().is_empty())
+        .collect()
+}
+
+pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
+    let ls = |args: &[&str]| {
+        let mut cmd = git_cmd(root);
+        cmd.args(args);
+        run_cmd(cmd)
+    };
+    let (staged, untracked) = std::thread::scope(|scope| {
+        let untracked = scope.spawn(|| ls(&["ls-files", "-z", "--others", "--exclude-standard"]));
+        let staged = ls(&["ls-files", "-z", "--stage", "--cached"]);
+        let untracked = untracked
+            .join()
+            .unwrap_or_else(|_| Err(GitError("git ls-files stopped".into())));
+        (staged, untracked)
+    });
+    let mut listed = parse_staged(&staged?);
+    listed.extend(parse_untracked(&untracked?));
+    listed.sort_by(|a, b| a.path().cmp(b.path()));
+    listed.dedup_by(|a, b| a.path() == b.path());
+    Ok(listed)
+}
+
+pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
+    let mut cmd = git_cmd(root);
+    cmd.args(["--literal-pathspecs", "check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| GitError(format!("git: {e}")))?;
+    let input: Vec<u8> = paths
+        .iter()
+        .flat_map(|path| path.bytes().chain([0]))
         .collect();
-    files.sort();
-    files.dedup();
-    files.retain(|f| root.join(f).is_file());
-    Ok(files)
+    let stdin = child.stdin.take();
+    let writer = std::thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = std::io::Write::write_all(&mut stdin, &input);
+        }
+    });
+    let output = child
+        .wait_with_output()
+        .map_err(|e| GitError(format!("git: {e}")))?;
+    let _ = writer.join();
+    const SOME_IGNORED: i32 = 0;
+    const NONE_IGNORED: i32 = 1;
+    match output.status.code() {
+        Some(SOME_IGNORED | NONE_IGNORED) => Ok(nul_separated(&output.stdout).collect()),
+        _ => stdout_of(output).map(|_| Vec::new()),
+    }
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -217,7 +293,7 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<String> {
                     continue;
                 }
                 stack.push((entry.path(), depth + 1));
-            } else if ft.is_file() {
+            } else {
                 if let Ok(rel) = entry.path().strip_prefix(root) {
                     out.push(rel.to_string_lossy().into_owned());
                 }
@@ -373,8 +449,10 @@ pub fn diff_head(info: &RepoInfo, scratch: &Path) -> Result<Vec<FileDiff>, GitEr
             files.push(diff::added_file(&info.root, &rel));
         }
     } else {
-        for rel in list_files(&info.root)? {
-            files.push(diff::added_file(&info.root, &rel));
+        for listed in list_files(&info.root)? {
+            if info.root.join(listed.path()).is_file() {
+                files.push(diff::added_file(&info.root, listed.path()));
+            }
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));

@@ -287,13 +287,27 @@ fn quit(app: &mut App) -> Action {
     Action::Quit
 }
 
-fn edit(app: &App) -> Action {
-    app.location().map(Action::Edit).unwrap_or(Action::None)
+fn refused(app: &mut App, at: &Location, verb: &str) -> bool {
+    let why = crate::files::refusal(&app.root.join(&at.path), verb);
+    let refused = why.is_some();
+    if refused {
+        app.message = why;
+    }
+    refused
 }
 
-fn open(app: &App, opener: Opener) -> Action {
+fn edit(app: &mut App) -> Action {
     match app.location() {
-        Some(location) => Action::Open(opener, location),
+        Some(at) if refused(app, &at, "edit") => Action::Redraw,
+        Some(at) => Action::Edit(at),
+        None => Action::None,
+    }
+}
+
+fn open(app: &mut App, opener: Opener) -> Action {
+    match app.location() {
+        Some(at) if opener != Opener::GitHub && refused(app, &at, "open") => Action::Redraw,
+        Some(at) => Action::Open(opener, at),
         None => Action::None,
     }
 }

@@ -55,6 +55,7 @@ impl Reading {
                 truncated: false,
                 body: Body::Text(lines),
                 colours,
+                counted: None,
             },
             measures: Measures::default(),
             first,

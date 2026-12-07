@@ -1101,7 +1101,10 @@ fn files_filter_finds_a_file_and_reveals_it() {
     let t = text(&mut app);
     assert!(t.contains("matches · "), "{t}");
     assert_eq!(app.file_rows()[0].path, "panemorph/topology.py");
-    assert!(t.contains("panemorph/topology.py   2 KB · 89 lines"), "{t}");
+    assert!(
+        t.contains("panemorph/topology.py   2.9 KB · 89 lines"),
+        "{t}"
+    );
     assert!(t.contains("/ topo█"), "{t}");
     key(&mut app, KeyCode::Enter);
     assert!(app.input.is_none() && app.files.filter.is_none());
@@ -1139,7 +1142,7 @@ fn files_with_the_marks_held_back(pm: &PmRepo) -> (App, Msg) {
         focus: Focus::Rail,
         ..Default::default()
     };
-    let files = codemap::git::list_files(&pm.root).unwrap();
+    let files = codemap::files::listing(&pm.root, true);
     app.apply(Msg::Files {
         files,
         truncated: false,
@@ -9530,7 +9533,7 @@ fn files_preview_wraps_documents_and_scrolls_by_rows() {
     let t = text(&mut app);
     let header = body_header(&mut app);
     assert!(
-        header.starts_with("README.md   1 KB · 36 lines"),
+        header.starts_with("README.md   1.1 KB · 36 lines"),
         "{header}"
     );
     assert!(header.ends_with("   wrapped"), "{header}");

@@ -2625,7 +2625,7 @@ mod tests {
         assert_eq!(memory.len(), 40);
         let unread: Vec<&Item> = memory.iter().filter(|i| i.hint == "not read").collect();
         assert!(!unread.is_empty() && unread.len() < 40, "{}", unread.len());
-        assert_eq!(fact_of(unread[0], "Size"), Some("976 KB"));
+        assert_eq!(fact_of(unread[0], "Size"), Some("977 KB"));
         assert!(!unread[0].readable);
     }
 

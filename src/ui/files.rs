@@ -3,15 +3,16 @@ use std::time::UNIX_EPOCH;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
-use super::parts;
+use super::parts::{self, Span};
 use super::text::{self, Row as TextRow};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::binary::Binary;
 use crate::files::{
-    ancestors, human_size, Body, FileKind, Measures, Preview, Row, Seen, PREVIEW_BYTES,
+    ancestors, human_size, Body, Entry, FileKind, Leads, Measures, Preview, Row, Seen,
+    PREVIEW_BYTES,
 };
 use crate::git::{FileDiff, FileStatus};
 use crate::theme::Theme;
@@ -23,6 +24,11 @@ const FACT_LABEL: usize = 10;
 const FOLDER_NAME: usize = 24;
 const FOLDER_COUNTS: usize = 10;
 const FOLDER_BAR: usize = 8;
+const INDENT: &str = "  ";
+const FOLD_MARK: usize = 2;
+const FEWEST_NAME_CELLS: usize = 12;
+const FEWEST_MARK_CELLS: usize = 3;
+const SHORT_COMMIT: usize = 7;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     app.ensure_preview();
@@ -106,7 +112,10 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
     let t = app.theme;
     let total = app.files.tree.count_under(&row.path);
     Line::new()
-        .push(format!("{}/", row.path), bold(style(t.text, t.body)))
+        .push(
+            format!("{}/", parts::shown_name(&row.path)),
+            bold(style(t.text, t.body)),
+        )
         .push(
             format!("   {}", util::plural(total, "file", "files")),
             style(t.muted, t.body),
@@ -133,7 +142,7 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         title = title.push("   ", style(t.text, t.body)).extend(totals);
     }
     title.draw(buf, body.x, body.y + 2, body.width);
-    let inside = |d: &FileDiff| parts::shown(d.path[row.path.len()..].trim_start_matches('/'));
+    let inside = |d: &FileDiff| parts::shown_name(d.path[row.path.len()..].trim_start_matches('/'));
     let longest = changed
         .iter()
         .map(|d| util::width(&inside(d)))
@@ -203,15 +212,42 @@ fn file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview) {
                 below.width,
             );
         }
+        Body::NotShown(entry) => {
+            head(buf, body, app, preview, None);
+            let look = style(entry_mark_color(&t, entry), t.body);
+            put(buf, below.x, below.y, &not_shown(entry), look, below.width);
+        }
+    }
+}
+
+fn not_shown(entry: &Entry) -> String {
+    let target = |link: &crate::files::Link| parts::shown_name(&link.target);
+    match entry {
+        Entry::Link(link) => match link.leads {
+            Leads::Folder => format!("link to a folder · {}", target(link)),
+            Leads::Nothing => format!("this link points at nothing · {}", target(link)),
+            Leads::File | Leads::Other => {
+                format!("link to a file outside this folder · {}", target(link))
+            }
+        },
+        Entry::Submodule(Some(at)) => {
+            format!("submodule · at {}", at.get(..SHORT_COMMIT).unwrap_or(at))
+        }
+        Entry::Submodule(None) => "submodule · not added yet".to_string(),
+        Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => {
+            format!("{} · nothing to show", entry.noun().unwrap_or("not a file"))
+        }
     }
 }
 
 fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Option<&str>) {
     let t = app.theme;
-    let path = || Line::new().push(preview.path.clone(), bold(style(t.text, t.body)));
+    let shown = parts::shown_name(&preview.path);
+    let path = || Line::new().push(shown.clone(), bold(style(t.text, t.body)));
     let size = human_size(preview.size);
     let facts = match &preview.body {
-        Body::Text(lines) => format!("   {size} · {}", util::plural(lines.len(), "line", "lines")),
+        Body::Text(_) => format!("   {size} · {}", preview.total().said()),
+        Body::NotShown(_) => String::new(),
         _ => format!("   {size}"),
     };
     let with_status = |line: Line<'static>| match app.file_diff(&preview.path) {
@@ -242,7 +278,7 @@ fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Optio
         .find(|line| line.width() <= room_for_left);
     let shown_path = |room: usize| {
         Line::new().push(
-            util::truncate_left(&preview.path, room),
+            util::truncate_left(&shown, room),
             bold(style(t.text, t.body)),
         )
     };
@@ -354,7 +390,7 @@ fn wrapped_screen(preview: &Preview, measures: &mut Measures, at: &Window) -> Sc
     }
 }
 
-fn lines_shown(first: usize, last: usize, total: usize) -> String {
+fn lines_shown(first: usize, last: usize, total: &str) -> String {
     match first == last {
         true => format!("line {first} of {total}"),
         false => format!("lines {first}–{last} of {total}"),
@@ -364,7 +400,7 @@ fn lines_shown(first: usize, last: usize, total: usize) -> String {
 fn place_in_the_file(
     app: &App,
     screen: &Screen,
-    total: usize,
+    total: &str,
     room: usize,
     wraps: bool,
 ) -> Option<String> {
@@ -416,7 +452,8 @@ fn text_file(buf: &mut Buffer, body: Rect, app: &mut App, preview: &Preview, lin
         rows: height,
         longest: screen.longest,
     };
-    let place = place_in_the_file(app, &screen, lines.len(), room, wraps);
+    let total = preview.total().number();
+    let place = place_in_the_file(app, &screen, &total, room, wraps);
     head(buf, body, app, preview, place.as_deref());
     let added = app.added_lines(&preview.path);
     let focused = app.files.focus == Focus::Body;
@@ -507,6 +544,48 @@ fn binary_page(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, binar
     }
 }
 
+fn indent(depth: usize, room: usize) -> String {
+    let deepest = room.saturating_sub(FOLD_MARK + FEWEST_NAME_CELLS) / INDENT.len();
+    INDENT.repeat(depth.min(deepest))
+}
+
+fn label(app: &App, row: &Row, filtering: bool, room: usize) -> String {
+    if filtering {
+        return util::truncate_left(&parts::shown_name(&row.path), room);
+    }
+    let name = parts::shown_name(row.name());
+    let indent = indent(row.depth, room);
+    if !row.dir {
+        return format!("{indent}  {name}");
+    }
+    let arrow = match app.files.open.contains(&row.path) {
+        true => "▾",
+        false => "▸",
+    };
+    format!("{indent}{arrow} {name}/")
+}
+
+fn entry_mark_color(t: &Theme, entry: &Entry) -> Color {
+    match entry.points_at_nothing() {
+        true => t.modified,
+        false => t.muted,
+    }
+}
+
+fn with_its_mark(label: String, look: Style, entry: &Entry, room: usize, t: &Theme) -> Vec<Span> {
+    let label = util::truncate(&label, room);
+    let left = room.saturating_sub(util::width(&label) + 1);
+    let mut spans = vec![(label, look)];
+    if let Some(mark) = entry.mark().filter(|_| left >= FEWEST_MARK_CELLS) {
+        let bg = look.bg.unwrap_or(t.rail);
+        spans.push((
+            format!(" {}", util::truncate(&mark, left)),
+            style(entry_mark_color(t, entry), bg),
+        ));
+    }
+    spans
+}
+
 fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
     if area.width == 0 {
         return;
@@ -534,18 +613,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
     for (i, row) in rows.iter().enumerate().skip(app.files.scroll).take(list_h) {
         let selected = i == app.files.sel;
         let bg = if selected { t.active_row } else { t.rail };
-        let label = if filtering {
-            util::truncate_left(&row.path, name_w)
-        } else if row.dir {
-            let arrow = if app.files.open.contains(&row.path) {
-                "▾"
-            } else {
-                "▸"
-            };
-            format!("{}{arrow} {}/", "  ".repeat(row.depth), row.name())
-        } else {
-            format!("{}  {}", "  ".repeat(row.depth), row.name())
-        };
+        let label = label(app, row, filtering, name_w);
         let name_style = match selected && focused {
             true => bold(style(kind_color(&t, row.kind()), bg)),
             false => style(kind_color(&t, row.kind()), bg),
@@ -561,10 +629,11 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
                 None => (' ', t.muted),
             }
         };
+        let named = with_its_mark(label, name_style, &row.entry, name_w, &t);
         r.line(
             Line::new()
                 .bg(bg)
-                .push(util::pad(&label, name_w), name_style)
+                .extend(parts::fill_to(named, name_w, style(t.text, bg)))
                 .push(format!(" {mark}"), style(mark_color, bg)),
         );
     }
@@ -584,7 +653,7 @@ mod tests {
 
     #[test]
     fn one_line_is_named_alone_and_several_as_a_range() {
-        assert_eq!(lines_shown(1, 1, 1), "line 1 of 1");
-        assert_eq!(lines_shown(106, 136, 439), "lines 106–136 of 439");
+        assert_eq!(lines_shown(1, 1, "1"), "line 1 of 1");
+        assert_eq!(lines_shown(106, 136, "439"), "lines 106–136 of 439");
     }
 }

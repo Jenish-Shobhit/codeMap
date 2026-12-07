@@ -17,7 +17,7 @@ fn discover_reports_root_head_and_branch() {
     assert_eq!(info.branch.as_deref(), Some("main"));
     assert!(!info.is_empty());
     let files = git::list_files(repo.path()).unwrap();
-    assert_eq!(files, vec!["src/app.py"]);
+    assert_eq!(files, vec![git::Listed::Path("src/app.py".into())]);
 }
 
 #[test]
@@ -38,7 +38,10 @@ fn a_walk_outside_git_follows_no_link_and_stops_at_its_depth() {
     write(t.path(), &format!("{}deep.py", "d/".repeat(40)), "y = 1\n");
     std::os::unix::fs::symlink(".", t.path().join("loop")).unwrap();
     std::os::unix::fs::symlink(".", t.path().join("again")).unwrap();
-    assert_eq!(git::walk_files(t.path(), 100), vec!["a.py"]);
+    assert_eq!(
+        git::walk_files(t.path(), 100),
+        vec!["a.py", "again", "loop"]
+    );
 }
 
 #[test]

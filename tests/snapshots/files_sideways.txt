@@ -1,5 +1,5 @@
 
- files · 1                                        src/keys.rs   5 KB · 58 lines   M +1 −1                                     columns 17–118 · lines 1–47 of 58
+ files · 1                                        src/keys.rs   5.4 KB · 58 lines   M +1 −1                                   columns 17–118 · lines 1–47 of 58
  ▾ src/                                       ●      1  …&[(&str, &str)] = &[
      keys.rs                                  M      2  …open the file at the line in your editor; inside herdr in a split beside the agent, and the popup clo…
                                                      3 +…open the file in VS Code with `code -g path:line`; needs `code` on your `PATH` and nothing else at al…

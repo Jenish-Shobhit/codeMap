@@ -1,5 +1,5 @@
 
- files · 1                                        README.md   1 KB · 36 lines                                                                           wrapped
+ files · 1                                        README.md   1.1 KB · 36 lines                                                                         wrapped
    README.md                                         1   # codeMap
                                                      2
                                                      3   **Your agents' files, what they changed, and what they run with.** Every popup opens over the focused

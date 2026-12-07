@@ -1,20 +1,22 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::app::{App, Focus, Location};
 use crate::binary::{self, Binary};
 use crate::contents::{self, Unread};
-use crate::git::{FileDiff, LineKind};
+use crate::git::{self, FileDiff, LineKind, Listed};
 use crate::syntax::{self, Lang, Span};
 use crate::ui::text;
 use crate::util;
 
 pub const MAX_FILES: usize = 20_000;
 pub const PREVIEW_BYTES: u64 = 512 * 1024;
+pub const COUNTED_BYTES: u64 = 64 * 1024 * 1024;
 pub const MATCH_LIMIT: usize = 200;
 pub const REVEAL_LIMIT: usize = 40;
 pub const SIDEWAYS_STEP: usize = 16;
@@ -26,6 +28,7 @@ pub struct Row {
     pub path: String,
     pub depth: usize,
     pub dir: bool,
+    pub entry: Entry,
 }
 
 impl Row {
@@ -34,8 +37,126 @@ impl Row {
     }
 
     pub fn kind(&self) -> FileKind {
-        FileKind::of(self.name(), self.dir)
+        FileKind::of(self.name(), self.dir || self.entry.is_a_folder())
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Entry {
+    #[default]
+    File,
+    Link(Link),
+    Submodule(Option<String>),
+    Pipe,
+    Socket,
+    Device,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub target: String,
+    pub leads: Leads,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leads {
+    File,
+    Folder,
+    Nothing,
+    Other,
+}
+
+impl Link {
+    pub fn read(path: &Path) -> Link {
+        let target = std::fs::read_link(path)
+            .map(|target| target.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let leads = match std::fs::metadata(path) {
+            Ok(reached) if reached.is_file() => Leads::File,
+            Ok(reached) if reached.is_dir() => Leads::Folder,
+            Ok(_) => Leads::Other,
+            Err(_) => Leads::Nothing,
+        };
+        Link { target, leads }
+    }
+}
+
+impl Entry {
+    fn of(path: &Path, about: &std::fs::Metadata) -> Option<Entry> {
+        let is = about.file_type();
+        if is.is_file() {
+            Some(Entry::File)
+        } else if is.is_symlink() {
+            Some(Entry::Link(Link::read(path)))
+        } else if is.is_fifo() {
+            Some(Entry::Pipe)
+        } else if is.is_socket() {
+            Some(Entry::Socket)
+        } else if is.is_block_device() || is.is_char_device() {
+            Some(Entry::Device)
+        } else {
+            None
+        }
+    }
+
+    pub fn at(path: &Path) -> Option<Entry> {
+        let about = std::fs::symlink_metadata(path).ok()?;
+        Entry::of(path, &about)
+    }
+
+    pub fn is_a_folder(&self) -> bool {
+        match self {
+            Entry::Link(link) => link.leads == Leads::Folder,
+            Entry::Submodule(_) => true,
+            Entry::File | Entry::Pipe | Entry::Socket | Entry::Device => false,
+        }
+    }
+
+    pub fn noun(&self) -> Option<&'static str> {
+        match self {
+            Entry::Pipe => Some("a pipe"),
+            Entry::Socket => Some("a socket"),
+            Entry::Device => Some("a device"),
+            Entry::File | Entry::Link(_) | Entry::Submodule(_) => None,
+        }
+    }
+
+    pub fn mark(&self) -> Option<String> {
+        match self {
+            Entry::File => None,
+            Entry::Link(link) if link.leads == Leads::Nothing => Some("→ nothing".into()),
+            Entry::Link(link) => Some(format!("→ {}", util::plain_line(&link.target))),
+            Entry::Submodule(_) => Some("submodule".into()),
+            Entry::Pipe => Some("pipe".into()),
+            Entry::Socket => Some("socket".into()),
+            Entry::Device => Some("device".into()),
+        }
+    }
+
+    pub fn points_at_nothing(&self) -> bool {
+        matches!(
+            self,
+            Entry::Link(Link {
+                leads: Leads::Nothing,
+                ..
+            })
+        )
+    }
+}
+
+pub fn refusal(path: &Path, verb: &str) -> Option<String> {
+    let name = util::plain_line(&path.file_name()?.to_string_lossy());
+    let entry = Entry::at(path)?;
+    if entry.points_at_nothing() {
+        return Some(format!("{name} points at nothing"));
+    }
+    let (is, reached) = match entry {
+        Entry::Link(_) => ("leads to", Entry::at(&std::fs::canonicalize(path).ok()?)?),
+        entry => ("is", entry),
+    };
+    reached
+        .noun()
+        .map(|noun| format!("{name} {is} {noun} · nothing to {verb}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,12 +228,35 @@ struct Children {
 pub struct Tree {
     files: Vec<String>,
     children: BTreeMap<String, Children>,
+    not_plain_files: HashMap<String, Entry>,
 }
 
 impl Tree {
-    pub fn new(mut files: Vec<String>) -> Tree {
-        files.sort();
-        files.dedup();
+    pub fn new(files: Vec<String>) -> Tree {
+        Tree::of(files.into_iter().map(|file| (file, Entry::File)).collect())
+    }
+
+    pub fn of(mut listed: Vec<(String, Entry)>) -> Tree {
+        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        listed.dedup_by(|a, b| a.0 == b.0);
+        let mut not_plain_files = HashMap::new();
+        let mut files = Vec::with_capacity(listed.len());
+        for (path, entry) in listed {
+            if entry != Entry::File {
+                not_plain_files.insert(path.clone(), entry);
+            }
+            files.push(path);
+        }
+        let mut tree = Tree::folders_of(files);
+        tree.not_plain_files = not_plain_files;
+        tree
+    }
+
+    pub fn entry(&self, path: &str) -> Entry {
+        self.not_plain_files.get(path).cloned().unwrap_or_default()
+    }
+
+    fn folders_of(files: Vec<String>) -> Tree {
         let mut children: BTreeMap<String, Children> = BTreeMap::new();
         for file in &files {
             let mut child = file.as_str();
@@ -132,7 +276,11 @@ impl Tree {
                 is_file = false;
             }
         }
-        Tree { files, children }
+        Tree {
+            files,
+            children,
+            not_plain_files: HashMap::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -172,17 +320,23 @@ impl Tree {
                 path: sub.clone(),
                 depth,
                 dir: true,
+                entry: Entry::File,
             });
             if open.contains(sub) {
                 self.push_children(sub, depth + 1, open, rows);
             }
         }
         for file in &children.files {
-            rows.push(Row {
-                path: file.clone(),
-                depth,
-                dir: false,
-            });
+            rows.push(self.file_row(file, depth));
+        }
+    }
+
+    fn file_row(&self, path: &str, depth: usize) -> Row {
+        Row {
+            path: path.to_string(),
+            depth,
+            dir: false,
+            entry: self.entry(path),
         }
     }
 
@@ -201,13 +355,86 @@ impl Tree {
         scored
             .into_iter()
             .take(MATCH_LIMIT)
-            .map(|(_, f)| Row {
-                path: f.clone(),
-                depth: 0,
-                dir: false,
-            })
+            .map(|(_, f)| self.file_row(f, 0))
             .collect()
     }
+}
+
+pub fn listing(root: &Path, tracked: bool) -> Vec<(String, Entry)> {
+    let mut listed = match tracked {
+        true => git::list_files(root).unwrap_or_default(),
+        false => git::walk_files(root, MAX_FILES + 1)
+            .into_iter()
+            .map(Listed::Path)
+            .collect(),
+    };
+    if tracked {
+        listed.extend(
+            unlisted_pipes_sockets_and_devices(root, &listed)
+                .into_iter()
+                .map(Listed::Path),
+        );
+    }
+    listed
+        .into_iter()
+        .filter_map(|l| entry_of(root, l))
+        .collect()
+}
+
+fn entry_of(root: &Path, listed: Listed) -> Option<(String, Entry)> {
+    let full = root.join(listed.path());
+    let about = match std::fs::symlink_metadata(&full) {
+        Ok(about) => about,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some((listed.path().to_string(), Entry::File)),
+    };
+    match listed {
+        Listed::Submodule(path, at) if about.is_dir() => Some((path, Entry::Submodule(at))),
+        listed => Some((listed.path().to_string(), Entry::of(&full, &about)?)),
+    }
+}
+
+fn is_a_pipe_socket_or_device(is: std::fs::FileType) -> bool {
+    is.is_fifo() || is.is_socket() || is.is_block_device() || is.is_char_device()
+}
+
+fn unlisted_pipes_sockets_and_devices(root: &Path, listed: &[Listed]) -> Vec<String> {
+    let known: HashSet<&str> = listed.iter().map(Listed::path).collect();
+    let mut folders: BTreeSet<&str> = BTreeSet::from([""]);
+    for path in &known {
+        let mut folder = util::parent_dir(path);
+        while !folder.is_empty() && folders.insert(folder) {
+            folder = util::parent_dir(folder);
+        }
+    }
+    let mut found = Vec::new();
+    for folder in folders {
+        let Ok(inside) = std::fs::read_dir(root.join(folder)) else {
+            continue;
+        };
+        for item in inside.flatten() {
+            if !item.file_type().is_ok_and(is_a_pipe_socket_or_device) {
+                continue;
+            }
+            let name = item.file_name().to_string_lossy().into_owned();
+            let path = match folder {
+                "" => name,
+                folder => format!("{folder}/{name}"),
+            };
+            if !known.contains(path.as_str()) {
+                found.push(path);
+            }
+        }
+    }
+    if found.is_empty() {
+        return found;
+    }
+    let ignored: HashSet<String> = git::ignored(root, &found)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    found.retain(|path| !ignored.contains(path));
+    found
 }
 
 pub fn in_dir(file: &str, dir: &str) -> bool {
@@ -233,6 +460,37 @@ pub enum Body {
     Empty,
     NotRegular,
     Unreadable(String),
+    NotShown(Entry),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Total {
+    Lines(usize),
+    AtLeast(usize),
+}
+
+impl Total {
+    pub fn number(&self) -> String {
+        match self {
+            Total::Lines(n) => n.to_string(),
+            Total::AtLeast(n) => format!("{n}+"),
+        }
+    }
+
+    pub fn said(&self) -> String {
+        match self {
+            Total::Lines(n) => util::plural(*n, "line", "lines"),
+            Total::AtLeast(n) => format!("{n}+ lines"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counted {
+    pub path: String,
+    pub modified: Option<SystemTime>,
+    pub size: u64,
+    pub total: Total,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,14 +501,43 @@ pub struct Preview {
     pub truncated: bool,
     pub body: Body,
     pub colours: Vec<Vec<Span>>,
+    pub counted: Option<Total>,
 }
 
 impl Preview {
+    fn not_shown(rel: &str, entry: Entry, modified: Option<SystemTime>) -> Preview {
+        Preview {
+            path: rel.to_string(),
+            size: 0,
+            modified,
+            truncated: false,
+            body: Body::NotShown(entry),
+            colours: Vec::new(),
+            counted: None,
+        }
+    }
+
     pub fn lines(&self) -> usize {
         match &self.body {
             Body::Text(lines) => lines.len(),
             _ => 0,
         }
+    }
+
+    pub fn total(&self) -> Total {
+        match (self.counted, self.truncated) {
+            (Some(counted), _) => counted,
+            (None, false) => Total::Lines(self.lines()),
+            (None, true) => Total::AtLeast(self.lines()),
+        }
+    }
+
+    fn waits_for_its_count(&self) -> bool {
+        self.truncated && self.counted.is_none() && matches!(self.body, Body::Text(_))
+    }
+
+    fn is_counted_by(&self, counted: &Counted) -> bool {
+        (&self.path, self.modified, self.size) == (&counted.path, counted.modified, counted.size)
     }
 
     pub fn colours_of_line(&self, i: usize) -> &[Span] {
@@ -376,9 +663,40 @@ fn body_of(name: &str, bytes: &[u8], truncated: bool) -> Body {
     Body::Text(lines)
 }
 
-pub fn preview(root: &Path, rel: &str) -> Preview {
+fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    let reached = std::fs::canonicalize(path).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    reached.starts_with(&root).then_some(reached)
+}
+
+fn what_to_read(root: &Path, rel: &str) -> Result<PathBuf, Entry> {
     let full = root.join(rel);
+    match Entry::at(&full) {
+        Some(Entry::Link(link)) => match link.leads {
+            Leads::File => inside(root, &full).ok_or(Entry::Link(link)),
+            Leads::Other => Ok(full),
+            Leads::Folder | Leads::Nothing => Err(Entry::Link(link)),
+        },
+        Some(entry @ (Entry::Pipe | Entry::Socket | Entry::Device)) => Err(entry),
+        Some(Entry::File | Entry::Submodule(_)) | None => Ok(full),
+    }
+}
+
+pub fn count_lines(root: &Path, rel: &str, cap: u64) -> Option<Total> {
+    let counted = contents::count_lines(&what_to_read(root, rel).ok()?, cap).ok()?;
+    let lines = usize::try_from(counted.lines).ok()?;
+    Some(match counted.whole {
+        true => Total::Lines(lines),
+        false => Total::AtLeast(lines),
+    })
+}
+
+pub fn preview(root: &Path, rel: &str) -> Preview {
     let modified = modified_at(root, rel);
+    let full = match what_to_read(root, rel) {
+        Ok(full) => full,
+        Err(entry) => return Preview::not_shown(rel, entry, modified),
+    };
     let name = rel.rsplit('/').next().unwrap_or(rel);
     let stat_size = || std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
     let (size, truncated, body) = match contents::head(&full, PREVIEW_BYTES) {
@@ -398,6 +716,7 @@ pub fn preview(root: &Path, rel: &str) -> Preview {
         truncated,
         body,
         colours,
+        counted: None,
     }
 }
 
@@ -407,13 +726,26 @@ fn modified_at(root: &Path, rel: &str) -> Option<SystemTime> {
         .ok()
 }
 
-pub fn human_size(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else if n < 1024 * 1024 {
-        format!("{} KB", n / 1024)
-    } else {
-        format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
+const SIZE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+const SIZE_STEP: u128 = 1024;
+
+pub fn human_size(bytes: u64) -> String {
+    let bytes = u128::from(bytes);
+    if bytes < SIZE_STEP {
+        return format!("{bytes} B");
+    }
+    let mut unit = 1;
+    loop {
+        let size = SIZE_STEP.pow(unit as u32);
+        let tenths = (bytes * 10 + size / 2) / size;
+        if tenths < 100 {
+            return format!("{}.{} {}", tenths / 10, tenths % 10, SIZE_UNITS[unit]);
+        }
+        let whole = (bytes + size / 2) / size;
+        if whole < SIZE_STEP || unit + 1 == SIZE_UNITS.len() {
+            return format!("{whole} {}", SIZE_UNITS[unit]);
+        }
+        unit += 1;
     }
 }
 
@@ -651,17 +983,50 @@ impl App {
     }
 
     pub fn ensure_preview(&mut self) {
-        let Some(path) = self.selected_file_row().filter(|r| !r.dir).map(|r| r.path) else {
+        let Some(row) = self.selected_file_row().filter(|r| !r.dir) else {
             self.files.preview = None;
             return;
         };
+        let modified = modified_at(&self.root, &row.path);
         let current = self
             .files
             .preview
             .as_ref()
-            .is_some_and(|p| p.path == path && p.modified == modified_at(&self.root, &path));
-        if !current {
-            self.files.preview = Some(preview(&self.root, &path));
+            .is_some_and(|p| p.path == row.path && p.modified == modified);
+        if current {
+            return;
+        }
+        let shown = match row.entry {
+            Entry::Submodule(at) => Preview::not_shown(&row.path, Entry::Submodule(at), modified),
+            _ => preview(&self.root, &row.path),
+        };
+        if shown.waits_for_its_count() {
+            self.count_lines_of(&shown);
+        }
+        self.files.preview = Some(shown);
+    }
+
+    fn count_lines_of(&self, shown: &Preview) {
+        let root = self.root.clone();
+        let (path, modified, size) = (shown.path.clone(), shown.modified, shown.size);
+        self.spawn(move |tx| {
+            if let Some(total) = count_lines(&root, &path, COUNTED_BYTES) {
+                let counted = Counted {
+                    path,
+                    modified,
+                    size,
+                    total,
+                };
+                let _ = tx.send(crate::app::Msg::Lines(counted));
+            }
+        });
+    }
+
+    pub fn lines_counted(&mut self, counted: Counted) {
+        if let Some(shown) = self.files.preview.as_mut() {
+            if shown.is_counted_by(&counted) {
+                shown.counted = Some(counted.total);
+            }
         }
     }
 
@@ -1021,6 +1386,7 @@ mod tests {
             path: path.into(),
             depth: 0,
             dir,
+            entry: Entry::File,
         };
         assert_eq!(
             row(".github/workflows/ci.yml", false).kind(),
