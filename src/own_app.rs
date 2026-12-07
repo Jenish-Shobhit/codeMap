@@ -110,7 +110,7 @@ pub fn judge(named: &Path) -> Judged {
 }
 
 fn shown(name: &str) -> String {
-    util::plain_line(name)
+    util::shown_name(name)
 }
 
 impl App {

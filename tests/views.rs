@@ -14999,7 +14999,7 @@ fn x_deletes_an_untracked_link_that_stands_where_a_tracked_folder_was() {
     let mut app = app_at(p, &state, View::Status);
     select(&mut app, "d", false);
     key(&mut app, KeyCode::Char('x'));
-    assert_eq!(question(&mut app)[0], "delete the untracked file d?");
+    assert_eq!(question(&mut app)[0], "delete the untracked link d?");
     key(&mut app, KeyCode::Char('y'));
     says(&mut app, "deleted d");
     assert_eq!(porcelain(p), [" D d/f"]);
@@ -17574,4 +17574,112 @@ fn a_long_body_leaves_a_refusal_and_an_empty_subject_whole() {
             assert!(words.windows(said.len()).any(|seen| seen == said), "{what}");
         }
     }
+}
+
+const NAMES_AND_HOW_THE_LIST_SHOWS_THEM: [(&str, &str); 7] = [
+    ("a\u{200b}b.txt", "a·b.txt"),
+    ("c\u{200c}d.txt", "c·d.txt"),
+    ("tab\there.txt", "tab·here.txt"),
+    ("x\u{202e}txt.exe", "x·txt.exe"),
+    (" lead.txt", "·lead.txt"),
+    ("end ", "end·"),
+    ("two\nlines.txt", "two·lines.txt"),
+];
+
+#[test]
+fn the_discard_question_and_its_answer_name_a_file_as_the_list_does() {
+    let names: Vec<(&str, &str)> = NAMES_AND_HOW_THE_LIST_SHOWS_THEM
+        .iter()
+        .map(|(name, _)| (*name, "base\n"))
+        .collect();
+    let repo = repo_with(&names);
+    let p = repo.path();
+    for (name, _) in NAMES_AND_HOW_THE_LIST_SHOWS_THEM {
+        write(p, name, "changed\n");
+    }
+    let state = TempDir::new("views-hidden-names-state");
+    let mut app = app_at(p, &state, View::Status);
+    for (name, shown) in NAMES_AND_HOW_THE_LIST_SHOWS_THEM {
+        select(&mut app, name, false);
+        let t = text(&mut app);
+        assert!(t.contains(&format!("M {shown}")), "{name:?}\n{t}");
+        key(&mut app, KeyCode::Char('x'));
+        let asking = format!("discard 2 changed lines in {shown}?");
+        assert_eq!(asks(&app), asking, "{name:?}");
+        assert_eq!(question(&mut app)[0], asking, "{name:?}");
+        key(&mut app, KeyCode::Char('n'));
+    }
+    select(&mut app, " lead.txt", false);
+    key(&mut app, KeyCode::Char('x'));
+    key(&mut app, KeyCode::Char('y'));
+    says(&mut app, "discarded the changes to ·lead.txt");
+    assert_eq!(on_disk(p, " lead.txt"), "base\n");
+    assert_eq!(on_disk(p, "end "), "changed\n");
+    assert!(!p.join("lead.txt").exists());
+}
+
+#[test]
+fn x_calls_an_untracked_link_a_link_and_names_it_as_the_list_does() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    std::os::unix::fs::symlink("a.txt", p.join("to\u{200d}a")).unwrap();
+    let state = TempDir::new("views-untracked-link-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "to\u{200d}a", false);
+    assert!(text(&mut app).contains("? to·a"));
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(question(&mut app)[0], "delete the untracked link to·a?");
+    key(&mut app, KeyCode::Char('y'));
+    says(&mut app, "deleted to·a");
+    assert!(std::fs::symlink_metadata(p.join("to\u{200d}a")).is_err());
+    assert_eq!(on_disk(p, "a.txt"), "a\n");
+}
+
+#[test]
+fn the_branch_questions_and_answers_name_a_branch_as_the_list_does() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["branch", "feat\u{200c}x"]);
+    let current = git(p, &["branch", "--show-current"]).trim().to_string();
+    let state = TempDir::new("views-hidden-branch-state");
+    let mut app = loaded(Options {
+        context: Some(working_context()),
+        ..git_options(p, &state, View::Branches, no_gh())
+    });
+    select_branch(&mut app, "feat\u{200c}x");
+    assert!(text(&mut app).contains("feat·x"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        asked(&mut app, "switch")[0],
+        "switch to feat·x while the agent is working?"
+    );
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('m'));
+    assert_eq!(
+        asked(&mut app, "merge")[0],
+        format!("merge feat·x into {current}?")
+    );
+    key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('D'));
+    assert_eq!(asked(&mut app, "delete")[0], "delete the branch feat·x?");
+    key(&mut app, KeyCode::Char('y'));
+    let said = app.message.clone().unwrap_or_default();
+    assert!(said.starts_with("deleted feat·x (was "), "{said}");
+    assert!(text(&mut app).contains("deleted feat·x (was "));
+}
+
+#[test]
+fn the_top_line_shows_a_line_break_in_the_folder_name_as_the_list_does() {
+    let tmp = TempDir::new("views-line-break-top");
+    let root = tmp.path().join("wt\nsecond line");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    commits_as_test(&root);
+    commit_file(&root, "f.txt", "one\n", "base");
+    let state = TempDir::new("views-line-break-top-state");
+    let mut app = app_at(&root, &state, View::Status);
+    let t = text(&mut app);
+    let top = t.lines().next().unwrap_or_default();
+    assert!(top.contains("wt·second line"), "{top}");
 }

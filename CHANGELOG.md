@@ -28,6 +28,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer than 128 KiB could not be committed on Linux, and on macOS git
   changed a letter typed with a separate accent into the one character that
   looks the same.
+- `y` no longer refuses a file the agent wrote while `x` was reading it,
+  when the question already counted the new text: `x` now reads the file's
+  row before it looks at the file, both when it asks and when `y` answers.
+- Every question, and the message after it, names a file, branch or folder
+  as the list writes it: a zero-width, bidi or other hidden character shows
+  as `·`, and so does a space at the start or end of a name (`·lead.txt`)
+  and, anywhere in a name, a space that is not the plain one, such as a
+  no-break space.
+  Before, the question dropped such a character or space, so it could read
+  as the name of another file. The list now shows U+200C, U+200D and U+FE0F
+  in a name as `·` too, and the top line shows a line break in a worktree's
+  folder name as `·`.
+- The `x` question calls an untracked link a link.
 
 ## [0.3.0] - 2026-12-08
 
