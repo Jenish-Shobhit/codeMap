@@ -4,12 +4,11 @@
  ██████████████████████████████████████████████████████████
  1 staged · 3 not staged · 1 of them new
 
- M small.rs                             +3 −2     ██
-
  not staged · 3                         +19 −17
- ./
+ ./                                                  ↑ more
  ? notes.txt                            +2        █
  docs/
  M guide.md                             +12 −12   ████████
  src/
  M long.rs                              +5 −5     ████
+
