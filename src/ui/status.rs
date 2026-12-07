@@ -932,34 +932,34 @@ fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Line<'static> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum KeptFor {
-    TheGapGoesFirst,
-    TheBar,
-    TheLastCommit,
-    TheBranch,
-    TheCounts,
-    TheProgress,
+enum TopRow {
+    Gap,
+    Bar,
+    LastCommit,
+    Branch,
+    Counts,
+    Progress,
 }
 
 fn top_lines(app: &App, width: usize, room: usize, t: &Theme) -> Vec<Option<Line<'static>>> {
     let changed = !app.status.is_empty();
     let rows = [
-        (KeptFor::TheBranch, Some(branch_line(app, t))),
-        (KeptFor::TheProgress, progress_line(&app.status, width, t)),
-        (KeptFor::TheLastCommit, last_line(app, width, t)),
+        (TopRow::Branch, Some(branch_line(app, t))),
+        (TopRow::Progress, progress_line(&app.status, width, t)),
+        (TopRow::LastCommit, last_line(app, width, t)),
         (
-            KeptFor::TheBar,
+            TopRow::Bar,
             changed.then(|| share_bar(&app.status, width, t)),
         ),
         (
-            KeptFor::TheCounts,
+            TopRow::Counts,
             changed.then(|| counts_line(&app.status, width, t)),
         ),
     ];
-    let mut shown: Vec<(KeptFor, Option<Line<'static>>)> = rows
+    let mut shown: Vec<(TopRow, Option<Line<'static>>)> = rows
         .into_iter()
         .filter_map(|(kept, line)| line.map(|line| (kept, Some(line))))
-        .chain([(KeptFor::TheGapGoesFirst, None)])
+        .chain([(TopRow::Gap, None)])
         .collect();
     while shown.len() > room {
         let Some(first_to_go) = shown
