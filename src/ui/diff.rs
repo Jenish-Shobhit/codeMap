@@ -639,6 +639,7 @@ pub fn commit_files(
 ) -> usize {
     let t = painter.t;
     let rows = Rows::new(files, files.len() > 1);
+    let scroll = scroll.min(rows.count().saturating_sub(1));
     let shown = rows.file_at(scroll).unwrap_or(0);
     let Some(file) = files.get(shown) else {
         put(

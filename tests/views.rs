@@ -9172,6 +9172,21 @@ fn the_keys_box_of_branches_and_worktrees_is_exact() {
     the_box_is_exact("worktrees", &|| keys_app(&repo, View::Worktrees));
 }
 
+#[test]
+fn a_diff_sent_past_its_end_shows_its_last_row_in_the_very_next_frame() {
+    let repo = keys_repo();
+    let mut history = keys_file_history(&repo);
+    key(&mut history, KeyCode::Enter);
+    key(&mut history, KeyCode::Char('G'));
+    let t = ui::buffer_text(&draw(&mut history, KEYS_W, KEYS_H));
+    assert!(t.contains("let line_73"), "{t}");
+    let mut blame = keys_blame(&repo);
+    key(&mut blame, KeyCode::Enter);
+    key(&mut blame, KeyCode::Char('G'));
+    let t = ui::buffer_text(&draw(&mut blame, KEYS_W, KEYS_H));
+    assert!(t.contains("let line_120"), "{t}");
+}
+
 const TALL_ENOUGH_FOR_EVERY_BOX: u16 = 90;
 
 fn the_keys_box_alone(mut app: App) -> String {

@@ -185,6 +185,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a line break or another hidden character in a file name shows as `·` on
   every page, the line count covers the whole file (`9039+ lines` until it is
   done) and sizes round to the nearest, `4.9 KB` for 5,000 bytes (#85).
+- The diff in a file's history and the diff of a blamed line's commit no
+  longer go blank when `G`, `End`, `space` or `PgDn` moves past their end:
+  the same frame shows their last row.
 
 ### Security
 
