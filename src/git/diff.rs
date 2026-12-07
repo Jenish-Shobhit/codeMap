@@ -314,7 +314,7 @@ impl FileDiff {
 }
 
 pub fn gains_a_carriage_return(from: &str, to: &str) -> bool {
-    to.strip_suffix('\r') == Some(from)
+    to.strip_suffix('\r') == Some(from) && !from.ends_with('\r')
 }
 
 const ADDED_FILE_LINES: usize = 20_000;
@@ -1189,7 +1189,7 @@ index 5555555..6666666 120000
         assert_eq!(endings(&["one", "two"], &["one\r"]), None);
         assert_eq!(endings(&[], &["one\r"]), None);
         assert_eq!(endings(&["a\rb"], &["ab"]), None, "a lone one inside");
-        assert_eq!(endings(&["x\r"], &["x\r\r"]), Some(LineEndings::ToCrlf));
+        assert_eq!(endings(&["x\r"], &["x\r\r"]), None, "one more inside");
         let with_context = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n same\r\n-two\n+two\r\n same\r\n";
         assert_eq!(
             parse(with_context)[0].line_endings(),
@@ -1198,6 +1198,7 @@ index 5555555..6666666 120000
         assert!(gains_a_carriage_return("x", "x\r"));
         assert!(!gains_a_carriage_return("x\r", "x"));
         assert!(!gains_a_carriage_return("x", "x"));
+        assert!(!gains_a_carriage_return("x\r", "x\r\r"));
     }
 
     struct Scratch(std::path::PathBuf);
