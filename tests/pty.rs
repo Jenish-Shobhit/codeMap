@@ -2604,3 +2604,36 @@ fn the_real_worktrees_tab_says_a_linked_worktree_is_in_the_middle_of_a_merge() {
     press(&mut p, b"1", "merging other · 1 file in conflict");
     quits_with_q(p);
 }
+
+#[test]
+fn the_real_branches_tab_says_a_merge_is_under_way_and_refuses_a_switch_in_plain_words() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("pty-branches-merge-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.linked.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "branches"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        140,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " local · 3",
+            "linkedb   current branch · merging other · 1 file in conflict",
+            "1 in conflict",
+        ],
+    );
+    press(&mut p, b"j", "main   checked out in");
+    press(&mut p, b"j", "1 commit not on main");
+    let refused = "a merge is in progress: finish it in Status, or stop it in a terminal";
+    press(&mut p, b"\r", refused);
+    let screen = p.screen();
+    assert!(!screen.contains("fatal"), "{screen}");
+    quits_with_q(p);
+    assert_eq!(
+        git(&repo.linked, &["branch", "--show-current"]).trim(),
+        "linkedb"
+    );
+}

@@ -1,6 +1,7 @@
 #![no_main]
 
 use codemap::git::conflict::{has_conflict_marks, is_conflict_mark, parse_unmerged};
+use codemap::git::graph::is_object_id;
 use codemap::git::progress::{self, Rebase, StateFiles};
 use codemap::git::submodule::{parse_status, paths_listed};
 use codemap::util::is_hidden_or_control;
@@ -8,6 +9,7 @@ use libfuzzer_sys::fuzz_target;
 
 const LONGEST_WORDS: usize = 1_000;
 const LONGEST_SUBJECT: usize = 120;
+const MOST_HEADS: usize = 8;
 
 fn field(parts: &[&str], at: usize) -> Option<String> {
     parts.get(at).map(|part| part.to_string())
@@ -71,6 +73,14 @@ fuzz_target!(|data: &[u8]| {
         || files.revert_head.is_some()
         || files.bisect_log;
     assert_eq!(doing.is_some(), anything);
+    let said = progress::under_way_longest_first(doing.as_ref(), unmerged.len());
+    assert_eq!(said.is_empty(), doing.is_none() && unmerged.is_empty());
+    for pair in said.windows(2) {
+        assert_ne!(pair[0], pair[1]);
+    }
+    for words in &said {
+        assert!(!words.chars().any(is_hidden_or_control), "{words:?}");
+    }
     if let Some(doing) = doing {
         let words = doing.words();
         assert!(!words.chars().any(is_hidden_or_control), "{words:?}");
@@ -82,6 +92,11 @@ fuzz_target!(|data: &[u8]| {
         if let Some(branch) = doing.rebased_branch() {
             assert!(!branch.is_empty() && words.contains(branch));
         }
+    }
+
+    if let Some(parents) = progress::merge_parents(&text) {
+        assert!(parents.len() <= MOST_HEADS);
+        assert!(parents.iter().all(|parent| is_object_id(parent)));
     }
 
     if let Some(subject) = progress::subject_of(&text) {

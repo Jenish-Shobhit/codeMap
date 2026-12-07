@@ -4,6 +4,7 @@ use crate::app::{App, Input, InputKind, Msg, View, NO_WORKING_FOLDER};
 use crate::ask::Ask;
 use crate::gh::{PullRequest, PullRequests};
 use crate::git::branch::{self, short_name, short_sha, Branch, Branches, Deletion, Merged, Remote};
+use crate::git::progress::{self, Doing};
 use crate::git::refusal::{would_be_overwritten, Overwritten};
 use crate::git::{self, GitError};
 use crate::open;
@@ -146,10 +147,45 @@ fn overwritten_words(block: &Overwritten, by: &str) -> String {
     }
 }
 
+fn stops_a_switch(doing: &Doing) -> bool {
+    !matches!(doing, Doing::Bisecting)
+}
+
+fn stops_a_merge(doing: &Doing) -> bool {
+    matches!(doing, Doing::Merging { .. } | Doing::CherryPicking { .. })
+}
+
+fn under_way_refusal(doing: &Doing) -> String {
+    match doing {
+        Doing::Applying { .. } => {
+            "patches are being applied: finish or stop them in a terminal".to_string()
+        }
+        _ if doing.finished_by_a_commit() => format!(
+            "a {} is in progress: finish it in Status, or stop it in a terminal",
+            doing.noun()
+        ),
+        _ => format!(
+            "a {} is in progress: finish it or stop it in a terminal",
+            doing.noun()
+        ),
+    }
+}
+
+fn in_conflict_refusal(files: usize) -> String {
+    match files {
+        1 => "1 file is in conflict: resolve it in Status first".to_string(),
+        many => format!("{many} files are in conflict: resolve them in Status first"),
+    }
+}
+
+fn being_rebased(name: &str) -> String {
+    format!("{name} is being rebased: finish or stop the rebase in a terminal first")
+}
+
 pub(crate) fn refused(said: &str, verb: &str, by: &str) -> String {
     let blocks = would_be_overwritten(said);
     if blocks.is_empty() {
-        return util::kept_apart(said);
+        return said.to_string();
     }
     let sentences: Vec<String> = blocks.iter().map(|b| overwritten_words(b, by)).collect();
     format!("cannot {verb}: {}", sentences.join(" "))
@@ -274,10 +310,42 @@ impl App {
         self.reload_git();
         self.reload_branches(select.filter(|_| result.is_ok()));
         self.drain_if_sync();
-        self.message = Some(match result {
-            Ok(done) => done,
-            Err(e) => util::kept_apart(&e.0),
-        });
+        let (Ok(said) | Err(GitError(said))) = result;
+        self.message = Some(util::kept_apart(&said));
+    }
+
+    fn under_way_here(&self) -> Option<Doing> {
+        let repo = self.repo.as_ref()?;
+        progress::parse(&progress::read(&repo.git_dir))
+    }
+
+    fn switch_refusal(&self) -> Option<String> {
+        self.under_way_here()
+            .filter(stops_a_switch)
+            .map(|doing| under_way_refusal(&doing))
+    }
+
+    fn merge_refusal(&self) -> Option<String> {
+        let doing = self.under_way_here();
+        if let Some(stopping) = doing.as_ref().filter(|doing| stops_a_merge(doing)) {
+            return Some(under_way_refusal(stopping));
+        }
+        match branch::conflicted(&self.root) {
+            0 => None,
+            files => Some(
+                doing
+                    .as_ref()
+                    .map_or_else(|| in_conflict_refusal(files), under_way_refusal),
+            ),
+        }
+    }
+
+    fn stopped_by(&mut self, why: Option<String>) -> bool {
+        let refused = why.is_some();
+        if refused {
+            self.message = why;
+        }
+        refused
     }
 
     fn needs_a_working_folder(&mut self, refused: &str) -> bool {
@@ -298,7 +366,12 @@ impl App {
         let name = selected.name.clone();
         if selected.current {
             self.message = Some(format!("already on {name}"));
-        } else if self.agent_is_working() {
+            return;
+        }
+        if self.stopped_by(self.switch_refusal()) {
+            return;
+        }
+        if self.agent_is_working() {
             self.confirm = Some(Ask::Switch { branch: name });
         } else {
             self.switch_to(&name);
@@ -317,6 +390,9 @@ impl App {
             return;
         }
         if self.needs_a_working_folder("nothing created") {
+            return;
+        }
+        if self.stopped_by(self.switch_refusal()) {
             return;
         }
         self.input = Some(Input {
@@ -351,6 +427,9 @@ impl App {
             ));
             return;
         }
+        if self.stopped_by(self.merge_refusal()) {
+            return;
+        }
         self.confirm = Some(Ask::Merge {
             branch: name,
             into: self.head_label(),
@@ -368,10 +447,9 @@ impl App {
                 "the merge of {name} stopped on conflicts in {} · the Status tab (1) lists them",
                 util::plural(files, "file", "files")
             ),
-            Merged::Unfinished(why) => format!(
-                "the merge of {name} is not committed · the Status tab (1) shows it · {}",
-                told(&why)
-            ),
+            Merged::Unfinished(why) => {
+                format!("the merge of {name} is not committed · the Status tab (1) shows it\n{why}")
+            }
         });
         let by = format!("the merge of {name}");
         let result = result.map_err(|e| GitError(refused(&e.0, "merge", &by)));
@@ -382,9 +460,15 @@ impl App {
         let Some(selected) = self.branches.selected() else {
             return;
         };
-        match branch::deletion(&self.root, &selected.name, self.settings.home.as_deref()) {
+        let name = selected.name.clone();
+        let doing = self.under_way_here();
+        if doing.as_ref().and_then(Doing::rebased_branch) == Some(name.as_str()) {
+            self.message = Some(being_rebased(&name));
+            return;
+        }
+        match branch::deletion(&self.root, &name, self.settings.home.as_deref()) {
             Ok(deletion) => self.confirm = Some(Ask::Delete(deletion)),
-            Err(e) => self.message = Some(told(&e.0)),
+            Err(e) => self.message = Some(util::kept_apart(&e.0)),
         }
     }
 
@@ -459,10 +543,7 @@ mod tests {
     #[test]
     fn a_refusal_in_other_words_is_git_s_own_lines() {
         let said = "fatal: invalid reference: nope\nhint: try again\n";
-        assert_eq!(
-            refused(said, "switch", "nope"),
-            "fatal: invalid reference: nope\0hint: try again"
-        );
+        assert_eq!(refused(said, "switch", "nope"), said);
     }
 
     fn named(name: &str, current: bool) -> Branch {
@@ -579,6 +660,60 @@ mod tests {
         assert_eq!(
             told("error: Your local changes\n\tf.txt\u{1b}[0m\nAborting\n"),
             "error: Your local changes f.txt·[0m Aborting"
+        );
+    }
+
+    #[test]
+    fn what_is_under_way_stops_only_what_git_stops_and_says_where_to_finish_it() {
+        let merging = Doing::Merging {
+            with: vec!["other".into()],
+        };
+        let rebasing = Doing::Rebasing {
+            branch: Some("topic".into()),
+            onto: None,
+            step: None,
+        };
+        let applying = Doing::Applying { step: None };
+        let picking = Doing::CherryPicking { commit: None };
+        let reverting = Doing::Reverting { commit: None };
+        let every = [&merging, &rebasing, &applying, &picking, &reverting];
+        assert!(every.iter().all(|doing| stops_a_switch(doing)));
+        assert!(!stops_a_switch(&Doing::Bisecting));
+        assert!(stops_a_merge(&merging) && stops_a_merge(&picking));
+        assert!(![&rebasing, &applying, &reverting, &Doing::Bisecting]
+            .iter()
+            .any(|doing| stops_a_merge(doing)));
+        assert_eq!(
+            under_way_refusal(&merging),
+            "a merge is in progress: finish it in Status, or stop it in a terminal"
+        );
+        assert_eq!(
+            under_way_refusal(&picking),
+            "a cherry-pick is in progress: finish it in Status, or stop it in a terminal"
+        );
+        assert_eq!(
+            under_way_refusal(&reverting),
+            "a revert is in progress: finish it in Status, or stop it in a terminal"
+        );
+        assert_eq!(
+            under_way_refusal(&rebasing),
+            "a rebase is in progress: finish it or stop it in a terminal"
+        );
+        assert_eq!(
+            under_way_refusal(&applying),
+            "patches are being applied: finish or stop them in a terminal"
+        );
+        assert_eq!(
+            in_conflict_refusal(1),
+            "1 file is in conflict: resolve it in Status first"
+        );
+        assert_eq!(
+            in_conflict_refusal(3),
+            "3 files are in conflict: resolve them in Status first"
+        );
+        assert_eq!(
+            being_rebased("topic"),
+            "topic is being rebased: finish or stop the rebase in a terminal first"
         );
     }
 }

@@ -3911,10 +3911,10 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
     }
     let short = ui::buffer_text(&draw(&mut app, 100, 18));
     assert!(
-        short.contains("four") && short.contains("close, keeps the draft"),
+        short.contains("five") && short.contains("close, keeps the draft"),
         "a short window gives up body lines before what git said\n{short}"
     );
-    assert!(short.contains("body     body line 10"), "{short}");
+    assert!(short.contains("body     body line 8"), "{short}");
     let t = text(&mut app);
     assert!(
         t.contains("subject  …"),
@@ -3925,8 +3925,8 @@ fn the_commit_box_and_the_question_fit_small_terminals() {
         "the last lines of the body\n{t}"
     );
     assert!(
-        t.contains("… 2 lines before") && t.contains("four") && t.contains("five"),
-        "the last lines git said, and how many came before\n{t}"
+        t.contains("… 4 lines before") && t.contains("five") && !t.contains("four"),
+        "the last line git said, and how many came before\n{t}"
     );
     key(&mut app, KeyCode::Esc);
     write(
@@ -5005,12 +5005,12 @@ fn a_merge_that_stops_on_conflicts_is_left_for_the_status_tab() {
     key(&mut app, KeyCode::Char('4'));
     select_branch(&mut app, "feat/ahead");
     key(&mut app, KeyCode::Char('m'));
-    key(&mut app, KeyCode::Char('y'));
-    let said = app.message.clone().unwrap();
-    assert!(
-        !said.contains("stopped on conflicts") && !said.is_empty(),
-        "a second merge is refused in git's own words: {said}"
+    assert_eq!(
+        app.message.as_deref(),
+        Some("a merge is in progress: finish it in Status, or stop it in a terminal"),
+        "a second merge is refused before git runs"
     );
+    assert!(app.confirm.is_none(), "nothing is asked");
     assert_eq!(fingerprint(p).1, "AA notes.md\n");
 }
 
@@ -5032,7 +5032,7 @@ fn a_merge_a_hook_refuses_to_commit_says_it_is_not_finished() {
     let said = app.message.clone().unwrap();
     assert!(
         said.starts_with(
-            "the merge of local-only is not committed · the Status tab (1) shows it · "
+            "the merge of local-only is not committed · the Status tab (1) shows it\0lint: "
         ) && said.contains("lint: merges need a ticket"),
         "{said}"
     );
@@ -12826,6 +12826,37 @@ fn a_long_message_wraps_over_several_rows_in_a_narrow_popup() {
         }
         assert!(frame.contains("staged"), "the list stays above\n{frame}");
     }
+    let refused = codemap::util::kept_apart(&format!(
+        "error: first line of the refusal, {}\nhint: a hint\nsecond line\nfatal: last line says what to do\n",
+        "long words ".repeat(6)
+    ));
+    for (w, h, room_for_the_hint) in [(60u16, 16u16, true), (40, 12, false)] {
+        app.message = Some(refused.clone());
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        let at = |words: &str| frame.lines().position(|row| row.contains(words));
+        let found = |words: &str| at(words).unwrap_or_else(|| panic!("{words} {w}x{h}\n{frame}"));
+        let (first, second, last) = (
+            found(" first line of the refusal"),
+            found(" second line"),
+            found(" last line says what to do"),
+        );
+        assert!(first + 2 < second, "the first line wraps\n{frame}");
+        assert_eq!(last, second + 1, "one row for each short line\n{frame}");
+        match at(" a hint") {
+            Some(hint) => assert!(room_for_the_hint && hint + 1 == second, "{frame}"),
+            None => assert!(!room_for_the_hint, "the hint goes first\n{frame}"),
+        }
+        let said: Vec<&str> = frame.lines().skip(first).take(last + 1 - first).collect();
+        assert!(
+            said.iter().all(|row| !row.contains("error:")
+                && !row.contains("fatal:")
+                && !row.contains('·')),
+            "{w}x{h}\n{frame}"
+        );
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
+        }
+    }
 }
 
 #[test]
@@ -13548,4 +13579,243 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
         "{t}"
     );
     assert!(!row.contains("clean"), "a merge not yet committed\n{t}");
+}
+
+#[test]
+fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let p = repo.linked.as_path();
+    let state = TempDir::new("branches-merge-state");
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    select_branch(&mut app, "linkedb");
+    let t = text(&mut app);
+    assert!(
+        t.contains("linkedb   current branch · merging other · 1 file in conflict"),
+        "{t}"
+    );
+    let row = row_with(&t, "● linkedb");
+    assert!(row.contains("no upstream  1 in conflict"), "{t}");
+    let theme = dracula();
+    assert_eq!(
+        colour_at(&mut app, "merging other · 1 file in conflict"),
+        Some(theme.conflict)
+    );
+    assert_eq!(colour_at(&mut app, "1 in conflict"), Some(theme.conflict));
+    for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
+        let frame = text_at(&mut app, w, h);
+        let row = row_with(&frame, "● linkedb");
+        assert!(row.contains("in conflict"), "{w}x{h}\n{frame}");
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
+        }
+    }
+    key(&mut app, KeyCode::Tab);
+    let beside = text_at(&mut app, 60, 12);
+    assert!(
+        row_with(&beside, "linkedb   current branch").contains("merging · 1 in conflict"),
+        "{beside}"
+    );
+    let below = text_at(&mut app, 40, 8);
+    let rows: Vec<&str> = below.lines().collect();
+    let at = rows
+        .iter()
+        .position(|row| row.contains("linkedb   current branch"))
+        .unwrap_or_else(|| panic!("{below}"));
+    assert_eq!(rows[at].trim(), "linkedb   current branch", "{below}");
+    assert_eq!(
+        rows[at + 1].trim(),
+        "merging other · 1 file in conflict",
+        "too narrow beside the name: a line of its own\n{below}"
+    );
+    key(&mut app, KeyCode::Tab);
+
+    let before = (commit_at(p, "HEAD"), git(p, &["status", "--porcelain"]));
+    let refused = "a merge is in progress: finish it in Status, or stop it in a terminal";
+    select_branch(&mut app, "other");
+    for asked in [KeyCode::Enter, KeyCode::Char('m'), KeyCode::Char('n')] {
+        app.message = None;
+        key(&mut app, asked);
+        assert_eq!(app.message.as_deref(), Some(refused), "{asked:?}");
+        assert!(app.confirm.is_none() && app.input.is_none(), "{asked:?}");
+    }
+    assert_eq!(
+        (commit_at(p, "HEAD"), git(p, &["status", "--porcelain"])),
+        before
+    );
+    key(&mut app, KeyCode::Char('D'));
+    assert!(
+        app.confirm.is_some(),
+        "git deletes another branch in a merge"
+    );
+    key(&mut app, KeyCode::Esc);
+
+    write(p, "f.txt", "both\n");
+    git(p, &["add", "f.txt"]);
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    select_branch(&mut app, "linkedb");
+    let t = text(&mut app);
+    assert!(
+        t.contains("linkedb   current branch · merging other"),
+        "{t}"
+    );
+    assert!(!t.contains("in conflict"), "{t}");
+    select_branch(&mut app, "other");
+    key(&mut app, KeyCode::Char('m'));
+    assert_eq!(app.message.as_deref(), Some(refused), "git still refuses");
+}
+
+fn unlabelled(line: &str) -> String {
+    let words = ["error:", "fatal:", "hint:"]
+        .iter()
+        .find_map(|label| line.strip_prefix(label))
+        .unwrap_or(line);
+    words.trim().to_string()
+}
+
+#[test]
+fn a_refusal_of_several_lines_shows_each_line_on_its_own_row() {
+    let remoted = branches_repo();
+    let p = remoted.root.as_path();
+    write(p, "README.md", "changed\n");
+    std::fs::write(p.join(".git/index.lock"), "").unwrap();
+    let state = TempDir::new("branches-lock-state");
+    let mut app = loaded(git_options(p, &state, View::Branches, no_gh()));
+    let before = fingerprint(p);
+    select_branch(&mut app, "feat/both");
+    key(&mut app, KeyCode::Enter);
+    let on_branches = app.message.clone().unwrap();
+    key(&mut app, KeyCode::Char('1'));
+    app.message = None;
+    key(&mut app, KeyCode::Char(' '));
+    let on_status = app.message.clone().unwrap();
+    assert_eq!(fingerprint(p), before, "nothing was written");
+    for (said, view) in [(on_branches, '4'), (on_status, '1')] {
+        let lines: Vec<&str> = said.split('\0').collect();
+        assert!(lines.len() > 2, "{said:?}");
+        assert!(lines.iter().all(|line| !line.trim().is_empty()), "{said:?}");
+        key(&mut app, KeyCode::Char(view));
+        app.message = Some(said.clone());
+        let second = unlabelled(lines[1]);
+        let wide = text_at(&mut app, 164, 40);
+        assert!(
+            wide.lines()
+                .any(|row| row.trim_start().starts_with(&second)),
+            "the second line starts a row of its own\n{wide}"
+        );
+        let start: String = unlabelled(lines[0]).chars().take(12).collect();
+        let last = unlabelled(lines[lines.len() - 1]);
+        for (w, h) in [(164u16, 40u16), (80, 24), (60, 12), (40, 8)] {
+            let frame = text_at(&mut app, w, h);
+            let first = frame
+                .lines()
+                .position(|row| row.trim_start().starts_with(&start))
+                .unwrap_or_else(|| panic!("{w}x{h}\n{frame}"));
+            let rows: Vec<&str> = frame.lines().skip(first).collect();
+            assert!(
+                rows.iter()
+                    .all(|row| !row.contains("fatal:") && !row.contains("error:")),
+                "{w}x{h}\n{frame}"
+            );
+            let cut = rows.iter().any(|row| row.contains("lines more"));
+            assert!(
+                cut || rows.iter().any(|row| row.trim() == last),
+                "{w}x{h}\n{frame}"
+            );
+            for row in frame.lines() {
+                assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_commit_box_says_it_commits_a_merge_only_when_git_will_make_one() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let head = commit_at(p, "HEAD");
+    git(p, &["add", "a.py"]);
+    for merge_head in [String::new(), format!("{head}\n")] {
+        std::fs::write(p.join(".git/MERGE_HEAD"), &merge_head).unwrap();
+        let mut app = work_app(p, &state);
+        assert!(text(&mut app).contains("merging"), "{merge_head:?}");
+        key(&mut app, KeyCode::Char('c'));
+        let t = text(&mut app);
+        assert!(t.contains("╭─ commit to main ─"), "{merge_head:?}\n{t}");
+        key(&mut app, KeyCode::Esc);
+    }
+    let mut app = work_app(p, &state);
+    type_commit(&mut app, "fix: a plain commit");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.commit.open, "{:?}", app.commit.problem);
+    let parents = git(p, &["log", "-1", "--format=%P"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        1,
+        "git agrees: {parents}"
+    );
+}
+
+#[test]
+fn the_commit_box_counts_the_lines_before_the_last_the_same_at_every_width() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    key(&mut app, KeyCode::Char(' '));
+    let long = "word ".repeat(30);
+    for count in [1usize, 5, 50, 5_000] {
+        for words in ["short", long.as_str()] {
+            let said: String = (1..=count)
+                .map(|n| format!("line {n} of {count}: {words}\n"))
+                .collect();
+            let mut counts = Vec::new();
+            for (w, h) in [(164u16, 40u16), (80, 24), (60, 24), (40, 24)] {
+                app.commit.open();
+                app.commit.refuse(&said);
+                let frame = text_at(&mut app, w, h);
+                let rows: Vec<&str> = frame.lines().collect();
+                let marker = rows.iter().position(|row| row.contains("lines before"));
+                counts.push(marker.map(|at| {
+                    assert!(
+                        rows[at + 1].contains(&format!("line {count} of {count}:")),
+                        "the last line, from its start\n{frame}"
+                    );
+                    let after = rows[at].split('…').nth(1).unwrap_or_default();
+                    after
+                        .split("lines before")
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string()
+                }));
+            }
+            let expected = (count > 1).then(|| (count - 1).to_string());
+            assert!(
+                counts.iter().all(|c| *c == expected),
+                "{count} {words:?}: {counts:?}"
+            );
+        }
+    }
+    key(&mut app, KeyCode::Esc);
+
+    hook(
+        p,
+        "pre-commit",
+        "#!/bin/sh\ni=0\nwhile [ $i -lt 5000 ]; do echo \"hook line $i\" >&2; i=$((i+1)); done\necho 'the hook said no' >&2\nexit 1\n",
+    );
+    type_commit(&mut app, "fix: try");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit.open);
+    assert_eq!(app.commit.dropped, 3_001);
+    for (w, h) in [(164u16, 40u16), (80, 24), (60, 24), (40, 24)] {
+        let frame = text_at(&mut app, w, h);
+        let rows: Vec<&str> = frame.lines().collect();
+        let at = rows
+            .iter()
+            .position(|row| row.contains("… 5000 lines before"))
+            .unwrap_or_else(|| panic!("{w}x{h}\n{frame}"));
+        assert!(
+            rows[at + 1].contains("the hook said no"),
+            "{w}x{h}\n{frame}"
+        );
+    }
 }

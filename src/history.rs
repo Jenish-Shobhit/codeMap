@@ -1,7 +1,7 @@
 use crate::app::{App, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT};
-use crate::branches::told;
 use crate::git::{self, branch, graph, Commit, FileCommit, FileDiff};
 use crate::open;
+use crate::util;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Find {
@@ -327,7 +327,7 @@ impl App {
             return;
         };
         if let Some(e) = file.log.detail_read(sha, read) {
-            self.message = Some(e);
+            self.message = Some(util::kept_apart(&e));
         }
     }
 
@@ -526,10 +526,10 @@ impl App {
         match branch::on_origin(&self.root, sha) {
             Ok(true) => Ok(page),
             Ok(false) => Err("this commit is not on origin yet · nothing to open".into()),
-            Err(e) => Err(format!(
-                "could not tell whether origin has this commit · {}",
-                told(&e.0)
-            )),
+            Err(e) => Err(util::kept_apart(&format!(
+                "could not tell whether origin has this commit\n{}",
+                e.0
+            ))),
         }
     }
 }

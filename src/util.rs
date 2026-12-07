@@ -406,10 +406,9 @@ pub fn plain_lines(s: &str) -> String {
 pub const BETWEEN_ROWS: char = '\0';
 
 pub fn kept_apart(said: &str) -> String {
-    said.lines()
+    said.split(['\n', BETWEEN_ROWS])
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
-        .map(|line| line.replace(BETWEEN_ROWS, &IN_PLACE_OF_HIDDEN.to_string()))
         .collect::<Vec<_>>()
         .join(&BETWEEN_ROWS.to_string())
 }
@@ -486,6 +485,20 @@ mod tests {
             "staged a·b.txt·",
             "a line break in a name is not a new row"
         );
+    }
+
+    #[test]
+    fn keeping_lines_apart_a_second_time_changes_nothing() {
+        let said = "fatal: cannot switch branch while merging\nConsider \"git merge --quit\" or \"git worktree add\".\n";
+        let once = kept_apart(said);
+        assert_eq!(
+            once,
+            "fatal: cannot switch branch while merging\0Consider \"git merge --quit\" or \"git worktree add\"."
+        );
+        assert_eq!(kept_apart(&once), once);
+        assert_eq!(kept_apart(&kept_apart(&once)), once);
+        assert_eq!(kept_apart("a\0\0b\r\n\0"), "a\0b");
+        assert_eq!(rows_of_a_message(&kept_apart(&once)).lines().count(), 2);
     }
 
     #[test]

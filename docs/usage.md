@@ -264,9 +264,10 @@ shorter than the pane does not scroll.
 lines they add and remove. Type the subject, press `tab` for the body and
 `enter` in the subject to commit; in the body `enter` starts a new line, and
 `ctrl u` clears the field. Your hooks and signing settings apply as with any
-commit. If git refuses, the box shows the last lines git or a hook printed,
-where the reason usually is, counts the lines before them, and keeps your
-text. `esc` closes the box and keeps the draft until a commit succeeds.
+commit. If git refuses, the box shows what git or a hook printed and keeps
+your text. When that is too long for the box, it shows the last line, where
+the reason usually is, and counts the lines before it, the same count at any
+width. `esc` closes the box and keeps the draft until a commit succeeds.
 Pasted text keeps its line breaks in the body and is one line in the subject;
 a pasted tab becomes one space, and other hidden characters are left out.
 
@@ -498,13 +499,31 @@ parted, biggest first, each with its counts and a bar. Each list ends with
 select the branch, once until the list is read again. The default branch is
 where `origin/HEAD` points, else `main`, else `master`; selected, it says so.
 
+While a merge, rebase, cherry-pick, revert, `git am` or bisect is under way,
+the current branch, or the branch being rebased, says so in orange in the
+words Status uses, `merging other · 2 files in conflict`, beside its name on
+the right and, as far as there is room, in its row (`merging · 2 in
+conflict`, or `2 in conflict` in place of the upstream when the row is
+narrow). Where git would refuse a key at such a time, codeMap says so at once
+and runs nothing: `enter` and `n` say `a merge is in progress: finish it in
+Status, or stop it in a terminal` (a rebase or `git am` is finished in a
+terminal), `m` says so too while a merge or cherry-pick is under way or any
+file is in conflict, and `D` on the branch being rebased says it is being
+rebased. During a bisect git switches and creates branches as usual, and so
+does codeMap.
+
 `enter` switches to the selected branch with `git switch`. When the agent in this
 worktree is working, codeMap asks first, because switching moves the files
 under it. If git refuses because local changes would be overwritten, codeMap
 names the files: `cannot switch: f.txt has changes that feature would
 overwrite. Commit or discard them first.` For any other refusal, such as
-another worktree having the branch, it shows what git said, over as many rows
-as it needs. Nothing changes. In a bare repository, which has no working
+another worktree having the branch, it shows what git said, one row for each
+line git printed, wrapped when a line is longer than the row, and without
+git's `error:`, `fatal:` and `hint:`. When that is more than six rows, the
+hints go first, then the middle: the first lines stay, and so does the last
+line that says what to do, such as `remove the file manually to continue.`,
+with `… 3 lines more` between them counting the lines left out. Nothing
+changes. In a bare repository, which has no working
 folder, `enter`, `n` and `m` are refused.
 
 `n` asks for a name on the bottom line, then creates the branch from the
@@ -550,13 +569,18 @@ the repository, the main one first. Each takes two lines: its path, with a `●`
 on the worktree the popup is showing, then its branch as a chip, the herdr
 agents working in it (`●` working, `○` idle, or `no agent`) and what is
 uncommitted there, as in `3 files +62 −26`, or `clean`, with `locked` after it
-when git keeps the worktree locked. The chip is in the branch colour on the
+when git keeps the worktree locked. A worktree stopped in a merge, rebase,
+cherry-pick, revert, `git am` or bisect says so first, in orange, with its
+files in conflict, as in `merging other · 1 file in conflict · 2 files +3 −1`,
+in shorter words when the row is narrow (`merging · 1 in conflict`, then `1 in
+conflict`); `clean` means nothing at all is uncommitted, in conflict or under
+way. Each worktree's state is read from its own git folder. The chip is in the branch colour on the
 worktree the popup is showing, in a steady colour of its own for every other
 branch, and muted with the short hash when `HEAD` is detached. The right side
 tells the selected worktree in words: its branch, its upstream and how far
 apart they are, each agent and its state, its last commit (short hash, subject
-and age), and its changed files under **staged** and **not staged** as the
-Status tab lists them, as many as fit, each with a bar for its size, except an
+and age), what is under way there, and its changed files under **in
+conflict**, **staged** and **not staged** as the Status tab lists them, as many as fit, each with a bar for its size, except an
 untracked file, which keeps its `?`, and a binary one. A locked
 worktree says so with the reason git recorded, and one whose folder is gone
 says that `git worktree prune` forgets it. Outside herdr the tab shows no

@@ -21,7 +21,11 @@ fuzz_target!(|data: &[u8]| {
 
     let kept = util::kept_apart(&said);
     assert!(!kept.contains('\n'));
-    let lines = said.lines().filter(|line| !line.trim().is_empty()).count();
+    assert_eq!(util::kept_apart(&kept), kept, "a second time changes nothing");
+    let lines = said
+        .split(['\n', BETWEEN_ROWS])
+        .filter(|line| !line.trim().is_empty())
+        .count();
     let rows = match kept.is_empty() {
         true => 0,
         false => kept.split(BETWEEN_ROWS).count(),
@@ -32,7 +36,8 @@ fuzz_target!(|data: &[u8]| {
 
     let width = data.first().map_or(1, |b| usize::from(*b % 90));
     let most = data.get(1).map_or(1, |b| usize::from(*b % 12));
-    for keep in [Keep::First, Keep::Last] {
+    let dropped_before = data.get(2).map_or(0, |b| usize::from(*b % 4) * 1_000);
+    for keep in [Keep::First, Keep::Last { dropped_before }] {
         let rows = said_rows("git: ", &said, width, most, keep);
         assert!(rows.len() <= most, "{rows:?}");
         for row in &rows {

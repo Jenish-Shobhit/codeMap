@@ -739,7 +739,7 @@ impl App {
             } => self.history_read(reach, commits, total, branches, worktrees),
             Msg::CommitDiff(sha, read) => {
                 if let Some(e) = self.history.detail_read(sha, read) {
-                    self.message = Some(e);
+                    self.message = Some(util::kept_apart(&e));
                 }
             }
             Msg::FileHistory { ask, read } => self.file_history_read(ask, read),

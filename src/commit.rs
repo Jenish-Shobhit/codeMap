@@ -19,6 +19,8 @@ pub struct CommitBox {
     pub field: Field,
     pub busy: bool,
     pub problem: Vec<String>,
+    pub dropped: usize,
+    pub makes_a_merge: bool,
 }
 
 fn typed(c: char) -> bool {
@@ -33,22 +35,27 @@ impl CommitBox {
         }
     }
 
+    fn clear_problem(&mut self) {
+        self.problem.clear();
+        self.dropped = 0;
+    }
+
     pub fn open(&mut self) {
         self.open = true;
         self.busy = false;
-        self.problem.clear();
+        self.clear_problem();
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.busy = false;
-        self.problem.clear();
+        self.clear_problem();
     }
 
     pub fn type_char(&mut self, c: char) {
         if typed(c) {
             self.text().push(c);
-            self.problem.clear();
+            self.clear_problem();
         }
     }
 
@@ -68,17 +75,17 @@ impl CommitBox {
             '\n' if body => Some(c),
             c => util::as_pasted(c),
         }));
-        self.problem.clear();
+        self.clear_problem();
     }
 
     pub fn backspace(&mut self) {
         self.text().pop();
-        self.problem.clear();
+        self.clear_problem();
     }
 
     pub fn clear_field(&mut self) {
         self.text().clear();
-        self.problem.clear();
+        self.clear_problem();
     }
 
     pub fn new_line(&mut self) {
@@ -112,6 +119,7 @@ impl CommitBox {
             .collect();
         let skipped = lines.len().saturating_sub(MOST_PROBLEM_LINES);
         self.problem = lines[skipped..].iter().map(|l| l.to_string()).collect();
+        self.dropped = skipped;
     }
 
     pub fn committed(&mut self) {
@@ -214,13 +222,17 @@ mod tests {
                 "  b"
             ]
         );
+        assert_eq!(b.dropped, 0);
         let noise: String = (0..3000).map(|n| format!("line {n}\n")).collect();
         b.refuse(&noise);
         assert_eq!(b.problem.len(), 2_000);
         assert_eq!(b.problem.last().map(String::as_str), Some("line 2999"));
+        assert_eq!(b.dropped, 1_000, "the lines left out are still counted");
         b.refuse("hook said no");
+        assert_eq!(b.dropped, 0);
+        b.refuse(&noise);
         b.type_char('!');
-        assert!(b.problem.is_empty());
+        assert!(b.problem.is_empty() && b.dropped == 0);
         assert_eq!(b.subject, "subject!");
     }
 

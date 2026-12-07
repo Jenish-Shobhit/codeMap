@@ -12,6 +12,7 @@ use crate::app::App;
 use crate::branches::{Ahead, BranchesState, Pulls};
 use crate::gh::{Ci, PullRequest, State};
 use crate::git::branch::{short_sha, Branch, Remote, Unique, Upstream};
+use crate::git::progress::Doing;
 use crate::git::worktree::Change;
 use crate::theme::Theme;
 use crate::util;
@@ -218,12 +219,25 @@ fn widest(state: &BranchesState, rows: &[Row]) -> Columns {
     }
 }
 
+fn under_way_on(app: &App, branch: &Branch) -> Vec<String> {
+    let doing = app.status.doing.as_ref();
+    let here = match doing.and_then(Doing::rebased_branch) {
+        Some(rebased) => rebased == branch.name,
+        None => branch.current,
+    };
+    match here {
+        true => parts::under_way_longest_first(doing, app.status.conflicts.len()),
+        false => Vec::new(),
+    }
+}
+
 fn branch_line(
     branch: &Branch,
     row: Row,
     at: &Columns,
     width: usize,
     selected: bool,
+    under_way: &[String],
     t: &Theme,
 ) -> Line<'static> {
     let bg = if selected { t.active_row } else { t.rail };
@@ -239,9 +253,10 @@ fn branch_line(
         (mark.to_string(), style(t.add, bg)),
         (util::pad(&parts::shown(&branch.name), at.name), name),
     ];
+    let mut track: Vec<Span> = Vec::new();
     if at.track > 0 {
-        left.push((" ".repeat(AFTER_NAME), plain));
-        left.extend(parts::fill_to(row.track, at.track, plain));
+        track.push((" ".repeat(AFTER_NAME), plain));
+        track.extend(parts::fill_to(row.track, at.track, plain));
     }
     let mut right: Vec<Span> = Vec::new();
     if at.chip > 0 {
@@ -254,6 +269,22 @@ fn branch_line(
         right.push((format!("{:>w$}", row.age, w = at.age), plain));
     }
     right.push((" ".repeat(TRAILING), plain));
+    let fixed = parts::spans_width(&left) + parts::spans_width(&right);
+    let beside_track = width.saturating_sub(fixed + parts::spans_width(&track) + GAP);
+    let in_place_of_track = width.saturating_sub(fixed + AFTER_NAME);
+    let warning = style(t.conflict, bg);
+    if let Some(said) = parts::longest_that_fits(under_way, beside_track) {
+        left.extend(track);
+        left.push(gap());
+        left.push((said.clone(), warning));
+    } else if let Some(said) =
+        parts::longest_that_fits(under_way, in_place_of_track).filter(|_| !track.is_empty())
+    {
+        left.push((" ".repeat(AFTER_NAME), plain));
+        left.push((said.clone(), warning));
+    } else {
+        left.extend(track);
+    }
     let between = width.saturating_sub(parts::spans_width(&left) + parts::spans_width(&right));
     Line::new()
         .fill(bg)
@@ -351,7 +382,10 @@ fn list(buf: &mut Buffer, area: Rect, app: &App) -> usize {
         let selected = i == state.sel;
         let bg = if selected { t.active_row } else { t.rail };
         let row = row_of(state, branch, bg, now, &t);
-        rail.line(branch_line(branch, row, &at, width, selected, &t));
+        let under_way = under_way_on(app, branch);
+        rail.line(branch_line(
+            branch, row, &at, width, selected, &under_way, &t,
+        ));
     }
     if !remotes.is_empty() {
         rail.blank();
@@ -376,20 +410,51 @@ fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
     Line::new().push(text, style(t.muted, t.body))
 }
 
-fn heading(branch: &Branch, width: usize, t: &Theme, home: Option<&Path>) -> Line<'static> {
+fn fitted_after(
+    line: Line<'static>,
+    between: &str,
+    under_way: &[String],
+    width: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let warning = style(t.conflict, t.body);
+    let room = width.saturating_sub(line.width() + util::width(between));
+    if let Some(said) = parts::longest_that_fits(under_way, room) {
+        let beside = line
+            .push(between.to_string(), style(t.muted, t.body))
+            .push(said.clone(), warning);
+        return vec![beside];
+    }
+    match parts::longest_that_fits(under_way, width).or(under_way.last()) {
+        Some(said) => vec![line, Line::new().push(said.clone(), warning)],
+        None => vec![line],
+    }
+}
+
+fn heading(
+    branch: &Branch,
+    under_way: &[String],
+    width: usize,
+    t: &Theme,
+    home: Option<&Path>,
+) -> Vec<Line<'static>> {
     let name = Line::new().push(parts::shown(&branch.name), bold(style(t.text, t.body)));
     if branch.current {
-        return name.push("   current branch", style(t.muted, t.body));
+        let current = name.push("   current branch", style(t.muted, t.body));
+        return fitted_after(current, BETWEEN, under_way, width, t);
+    }
+    if !under_way.is_empty() {
+        return fitted_after(name, "   ", under_way, width, t);
     }
     let Some(path) = &branch.elsewhere else {
-        return name;
+        return vec![name];
     };
     let said = "   checked out in ";
     let room = width.saturating_sub(name.width() + util::width(said));
-    name.push(said, style(t.modified, t.body)).push(
+    vec![name.push(said, style(t.modified, t.body)).push(
         util::truncate_left(&parts::shown(&util::tilde(path, home)), room),
         style(t.modified, t.body),
-    )
+    )]
 }
 
 pub fn upstream_words(upstream: &Upstream) -> String {
@@ -666,11 +731,10 @@ fn detail(app: &App, branch: &Branch, body: Rect) -> Vec<Line<'static>> {
     let state = &app.branches;
     let width = body.width as usize;
     let now = util::now_unix();
-    let mut lines = vec![
-        heading(branch, width, &t, app.settings.home.as_deref()),
-        Line::new(),
-        upstream_line(branch, &t),
-    ];
+    let under_way = under_way_on(app, branch);
+    let mut lines = heading(branch, &under_way, width, &t, app.settings.home.as_deref());
+    lines.push(Line::new());
+    lines.push(upstream_line(branch, &t));
     lines.extend(against_line(state, branch, width, &t));
     lines.extend(pull_lines(state, branch, &t));
     lines.push(last_commit_line(branch, now, &t));

@@ -10,7 +10,6 @@ use super::{bold, style, Areas, Line, Rail};
 use crate::app::App;
 use crate::git::branch::short_sha;
 use crate::git::conflict::Unmerged;
-use crate::git::progress;
 use crate::git::worktree::{Change, Changes, Checkout, Uncommitted};
 use crate::git::FileStatus;
 use crate::theme::Theme;
@@ -147,13 +146,11 @@ fn changed_spans(uncommitted: &Uncommitted, t: &Theme, bg: Color) -> Vec<Span> {
 }
 
 fn under_way_in(uncommitted: &Uncommitted, room: usize) -> Option<String> {
-    let said: Vec<String> =
-        progress::under_way_longest_first(uncommitted.doing.as_ref(), uncommitted.conflicts.len())
-            .iter()
-            .map(|words| parts::shown(words))
-            .collect();
-    let fits = said.iter().find(|words| util::width(words) <= room);
-    fits.or(said.last()).cloned()
+    let said =
+        parts::under_way_longest_first(uncommitted.doing.as_ref(), uncommitted.conflicts.len());
+    parts::longest_that_fits(&said, room)
+        .or(said.last())
+        .cloned()
 }
 
 fn state_spans(checkout: &Checkout, room: usize, t: &Theme, bg: Color) -> Vec<Span> {

@@ -4,6 +4,7 @@ use ratatui::style::{Color, Style};
 
 use super::{bold, style};
 use crate::git::graph::{Label, RefKind};
+use crate::git::progress::{self, Doing};
 use crate::theme::Theme;
 use crate::util;
 
@@ -34,6 +35,17 @@ pub fn returns_muted(text: &str, look: Style, muted: Style) -> Vec<Span> {
 
 pub fn shown_name(file_name: &str) -> String {
     util::plain_line(file_name)
+}
+
+pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec<String> {
+    progress::under_way_longest_first(doing, in_conflict)
+        .iter()
+        .map(|words| shown(words))
+        .collect()
+}
+
+pub fn longest_that_fits(said: &[String], room: usize) -> Option<&String> {
+    said.iter().find(|words| util::width(words) <= room)
 }
 
 pub fn chip(name: &str, fill: Color, t: &Theme) -> Span {
@@ -421,16 +433,44 @@ pub fn joined_lines(pieces: &[String], separator: &str, width: usize) -> Vec<Str
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
     First,
-    Last,
+    Last { dropped_before: usize },
 }
 
 const LABELS: [&str; 3] = ["error:", "fatal:", "hint:"];
 const HINT: &str = "hint:";
 const MOST_INDENT: usize = 8;
 
-struct SaidRow {
-    text: String,
+struct SaidLine {
+    rows: Vec<String>,
     hint: bool,
+    advice: bool,
+}
+
+fn says_what_to_do(indent: usize, label: Option<&str>, words: &str) -> bool {
+    indent == 0 && label != Some(HINT) && words.split_whitespace().nth(1).is_some()
+}
+
+fn rows_in(lines: &[&SaidLine]) -> usize {
+    lines.iter().map(|line| line.rows.len()).sum()
+}
+
+fn every_row(lines: &[&SaidLine]) -> Vec<String> {
+    lines.iter().flat_map(|line| line.rows.clone()).collect()
+}
+
+fn start_of(line: &SaidLine, rows: usize, width: usize) -> Vec<String> {
+    let mut start: Vec<String> = line.rows.iter().take(rows).cloned().collect();
+    if rows < line.rows.len() {
+        if let Some(last) = start.last_mut() {
+            *last = util::truncate(&format!("{last}{}", super::text::MORE), width);
+        }
+    }
+    start
+}
+
+fn lines_counted(hidden: usize, after: &str, width: usize) -> String {
+    let lines = util::plural(hidden, "line", "lines");
+    util::truncate(&format!("… {lines} {after}"), width)
 }
 
 fn indent_of(line: &str) -> (usize, &str) {
@@ -475,9 +515,12 @@ fn wrapped_words(text: &str, width: usize) -> Vec<String> {
         .collect()
 }
 
-fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
-    let mut rows = Vec::new();
-    for line in said.split(['\n', '\r']).map(str::trim_end) {
+fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidLine> {
+    let mut lines: Vec<SaidLine> = Vec::new();
+    for line in said
+        .split(['\n', '\r', util::BETWEEN_ROWS])
+        .map(str::trim_end)
+    {
         let label = LABELS.into_iter().find(|label| line.starts_with(label));
         let (indent, words) = match label {
             Some(label) => (0, line[label.len()..].trim_start()),
@@ -487,46 +530,116 @@ fn said_lines(lead: &str, said: &str, width: usize) -> Vec<SaidRow> {
             continue;
         }
         let mut words = util::plain_line(&words.replace('\t', "  "));
-        if rows.is_empty() {
+        let advice = says_what_to_do(indent, label, &words);
+        if lines.is_empty() {
             words.insert_str(0, lead);
         }
         let indent = indent.min(width.saturating_sub(1));
         let pad = " ".repeat(indent);
-        let pieces = wrapped_words(&words, width - indent);
-        rows.extend(pieces.into_iter().map(|piece| SaidRow {
-            text: util::truncate(&format!("{pad}{piece}"), width),
+        let rows = wrapped_words(&words, width - indent)
+            .into_iter()
+            .map(|piece| util::truncate(&format!("{pad}{piece}"), width))
+            .collect();
+        lines.push(SaidLine {
+            rows,
             hint: label == Some(HINT),
-        }));
+            advice,
+        });
     }
-    rows
+    lines
+}
+
+fn lines_from_the_top(
+    lines: &[&SaidLine],
+    stop: Option<usize>,
+    mut room: usize,
+    width: usize,
+) -> (Vec<String>, usize) {
+    let mut shown = Vec::new();
+    let mut begun = 0;
+    for (at, line) in lines.iter().enumerate() {
+        if Some(at) == stop || room == 0 || (at > 0 && line.rows.len() > room) {
+            break;
+        }
+        let rows = line.rows.len().min(room);
+        shown.extend(start_of(line, rows, width));
+        room -= rows;
+        begun += 1;
+    }
+    (shown, begun)
+}
+
+fn first_lines(lines: &[&SaidLine], total: usize, width: usize, most: usize) -> Vec<String> {
+    if let ([only], 1) = (lines, total) {
+        return start_of(only, most, width);
+    }
+    let advice = (1..lines.len())
+        .rev()
+        .find(|at| lines[*at].advice)
+        .filter(|at| lines[*at].rows.len() + 2 <= most);
+    let advice_rows = advice.map_or(0, |at| lines[at].rows.len());
+    let given = usize::from(advice.is_some());
+    let (mut shown, mut begun) = lines_from_the_top(lines, advice, most - advice_rows, width);
+    if total > begun + given {
+        (shown, begun) = lines_from_the_top(lines, advice, most - advice_rows - 1, width);
+        shown.push(lines_counted(total - begun - given, "more", width));
+    }
+    if let Some(at) = advice {
+        shown.extend(lines[at].rows.iter().cloned());
+    }
+    shown
+}
+
+fn last_line(
+    lines: &[&SaidLine],
+    total: usize,
+    before: usize,
+    width: usize,
+    most: usize,
+) -> Vec<String> {
+    let Some(last) = lines.last() else {
+        return Vec::new();
+    };
+    match before + total - 1 {
+        0 => start_of(last, most, width),
+        hidden => std::iter::once(lines_counted(hidden, "before", width))
+            .chain(start_of(last, most - 1, width))
+            .collect(),
+    }
 }
 
 pub fn said_rows(lead: &str, said: &str, width: usize, most: usize, keep: Keep) -> Vec<String> {
     let width = width.max(1);
-    let mut rows = said_lines(lead, said, width);
-    if rows.len() > most {
-        rows.retain(|row| !row.hint);
+    let lines = said_lines(lead, said, width);
+    let total = lines.len();
+    let before = match keep {
+        Keep::First => 0,
+        Keep::Last { dropped_before } => dropped_before,
+    };
+    let every: Vec<&SaidLine> = lines.iter().collect();
+    if before == 0 && rows_in(&every) <= most {
+        return every_row(&every);
     }
-    let count = rows.len();
-    let texts = rows.into_iter().map(|row| row.text);
-    if count <= most || most <= 1 {
-        return match keep {
-            Keep::First => texts.take(most).collect(),
-            Keep::Last => texts.skip(count.saturating_sub(most)).collect(),
-        };
+    let without_hints: Vec<&SaidLine> = lines.iter().filter(|line| !line.hint).collect();
+    let kept = match without_hints.is_empty() {
+        true => every,
+        false => without_hints,
+    };
+    if before == 0 && rows_in(&kept) <= most {
+        return every_row(&kept);
     }
-    let hidden = util::plural(count - (most - 1), "line", "lines");
-    match keep {
-        Keep::First => {
-            let marker = util::truncate(&format!("… {hidden} more"), width);
-            texts.take(most - 1).chain([marker]).collect()
-        }
-        Keep::Last => {
-            let marker = util::truncate(&format!("… {hidden} before"), width);
-            std::iter::once(marker)
-                .chain(texts.skip(count - (most - 1)))
-                .collect()
-        }
+    match (most, keep) {
+        (0, _) => Vec::new(),
+        (1, Keep::First) => kept
+            .first()
+            .map(|line| start_of(line, 1, width))
+            .unwrap_or_default(),
+        (1, Keep::Last { .. }) => kept
+            .last()
+            .map(|line| start_of(line, 1, width))
+            .unwrap_or_default(),
+        (_, Keep::First) => first_lines(&kept, total, width, most),
+        (_, Keep::Last { .. }) => last_line(&kept, total, before, width, most),
     }
 }
 
@@ -608,16 +721,12 @@ mod tests {
             ]
         );
         let noise: String = (0..200).map(|n| format!("noise line {n}\n")).collect();
+        let last = Keep::Last { dropped_before: 0 };
         assert_eq!(
-            said_rows("", &noise, 40, 4, Keep::Last),
-            [
-                "… 197 lines before",
-                "noise line 197",
-                "noise line 198",
-                "noise line 199",
-            ]
+            said_rows("", &noise, 40, 4, last),
+            ["… 199 lines before", "noise line 199"]
         );
-        assert_eq!(said_rows("", &noise, 40, 1, Keep::Last), ["noise line 199"]);
+        assert_eq!(said_rows("", &noise, 40, 1, last), ["noise line 199"]);
         assert_eq!(
             said_rows("", &noise, 40, 0, Keep::First),
             Vec::<String>::new()
@@ -652,11 +761,106 @@ mod tests {
             ["·[31mred·  bell·"]
         );
         for width in 0..30 {
-            for row in said_rows("git: ", REFUSED, width, 6, Keep::Last) {
-                assert!(util::width(&row) <= width.max(1), "{width}: {row:?}");
-                assert!(!row.chars().any(char::is_control), "{row:?}");
+            for keep in [
+                Keep::First,
+                Keep::Last { dropped_before: 0 },
+                Keep::Last { dropped_before: 9 },
+            ] {
+                for most in 0..8 {
+                    let rows = said_rows("git: ", REFUSED, width, most, keep);
+                    assert!(rows.len() <= most, "{width} {most}: {rows:?}");
+                    for row in rows {
+                        assert!(util::width(&row) <= width.max(1), "{width}: {row:?}");
+                        assert!(!row.chars().any(char::is_control), "{row:?}");
+                    }
+                }
             }
         }
+    }
+
+    const LOCKED: &str = "fatal: Unable to create '/home/someone/projects/a-repository-with-a-long-name/.git/index.lock': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again. If it still fails, a git process\nmay have crashed in this repository earlier:\nremove the file manually to continue.\n";
+
+    #[test]
+    fn a_cut_keeps_the_first_lines_and_the_last_that_says_what_to_do() {
+        let rows = said_rows("", LOCKED, 76, 6, Keep::First);
+        assert_eq!(
+            rows,
+            [
+                "Unable to create",
+                "'/home/someone/projects/a-repository-with-a-long-name/.git/index.lock': File",
+                "exists.",
+                "Another git process seems to be running in this repository, e.g.",
+                "… 3 lines more",
+                "remove the file manually to continue.",
+            ]
+        );
+        assert_eq!(said_rows("", LOCKED, 160, 6, Keep::First).len(), 6);
+        assert_eq!(
+            said_rows("", LOCKED, 160, 6, Keep::First)[5],
+            "remove the file manually to continue.",
+            "it all fits: nothing is cut"
+        );
+        let checkout = "error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\n\tb.txt\n\tc.txt\n\td.txt\n\te.txt\nPlease commit your changes or stash them before you switch branches.\nAborting\n";
+        assert_eq!(
+            said_rows("", checkout, 100, 4, Keep::First),
+            [
+                "Your local changes to the following files would be overwritten by checkout:",
+                "  a.txt",
+                "… 5 lines more",
+                "Please commit your changes or stash them before you switch branches.",
+            ],
+            "a word alone is not what to do, and a listed name is not either"
+        );
+    }
+
+    #[test]
+    fn the_count_is_of_lines_not_rows_and_takes_in_the_hints_left_out() {
+        let merge = "error: Merging is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n";
+        assert_eq!(
+            said_rows("", merge, 30, 4, Keep::First),
+            [
+                "Merging is not possible…",
+                "… 2 lines more",
+                "Exiting because of an",
+                "unresolved conflict.",
+            ]
+        );
+        let words = "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii";
+        let wide: String = (1..=5)
+            .map(|n| format!("wide line {n} of 5: {words}\n"))
+            .collect();
+        for width in [30, 50, 70, 74] {
+            let rows = said_rows("", &wide, width, 4, Keep::Last { dropped_before: 0 });
+            assert_eq!(rows[0], "… 4 lines before", "{width}: {rows:?}");
+            assert!(rows[1].starts_with("wide line 5 of 5"), "{rows:?}");
+        }
+        assert_eq!(
+            said_rows("", &wide, 74, 4, Keep::Last { dropped_before: 0 }),
+            [
+                "… 4 lines before",
+                "wide line 5 of 5: aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee",
+                "ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii",
+            ]
+        );
+        let short: String = (1..=5).map(|n| format!("short line {n}\n")).collect();
+        for width in [36, 50, 74, 154] {
+            let dropped = Keep::Last {
+                dropped_before: 3001,
+            };
+            assert_eq!(
+                said_rows("", &short, width, 4, dropped),
+                ["… 3005 lines before", "short line 5"],
+                "{width}"
+            );
+        }
+        assert_eq!(
+            said_rows("", "one line\n", 40, 4, Keep::Last { dropped_before: 0 }),
+            ["one line"]
+        );
+        let huge = format!("{}\n", "x".repeat(400));
+        let rows = said_rows("", &huge, 40, 4, Keep::Last { dropped_before: 0 });
+        assert_eq!(rows.len(), 4);
+        assert!(rows[3].ends_with('…'), "{rows:?}");
     }
 
     #[test]
