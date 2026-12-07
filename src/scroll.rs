@@ -346,11 +346,8 @@ mod tests {
     }
 
     fn every_shape_of(count: u32) -> impl Iterator<Item = Vec<usize>> {
-        (0..3usize.pow(count)).map(move |shape| {
-            (0..count)
-                .map(|i| 1 + shape / 3usize.pow(i) % 3)
-                .collect()
-        })
+        (0..3usize.pow(count))
+            .map(move |shape| (0..count).map(|i| 1 + shape / 3usize.pow(i) % 3).collect())
     }
 
     #[test]
