@@ -672,6 +672,7 @@ mod tests {
             unread: None,
             cut: None,
             modes: crate::git::Modes::default(),
+            submodule: None,
         }
     }
 

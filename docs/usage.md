@@ -230,6 +230,12 @@ path it points at; codeMap never reads the file it leads to. A repository
 inside the worktree is listed as git lists it, `nested/`, and says it is a
 repository of its own.
 
+A changed submodule is one `M` row, listed when `git status` would list it,
+and says in place of the diff what changed inside it: `submodule · new
+commits`, `submodule · changed files` or `submodule · has files not tracked`.
+Status stages only the commit a submodule is on, and only when that commit
+changed; its files are staged or discarded inside the submodule itself.
+
 `l` and `h` scroll long lines sideways, `0` and `$` jump to the first column
 and to the end of the longest line on screen, and the top line says
 `columns 17–112`. The numbers stay where they are, and a muted `…` shows the

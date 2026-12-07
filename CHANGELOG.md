@@ -246,6 +246,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer splits it, and shows as `·` (#87).
 - A long file name in Status and on a folder's page in Files is cut one cell
   short, so it never runs into its count, as in `name with spaces.t… +1` (#87).
+- Status lists a submodule with only files not tracked in it, as `git status`
+  does. Every changed submodule is one `M` row whose right side says
+  `submodule · new commits`, `submodule · changed files` or
+  `submodule · has files not tracked`, in place of `Subproject commit` lines.
+  `space` stages a submodule only when it is on a new commit; otherwise, and
+  for `x`, the message line says the changes are inside the submodule (#87).
 
 ### Security
 

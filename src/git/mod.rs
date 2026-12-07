@@ -5,6 +5,7 @@ pub mod diff;
 pub mod graph;
 pub mod progress;
 pub mod refusal;
+pub mod submodule;
 pub mod tip;
 pub mod worktree;
 pub mod write;
@@ -484,6 +485,34 @@ impl<'a> IndexCopy<'a> {
         Ok(files)
     }
 
+    fn submodules(&self) -> Vec<submodule::Entry> {
+        let listed = self.git(&[
+            "config",
+            "-z",
+            "--blob",
+            ":.gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ]);
+        let paths = listed
+            .map(|out| submodule::paths_listed(&out))
+            .unwrap_or_default();
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut args = vec![
+            "--literal-pathspecs",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--",
+        ];
+        args.extend(paths.iter().map(String::as_str));
+        self.git(&args)
+            .map(|out| submodule::parse_status(&out))
+            .unwrap_or_default()
+    }
+
     fn untracked(&self) -> Result<Vec<String>, GitError> {
         let out = self.git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         Ok(out
@@ -546,6 +575,7 @@ pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     let mut unstaged = index.diff(UNSTAGED_DIFF)?;
     let conflicts = conflict::take_conflicts(&info.root, unmerged, &mut unstaged);
     staged.retain(|file| conflicts.iter().all(|c| c.path() != file.path));
+    submodule::mark(&mut staged, &mut unstaged, &index.submodules());
     for rel in index.untracked()? {
         unstaged.push(FileDiff {
             status: FileStatus::Untracked,

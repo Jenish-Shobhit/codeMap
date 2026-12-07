@@ -379,6 +379,10 @@ fn still_has_conflict_marks(root: &std::path::Path, rel: &str) -> bool {
         .is_ok_and(|head| conflict::has_conflict_marks(&String::from_utf8_lossy(&head.bytes)))
 }
 
+fn inside_the_submodule(verb: &str, path: &str) -> String {
+    format!("nothing to {verb} here: the changes are inside the submodule {path}")
+}
+
 impl App {
     fn after_write(&mut self, place: &Place, result: Result<String, GitError>) {
         self.reload_status();
@@ -400,6 +404,10 @@ impl App {
         }
         let root = self.root.clone();
         let staged = self.status.selected_is_staged();
+        if !staged && file.submodule.is_some_and(|inside| !inside.new_commits) {
+            self.message = Some(inside_the_submodule("stage", &file.path));
+            return;
+        }
         let result = match (staged, target) {
             (false, Target::File) => write::stage_file(&root, &file),
             (false, Target::Hunk(h)) => write::stage_hunk(&root, &file, h),
@@ -466,6 +474,10 @@ impl App {
         if self.status.selected_is_staged() {
             self.message =
                 Some("x discards only what is not staged · space unstages this first".into());
+            return;
+        }
+        if file.submodule.is_some() {
+            self.message = Some(inside_the_submodule("discard", &file.path));
             return;
         }
         let asked = match target {

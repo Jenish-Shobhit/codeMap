@@ -856,3 +856,57 @@ fn a_bare_repository_is_found_and_said_to_be_bare() {
     assert_eq!(inside.root, info.root);
     assert!(!git::discover(repo.path()).unwrap().bare);
 }
+
+#[test]
+fn a_submodule_says_what_changed_inside_it_and_shows_no_text() {
+    let repo = repo_with_submodules_in_each_state();
+    let status = status_of(repo.path());
+    let rows: Vec<(String, FileStatus, usize, Option<String>)> = status
+        .unstaged
+        .iter()
+        .map(|f| {
+            let said = f.submodule.map(|inside| inside.words());
+            (f.path.clone(), f.status, f.hunks.len(), said)
+        })
+        .collect();
+    let row = |path: &str, words: &str| {
+        (
+            path.to_string(),
+            FileStatus::Modified,
+            0,
+            Some(words.to_string()),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row("changedfiles", "submodule · changed files"),
+            row("newcommits", "submodule · new commits"),
+            row("untracked", "submodule · has files not tracked"),
+        ]
+    );
+    assert!(status.staged.is_empty());
+}
+
+#[test]
+fn a_staged_submodule_commit_says_new_commits_and_shows_no_text() {
+    let repo = repo_with_submodules_in_each_state();
+    git(repo.path(), &["add", "newcommits"]);
+    let status = status_of(repo.path());
+    let staged: Vec<(&str, usize, Option<String>)> = status
+        .staged
+        .iter()
+        .map(|f| {
+            (
+                f.path.as_str(),
+                f.hunks.len(),
+                f.submodule.map(|s| s.words()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        staged,
+        [("newcommits", 0, Some("submodule · new commits".to_string()))]
+    );
+    assert!(status.unstaged.iter().all(|f| f.path != "newcommits"));
+}

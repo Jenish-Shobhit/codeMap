@@ -59,7 +59,8 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
   never a folder, and a link, not its target. `x` is refused on a file in
-  conflict.
+  conflict. On a submodule `space` stages only the commit it is on now, and
+  only when that commit changed; `x` is refused.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent
   works; `n` runs `git switch -c` with the name you typed; `m` asks, then
   runs `git merge --no-edit`; `D` asks, counting the commits that would
@@ -201,6 +202,13 @@ commit names, a branch name with hidden characters dropped and numbers, and
 shows a commit as a branch name or a short commit name (fuzz target
 `conflicts`). A file in conflict is checked for conflict marks in its first
 4 MiB.
+
+What changed in a submodule comes from git alone: the submodule paths from
+`.gitmodules` as the index keeps it (`git config --blob :.gitmodules`, which
+follows no includes), then `git status --porcelain=v2 -z` on those paths. Of
+each record codeMap keeps the path and whether the submodule has new commits,
+changed files or files not tracked, and reads no file inside it (fuzz target
+`conflicts`).
 
 ### Customisations shows names, not secrets
 

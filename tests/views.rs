@@ -10494,6 +10494,7 @@ fn changed_file(path: &str) -> codemap::git::FileDiff {
         unread: None,
         cut: None,
         modes: codemap::git::Modes::default(),
+        submodule: None,
     }
 }
 
@@ -12938,4 +12939,56 @@ fn a_cut_name_always_leaves_a_cell_before_its_count() {
             }
         }
     }
+}
+
+#[test]
+fn a_submodule_row_says_its_state_and_space_stages_only_a_new_commit() {
+    let repo = repo_with_submodules_in_each_state();
+    let state = TempDir::new("submodule-state");
+    let mut app = app_at(repo.path(), &state, View::Status);
+    let frame = ui::buffer_text(&draw(&mut app, 100, 16));
+    for name in ["changedfiles", "newcommits", "untracked"] {
+        assert!(frame.contains(&format!(" M {name}")), "{frame}");
+    }
+    assert!(!frame.contains("clean"), "{frame}");
+    assert!(!frame.contains("Subproject"), "{frame}");
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        let frame = ui::buffer_text(&draw(&mut app, 100, 16));
+        let selected = app.status.selected().map(|f| f.path.clone()).unwrap();
+        let words = app.status.selected().and_then(|f| f.submodule).unwrap();
+        assert!(frame.contains(&words.words()), "{frame}");
+        key(&mut app, KeyCode::Char('x'));
+        let discard = app.message.take().unwrap_or_default();
+        key(&mut app, KeyCode::Char(' '));
+        let stage = app.message.take().unwrap_or_default();
+        said.push((selected, discard, stage));
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let inside = |verb: &str, name: &str| {
+        format!("nothing to {verb} here: the changes are inside the submodule {name}")
+    };
+    assert_eq!(
+        said,
+        [
+            (
+                "changedfiles".to_string(),
+                inside("discard", "changedfiles"),
+                inside("stage", "changedfiles")
+            ),
+            (
+                "newcommits".to_string(),
+                inside("discard", "newcommits"),
+                "staged newcommits".to_string()
+            ),
+            (
+                "untracked".to_string(),
+                inside("discard", "untracked"),
+                inside("stage", "untracked")
+            ),
+        ]
+    );
+    assert_eq!(app.confirm, None);
+    let staged = git(repo.path(), &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged, "newcommits\n");
 }

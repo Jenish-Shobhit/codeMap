@@ -655,6 +655,7 @@ mod tests {
             unread: None,
             cut: None,
             modes: git::Modes::default(),
+            submodule: None,
         }
     }
 
