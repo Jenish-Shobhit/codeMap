@@ -13470,3 +13470,82 @@ fn a_merge_commit_says_what_it_merged_and_what_its_diff_is_against() {
         format!(" merge of feature into {before_the_merge} · diff against the first parent");
     assert!(wide.contains(&whole), "{wide}");
 }
+
+fn row_with<'a>(frame: &'a str, needle: &str) -> &'a str {
+    frame
+        .lines()
+        .find(|row| row.contains(needle))
+        .unwrap_or_else(|| panic!("no row with {needle:?}\n{frame}"))
+}
+
+#[test]
+fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("worktrees-merge-state");
+    let mut app = loaded(git_options(&repo.main, &state, View::Worktrees, no_gh()));
+    select_worktree(&mut app, &repo.linked);
+    let t = text(&mut app);
+    let row = row_with(&t, "linkedb  ");
+    assert!(
+        row.contains("linkedb   merging other · 1 file in conflict"),
+        "{t}"
+    );
+    for needle in [
+        "merging other · 1 file in conflict",
+        "in conflict · 1",
+        "U f.txt",
+        "both changed",
+        "staged · 0",
+    ] {
+        assert!(t.contains(needle), "missing {needle:?}\n{t}");
+    }
+    assert!(!t.contains("nothing to commit"), "{t}");
+    assert!(row_with(&t, "main   ").contains("main   clean"), "{t}");
+    let theme = dracula();
+    assert_eq!(
+        colour_at(&mut app, "merging other · 1 file in conflict"),
+        Some(theme.conflict)
+    );
+    assert_eq!(colour_at(&mut app, "in conflict · 1"), Some(theme.conflict));
+    assert_eq!(colour_at(&mut app, "U f.txt"), Some(theme.conflict));
+
+    let at_80 = text_at(&mut app, 80, 24);
+    assert!(
+        row_with(&at_80, "linkedb  ").contains("linkedb   1 in conflict"),
+        "{at_80}"
+    );
+    let list_alone = text_at(&mut app, 60, 12);
+    assert!(
+        row_with(&list_alone, "linkedb  ").contains("merging other · 1 file in conflict"),
+        "{list_alone}"
+    );
+    let tiny = text_at(&mut app, 40, 8);
+    assert!(
+        row_with(&tiny, "linkedb  ").contains("merging · 1 in conflict"),
+        "{tiny}"
+    );
+    key(&mut app, KeyCode::Tab);
+    let details_alone = text_at(&mut app, 60, 12);
+    assert!(
+        details_alone.contains("merging other · 1 file in conflict"),
+        "{details_alone}"
+    );
+    assert!(!details_alone.contains("and 0 more"), "{details_alone}");
+    for (w, h, frame) in [(80, 24, &at_80), (60, 12, &list_alone), (40, 8, &tiny)] {
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= w, "{w}x{h}: {row:?}");
+        }
+    }
+
+    write(&repo.linked, "f.txt", "both\n");
+    git(&repo.linked, &["add", "f.txt"]);
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Char('r'));
+    let t = text(&mut app);
+    let row = row_with(&t, "linkedb  ");
+    assert!(
+        row.contains("linkedb   merging other · 1 file +1 −1"),
+        "{t}"
+    );
+    assert!(!row.contains("clean"), "a merge not yet committed\n{t}");
+}

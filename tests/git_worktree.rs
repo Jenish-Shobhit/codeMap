@@ -450,38 +450,6 @@ fn a_lock_reason_and_a_folder_name_come_as_git_keeps_them_not_quoted() {
     assert_eq!(odd_one.branch.as_deref(), Some("odd"));
 }
 
-struct StoppedMerge {
-    _tmp: TempDir,
-    main: std::path::PathBuf,
-    linked: std::path::PathBuf,
-}
-
-fn a_merge_stopped_in_a_linked_worktree() -> StoppedMerge {
-    let tmp = TempDir::new("worktree-merge");
-    let main = tmp.path().join("main");
-    let linked = tmp.path().join("linked");
-    std::fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q"]);
-    commits_as_test(&main);
-    commit_file(&main, "f.txt", "base\n", "base");
-    git(&main, &["switch", "-q", "-c", "other"]);
-    commit_file(&main, "f.txt", "theirs\n", "theirs");
-    git(&main, &["switch", "-q", "main"]);
-    commit_file(&main, "f.txt", "ours\n", "ours");
-    let place = linked.to_str().unwrap().to_string();
-    git(
-        &main,
-        &["worktree", "add", "-q", "-b", "linkedb", &place, "main"],
-    );
-    let merged = git_output(&linked, &["merge", "other"]);
-    assert!(!merged.status.success(), "the merge stops on f.txt");
-    StoppedMerge {
-        _tmp: tmp,
-        main,
-        linked,
-    }
-}
-
 #[test]
 fn a_worktree_in_the_middle_of_a_merge_counts_its_conflicts_and_says_what_is_under_way() {
     use codemap::git::conflict::Conflict;

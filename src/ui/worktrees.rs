@@ -477,7 +477,7 @@ fn change_rows(uncommitted: &Uncommitted, room: usize) -> Vec<Row<'_>> {
         rows.pop();
     }
     let listed = rows.iter().filter(|row| is_file(row)).count();
-    if room > 0 {
+    if room > 0 && listed < files {
         rows.push(Row::More(files - listed));
     }
     rows
@@ -729,6 +729,11 @@ mod tests {
             told(&change_rows(&merging(&[], &[]), 20)),
             ["staged · 0", "", "not staged · 0"],
             "no empty conflict group"
+        );
+        assert_eq!(
+            told(&change_rows(&merging(&["f.txt"], &[]), 3)),
+            ["in conflict · 1", "U f.txt"],
+            "every file is listed, so nothing is left to count"
         );
     }
 

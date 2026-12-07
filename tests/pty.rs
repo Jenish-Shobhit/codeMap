@@ -2576,3 +2576,31 @@ fn files_lists_a_folder_it_cannot_read_and_every_key_says_so() {
     quits_with_q(p);
     drop(guard);
 }
+
+#[test]
+fn the_real_worktrees_tab_says_a_linked_worktree_is_in_the_middle_of_a_merge() {
+    let repo = a_merge_stopped_in_a_linked_worktree();
+    let state = TempDir::new("pty-worktrees-merge-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.main.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "worktrees"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        140,
+        30,
+    );
+    wait_for_all(
+        &p,
+        &[
+            " worktrees · 2",
+            "      main   clean",
+            "      linkedb   merging other · 1 file in conflict",
+        ],
+    );
+    press(&mut p, b"j", "in conflict · 1");
+    let screen = wait_for_all(&p, &["U f.txt", "both changed"]);
+    assert!(!screen.contains("nothing to commit"), "{screen}");
+    press(&mut p, b"\r", "every tab now shows ");
+    press(&mut p, b"1", "merging other · 1 file in conflict");
+    quits_with_q(p);
+}
