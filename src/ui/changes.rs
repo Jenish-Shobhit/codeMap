@@ -15,6 +15,7 @@ use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, CRow, Focus, Scope};
 use crate::git::conflict::InConflict;
 use crate::git::{FileDiff, FileStatus};
+use crate::scroll::Lines;
 use crate::store::Comment;
 use crate::theme::Theme;
 use crate::util;
@@ -132,7 +133,7 @@ fn without_hunks(file: &FileDiff) -> (String, bool) {
     }
 }
 
-fn comment_lines(comment: &Comment, room: usize) -> Vec<String> {
+pub(crate) fn comment_lines(comment: &Comment, room: usize) -> Vec<String> {
     let lines = match comment.start == comment.end {
         true => format!("your comment on line {}", comment.end),
         false => format!("your comment on lines {}–{}", comment.start, comment.end),
@@ -238,18 +239,21 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     let cur = app.changes.row.min(rows.len().saturating_sub(1));
     let room = usize::from(area.height);
     let drafts = &app.drafts;
-    let top = diff::keep_in_view(app.changes.scroll, cur, room, |i| match rows[i] {
+    let mut lines = Lines::new(rows.len(), |i| match rows[i] {
         CRow::Hunk(_) => 1,
         CRow::Line(h, l) => painter.height(&f.path, &f.hunks[h], l),
         CRow::Comment(c) => drafts
             .get(c)
             .map_or(1, |c| comment_lines(c, comment_room).len()),
     });
+    let settled = lines.settle(app.changes.scroll, room);
+    let top = lines.keep_line_in_view(settled, cur, room);
+    let mut skip = top.row;
     let focused = app.changes.focus == Focus::Body;
     let selection = app.changes.anchor.map(|a| (a.min(cur), a.max(cur)));
     let bottom = area.y.saturating_add(area.height);
     let mut y = area.y;
-    for (i, row) in rows.iter().enumerate().skip(top) {
+    for (i, row) in rows.iter().enumerate().skip(top.line) {
         if y >= bottom {
             break;
         }
@@ -280,7 +284,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
                     cursor: is_cur,
                     selected: in_selection,
                 };
-                painter.code(buf, left, code, mark)
+                painter.code(buf, left, code, mark, std::mem::take(&mut skip))
             }
             CRow::Comment(ci) => match drafts.get(ci) {
                 Some(c) => draw_comment(buf, left, &comment_lines(c, comment_room), indent, bg, &t),
@@ -292,6 +296,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
     let (room, longest) = (painter.room(), painter.longest);
     drop(painter);
     app.sideways.seen(room, longest);
+    app.sideways.height = usize::from(area.height);
     app.changes.scroll = top;
 }
 

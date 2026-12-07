@@ -1,11 +1,11 @@
 mod blame;
 mod branches;
-mod changes;
+pub(crate) mod changes;
 mod code;
-mod commit_page;
+pub(crate) mod commit_page;
 mod custom;
 mod dialog;
-mod diff;
+pub(crate) mod diff;
 mod files;
 pub mod help;
 mod history;

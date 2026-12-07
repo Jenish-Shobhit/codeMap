@@ -159,6 +159,63 @@ impl<F: FnMut(usize) -> usize> Lines<F> {
             .min(At::line(line))
             .max(top)
     }
+
+    pub fn step(&mut self, top: At, cursor: usize, down: bool, room: usize) -> (At, usize) {
+        let Some(last) = self.count.checked_sub(1) else {
+            return (At::START, 0);
+        };
+        let cursor = cursor.min(last);
+        if room == 0 {
+            let next = match down {
+                true => (cursor + 1).min(last),
+                false => cursor.saturating_sub(1),
+            };
+            return (top, next);
+        }
+        let top = self.within(top);
+        match down {
+            true => {
+                let end = At {
+                    line: cursor,
+                    row: self.rows(cursor) - 1,
+                };
+                if cursor >= top.line && self.rows_down_to(top, end, room) > room {
+                    (self.moved(top, 1), cursor)
+                } else if cursor < last {
+                    (self.keep_line_in_view(top, cursor + 1, room), cursor + 1)
+                } else {
+                    (top, cursor)
+                }
+            }
+            false => {
+                if top.line == cursor && top.row > 0 {
+                    return (self.moved(top, -1), cursor);
+                }
+                let Some(above) = cursor.checked_sub(1) else {
+                    return (top, cursor);
+                };
+                match above < top.line {
+                    true => {
+                        let row = self.rows(above).saturating_sub(room);
+                        (At { line: above, row }, above)
+                    }
+                    false => (top, above),
+                }
+            }
+        }
+    }
+
+    pub fn steps(&mut self, top: At, cursor: usize, by: i64, room: usize) -> (At, usize) {
+        let mut at = (top, cursor);
+        for _ in 0..by.unsigned_abs() {
+            let next = self.step(at.0, at.1, by > 0, room);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
+        at
+    }
 }
 
 #[cfg(test)]
@@ -228,5 +285,35 @@ mod tests {
         assert_eq!(text.keep_line_in_view(at(2, 2), 2, 3), at(2, 2));
         assert_eq!(text.keep_line_in_view(at(3, 0), 1, 3), at(1, 0));
         assert_eq!(text.rows_down_to(at(2, 1), at(4, 0), 99), 5);
+    }
+
+    #[test]
+    fn a_cursor_reads_a_line_taller_than_the_pane_row_by_row() {
+        let heights = [1, 6, 1, 1];
+        let mut text = lines(&heights);
+        let room = 3;
+        let down = |text: &mut Lines<_>, now: (At, usize)| text.step(now.0, now.1, true, room);
+        let mut now = (At::START, 0);
+        now = down(&mut text, now);
+        assert_eq!(now, (at(1, 0), 1), "the tall line starts at the top");
+        for row in 1..=3 {
+            now = down(&mut text, now);
+            assert_eq!(now, (at(1, row), 1), "its hidden rows come up one by one");
+        }
+        now = down(&mut text, now);
+        assert_eq!(now, (at(1, 4), 2), "then the cursor moves on");
+        now = text.step(now.0, now.1, false, room);
+        assert_eq!(now, (at(1, 4), 1));
+        now = text.steps(now.0, now.1, -9, room);
+        assert_eq!(now, (At::START, 0));
+        now = text.step(now.0, 3, false, room);
+        assert_eq!(now, (At::START, 2), "a cursor already in view moves alone");
+        assert_eq!(text.step(at(2, 0), 2, false, room), (at(1, 3), 1));
+        assert_eq!(
+            text.steps(At::START, 0, 2, 0),
+            (At::START, 2),
+            "never drawn"
+        );
+        assert_eq!(text.steps(at(2, 0), 3, 5, room), (at(2, 0), 3));
     }
 }

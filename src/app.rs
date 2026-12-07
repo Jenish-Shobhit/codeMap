@@ -20,12 +20,15 @@ use crate::git::{self, graph, Commit, FileCommit, FileDiff, GraphRow, LineKind, 
 use crate::herdr::{Client, PluginContext};
 use crate::history::{FileHistory, Find};
 use crate::paint::Paint;
+use crate::scroll::{At, Lines};
 use crate::settings::Settings;
 use crate::sideways::Sideways;
 use crate::status::StatusState;
 use crate::store::{Comment, PaneState, Reviews, Store};
 use crate::syntax::Span;
 use crate::theme::Theme;
+use crate::ui::changes::comment_lines;
+use crate::ui::diff::Heights;
 use crate::util;
 use crate::worktrees::{Listing, WorktreesState};
 
@@ -284,7 +287,7 @@ pub enum Focus {
 pub struct ChangesState {
     pub file: usize,
     pub row: usize,
-    pub scroll: usize,
+    pub scroll: At,
     pub anchor: Option<usize>,
     pub focus: Focus,
     pub list_scroll: usize,
@@ -303,7 +306,7 @@ pub struct HistoryState {
     pub error: Option<String>,
     pub detail: Option<(String, Vec<FileDiff>)>,
     pub show_diff: bool,
-    pub diff_scroll: usize,
+    pub diff_scroll: At,
     pub loading_detail: bool,
     pub unreadable_detail: Option<String>,
     pub reach: Reach,
@@ -1046,19 +1049,43 @@ impl App {
         })
     }
 
-    pub fn changes_move(&mut self, delta: i32) {
-        let n = self.change_rows(self.changes.file).len();
-        if n == 0 {
+    pub fn changes_move(&mut self, by: i64) {
+        let rows = self.change_rows(self.changes.file);
+        let Some(f) = self.diffs.get(self.changes.file) else {
             return;
-        }
-        self.changes.row = (self.changes.row as i32 + delta).clamp(0, n as i32 - 1) as usize;
+        };
+        let comment_room = self.sideways.room;
+        let drafts = &self.drafts;
+        let mut heights = Heights::new(&self.paint, &self.sideways);
+        let mut lines = Lines::new(rows.len(), |i| match rows[i] {
+            CRow::Hunk(_) => 1,
+            CRow::Line(h, l) => heights.of(&f.path, &f.hunks[h], l),
+            CRow::Comment(c) => drafts
+                .get(c)
+                .map_or(1, |c| comment_lines(c, comment_room).len()),
+        });
+        let room = self.sideways.height;
+        let (top, row) = lines.steps(self.changes.scroll, self.changes.row, by, room);
+        self.changes.scroll = top;
+        self.changes.row = row;
+    }
+
+    pub fn changes_to_the_start(&mut self) {
+        self.changes.row = 0;
+        self.changes.scroll = At::START;
+    }
+
+    pub fn changes_to_the_end(&mut self) {
+        let rows = self.change_rows(self.changes.file).len();
+        self.changes.row = rows.saturating_sub(1);
+        self.changes.scroll = At::END;
     }
 
     pub fn select_file(&mut self, i: usize) {
         if i < self.diffs.len() {
             self.changes.file = i;
             self.changes.row = 0;
-            self.changes.scroll = 0;
+            self.changes.scroll = At::START;
             self.changes.anchor = None;
         }
     }
@@ -1141,7 +1168,10 @@ impl App {
             hunk_rows.iter().rev().find(|&&r| r < cur).copied()
         };
         match target {
-            Some(r) => self.changes.row = r,
+            Some(r) => {
+                self.changes.row = r;
+                self.changes.scroll = At::line(r);
+            }
             None => {
                 if delta > 0 && self.changes.file + 1 < self.diffs.len() {
                     self.select_file(self.changes.file + 1);
@@ -1152,6 +1182,7 @@ impl App {
                         .iter()
                         .rposition(|r| matches!(r, CRow::Hunk(_)))
                         .unwrap_or(0);
+                    self.changes.scroll = At::line(self.changes.row);
                 }
             }
         }
@@ -1359,7 +1390,7 @@ impl App {
         };
         let sha = c.sha.clone();
         shown.show_diff = true;
-        shown.diff_scroll = 0;
+        shown.diff_scroll = At::START;
         shown.file = 0;
         shown.on_message = false;
         shown.focus = Focus::Rail;

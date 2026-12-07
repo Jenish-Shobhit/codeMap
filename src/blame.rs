@@ -4,6 +4,7 @@ use crate::git::blame::{self, BlameCommit, BlameLine, BlameRead, Blamed};
 use crate::git::{self, FileDiff};
 use crate::history::{HistoryFile, NoFile};
 use crate::reading::Reading;
+use crate::scroll::At;
 use crate::syntax::Span;
 use crate::util;
 
@@ -76,7 +77,7 @@ pub struct Marked {
 pub struct LineDiff {
     pub sha: String,
     pub files: Option<Vec<FileDiff>>,
-    pub scroll: usize,
+    pub scroll: At,
     pub marked: Marked,
     pub landed: bool,
 }
@@ -328,7 +329,7 @@ impl App {
         page.diff = Some(LineDiff {
             sha: sha.clone(),
             files: None,
-            scroll: 0,
+            scroll: At::START,
             marked: Marked { path, line },
             landed: false,
         });

@@ -1097,7 +1097,10 @@ fn files_preview_scrolls_and_escape_returns_to_the_tree() {
     );
     key(&mut app, KeyCode::Char('G'));
     let bottom = last_row_of_body(&mut app);
-    assert!(bottom.trim_start().starts_with("102 "), "G ends on the last line: {bottom}");
+    assert!(
+        bottom.trim_start().starts_with("102 "),
+        "G ends on the last line: {bottom}"
+    );
     assert!(app.files.preview_scroll > 9);
     assert_eq!(key(&mut app, KeyCode::Esc), Action::Redraw);
     assert_eq!(app.files.focus, Focus::Rail);

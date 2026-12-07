@@ -8,6 +8,7 @@ use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
 use crate::sideways::Moved;
+use crate::ui::diff::{Heights, Rows};
 use crate::util;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -460,9 +461,6 @@ fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
         }
         DiffKey::NotSideways => {}
     }
-    let Some(diff) = app.blame.as_mut().and_then(|page| page.diff.as_mut()) else {
-        return Action::None;
-    };
     let rows = match key.code {
         KeyCode::Char(' ') => 30,
         _ => match moved_by(key) {
@@ -470,7 +468,13 @@ fn blame_diff_key(app: &mut App, key: KeyEvent) -> Action {
             None => return Action::None,
         },
     };
-    diff.scroll = (diff.scroll as i64).saturating_add(rows).max(0) as usize;
+    let Some(diff) = app.blame.as_mut().and_then(|page| page.diff.as_mut()) else {
+        return Action::None;
+    };
+    if let Some(files) = diff.files.as_deref() {
+        let mut heights = Heights::new(&app.paint, &app.sideways);
+        diff.scroll = Rows::new(files, files.len() > 1).moved(diff.scroll, rows, &mut heights);
+    }
     Action::Redraw
 }
 
@@ -793,15 +797,12 @@ fn status_move_key(app: &mut App, key: KeyEvent) -> Action {
         match key.code {
             KeyCode::Char(']') => app.status.next_hunk(1),
             KeyCode::Char('[') => app.status.next_hunk(-1),
-            KeyCode::Char('d') if ctrl => app.status.scroll_by(15),
-            KeyCode::Char('u') if ctrl => app.status.scroll_by(-15),
-            KeyCode::Up | KeyCode::Char('k') => app.status.scroll_by(-1),
-            KeyCode::Down | KeyCode::Char('j') => app.status.scroll_by(1),
-            KeyCode::PageDown => app.status.scroll_by(30),
-            KeyCode::PageUp => app.status.scroll_by(-30),
-            KeyCode::Char('g') | KeyCode::Home => app.status.scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => app.status.scroll_by(i32::MAX / 2),
-            _ => return Action::None,
+            _ => match moved_by(key) {
+                Some(i64::MIN) => app.status.to_the_start(),
+                Some(i64::MAX) => app.status.to_the_end(),
+                Some(rows) => app.status_scroll(rows),
+                None => return Action::None,
+            },
         }
         return Action::Redraw;
     }
@@ -875,8 +876,8 @@ fn changes_key(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Down | KeyCode::Char('j') => app.changes_move(1),
         KeyCode::PageDown => app.changes_move(30),
         KeyCode::PageUp => app.changes_move(-30),
-        KeyCode::Char('g') | KeyCode::Home => app.changes.row = 0,
-        KeyCode::Char('G') | KeyCode::End => app.changes_move(i32::MAX / 2),
+        KeyCode::Char('g') | KeyCode::Home => app.changes_to_the_start(),
+        KeyCode::Char('G') | KeyCode::End => app.changes_to_the_end(),
         KeyCode::Char(']') => app.next_hunk(1),
         KeyCode::Char('[') => app.next_hunk(-1),
         KeyCode::Char('}') => app.next_file(1),
@@ -980,22 +981,17 @@ fn history_key(app: &mut App, key: KeyEvent) -> Action {
             DiffKey::NotSideways => {}
         }
     }
-    let shown = app.shown_history_mut();
-    if shown.show_diff {
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
-                shown.diff_scroll = shown.diff_scroll.saturating_sub(1)
+    if app.shown_history().show_diff {
+        let rows = match key.code {
+            KeyCode::Char(' ') => Some(30),
+            _ => moved_by(key),
+        };
+        match (key.code, rows) {
+            (KeyCode::Backspace | KeyCode::Left | KeyCode::Enter, _) => {
+                app.shown_history_mut().show_diff = false
             }
-            KeyCode::Down | KeyCode::Char('j') => shown.diff_scroll += 1,
-            KeyCode::Char('d') if ctrl => shown.diff_scroll += 15,
-            KeyCode::Char('u') if ctrl => shown.diff_scroll = shown.diff_scroll.saturating_sub(15),
-            KeyCode::PageDown | KeyCode::Char(' ') => shown.diff_scroll += 30,
-            KeyCode::PageUp => shown.diff_scroll = shown.diff_scroll.saturating_sub(30),
-            KeyCode::Char('g') | KeyCode::Home => shown.diff_scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => shown.diff_scroll = i32::MAX as usize,
-            KeyCode::Backspace | KeyCode::Left => shown.show_diff = false,
-            KeyCode::Enter => shown.show_diff = false,
-            _ => return Action::None,
+            (_, Some(rows)) => app.shown_diff_scroll(rows),
+            (_, None) => return Action::None,
         }
         return Action::Redraw;
     }

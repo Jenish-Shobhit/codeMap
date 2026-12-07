@@ -7,6 +7,7 @@ pub struct Sideways {
     pub wraps: bool,
     pub room: usize,
     pub longest: usize,
+    pub height: usize,
     owner: String,
 }
 

@@ -10,6 +10,7 @@ use super::text::{self, Fit};
 use super::{bold, put, style, Areas, Line};
 use crate::app::{App, Focus};
 use crate::git::{Commit, FileDiff};
+use crate::scroll::{At, Lines};
 use crate::theme::Theme;
 use crate::util;
 
@@ -44,7 +45,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
 }
 
 struct Drawn {
-    top: usize,
+    top: At,
     seen: Option<(usize, usize)>,
 }
 
@@ -81,8 +82,11 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
         Focus::Rail => bold(style(t.text, t.body)),
     };
     if chosen.message {
-        let top = message(buf, body, commit, app.history.diff_scroll, look, &t);
-        return Some(Drawn { top, seen: None });
+        let (top, width) = message(buf, body, commit, app.history.diff_scroll, look, &t);
+        return Some(Drawn {
+            top,
+            seen: Some((width, 0)),
+        });
     }
     let Some(files) = files else {
         put(
@@ -117,7 +121,7 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
     );
     let rows = diff::Rows::new(std::slice::from_ref(file), false);
     let scroll = rows.top_in(app.history.diff_scroll, area.height, &mut painter);
-    let hunk = rows.hunk_at(scroll).map_or(1, |(_, h)| h + 1);
+    let hunk = rows.hunk_at(scroll.line).map_or(1, |(_, h)| h + 1);
     let right = diff::facts_at_the_right(
         app.sideways.place(),
         diff::hunk_of(hunk, file.hunks.len(), &t),
@@ -146,14 +150,30 @@ fn message_title(c: &Commit, look: ratatui::style::Style, t: &Theme, bg: Color) 
         .push(format!(" · {lines}"), style(t.muted, bg))
 }
 
+pub fn message_rows(line: &str, width: usize) -> usize {
+    match width {
+        0 => 1,
+        width => text::wrap_ranges(&parts::shown_text(line), width)
+            .len()
+            .max(1),
+    }
+}
+
+pub fn message_lines<'a>(
+    lines: &'a [&'a str],
+    width: usize,
+) -> Lines<impl FnMut(usize) -> usize + 'a> {
+    Lines::new(lines.len(), move |i| message_rows(lines[i], width))
+}
+
 fn message(
     buf: &mut Buffer,
     body: Rect,
     c: &Commit,
-    wanted: usize,
+    wanted: At,
     look: ratatui::style::Style,
     t: &Theme,
-) -> usize {
+) -> (At, usize) {
     message_title(c, look, t, t.body).draw(buf, body.x, body.y, body.width);
     let area = diff::below(body, 2);
     let width = usize::from(area.width);
@@ -164,19 +184,20 @@ fn message(
     };
     let lines: Vec<&str> = c.message_lines().collect();
     let room = usize::from(area.height);
-    let top = diff::pane_top(lines.len(), wanted, room, |i| rows_of(lines[i]).len());
+    let top = message_lines(&lines, width).settle(wanted, room);
     let bottom = area.y.saturating_add(area.height);
     let mut y = area.y;
-    for line in lines.iter().skip(top) {
-        for row in rows_of(line) {
+    let mut skip = top.row;
+    for line in lines.iter().skip(top.line) {
+        for row in rows_of(line).into_iter().skip(std::mem::take(&mut skip)) {
             if y >= bottom {
-                return top;
+                return (top, width);
             }
             code::draw(buf, Rect::new(area.x, y, area.width, 1), &row, t, t.body);
             y += 1;
         }
     }
-    top
+    (top, width)
 }
 
 fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {

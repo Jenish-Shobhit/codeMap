@@ -10,6 +10,7 @@ use crate::git::graph::{self, Fit, Glyph, Mark, Reach, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
 use crate::paint::Paint;
+use crate::scroll::At;
 use crate::sideways::Sideways;
 use crate::syntax::Kind;
 use crate::theme::Theme;
@@ -469,7 +470,7 @@ fn side_diff(buf: &mut Buffer, area: Rect, file: &FileDiff, t: &Theme, paint: &R
     let digits = diff::digits_of([file]);
     let still = Sideways::default();
     let mut painter = Painter::new(t, paint.borrow_mut(), digits, &still, area.width);
-    diff::one_file(buf, area, file, 0, &mut painter);
+    diff::one_file(buf, area, file, At::START, &mut painter);
 }
 
 fn side(
