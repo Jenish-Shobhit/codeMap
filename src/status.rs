@@ -1,5 +1,5 @@
 use crate::app::{App, Focus, Location};
-use crate::ask::Ask;
+use crate::ask::{Ask, Question};
 use crate::commit::EMPTY_SUBJECT;
 use crate::contents;
 use crate::git::conflict::{self, InConflict};
@@ -89,17 +89,16 @@ fn changed_lines(hunks: &[Hunk]) -> String {
     util::plural(lines, "changed line", "changed lines")
 }
 
-fn kind_question(path: &str, change: KindChange) -> String {
+fn kind_question(path: &str, change: KindChange) -> Question {
     let (was, now) = (change.was.noun(), change.now.noun());
-    match change.now {
+    let after = match change.now {
         Kind::File => {
-            format!(
-                "{path} is a file now. Discard it and bring the {was} back? Its text will be lost."
-            )
+            format!(" is a file now. Discard it and bring the {was} back? Its text will be lost.")
         }
-        Kind::Link => format!("{path} is a link now. Discard the link and bring the {was} back?"),
-        Kind::Submodule => format!("{path} is a {now} now. Discard it and bring the {was} back?"),
-    }
+        Kind::Link => format!(" is a link now. Discard the link and bring the {was} back?"),
+        Kind::Submodule => format!(" is a {now} now. Discard it and bring the {was} back?"),
+    };
+    Question::naming("", path, after)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,23 +108,29 @@ pub enum Discard {
 }
 
 impl Discard {
-    pub fn question(&self) -> String {
+    pub fn question(&self) -> Question {
         match self {
-            Discard::Hunk(file, at) => format!(
-                "discard {} in {} (hunk {} of {})?",
-                changed_lines(&file.hunks[*at..=*at]),
-                file.path,
-                at + 1,
-                file.hunks.len()
+            Discard::Hunk(file, at) => Question::naming(
+                format!("discard {} in ", changed_lines(&file.hunks[*at..=*at])),
+                &file.path,
+                format!(" (hunk {} of {})?", at + 1, file.hunks.len()),
             ),
             Discard::File(file) => match (file.status, file.kind_change()) {
                 (_, Some(change)) => kind_question(&file.path, change),
                 (FileStatus::Untracked, _) => {
-                    format!("delete the untracked file {}?", file.path)
+                    Question::naming("delete the untracked file ", &file.path, "?")
                 }
-                (FileStatus::Deleted, _) => format!("discard the deletion of {}?", file.path),
-                _ if file.hunks.is_empty() => format!("discard the changes to {}?", file.path),
-                _ => format!("discard {} in {}?", changed_lines(&file.hunks), file.path),
+                (FileStatus::Deleted, _) => {
+                    Question::naming("discard the deletion of ", &file.path, "?")
+                }
+                _ if file.hunks.is_empty() => {
+                    Question::naming("discard the changes to ", &file.path, "?")
+                }
+                _ => Question::naming(
+                    format!("discard {} in ", changed_lines(&file.hunks)),
+                    &file.path,
+                    "?",
+                ),
             },
         }
     }

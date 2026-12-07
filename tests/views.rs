@@ -15621,3 +15621,591 @@ fn the_keys_box_of_long_details_is_exact_in_the_list_and_in_the_details() {
         });
     }
 }
+
+fn box_titled(buf: &ratatui::buffer::Buffer, title: &str) -> Option<Vec<String>> {
+    let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+    let (w, h) = (buf.area.width, buf.area.height);
+    let opened = format!("─ {}", title.chars().take(4).collect::<String>());
+    let (left, top) = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .find(|&(x, y)| at(x, y) == "╭" && row_from(buf, x + 1, y).starts_with(&opened))?;
+    let right = (left + 1..w).find(|&x| at(x, top) == "╮")?;
+    let bottom = (top + 1..h).find(|&y| at(left, y) == "╰")?;
+    let rows = (top + 1..bottom)
+        .map(|y| {
+            let mut row = String::new();
+            let mut skip = 0;
+            for x in left + 1..right {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let symbol = at(x, y);
+                skip = codemap::util::width(&symbol).saturating_sub(1);
+                row.push_str(&symbol);
+            }
+            row
+        })
+        .collect();
+    Some(rows)
+}
+
+fn written(rows: &[String]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row.trim().to_string())
+        .filter(|row| !row.is_empty())
+        .collect()
+}
+
+fn ends_with_one_of(rows: &[String], forms: &[Vec<String>]) -> bool {
+    forms.iter().any(|form| rows.ends_with(form))
+}
+
+fn answer_forms(asked: &codemap::ask::Ask) -> Vec<Vec<String>> {
+    let (verb, short) = (asked.verb(), asked.short_verb());
+    vec![
+        vec![format!("y {verb} · any other key keeps")],
+        vec![format!("y {verb} · other keys keep")],
+        vec![format!("y {verb}"), "other keys keep".to_string()],
+        vec![format!("y {short}"), "other keys keep".to_string()],
+    ]
+}
+
+fn words_of(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_string).collect()
+}
+
+fn no_word_is_cut_without_a_mark(rows: &[String], said: &[String], what: &str) {
+    let known: std::collections::HashSet<String> = said.iter().flat_map(|s| words_of(s)).collect();
+    for row in rows {
+        for word in row.split_whitespace() {
+            assert!(
+                word.contains('…') || known.contains(word),
+                "{what}: {word:?} is cut without … in {row:?}\n{rows:#?}"
+            );
+        }
+    }
+}
+
+const BOX_WIDTHS: [u16; 14] = [20, 24, 28, 32, 36, 40, 44, 50, 56, 60, 69, 70, 76, 80];
+const BOX_HEIGHTS: [u16; 7] = [6, 7, 8, 9, 10, 11, 12];
+
+fn a_kind_change(path: &str, was: u32, now: u32) -> codemap::git::FileDiff {
+    codemap::git::FileDiff {
+        status: codemap::git::FileStatus::KindChanged,
+        modes: codemap::git::diff::Modes {
+            old: Some(was),
+            new: Some(now),
+        },
+        ..codemap::git::diff::unchanged(path)
+    }
+}
+
+fn every_kind_of_question() -> Vec<codemap::ask::Ask> {
+    use codemap::ask::{Ask, Opening};
+    use codemap::git::branch::Deletion;
+    use codemap::git::diff::{LINK, PLAIN_FILE};
+    use codemap::status::Discard;
+    let untracked = |path: &str| codemap::git::FileDiff {
+        status: codemap::git::FileStatus::Untracked,
+        ..codemap::git::diff::unchanged(path)
+    };
+    let two_hunks = codemap::git::diff::parse(
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -10,2 +10,2 @@\n-d\n+e\n f\n",
+    )
+    .remove(0);
+    let deleting = |branch: &str, only_here| {
+        Ask::Delete(Deletion {
+            branch: branch.into(),
+            tip: "a384f27".into(),
+            only_here,
+        })
+    };
+    let opening = |name: &str, folder| {
+        Ask::Open(Opening {
+            path: std::path::PathBuf::from(format!("/repo/{name}")),
+            name: name.into(),
+            folder,
+        })
+    };
+    vec![
+        Ask::Discard(Discard::File(untracked("ren-new"))),
+        Ask::Discard(Discard::File(untracked("notes/today.md"))),
+        Ask::Discard(Discard::File(a_kind_change("l2f", LINK, PLAIN_FILE))),
+        Ask::Discard(Discard::File(a_kind_change("f2l.txt", PLAIN_FILE, LINK))),
+        Ask::Discard(Discard::File(two_hunks.clone())),
+        Ask::Discard(Discard::Hunk(two_hunks, 1)),
+        Ask::Discard(Discard::File(codemap::git::FileDiff {
+            status: codemap::git::FileStatus::Deleted,
+            ..codemap::git::diff::unchanged("gone.py")
+        })),
+        Ask::Resolve(codemap::git::conflict::InConflict {
+            file: codemap::git::diff::unchanged("f.txt"),
+            conflict: codemap::git::conflict::Conflict::BothChanged,
+            in_folder: false,
+        }),
+        Ask::Switch {
+            branch: "feat/x".into(),
+        },
+        Ask::Merge {
+            branch: "feat/x".into(),
+            into: "main".into(),
+            agent_working: true,
+        },
+        Ask::Merge {
+            branch: "side".into(),
+            into: "main".into(),
+            agent_working: false,
+        },
+        deleting("side", 1),
+        deleting("feat/x", 12),
+        deleting("old", 0),
+        opening("run.sh", false),
+        opening("Tool.app", true),
+    ]
+}
+
+fn everything_a_box_says(asked: &codemap::ask::Ask) -> Vec<String> {
+    let mut said = vec![asked.question().to_string()];
+    said.extend(asked.cautions());
+    said.extend(answer_forms(asked).into_iter().flatten());
+    said
+}
+
+#[test]
+fn every_question_box_keeps_its_answer_line_whole_at_every_size() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    for asked in every_kind_of_question() {
+        let name = asked.question().name.clone();
+        let file = name.rsplit('/').next().unwrap_or(&name).to_string();
+        let said = everything_a_box_says(&asked);
+        for w in BOX_WIDTHS {
+            for h in BOX_HEIGHTS {
+                app.confirm = Some(asked.clone());
+                let buf = draw(&mut app, w, h);
+                let what = format!("{w}x{h} {}", asked.question());
+                let rows = box_titled(&buf, asked.title())
+                    .unwrap_or_else(|| panic!("{what}: no box\n{}", ui::buffer_text(&buf)));
+                let shown = written(&rows);
+                assert!(
+                    ends_with_one_of(&shown, &answer_forms(&asked)),
+                    "{what}: the answer line is not whole at the foot\n{shown:#?}"
+                );
+                no_word_is_cut_without_a_mark(&shown, &said, &what);
+                assert!(
+                    shown.iter().any(|row| row.contains(&file)),
+                    "{what}: the name {file} is not shown\n{shown:#?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_question_box_shows_everything_it_says_from_forty_by_ten() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    for asked in every_kind_of_question() {
+        let mut whole = words_of(&asked.question().to_string());
+        whole.extend(asked.caution().map(|c| words_of(&c)).unwrap_or_default());
+        for (w, h) in [(40u16, 10u16), (60, 10), (69, 9), (40, 12), (80, 12)] {
+            app.confirm = Some(asked.clone());
+            let shown = written(&box_titled(&draw(&mut app, w, h), asked.title()).unwrap());
+            let words: Vec<String> = shown.iter().flat_map(|row| words_of(row)).collect();
+            assert!(
+                words.starts_with(&whole),
+                "{w}x{h}: the question and its caution are not whole\n{shown:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_untracked_question_of_the_issue_is_whole_at_forty_and_sixty_nine_by_eight() {
+    use codemap::ask::Ask;
+    use codemap::status::Discard;
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    let asked = Ask::Discard(Discard::File(codemap::git::FileDiff {
+        status: codemap::git::FileStatus::Untracked,
+        ..codemap::git::diff::unchanged("ren-new")
+    }));
+    for (w, h) in [(40u16, 8u16), (69, 8), (40, 10), (40, 12)] {
+        app.confirm = Some(asked.clone());
+        let shown = written(&box_titled(&draw(&mut app, w, h), "discard").unwrap());
+        assert_eq!(
+            shown,
+            [
+                "delete the untracked file ren-new?",
+                "this cannot be undone",
+                "y deletes · any other key keeps"
+            ],
+            "{w}x{h}"
+        );
+    }
+}
+
+#[test]
+fn a_long_path_in_a_question_keeps_its_name_and_loses_its_start() {
+    use codemap::ask::Ask;
+    use codemap::status::Discard;
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    let path = format!("{}/notes.md", "deep/".repeat(20).trim_end_matches('/'));
+    app.confirm = Some(Ask::Discard(Discard::File(codemap::git::FileDiff {
+        status: codemap::git::FileStatus::Untracked,
+        ..codemap::git::diff::unchanged(&path)
+    })));
+    for w in BOX_WIDTHS {
+        for h in BOX_HEIGHTS {
+            let shown = written(&box_titled(&draw(&mut app, w, h), "discard").unwrap());
+            assert!(
+                shown.iter().any(|row| row.contains("…/notes.md?")),
+                "{w}x{h}\n{shown:#?}"
+            );
+        }
+    }
+}
+
+fn commit_key_forms(enter: &str, tab: &str) -> Vec<Vec<String>> {
+    let (enter, tab) = (format!("enter {enter}"), format!("tab {tab}"));
+    let keep = "esc close, keeps the draft";
+    vec![
+        vec![format!("{enter}   {tab}   ctrl u clear   {keep}")],
+        vec![format!("{enter}   {tab}   ctrl u clear"), keep.to_string()],
+        vec![format!("{enter}   {tab}   ctrl u clear   esc close")],
+        vec![
+            format!("{enter}   {tab}"),
+            "ctrl u clear   esc close".to_string(),
+        ],
+        vec![format!("{enter}   esc close")],
+        vec![enter, "esc close".to_string()],
+    ]
+}
+
+#[test]
+fn the_commit_box_keeps_its_keys_and_the_end_of_what_is_typed_at_every_size() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: a subject that ends here");
+    for (field, enter, tab, end) in [
+        ("subject", "commit", "body", "here█"),
+        ("body", "new line", "subject", "last█"),
+    ] {
+        if field == "body" {
+            key(&mut app, KeyCode::Tab);
+            for line in [
+                "one", "two", "three", "four", "five", "six", "seven", "the last",
+            ] {
+                chars(&mut app, line);
+                if line != "the last" {
+                    key(&mut app, KeyCode::Enter);
+                }
+            }
+        }
+        for w in BOX_WIDTHS {
+            for h in BOX_HEIGHTS {
+                let buf = draw(&mut app, w, h);
+                let shown = written(
+                    &box_titled(&buf, "commit")
+                        .unwrap_or_else(|| panic!("{w}x{h}\n{}", ui::buffer_text(&buf))),
+                );
+                assert!(
+                    ends_with_one_of(&shown, &commit_key_forms(enter, tab)),
+                    "{w}x{h} in the {field}: the keys are not whole at the foot\n{shown:#?}"
+                );
+                assert!(
+                    shown.iter().any(|row| row.ends_with(end)),
+                    "{w}x{h}: the end of the {field} is not shown\n{shown:#?}"
+                );
+            }
+        }
+    }
+}
+
+fn counted_before(shown: &[String]) -> usize {
+    shown
+        .iter()
+        .find_map(|row| {
+            row.strip_prefix("… ")
+                .filter(|_| row.ends_with(" before"))
+                .and_then(|rest| rest.split(' ').next())
+                .and_then(|n| n.parse::<usize>().ok())
+        })
+        .unwrap_or(0)
+}
+
+fn numbered_lines_begun(shown: &[String]) -> Vec<usize> {
+    shown
+        .iter()
+        .filter_map(|row| row.strip_prefix('L'))
+        .filter_map(|rest| {
+            rest.split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|n| n.parse().ok())
+        })
+        .collect()
+}
+
+fn hook_said(lines: usize) -> String {
+    (1..=lines).map(|n| format!("L{n}\n")).collect()
+}
+
+#[test]
+fn a_refused_commit_shows_as_many_last_lines_of_the_hook_as_the_box_has_rows_for() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: subject");
+    for lines in [1usize, 4, 5, 50, 2_000, 5_000] {
+        app.commit.refuse(&hook_said(lines));
+        for (w, h) in [(164u16, 34u16), (80, 24), (60, 12), (40, 8), (20, 6)] {
+            let shown = written(&box_titled(&draw(&mut app, w, h), "commit").unwrap());
+            let (before, listed) = (counted_before(&shown), numbered_lines_begun(&shown));
+            let what = format!("{lines} lines at {w}x{h}\n{shown:#?}");
+            assert_eq!(listed.last(), Some(&lines), "{what}");
+            let first = listed.first().copied().unwrap_or(lines);
+            assert_eq!(
+                listed,
+                (first..=lines).collect::<Vec<_>>(),
+                "the last lines in order: {what}"
+            );
+            assert_eq!(before + listed.len(), lines, "counted: {what}");
+            assert_eq!(
+                before > 0,
+                shown.iter().any(|row| row.ends_with("before")),
+                "{what}"
+            );
+        }
+    }
+    app.commit.refuse(&hook_said(5));
+    let shown = written(&box_titled(&draw(&mut app, 80, 24), "commit").unwrap());
+    assert_eq!(counted_before(&shown), 0, "{shown:#?}");
+    assert_eq!(numbered_lines_begun(&shown), [1, 2, 3, 4, 5], "{shown:#?}");
+}
+
+#[test]
+fn a_long_last_line_of_a_hook_wraps_and_is_read_to_its_end() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: subject");
+    let last = "LAST LINE: pre-commit refused the commit";
+    app.commit.refuse(&format!("L1\nL2\n{last}\n"));
+    let shown = written(&box_titled(&draw(&mut app, 40, 12), "commit").unwrap());
+    let words: Vec<String> = shown.iter().flat_map(|row| words_of(row)).collect();
+    assert!(
+        words.windows(6).any(|seen| seen == words_of(last)),
+        "{shown:#?}"
+    );
+    let long = format!("L3 {} END\n", "0".repeat(300));
+    app.commit.refuse(&format!("L1\nL2\n{long}"));
+    let shown = written(&box_titled(&draw(&mut app, 80, 24), "commit").unwrap());
+    assert!(shown.iter().any(|row| row.ends_with("END")), "{shown:#?}");
+    let shown = written(&box_titled(&draw(&mut app, 40, 8), "commit").unwrap());
+    assert!(
+        shown.iter().any(|row| row.ends_with('…')),
+        "a line taller than the box is cut with …\n{shown:#?}"
+    );
+}
+
+#[test]
+fn what_a_hook_said_stays_clean_and_counted_at_every_width() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: subject");
+    let styles: [fn(usize) -> String; 3] = [
+        |n| format!("L{n}\tcol2\t\u{1b}[1mbold\u{1b}[0m\r\n"),
+        |n| format!("L{n} {} end\n", "漢字".repeat(20)),
+        |n| format!("L{n}\n"),
+    ];
+    for style in styles {
+        for lines in [1usize, 4, 5, 50, 2_000] {
+            let mut said: String = (1..=lines).map(style).collect();
+            said.push_str("no newline at the end");
+            app.commit.refuse(&said);
+            for (w, h) in [(164u16, 34u16), (80, 24), (60, 12), (40, 8)] {
+                let shown = written(&box_titled(&draw(&mut app, w, h), "commit").unwrap());
+                let what = format!("{lines} at {w}x{h}\n{shown:#?}");
+                assert!(
+                    shown.iter().all(|row| !row.chars().any(char::is_control)),
+                    "{what}"
+                );
+                assert_eq!(
+                    shown
+                        .iter()
+                        .filter(|row| row.contains("no newline at the end"))
+                        .count(),
+                    1,
+                    "the last line is always shown: {what}"
+                );
+                let begun = numbered_lines_begun(&shown);
+                let first = begun.first().copied().unwrap_or(lines + 1);
+                assert_eq!(counted_before(&shown), first - 1, "counted: {what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hook_that_refuses_and_says_nothing_is_named_in_plain_words() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    hook(p, "pre-commit", "#!/bin/sh\nexit 1\n");
+    let mut app = work_app(p, &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: count from two");
+    let head = git(p, &["rev-parse", "HEAD"]);
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit.open);
+    assert_eq!(
+        app.commit.problem,
+        ["a hook refused the commit and said nothing"]
+    );
+    let t = text(&mut app);
+    assert!(
+        t.contains("a hook refused the commit and said nothing"),
+        "{t}"
+    );
+    assert!(!t.contains("exited with"), "{t}");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
+}
+
+fn keys_box_rows(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    box_titled(&draw(app, w, h), "keys").unwrap()
+}
+
+struct KeysRead {
+    sections: Vec<String>,
+    keys: String,
+    says: String,
+}
+
+fn read_the_keys_box(rows: &[String]) -> KeysRead {
+    let says_at = rows
+        .iter()
+        .find_map(|row| {
+            let rest = row.strip_prefix("  x ")?;
+            Some(row.chars().count() - rest.trim_start().chars().count())
+        })
+        .expect("the row of x");
+    let mut read = KeysRead {
+        sections: Vec::new(),
+        keys: String::new(),
+        says: String::new(),
+    };
+    for row in rows {
+        if row.chars().nth(1).is_some_and(|c| c != ' ') {
+            read.sections.push(row.trim().to_string());
+            continue;
+        }
+        let cut = row
+            .char_indices()
+            .nth(says_at)
+            .map_or(row.len(), |(at, _)| at);
+        let (keys, says) = row.split_at(cut);
+        for (into, part) in [(&mut read.keys, keys), (&mut read.says, says)] {
+            if !part.trim().is_empty() {
+                into.push(' ');
+                into.push_str(part.trim());
+            }
+        }
+    }
+    read.keys = words_of(&read.keys).join(" ");
+    read.says = words_of(&read.says).join(" ");
+    read
+}
+
+#[test]
+fn the_keys_box_wraps_what_each_key_does_under_its_own_column() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char('?'));
+    let wide = read_the_keys_box(&keys_box_rows(&mut app, W, 90));
+    for (w, h) in [(40u16, 200u16), (60, 200), (69, 200), (72, 200), (30, 200)] {
+        let rows = keys_box_rows(&mut app, w, h);
+        assert!(
+            rows.iter().all(|row| !row.contains('…')),
+            "{w}: nothing is cut\n{rows:#?}"
+        );
+        let narrow = read_the_keys_box(&rows);
+        assert_eq!(narrow.sections, wide.sections, "{w}\n{rows:#?}");
+        assert_eq!(narrow.keys, wide.keys, "{w}\n{rows:#?}");
+        assert_eq!(narrow.says, wide.says, "{w}\n{rows:#?}");
+    }
+}
+
+#[test]
+fn the_keys_box_taller_than_the_popup_is_read_to_its_end_with_the_moving_keys() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char('?'));
+    let (w, h) = (40u16, 24u16);
+    let whole = keys_box_rows(&mut app, w, 200);
+    let room = keys_box_rows(&mut app, w, h).len();
+    assert!(whole.len() > room, "{whole:#?}");
+    let mut read: Vec<String> = keys_box_rows(&mut app, w, h);
+    while read.len() < whole.len() {
+        assert_eq!(key(&mut app, KeyCode::Char('j')), Action::Redraw);
+        let rows = keys_box_rows(&mut app, w, h);
+        read.push(rows.last().unwrap().clone());
+    }
+    assert_eq!(read, whole, "j reads the box to its end");
+    let screen = |app: &mut App| ui::buffer_text(&draw(app, w, h));
+    let end = screen(&mut app);
+    assert!(end.contains("↑ more") && !end.contains("↓ more"), "{end}");
+    for (pressed, top) in [
+        (KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE), true),
+        (
+            KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+            false,
+        ),
+        (KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), true),
+        (KeyEvent::new(KeyCode::End, KeyModifiers::NONE), false),
+    ] {
+        assert_eq!(
+            keys::handle(&mut app, pressed),
+            Action::Redraw,
+            "{pressed:?}"
+        );
+        let shown = screen(&mut app);
+        assert_eq!(shown.contains("↑ more"), !top, "{pressed:?}\n{shown}");
+        assert_eq!(shown.contains("↓ more"), top, "{pressed:?}\n{shown}");
+    }
+    key(&mut app, KeyCode::Char('g'));
+    ctrl(&mut app, 'd');
+    assert_eq!(app.help_scroll, 15);
+    ctrl(&mut app, 'u');
+    assert_eq!(app.help_scroll, 0);
+    key(&mut app, KeyCode::PageDown);
+    screen(&mut app);
+    assert_eq!(app.help_scroll, (whole.len() - room).min(30));
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(app.help_scroll, 0);
+    for nothing in ['x', 'c', ' ', '1', 'l'] {
+        assert_eq!(
+            key(&mut app, KeyCode::Char(nothing)),
+            Action::None,
+            "{nothing:?}"
+        );
+        assert!(app.show_help && app.confirm.is_none() && !app.commit.open);
+    }
+    for closes in [
+        KeyCode::Char('?'),
+        KeyCode::Char('q'),
+        KeyCode::Esc,
+        KeyCode::Enter,
+    ] {
+        key(&mut app, KeyCode::Char('?'));
+        key(&mut app, KeyCode::Char('j'));
+        assert_eq!(key(&mut app, closes), Action::Redraw);
+        assert!(!app.show_help && app.help_scroll == 0, "{closes:?}");
+        assert!(
+            app.outcome.is_none(),
+            "{closes:?} closes the box, not the popup"
+        );
+    }
+}

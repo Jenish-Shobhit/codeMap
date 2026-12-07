@@ -188,7 +188,7 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
 pub fn question(buf: &mut Buffer, area: Rect, asked: &Ask, t: &Theme) {
     let width = inner_width(area, QUESTION_WIDTH);
     let lines = |text: &str| wrapped(&util::sanitize_line(text), width.max(1));
-    let question = lines(&asked.question());
+    let question = lines(&asked.question().to_string());
     let caution = asked.caution().map(|c| lines(&c)).unwrap_or_default();
     let rows = question.len() + caution.len() + 3;
     let mut d = Dialog::open(buf, area, asked.title(), (QUESTION_WIDTH, rows as u16), t);
