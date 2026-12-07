@@ -18,6 +18,7 @@ const AFTER_BAR: usize = 4;
 const SHA_TO_CHIPS: &str = "  ";
 const FILE_ROWS_KEPT: usize = 6;
 const FEWEST_BODY_ROWS: usize = 2;
+const SHORT_SHA: usize = 7;
 
 pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     if let Some(listed) = app.open_commit_files().map(<[FileDiff]>::len) {
@@ -67,7 +68,8 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
         focus: app.history.focus,
     };
     if a.rail.width > 0 {
-        let lines = summary(commit, files, &chosen, a.rail, 1, &t);
+        let merge = merge_line(commit, &app.history.commits);
+        let lines = summary(commit, merge, files, &chosen, a.rail, 1, &t);
         draw_lines(buf, a.rail, 1, &lines);
     }
     if a.body.width == 0 {
@@ -184,8 +186,39 @@ fn draw_lines(buf: &mut Buffer, area: Rect, inset: usize, lines: &[Line]) {
     }
 }
 
+fn named(sha: &str, known: &[Commit]) -> String {
+    let short = || sha.get(..SHORT_SHA).unwrap_or(sha).to_string();
+    let Some(commit) = known.iter().find(|k| k.sha == sha) else {
+        return short();
+    };
+    match parts::in_chip_order(&commit.chips()).first() {
+        Some(label) => parts::shown(&label.name),
+        None => short(),
+    }
+}
+
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub fn merge_line(commit: &Commit, known: &[Commit]) -> Option<[String; 2]> {
+    let parents = commit.distinct_parents();
+    let (first, merged) = parents.split_first()?;
+    if merged.is_empty() {
+        return None;
+    }
+    let merged: Vec<String> = merged.iter().map(|sha| named(sha, known)).collect();
+    let what = format!("merge of {} into {}", listed(&merged), named(first, known));
+    Some([what, "diff against the first parent".to_string()])
+}
+
 fn summary(
     commit: &Commit,
+    merge: Option<[String; 2]>,
     files: Option<&[FileDiff]>,
     chosen: &Chosen,
     area: Rect,
@@ -206,6 +239,14 @@ fn summary(
     lines.push(top);
     lines.extend(chip_rows.map(|row| Line::new().extend(row)));
     lines.extend(history::notes_line(commit, t, bg));
+    let merge_rows = merge.iter().flat_map(|said| {
+        parts::joined_lines(said, history::FACTS_BETWEEN, w)
+            .into_iter()
+            .flat_map(|line| parts::wrap(&line, w))
+    });
+    for row in merge_rows {
+        lines.push(Line::new().push(row, style(t.muted, bg)));
+    }
     for chunk in parts::wrap(&parts::shown(&commit.subject), w) {
         lines.push(Line::new().push(chunk, bold(style(t.text, bg))));
     }

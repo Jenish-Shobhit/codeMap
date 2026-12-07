@@ -13374,3 +13374,99 @@ fn a_wide_character_a_box_edge_cuts_is_blanked_and_the_rest_kept() {
         ["日", " ", " ", " ", "語", " ", "日", " ", " ", " ", "語", " "]
     );
 }
+
+fn merges_repo() -> (TempDir, [String; 2]) {
+    let repo = repo_with(&[("base.txt", "base\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    for (branch, file) in [
+        ("feature", "feature.txt"),
+        ("other", "other.txt"),
+        ("third", "third.txt"),
+    ] {
+        git(p, &["checkout", "-q", "-b", branch, "main"]);
+        write(p, file, "work\n");
+        git(p, &["add", "."]);
+        git(p, &["commit", "-q", "-m", &format!("{branch} work")]);
+    }
+    git(p, &["checkout", "-q", "main"]);
+    write(p, "main.txt", "main\n");
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "main work"]);
+    let before_the_merge = git(p, &["rev-parse", "--short=7", "HEAD"])
+        .trim()
+        .to_string();
+    git(
+        p,
+        &["merge", "-q", "--no-ff", "-m", "merge feature", "feature"],
+    );
+    let merge = git(p, &["rev-parse", "--short=7", "HEAD"])
+        .trim()
+        .to_string();
+    git(
+        p,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge two",
+            "other",
+            "third",
+        ],
+    );
+    (repo, [before_the_merge, merge])
+}
+
+fn open_commit_with_subject(app: &mut App, subject: &str) -> String {
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == subject)
+        .unwrap();
+    app.history.sel = at;
+    key(app, KeyCode::Enter);
+    let shown = text(app);
+    key(app, KeyCode::Esc);
+    shown
+}
+
+#[test]
+fn a_merge_commit_says_what_it_merged_and_what_its_diff_is_against() {
+    let (repo, [before_the_merge, merge]) = merges_repo();
+    let state = TempDir::new("merges-state");
+    let mut app = app_at(repo.path(), &state, View::History);
+    let two = open_commit_with_subject(&mut app, "merge feature");
+    assert!(
+        two.contains(&format!(" merge of feature into {before_the_merge}\n")),
+        "{two}"
+    );
+    assert!(two.contains(" diff against the first parent "), "{two}");
+    assert!(two.contains("1 file "), "{two}");
+    let octopus = open_commit_with_subject(&mut app, "merge two");
+    assert!(
+        octopus.contains(&format!(" merge of other and third into {merge}\n")),
+        "{octopus}"
+    );
+    assert!(octopus.contains("2 files "), "{octopus}");
+    for plain in ["initial", "main work", "feature work"] {
+        let shown = open_commit_with_subject(&mut app, plain);
+        assert!(
+            !shown.contains("merge of") && !shown.contains("first parent"),
+            "{shown}"
+        );
+    }
+    let at = app
+        .history
+        .commits
+        .iter()
+        .position(|c| c.subject == "merge feature")
+        .unwrap();
+    app.history.sel = at;
+    key(&mut app, KeyCode::Enter);
+    let wide = text_at(&mut app, 240, 20);
+    let whole =
+        format!(" merge of feature into {before_the_merge} · diff against the first parent");
+    assert!(wide.contains(&whole), "{wide}");
+}
