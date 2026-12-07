@@ -858,7 +858,7 @@ pub fn a_merge_stopped_in_a_linked_worktree() -> StoppedMerge {
 
 pub fn tall_words(mark: &str, count: usize) -> String {
     let words: Vec<String> = (0..count).map(|n| format!("{mark}{n:03}")).collect();
-    format!("{mark}-BEGIN {} {mark}-END", words.join(" "))
+    format!("{mark}BEGIN {} {mark}END", words.join(" "))
 }
 
 pub const TALL_SUBJECT: &str = "feat: one tall line";

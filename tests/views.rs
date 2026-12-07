@@ -14543,11 +14543,11 @@ fn tall_blame_commit(repo: &TempDir, state: &TempDir) -> App {
 type OpenTall = fn(&TempDir, &TempDir) -> App;
 
 const EVERY_TALL_DIFF: [(&str, OpenTall, &str); 5] = [
-    ("Status", tall_status, "v-END"),
-    ("Review", tall_review, "v-END"),
-    ("an opened commit", tall_commit, "w-END"),
-    ("the history of a file", tall_file_history, "w-END"),
-    ("blame's commit", tall_blame_commit, "w-END"),
+    ("Status", tall_status, "vEND"),
+    ("Review", tall_review, "vEND"),
+    ("an opened commit", tall_commit, "wEND"),
+    ("the history of a file", tall_file_history, "wEND"),
+    ("blame's commit", tall_blame_commit, "wEND"),
 ];
 
 fn shows(rows: &[String], text: &str) -> bool {
@@ -14562,21 +14562,21 @@ fn a_line_taller_than_the_pane_reads_to_its_end_in_every_diff() {
         let mut app = open(&repo, &state);
         assert!(app.sideways.wraps, "{pane}");
         let top = pane_rows(&mut app);
-        assert!(shows(&top, "w-BEGIN"), "{pane}\n{top:#?}");
+        assert!(shows(&top, "wBEGIN"), "{pane}\n{top:#?}");
         assert!(
-            !shows(&top, "w-END"),
+            !shows(&top, "wEND"),
             "{pane}: the line goes on below the pane\n{top:#?}"
         );
         let mut rows = top.clone();
         for _ in 0..300 {
-            if shows(&rows, "w-END") {
+            if shows(&rows, "wEND") {
                 break;
             }
             key(&mut app, KeyCode::Char('j'));
             rows = pane_rows(&mut app);
         }
         assert!(
-            shows(&rows, "w-END"),
+            shows(&rows, "wEND"),
             "{pane}: j reads the tall line to its end\n{rows:#?}"
         );
 
@@ -14617,7 +14617,7 @@ fn in_status_and_review_j_shows_the_rest_of_a_tall_line_before_the_next_line() {
         key(&mut app, KeyCode::Char('j'));
         assert_eq!(cursor(&app), 2, "on the tall line");
         let on_it = pane_rows(&mut app);
-        assert!(shows(&on_it, "w-BEGIN"), "{on_it:#?}");
+        assert!(shows(&on_it, "wBEGIN"), "{on_it:#?}");
         assert!(
             !shows(&on_it, "@@"),
             "the tall line starts at the top\n{on_it:#?}"
@@ -14637,19 +14637,19 @@ fn in_status_and_review_j_shows_the_rest_of_a_tall_line_before_the_next_line() {
                     "one row further down the tall line\n{rows:#?}"
                 ),
                 _ => assert!(
-                    shows(&before, "w-END"),
+                    shows(&before, "wEND"),
                     "the whole line was shown before the cursor moved on\n{before:#?}"
                 ),
             }
         }
         assert!(presses > 1, "review: {review}");
         assert_eq!(cursor(&app), 3);
-        assert!(shows(&rows, "v-BEGIN"), "{rows:#?}");
+        assert!(shows(&rows, "vBEGIN"), "{rows:#?}");
         key(&mut app, KeyCode::Char('k'));
         assert_eq!(cursor(&app), 2, "k goes back to the tall line");
         let back = pane_rows(&mut app);
         assert!(
-            back.last().unwrap().contains("w-END"),
+            back.last().unwrap().contains("wEND"),
             "at its end\n{back:#?}"
         );
     }
@@ -14678,7 +14678,7 @@ fn the_heading_is_at_the_top(app: &mut App, pane: &str, first: &str) {
     );
     let code_above = rows[..heading]
         .iter()
-        .any(|row| row.contains("line ") || row.contains("-BEGIN") || row.contains("a0"));
+        .any(|row| row.contains("line ") || row.contains("BEGIN") || row.contains("a0"));
     assert!(!code_above, "{pane}: nothing above the heading\n{rows:#?}");
 }
 
@@ -14775,8 +14775,8 @@ fn a_message_line_taller_than_the_pane_reads_to_its_end() {
     assert!(app.message_chosen());
     key(&mut app, KeyCode::Tab);
     let top = pane_rows(&mut app);
-    assert!(shows(&top, "m-BEGIN"), "{top:#?}");
-    assert!(!shows(&top, "m-END"), "{top:#?}");
+    assert!(shows(&top, "mBEGIN"), "{top:#?}");
+    assert!(!shows(&top, "mEND"), "{top:#?}");
     key(&mut app, KeyCode::Char('j'));
     let down = pane_rows(&mut app);
     assert_eq!(
@@ -14786,7 +14786,7 @@ fn a_message_line_taller_than_the_pane_reads_to_its_end() {
     );
     key(&mut app, KeyCode::Char('G'));
     let end = pane_rows(&mut app);
-    assert!(end.last().unwrap().contains("m-END"), "{end:#?}");
+    assert!(end.last().unwrap().contains("mEND"), "{end:#?}");
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(pane_rows(&mut app), end, "nothing further down");
     key(&mut app, KeyCode::Char('k'));

@@ -2850,3 +2850,166 @@ fn inside_the_message_of_a_real_commit_every_key_its_box_lists_works() {
     let route = inside_the_message_of_the_second_commit;
     every_listed_key_works_in_the_real_popup(name, View::History, route, keys_world);
 }
+
+const REAL_SIZES: [(u16, u16); 4] = [(164, 34), (80, 24), (60, 12), (40, 8)];
+const REAL_TALL_WORDS: usize = 800;
+
+fn popup_at(root: &std::path::Path, view: &str, cols: u16, rows: u16) -> (Pty, TempDir) {
+    let state = TempDir::new("pty-tall-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let p = spawn(
+        &[&root_s, "--view", view],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        cols,
+        rows,
+    );
+    (p, state)
+}
+
+fn screen_where(p: &Pty, watch: &mut Watch, what: &str, holds: impl Fn(&str) -> bool) -> String {
+    let deadline = std::time::Instant::now() + NEVER;
+    loop {
+        let screen = watch.text(p);
+        if holds(&screen) {
+            return screen;
+        }
+        assert!(std::time::Instant::now() < deadline, "{what}\n{screen}");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn is_a_tall_word(word: &str, mark: char) -> bool {
+    word.strip_prefix(mark).is_some_and(|rest| {
+        rest == "BEGIN"
+            || rest == "END"
+            || (rest.len() == 3 && rest.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+fn rows_of_tall_words(screen: &str, mark: char) -> Vec<String> {
+    screen
+        .split('\n')
+        .map(|row| {
+            let words: Vec<&str> = row
+                .split_whitespace()
+                .filter(|word| is_a_tall_word(word, mark))
+                .collect();
+            words.join(" ")
+        })
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+fn one_row_down(before: &str, now: &str) -> bool {
+    highest_word(now, 'v') > highest_word(before, 'v')
+}
+
+fn one_row_up(before: &str, now: &str) -> bool {
+    let before = rows_of_tall_words(before, 'v');
+    let came_down = before.len().checked_sub(2).map(|at| &before[at]);
+    came_down.is_some() && rows_of_tall_words(now, 'v').last() == came_down
+}
+
+struct RowByRow<'a> {
+    key: &'a [u8],
+    moved: fn(&str, &str) -> bool,
+    until: &'a str,
+}
+
+fn read_the_tall_line_row_by_row(p: &mut Pty, watch: &mut Watch, walk: RowByRow) {
+    let mut screen = watch.text(p);
+    let mut presses = 0;
+    while !screen.contains(walk.until) {
+        let before = screen;
+        p.send(walk.key);
+        presses += 1;
+        assert!(presses < 2000, "{}\n{before}", walk.until);
+        let what = format!("each press moves one row, up to {}", walk.until);
+        screen = screen_where(p, watch, &what, |now| {
+            now.contains(walk.until) || (walk.moved)(&before, now)
+        });
+    }
+}
+
+#[test]
+fn a_tall_line_in_the_real_status_reads_to_its_end_at_every_size() {
+    let repo = repo_with_tall_lines(REAL_TALL_WORDS);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "status", cols, rows);
+        wait_for_all(&p, &["tall.txt"]);
+        p.send(b"\t");
+        press(&mut p, b"w", "wrapping long");
+        press(&mut p, b"G", "vEND");
+        press_until_gone(&mut p, b"k", "vEND");
+        press(&mut p, b"G", "vEND");
+        let mut watch = Watch::new(cols, rows);
+        let up = RowByRow {
+            key: b"k",
+            moved: one_row_up,
+            until: "wEND",
+        };
+        read_the_tall_line_row_by_row(&mut p, &mut watch, up);
+        p.send(b"j");
+        let what = format!("{cols}x{rows}: j from the end of one tall line to the next");
+        screen_where(&p, &mut watch, &what, |now| {
+            highest_word(now, 'w').is_none() && now.contains("vBEGIN")
+        });
+        let down = RowByRow {
+            key: b"j",
+            moved: one_row_down,
+            until: "vEND",
+        };
+        read_the_tall_line_row_by_row(&mut p, &mut watch, down);
+        press(&mut p, b"g", "@@ lines");
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn a_real_commit_reads_a_tall_line_and_a_tall_message_to_their_ends_at_every_size() {
+    let repo = repo_with_tall_lines(REAL_TALL_WORDS);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "history", cols, rows);
+        wait_for_all(&p, &["initial"]);
+        press(&mut p, b"\r", "Test ·");
+        p.send(b"\t");
+        wait_for_all(&p, &["@@ lines"]);
+        press(&mut p, b"w", "wrapping long");
+        press(&mut p, b"G", "wEND");
+        press_until_gone(&mut p, b"k", "wEND");
+        press(&mut p, b"G", "wEND");
+        press(&mut p, b"g", "@@ lines");
+        p.send(b"\tk\r");
+        press(&mut p, b"G", "mEND");
+        press_until_gone(&mut p, b"k", "mEND");
+        press(&mut p, b"G", "mEND");
+        press_until_gone(&mut p, b"g", "mEND");
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn g_in_the_real_preview_of_a_cut_file_ends_just_above_its_note_at_every_size() {
+    let line = |n: usize| format!("l{n:05} {}\n", "word ".repeat(18));
+    let big: String = (1..=6000).map(line).collect();
+    let repo = repo_with(&[("big.txt", &big)]);
+    for (cols, rows) in REAL_SIZES {
+        let (mut p, _state) = popup_at(repo.path(), "files", cols, rows);
+        wait_for_all(&p, &["big.txt"]);
+        p.send(b"\t");
+        wait_for_all(&p, &["l00001"]);
+        p.send(b"G");
+        let mut watch = Watch::new(cols, rows);
+        let what = format!("{cols}x{rows}: the note on the last row, the last row read above it");
+        screen_where(&p, &mut watch, &what, |screen| {
+            let shown: Vec<&str> = screen.split('\n').collect();
+            let Some((last, above)) = shown.split_last() else {
+                return false;
+            };
+            last.contains("512 KB are shown")
+                && above.last().is_some_and(|row| row.contains("word"))
+        });
+        quits_with_q(p);
+    }
+}
