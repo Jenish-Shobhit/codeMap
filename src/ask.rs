@@ -37,7 +37,9 @@ impl std::fmt::Display for Question {
 
 impl PartialEq<&str> for Question {
     fn eq(&self, said: &&str) -> bool {
-        self.to_string() == *said
+        said.strip_prefix(self.before.as_str())
+            .and_then(|rest| rest.strip_prefix(self.name.as_str()))
+            .is_some_and(|rest| rest == self.after)
     }
 }
 
