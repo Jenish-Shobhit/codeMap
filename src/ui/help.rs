@@ -3,6 +3,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use super::parts::{MORE_ABOVE, MORE_BELOW};
 use super::{bold, draw_box, put, style};
 use crate::app::{App, Focus, View};
 use crate::util;
@@ -805,12 +806,18 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App) {
     let note = style(t.muted, t.rail);
     let title = util::width(KEYS_TITLE) as u16;
     if top > 0 {
-        corner_note(buf, r, y, &["↑ more", "↑"], title, note);
+        let notes = [MORE_ABOVE, arrow_of(MORE_ABOVE)];
+        corner_note(buf, r, y, &notes, title, note);
     }
     if top < last_top {
-        let notes = ["↓ more · j k scroll", "↓ more", "↓"];
+        let with_keys = format!("{MORE_BELOW} · j k scroll");
+        let notes = [with_keys.as_str(), MORE_BELOW, arrow_of(MORE_BELOW)];
         corner_note(buf, r, y + h - 1, &notes, 0, note);
     }
+}
+
+fn arrow_of(mark: &str) -> &str {
+    mark.split(' ').next().unwrap_or(mark)
 }
 
 #[cfg(test)]
