@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use super::submodule::Submodule;
 use crate::contents::{self, Unread};
 use crate::util;
 use crate::words;
@@ -121,6 +122,7 @@ pub struct FileDiff {
     pub unread: Option<Unread>,
     pub cut: Option<Cut>,
     pub modes: Modes,
+    pub submodule: Option<Submodule>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +291,7 @@ fn new_entry(rel: &str, new_mode: Option<u32>) -> FileDiff {
             old: None,
             new: new_mode,
         },
+        submodule: None,
     }
 }
 
@@ -432,6 +435,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 unread: None,
                 cut: None,
                 modes: Modes::default(),
+                submodule: None,
             });
             continue;
         }

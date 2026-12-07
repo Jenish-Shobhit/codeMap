@@ -217,6 +217,17 @@ pub fn truncate_left(s: &str, max: usize) -> String {
     begun_with_ellipsis(s, start, max)
 }
 
+pub fn path_end(path: &str, max: usize) -> Option<String> {
+    if width(path) <= max {
+        return Some(path.to_string());
+    }
+    path.match_indices('/')
+        .map(|(at, _)| &path[at..])
+        .filter(|tail| tail.len() > 1)
+        .map(|tail| format!("…{tail}"))
+        .find(|cut| width(cut) <= max)
+}
+
 pub fn pad(s: &str, w: usize) -> String {
     let t = truncate(s, w);
     let used = width(&t);
@@ -333,6 +344,14 @@ fn in_ranges(ranges: &[(char, char)], c: char) -> bool {
     ranges
         .iter()
         .any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+pub fn as_pasted(c: char) -> Option<char> {
+    match c {
+        '\t' => Some(' '),
+        c if c.is_control() => None,
+        c => Some(c),
+    }
 }
 
 pub fn is_hidden_or_control(c: char) -> bool {
@@ -619,5 +638,12 @@ mod tests {
         let b = fuzzy_score("sel", "some_else_long").unwrap();
         assert!(a > b);
         assert!(fuzzy_score("xyz", "selector").is_none());
+    }
+
+    #[test]
+    fn plural_says_one_thing_only_for_one() {
+        assert_eq!(plural(0, "line", "lines"), "0 lines");
+        assert_eq!(plural(1, "line", "lines"), "1 line");
+        assert_eq!(plural(2, "line", "lines"), "2 lines");
     }
 }

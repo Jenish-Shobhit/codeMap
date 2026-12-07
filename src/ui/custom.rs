@@ -144,12 +144,16 @@ fn item_line(item: &Item, width: usize, chosen: bool, t: &Theme) -> Line<'static
     let room = width.saturating_sub(INDENT.len());
     let (name, hint) = name_and_hint(&item.name, &item.hint, room);
     let pad = room.saturating_sub(util::width(&name) + util::width(&hint));
+    let hint_look = match item.broken {
+        true => style(t.modified, bg),
+        false => style(t.muted, bg),
+    };
     Line::new()
         .bg(bg)
         .push(INDENT, style(t.muted, bg))
         .push(name, name_look)
         .push(" ".repeat(pad), style(t.muted, bg))
-        .push(hint, style(t.muted, bg))
+        .push(hint, hint_look)
 }
 
 fn name_and_hint(name: &str, hint: &str, room: usize) -> (String, String) {

@@ -336,6 +336,7 @@ impl App {
     }
 
     pub fn start_find(&mut self) {
+        self.history.details = false;
         self.history.find = Some(Find {
             matches: (0..self.history.commits.len()).collect(),
             before: self.history.sel,

@@ -38,6 +38,13 @@ In Files and Review it ends with what counts as changed, which `s` switches:
 session, `since HEAD · 1a2b3c4` for everything since the last commit, and
 `since HEAD · no turn checkpoint yet` until codeMap has recorded a turn.
 
+A popup narrower than 70 columns shows one pane at a time, the list first and
+across the whole width. `tab`, or the key that steps into the diff, preview or
+details (`l`, `enter`), shows the other pane; `tab` again, `esc` or `h` at the
+left edge come back to the list. Review opens on its file list there. Tabs
+that do not fit are cut, the others before the one you are on, and a long
+folder in the header keeps its last names, as in `…/work/repo`.
+
 The screenshots show [paneMorph](https://github.com/Jenish-Shobhit/paneMorph)'s
 code with one recorded agent turn. They are rendered from the real UI by
 `cargo run --example screenshots`, and CI checks that they are current. The
@@ -223,6 +230,12 @@ path it points at; codeMap never reads the file it leads to. A repository
 inside the worktree is listed as git lists it, `nested/`, and says it is a
 repository of its own.
 
+A changed submodule is one `M` row, listed when `git status` would list it,
+and says in place of the diff what changed inside it: `submodule · new
+commits`, `submodule · changed files` or `submodule · has files not tracked`.
+Status stages only the commit a submodule is on, and only when that commit
+changed; its files are staged or discarded inside the submodule itself.
+
 `l` and `h` scroll long lines sideways, `0` and `$` jump to the first column
 and to the end of the longest line on screen, and the top line says
 `columns 17–112`. The numbers stay where they are, and a muted `…` shows the
@@ -243,6 +256,8 @@ lines they add and remove. Type the subject, press `tab` for the body and
 commit. If git refuses, the box shows the last lines git or a hook printed,
 where the reason usually is, counts the lines before them, and keeps your
 text. `esc` closes the box and keeps the draft until a commit succeeds.
+Pasted text keeps its line breaks in the body and is one line in the subject;
+a pasted tab becomes one space, and other hidden characters are left out.
 
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the

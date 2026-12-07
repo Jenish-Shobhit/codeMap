@@ -5,6 +5,7 @@ pub mod diff;
 pub mod graph;
 pub mod progress;
 pub mod refusal;
+pub mod submodule;
 pub mod tip;
 pub mod worktree;
 pub mod write;
@@ -484,6 +485,34 @@ impl<'a> IndexCopy<'a> {
         Ok(files)
     }
 
+    fn submodules(&self) -> Vec<submodule::Entry> {
+        let listed = self.git(&[
+            "config",
+            "-z",
+            "--blob",
+            ":.gitmodules",
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ]);
+        let paths = listed
+            .map(|out| submodule::paths_listed(&out))
+            .unwrap_or_default();
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut args = vec![
+            "--literal-pathspecs",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--",
+        ];
+        args.extend(paths.iter().map(String::as_str));
+        self.git(&args)
+            .map(|out| submodule::parse_status(&out))
+            .unwrap_or_default()
+    }
+
     fn untracked(&self) -> Result<Vec<String>, GitError> {
         let out = self.git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         Ok(out
@@ -546,6 +575,7 @@ pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     let mut unstaged = index.diff(UNSTAGED_DIFF)?;
     let conflicts = conflict::take_conflicts(&info.root, unmerged, &mut unstaged);
     staged.retain(|file| conflicts.iter().all(|c| c.path() != file.path));
+    submodule::mark(&mut staged, &mut unstaged, &index.submodules());
     for rel in index.untracked()? {
         unstaged.push(FileDiff {
             status: FileStatus::Untracked,
@@ -608,8 +638,10 @@ pub struct Worktree {
 }
 
 pub fn worktrees(root: &Path) -> Result<Vec<Worktree>, GitError> {
-    let out = run(root, &["worktree", "list", "--porcelain"])?;
-    Ok(parse_worktrees(&out))
+    match run(root, &["worktree", "list", "--porcelain", "-z"]) {
+        Ok(out) => Ok(parse_worktrees_z(&out)),
+        Err(_) => run(root, &["worktree", "list", "--porcelain"]).map(|out| parse_worktrees(&out)),
+    }
 }
 
 fn reason_after(line: &str, word: &str) -> Option<String> {
@@ -618,9 +650,17 @@ fn reason_after(line: &str, word: &str) -> Option<String> {
 }
 
 pub fn parse_worktrees(out: &str) -> Vec<Worktree> {
+    worktrees_from_fields(out.lines())
+}
+
+pub fn parse_worktrees_z(out: &str) -> Vec<Worktree> {
+    worktrees_from_fields(out.split('\0'))
+}
+
+fn worktrees_from_fields<'a>(fields: impl Iterator<Item = &'a str>) -> Vec<Worktree> {
     let mut list = Vec::new();
     let mut cur: Option<Worktree> = None;
-    for line in out.lines() {
+    for line in fields {
         if let Some(path) = line.strip_prefix("worktree ") {
             if let Some(w) = cur.take() {
                 list.push(w);
@@ -683,6 +723,27 @@ mod tests {
         );
         assert_eq!((w[0].locked.as_ref(), w[0].prunable.as_ref()), (None, None));
         assert!(w[4].bare && !w[3].bare);
+    }
+
+    #[test]
+    fn nul_fields_keep_a_reason_and_a_path_as_git_wrote_them() {
+        let out = "worktree /a/repo\0HEAD 1111\0branch refs/heads/main\0\0\
+                   worktree /a/odd\nname\0HEAD 2222\0branch refs/heads/odd\0\0\
+                   worktree /a/usb\0HEAD 3333\0detached\0locked on a USB stick \u{1b}[31mred\nnext \"q\"\0\0\
+                   worktree /a/gone\0HEAD 4444\0prunable gitdir file points to non-existent location\0\0";
+        let w = parse_worktrees_z(out);
+        let paths: Vec<_> = w.iter().map(|w| w.path.display().to_string()).collect();
+        assert_eq!(paths, ["/a/repo", "/a/odd\nname", "/a/usb", "/a/gone"]);
+        assert_eq!(w[1].branch.as_deref(), Some("odd"));
+        assert_eq!(
+            w[2].locked.as_deref(),
+            Some("on a USB stick \u{1b}[31mred\nnext \"q\"")
+        );
+        assert!(w[2].detached);
+        assert_eq!(
+            w[3].prunable.as_deref(),
+            Some("gitdir file points to non-existent location")
+        );
     }
 
     #[test]

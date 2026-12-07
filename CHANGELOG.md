@@ -226,6 +226,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before. A tracked file that became a pipe no longer empties Status and
   Review, and a bare repository says it has no working folder instead of
   "not a git repository" (#86).
+- A popup narrower than 70 columns shows one pane at a time, the list first
+  and across the whole width; `tab`, or the key that steps into the other
+  pane, shows the diff, preview or details, and `tab`, `esc` or `h` at the
+  left edge come back. Review opens on its file list there. Tabs that do not
+  fit are cut with `…`, the others before the one you are on; a long folder
+  in the header keeps its last names (`…/work/repo`); and a window too small
+  for codeMap says so in words that fit, never cut mid-word (#83).
+- A count of one says so: `1 line, 1 key` for a settings file, and `1 plugin`,
+  `1 server`, `read 1 worktree again` and `0 of 1 check passed` (#87).
+- Customisations lists a skill, agent or command that is a link to nothing,
+  and a skill folder without `SKILL.md`, in its section and its count, marked
+  in the warning colour; the right side says `this link points at nothing ·
+  <target>` or `this skill folder has no SKILL.md`. Before, they were left
+  out without a word (#87).
+- Worktrees shows a lock reason as written, `on a USB stick ·[31mred`,
+  instead of git's quoted `"on a USB stick \033[31mred"`: the list is read
+  with NUL between fields, so a line break in a reason or a folder name no
+  longer splits it, and shows as `·` (#87).
+- A long file name in Status and on a folder's page in Files is cut one cell
+  short, so it never runs into its count, as in `name with spaces.t… +1` (#87).
+- Status lists a submodule with only files not tracked in it, as `git status`
+  does. Every changed submodule is one `M` row whose right side says
+  `submodule · new commits`, `submodule · changed files` or
+  `submodule · has files not tracked`, in place of `Subproject commit` lines.
+  `space` stages a submodule only when it is on a new commit; otherwise, and
+  for `x`, the message line says the changes are inside the submodule (#87).
+- A tab pasted into the commit box becomes one space, in the subject and in
+  the body, where `tab` moves between the two; before, `a<tab>b` was committed
+  as `ab`. The same goes for the find lines and the new-branch line (#87).
 
 ### Security
 

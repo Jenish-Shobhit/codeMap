@@ -776,3 +776,36 @@ pub fn fake_herdr_where_panes_are(
     });
     FakeHerdr { socket, sent }
 }
+
+pub const SUBMODULE_STATES: [&str; 4] = ["changedfiles", "clean", "newcommits", "untracked"];
+
+fn repository_inside(root: &Path, name: &str) -> String {
+    let inside = root.join(name);
+    std::fs::create_dir_all(&inside).unwrap();
+    git(&inside, &["init", "-q"]);
+    write(&inside, "a.txt", "one\n");
+    git(&inside, &["add", "a.txt"]);
+    git(&inside, &["commit", "-q", "-m", "one"]);
+    git(&inside, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+pub fn repo_with_submodules_in_each_state() -> TempDir {
+    let repo = repo_with(&[("p.txt", "p\n")]);
+    let root = repo.path();
+    let mut modules = String::new();
+    for name in SUBMODULE_STATES {
+        let head = repository_inside(root, name);
+        let gitlink = format!("160000,{head},{name}");
+        git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+        modules += &format!("[submodule \"{name}\"]\n\tpath = {name}\n\turl = ./{name}\n");
+    }
+    write(root, ".gitmodules", &modules);
+    git(root, &["add", ".gitmodules"]);
+    git(root, &["commit", "-q", "-m", "submodules"]);
+    let inside = |name: &str| root.join(name);
+    write(&inside("newcommits"), "a.txt", "two\n");
+    git(&inside("newcommits"), &["commit", "-q", "-a", "-m", "two"]);
+    write(&inside("changedfiles"), "a.txt", "changed\n");
+    write(&inside("untracked"), "new.txt", "new\n");
+    repo
+}

@@ -26,16 +26,27 @@ fn listed_agents(json: &str) -> Vec<Value> {
     }
 }
 
+fn named<'a>(fields: impl Iterator<Item = &'a str>) -> usize {
+    fields.filter(|field| field.starts_with("worktree ")).count()
+}
+
+fn checkouts_of(porcelain: &str) -> Vec<Checkout> {
+    let by_lines = git::parse_worktrees(porcelain);
+    assert_eq!(by_lines.len(), named(porcelain.lines()));
+    let by_nul = git::parse_worktrees_z(porcelain);
+    assert_eq!(by_nul.len(), named(porcelain.split('\0')));
+    for listed in &by_nul {
+        for said in [&listed.locked, &listed.prunable].into_iter().flatten() {
+            assert_eq!(said.trim(), said);
+        }
+    }
+    by_lines.into_iter().chain(by_nul).map(checkout).collect()
+}
+
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
-    let (porcelain, agents) = text.split_once('\0').unwrap_or((&text, "[]"));
-    let found = git::parse_worktrees(porcelain);
-    let named = porcelain
-        .lines()
-        .filter(|line| line.starts_with("worktree "))
-        .count();
-    assert_eq!(found.len(), named);
-    let checkouts: Vec<Checkout> = found.into_iter().map(checkout).collect();
+    let (porcelain, agents) = text.split_once('\u{1}').unwrap_or((&text, "[]"));
+    let checkouts = checkouts_of(porcelain);
     for each in &checkouts {
         let _ = each.head_label();
         let _ = worktrees::shown_path(&each.path, Some(std::path::Path::new("/home/fuzz")));

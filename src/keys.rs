@@ -8,6 +8,7 @@ use crate::custom::Scope;
 use crate::open::{Browser, Opener};
 use crate::reading::Reading;
 use crate::sideways::Moved;
+use crate::util;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -51,6 +52,9 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
         KeyCode::Esc => {
             if page == View::Blame {
                 app.leave_blame();
+                return Action::Redraw;
+            }
+            if app.hide_details() || back_to_the_list_when_narrow(app) {
                 return Action::Redraw;
             }
             if page == View::History && app.shown_history().show_diff {
@@ -244,7 +248,7 @@ pub fn paste(app: &mut App, text: &str) -> Action {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     input
         .text
-        .extend(lines.join(" ").chars().filter(|c| !c.is_control()));
+        .extend(lines.join(" ").chars().filter_map(util::as_pasted));
     let typed = input.text.clone();
     match input.kind {
         InputKind::Filter => app.update_filter(&typed),
@@ -479,13 +483,38 @@ fn help_key(app: &mut App, key: KeyEvent) -> Action {
     Action::Redraw
 }
 
+fn back_to_the_list_when_narrow(app: &mut App) -> bool {
+    if !app.narrow || !app.shows_a_list() {
+        return false;
+    }
+    let focus = match app.page() {
+        View::Changes => &mut app.changes.focus,
+        View::History if app.commit_is_open() => &mut app.history.focus,
+        _ => return false,
+    };
+    std::mem::replace(focus, Focus::Rail) == Focus::Body
+}
+
 fn toggle_focus(app: &mut App) -> bool {
     if app.page() == View::Custom {
         let had_something_to_read = app.custom.selected().is_some();
-        if let Some(said) = app.custom.tab() {
+        if let Some(said) = app.custom.tab(app.narrow) {
             app.message = Some(said);
         }
         return had_something_to_read;
+    }
+    if app.narrow && app.page() == View::History && app.file_history.is_some() {
+        match app.shown_history().show_diff {
+            true => app.shown_history_mut().show_diff = false,
+            false => app.history_open(),
+        }
+        return true;
+    }
+    if app.narrow {
+        if let Some(shown) = app.details_flag() {
+            *shown = !*shown;
+            return true;
+        }
     }
     let focus = match app.page() {
         View::Files => &mut app.files.focus,

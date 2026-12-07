@@ -1,0 +1,14 @@
+
+ 35693bf  fix: change one more long line      2 minutes ago
+
+ src/long.rs in that commit   +1 −1             hunk 1 of 1
+
+ @@ lines 67–73
+   67   67       let line_67 = "first";
+   68   68       let line_68 = "first";
+   69   69       let line_69 = "first";
+   70      −     let line_70 = "first a long line that goe…
+        70 +     let line_70 = "third a long line that goe…
+   71   71       let line_71 = "first";
+   72   72       let line_72 = "first";
+   73   73       let line_73 = "first";

@@ -26,6 +26,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     rail(buf, a.rail, app);
     let t = app.theme;
     let body = a.body;
+    if body.width == 0 {
+        return;
+    }
     if let Some((said, color)) = notice(app) {
         super::said(buf, body, "", &said, style(color, t.body));
         return;
@@ -33,7 +36,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     diff_body(buf, body, app);
 }
 
-fn notice(app: &App) -> Option<(String, Color)> {
+pub(super) fn notice(app: &App) -> Option<(String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let said = format!("not a git repository · {}", app.tilde(&app.root));
@@ -669,6 +672,7 @@ mod tests {
             unread: None,
             cut: None,
             modes: crate::git::Modes::default(),
+            submodule: None,
         }
     }
 

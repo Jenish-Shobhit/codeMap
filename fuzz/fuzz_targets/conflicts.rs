@@ -2,6 +2,7 @@
 
 use codemap::git::conflict::{has_conflict_marks, is_conflict_mark, parse_unmerged};
 use codemap::git::progress::{self, Rebase, StateFiles};
+use codemap::git::submodule::{parse_status, paths_listed};
 use codemap::util::is_hidden_or_control;
 use libfuzzer_sys::fuzz_target;
 
@@ -44,6 +45,17 @@ fuzz_target!(|data: &[u8]| {
         assert!(!entry.conflict.words().is_empty());
         assert!(!entry.conflict.sides().is_empty());
     }
+
+    let records = data.split(|b| *b == 0).count();
+    let submodules = parse_status(data);
+    assert!(submodules.len() <= records);
+    for entry in &submodules {
+        assert!(!entry.path.is_empty() && !entry.path.contains('\0'));
+        assert!(entry.inside.words().starts_with("submodule"));
+    }
+    let paths = paths_listed(data);
+    assert!(paths.len() <= records);
+    assert!(paths.iter().all(|p| !p.is_empty() && !p.contains('\0')));
 
     let text = String::from_utf8_lossy(data);
     assert_eq!(has_conflict_marks(&text), text.lines().any(is_conflict_mark));

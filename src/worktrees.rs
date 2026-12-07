@@ -135,6 +135,7 @@ pub struct WorktreesState {
     pub asks: u64,
     pub outdated: bool,
     pub asked_again: bool,
+    pub details: bool,
 }
 
 impl WorktreesState {
@@ -196,14 +197,14 @@ impl WorktreesState {
 const NAMED_IN_A_MESSAGE: usize = 40;
 
 fn read_again(found: usize) -> String {
-    match found {
-        1 => "read 1 worktree again".to_string(),
-        n => format!("read {n} worktrees again"),
-    }
+    format!(
+        "read {} again",
+        util::plural(found, "worktree", "worktrees")
+    )
 }
 
 pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
-    util::sanitize_line(&util::tilde(path, home))
+    util::plain_line(&util::tilde(path, home))
 }
 
 fn named(path: &Path, home: Option<&Path>) -> String {
@@ -547,5 +548,20 @@ mod tests {
         let carried = state.carried_to_another_worktree();
         assert!(carried.outdated && carried.loaded);
         assert_eq!((carried.asks, on(&carried).as_str()), (1, "/code/wt-a"));
+    }
+
+    #[test]
+    fn reading_again_says_one_worktree_or_many() {
+        assert_eq!(read_again(0), "read 0 worktrees again");
+        assert_eq!(read_again(1), "read 1 worktree again");
+        assert_eq!(read_again(2), "read 2 worktrees again");
+    }
+
+    #[test]
+    fn a_path_shows_a_line_break_or_a_tab_in_its_name_as_a_dot() {
+        let odd = Path::new("/code/odd\nname\there");
+        assert_eq!(shown_path(odd, None), "/code/odd·name·here");
+        let home = Path::new("/code");
+        assert_eq!(shown_path(odd, Some(home)), "~/odd·name·here");
     }
 }

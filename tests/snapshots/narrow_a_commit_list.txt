@@ -1,0 +1,15 @@
+
+ d7a0246   feat/side
+ feat: change three long lines
+ Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+
+ Why 1: the second lines say what changed and why.
+ Why 2: the second lines say what changed and why.
+ Why 3: the second lines say what changed and why.
+ Why 4: the second lines say what changed and why.
+ … 36 lines more
+
+ message · 42 lines
+ 2 files                                +4 −3
+ M src/long.rs                          +3 −3     █████
+ M src/small.rs                         +1        █

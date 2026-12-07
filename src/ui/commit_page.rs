@@ -66,19 +66,11 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
         message: app.message_chosen(),
         focus: app.history.focus,
     };
-    let files_here = if a.rail.width > 0 {
-        a.rail
-    } else if chosen.focus == Focus::Rail {
-        a.body
-    } else {
-        Rect::default()
-    };
-    if files_here.width > 0 {
-        let inset = usize::from(a.rail.width > 0);
-        let lines = summary(commit, files, &chosen, files_here, inset, &t);
-        draw_lines(buf, files_here, inset, &lines);
+    if a.rail.width > 0 {
+        let lines = summary(commit, files, &chosen, a.rail, 1, &t);
+        draw_lines(buf, a.rail, 1, &lines);
     }
-    if files_here == a.body {
+    if a.body.width == 0 {
         return None;
     }
     let body = a.body;

@@ -1,0 +1,15 @@
+
+ CLAUDE.md         lines 1–4 of 62   instructions · project
+ <tmp>/demo/CLAUDE.md
+
+    1  # demo
+    2
+    3  - rule 1: Run the tests first, then read the diff,
+       then read it again. Run the tests first, then read
+       the diff, then read it again. Run the tests first,
+       then read the diff, then read it again. Run the
+       tests first, then read the diff, then read it again.
+    4  - rule 2: Run the tests first, then read the diff,
+       then read it again. Run the tests first, then read
+       the diff, then read it again. Run the tests first,
+       then read the diff, then read it again. Run the

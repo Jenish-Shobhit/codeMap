@@ -2438,3 +2438,57 @@ fn a_stopped_merge_is_resolved_in_the_status_tab_and_committed_with_both_parents
     assert!(!p.screen().contains("merging"), "{}", p.screen());
     quits_with_q(p);
 }
+
+#[test]
+fn a_narrow_review_opens_on_its_file_list_and_tab_esc_move_between_the_panes() {
+    let repo = repo_with(&[("a.txt", "one\n"), ("b.txt", "two\n")]);
+    write(repo.path(), "a.txt", "one\nmore\n");
+    write(repo.path(), "b.txt", "two\nmore\n");
+    let state = TempDir::new("pty-narrow-state");
+    let state_s = state.path().display().to_string();
+    let root_s = repo.path().display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "review"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        60,
+        16,
+    );
+    wait_for_all(&p, &["reviewed 0 of 2 hunks", "M a.txt", "M b.txt"]);
+    assert!(!p.screen().contains("@@ lines"), "{}", p.screen());
+    press_until_gone(&mut p, b"\r", "M b.txt");
+    wait_for_all(&p, &["a.txt   +1", "@@ lines 1–2"]);
+    press_until_gone(&mut p, b"\x1b", "@@ lines");
+    wait_for_all(&p, &["M a.txt", "M b.txt"]);
+    press_until_gone(&mut p, b"\t", "M b.txt");
+    wait_for_all(&p, &["@@ lines 1–2"]);
+    press_until_gone(&mut p, b"\t", "@@ lines");
+    wait_for_all(&p, &["M a.txt", "M b.txt"]);
+    quits_with_q(p);
+}
+
+#[test]
+fn the_test_screen_joins_a_mark_or_a_joiner_to_its_cell_and_keeps_a_wide_character_whole() {
+    let family = "👨\u{200d}👩\u{200d}👧";
+    let marked = "e\u{301}\u{301}\u{301}";
+    let after_the_family = 1 + codemap::util::width(family);
+    let mut screen = Screen::new(10, 5);
+    screen.feed(format!("café-{marked}|\r\n").as_bytes());
+    screen.feed(format!("a{family}b\r\n").as_bytes());
+    screen.feed("\x1b[3;10H日\x1b[3;1Hxy".as_bytes());
+    screen.feed("\x1b[4;9H日".as_bytes());
+    screen.feed("\x1b[5;1H日本\x1b[5;2Ha".as_bytes());
+    screen.feed("\x1b[1;7HX".as_bytes());
+    screen.feed(format!("\x1b[2;{}HB", after_the_family + 1).as_bytes());
+    let text = screen.text();
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        rows,
+        [
+            format!("café-{marked}X").as_str(),
+            format!("a{family}B").as_str(),
+            "xy",
+            "        日",
+            " a本",
+        ]
+    );
+}

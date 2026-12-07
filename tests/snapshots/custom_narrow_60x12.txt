@@ -1,12 +1,12 @@
   project   global   tools   other agents              demo
 
- CLAUDE.md                           instructions · project
- <tmp>/demo/CLAUDE.md
-
- A small service with a review workflow.
-
- Sections  Rules
- Size      62 lines
-
- ──────────────────────────────────────────────────────────
-    1  # demo
+ Instructions                                            1
+   CLAUDE.md                                  instructions
+ Settings                                                1
+   settings.json                        sonnet · plan mode
+ Skills                                                  1
+   review   Review a diff for bugs before it is committed.
+ Agents                                                  1
+   planner                 Plans the work before any edit.
+ Commands                                                1
+   /ship                                  Ship the branch.

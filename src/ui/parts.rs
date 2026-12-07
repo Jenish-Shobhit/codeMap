@@ -340,6 +340,13 @@ pub fn clip(spans: Vec<Span>, width: usize) -> Vec<Span> {
     out
 }
 
+const BEFORE_WHAT_FOLLOWS: usize = 1;
+
+pub fn name_column(name: &str, width: usize) -> String {
+    let room = width.saturating_sub(BEFORE_WHAT_FOLLOWS);
+    util::pad(&util::truncate(name, room), width)
+}
+
 pub fn fill_to(spans: Vec<Span>, width: usize, look: Style) -> Vec<Span> {
     let mut out = clip(spans, width);
     let used = spans_width(&out);

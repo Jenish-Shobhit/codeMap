@@ -1,0 +1,15 @@
+
+ not committed yet · line 20 changed since the last commit
+
+ █ a82babf   14       let line_14 = "first";
+ █           15       let line_15 = "first";
+ █           16       let line_16 = "first";
+ █           17       let line_17 = "first";
+ █           18       let line_18 = "first";
+ █           19       let line_19 = "first";
+ █ not co…   20 ›     let line_20 = "working a long line t…
+ █ a82babf   21       let line_21 = "first";
+ █           22       let line_22 = "first";
+ █           23       let line_23 = "first";
+ █           24       let line_24 = "first";
+ █           25       let line_25 = "first";

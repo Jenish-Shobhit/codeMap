@@ -1,0 +1,15 @@
+
+ Instructions                                            1
+   CLAUDE.md                                  instructions
+ Settings                                                1
+   settings.json                        sonnet · plan mode
+ Skills                                                  1
+   review   Review a diff for bugs before it is committed.
+ Agents                                                  1
+   planner                 Plans the work before any edit.
+ Commands                                                1
+   /ship                                  Ship the branch.
+ Hooks                                                   1
+   PreToolUse                                         Bash
+ MCP servers                                             1
+   docs                                               http

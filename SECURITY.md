@@ -59,7 +59,8 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
   never a folder, and a link, not its target. `x` is refused on a file in
-  conflict.
+  conflict. On a submodule `space` stages only the commit it is on now, and
+  only when that commit changed; `x` is refused.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent
   works; `n` runs `git switch -c` with the name you typed; `m` asks, then
   runs `git merge --no-edit`; `D` asks, counting the commits that would
@@ -89,6 +90,12 @@ directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
   a line, so a commit message cannot be taken for a field or for another
   commit (`a_file_log_record_starts_only_at_a_nul_that_begins_a_line`,
   `a_message_with_a_nul_byte_stays_one_commit`).
+- The worktree list is read with NUL between fields (`git worktree list
+  --porcelain -z`, git 2.36 or newer; older git falls back to lines), so a
+  folder name or a lock reason with a line break stays one field, and the
+  reason shows as git keeps it with hidden characters as `·`
+  (`a_lock_reason_and_a_folder_name_come_as_git_keeps_them_not_quoted`,
+  fuzz target `worktrees`).
 - A branch name is refused when it starts with `-`
   (`a_name_that_starts_with_a_dash_is_never_passed_to_git`), and a new one
   when `git check-ref-format --branch` rejects it; otherwise it goes after
@@ -196,6 +203,13 @@ shows a commit as a branch name or a short commit name (fuzz target
 `conflicts`). A file in conflict is checked for conflict marks in its first
 4 MiB.
 
+What changed in a submodule comes from git alone: the submodule paths from
+`.gitmodules` as the index keeps it (`git config --blob :.gitmodules`, which
+follows no includes), then `git status --porcelain=v2 -z` on those paths. Of
+each record codeMap keeps the path and whether the submodule has new commits,
+changed files or files not tracked, and reads no file inside it (fuzz target
+`conflicts`).
+
 ### Customisations shows names, not secrets
 
 Every value is cleaned of control and invisible characters and cut to 80 to
@@ -222,7 +236,9 @@ and port. The `customisations` fuzz target plants a marker in each of these,
 in `type` and in a leading assignment or option word, and fails if one shows.
 In the Project and Other agents scopes, a file or folder in the repository
 whose resolved path leaves it is listed as "links outside the repository"
-and not read; Global and Tools follow links. Walks enter each folder at most
+and not read; Global and Tools follow links. A skill, agent or command that
+is a link to nothing is listed with the path the link names, and a skill
+folder without `SKILL.md` by its name; nothing is read from either. Walks enter each folder at most
 once and stop at 8 levels and 4,000 entries. The Files popup shows any file.
 
 ### Text reaches an agent only on `P` or `S`

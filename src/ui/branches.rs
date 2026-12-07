@@ -38,6 +38,9 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
         return;
     }
     app.branches.scroll = list(buf, a.rail, app);
+    if body.width == 0 {
+        return;
+    }
     let lines = match app.branches.selected() {
         Some(branch) => detail(app, branch, body),
         None => vec![Line::new().push(nothing(app), style(t.muted, t.body))],
@@ -47,7 +50,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
 }
 
-fn notice(app: &App) -> Option<(&'static str, String, Color)> {
+pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     let t = app.theme;
     if app.not_a_repo() {
         let text = format!("not a git repository · {}", app.tilde(&app.root));
@@ -479,7 +482,11 @@ fn state_color(state: State, t: &Theme) -> Color {
 pub fn checks_words(pull: &PullRequest) -> String {
     match pull.checks.total() {
         0 => "no checks".into(),
-        total => format!("{} of {total} checks passed", pull.checks.passed),
+        total => format!(
+            "{} of {} passed",
+            pull.checks.passed,
+            util::plural(total, "check", "checks")
+        ),
     }
 }
 

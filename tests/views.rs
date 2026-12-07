@@ -696,11 +696,14 @@ fn a_commit_with_many_names_keeps_its_subject_and_counts_the_names_left_over() {
         );
     }
     for (w, h) in [(60u16, 12u16), (40, 8)] {
+        draw(&mut app, w, h);
+        key(&mut app, KeyCode::Tab);
         let small = ui::buffer_text(&draw(&mut app, w, h));
         assert!(
             small.contains(" worktree-agent-a4922c0ffee1"),
             "{w}x{h}: the side keeps a name whole\n{small}"
         );
+        key(&mut app, KeyCode::Tab);
     }
 
     key(&mut app, KeyCode::Enter);
@@ -4228,7 +4231,7 @@ fn each_branch_tells_its_upstream_pull_request_and_commits_in_words() {
     let t = text(app);
     for needle in [
         "pull request  #8 feat: the try that landed",
-        "merged · into main · 1 of 1 checks passed ✓",
+        "merged · into main · 1 of 1 check passed ✓",
         "no commits that main does not have",
     ] {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
@@ -4389,6 +4392,14 @@ fn the_remote_branches_are_named_as_room_allows_and_the_rest_counted() {
     assert_eq!(on_branch(&app), "topic/5");
 }
 
+fn small_detail_frames(app: &mut App) -> Vec<String> {
+    draw(app, 60, 12);
+    if !app.details_shown() {
+        key(app, KeyCode::Tab);
+    }
+    small_frames(app)
+}
+
 fn small_frames(app: &mut App) -> Vec<String> {
     [(60u16, 12u16), (40, 8)]
         .into_iter()
@@ -4408,7 +4419,7 @@ fn a_branch_with_a_pull_request_fits_60_by_12_and_40_by_8() {
     let mut tab = branches_tab();
     let app = &mut tab.app;
     select_branch(app, "feat/both");
-    let frames = small_frames(app);
+    let frames = small_detail_frames(app);
     let [wide, narrow] = &frames[..] else {
         unreachable!()
     };
@@ -4437,7 +4448,7 @@ fn a_branch_with_a_pull_request_fits_60_by_12_and_40_by_8() {
 fn a_worktree_fits_60_by_12_and_40_by_8() {
     let mut tab = worktrees_tab();
     let app = &mut tab.app;
-    let frames = small_frames(app);
+    let frames = small_detail_frames(app);
     let [wide, narrow] = &frames[..] else {
         unreachable!()
     };
@@ -10483,6 +10494,7 @@ fn changed_file(path: &str) -> codemap::git::FileDiff {
         unread: None,
         cut: None,
         modes: codemap::git::Modes::default(),
+        submodule: None,
     }
 }
 
@@ -12379,6 +12391,8 @@ fn files_in_conflict_fit_small_windows() {
         }
     }
     select_listed(&mut app, "both.txt");
+    draw(&mut app, 40, 8);
+    key(&mut app, KeyCode::Tab);
     let small = ui::buffer_text(&draw(&mut app, 40, 8));
     assert!(
         small.contains("their side deleted it and our side"),
@@ -12523,4 +12537,492 @@ fn status_and_review_list_every_file_beside_a_tracked_file_that_became_a_pipe() 
         status.contains("git cannot read it (not a regular file)"),
         "{status}"
     );
+}
+
+const NARROW_W: u16 = 60;
+const NARROW_H: u16 = 16;
+
+fn narrow_below_the_header(app: &mut App, w: u16, h: u16, base: &std::path::Path) -> String {
+    let frame = ui::buffer_text(&draw(app, w, h));
+    let rows: Vec<&str> = frame.lines().skip(1).collect();
+    normalize(&rows.join("\n"), base)
+}
+
+fn narrow_panes(name: &str, mut app: App, base: &std::path::Path, step: KeyCode) {
+    let list = narrow_below_the_header(&mut app, NARROW_W, NARROW_H, base);
+    snapshot(&format!("narrow_{name}_list"), &list);
+    key(&mut app, step);
+    let right = narrow_below_the_header(&mut app, NARROW_W, NARROW_H, base);
+    assert_ne!(list, right, "{name}: {step:?} shows the other pane");
+    snapshot(&format!("narrow_{name}_right"), &right);
+    key(&mut app, KeyCode::Tab);
+    let back = narrow_below_the_header(&mut app, NARROW_W, NARROW_H, base);
+    assert_eq!(back, list, "{name}: tab goes back to the list");
+}
+
+#[test]
+fn every_page_of_a_narrow_popup_shows_one_pane_at_a_time() {
+    let repo = keys_repo();
+    let base = repo.tmp.path();
+    let mut files = keys_app(&repo, View::Files);
+    files.select_path(LONG_SOURCE);
+    narrow_panes("files", files, base, KeyCode::Char('l'));
+    let status = keys_status_on_the_long_source(&repo);
+    narrow_panes("status", status, base, KeyCode::Char('l'));
+    narrow_panes(
+        "review",
+        keys_app(&repo, View::Changes),
+        base,
+        KeyCode::Enter,
+    );
+    narrow_panes(
+        "history",
+        keys_app(&repo, View::History),
+        base,
+        KeyCode::Tab,
+    );
+    narrow_panes(
+        "a_commit",
+        keys_commit_open(&repo),
+        base,
+        KeyCode::Char('l'),
+    );
+    narrow_panes(
+        "history_of_a_file",
+        keys_file_history(&repo),
+        base,
+        KeyCode::Enter,
+    );
+    narrow_panes(
+        "branches",
+        keys_app(&repo, View::Branches),
+        base,
+        KeyCode::Tab,
+    );
+    narrow_panes(
+        "worktrees",
+        keys_app(&repo, View::Worktrees),
+        base,
+        KeyCode::Tab,
+    );
+    let (tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("narrow-custom-state");
+    narrow_panes(
+        "customisations",
+        custom_app(&roots, state.path()),
+        tmp.path(),
+        KeyCode::Tab,
+    );
+    let mut blame = keys_blame(&repo);
+    let alone = narrow_below_the_header(&mut blame, NARROW_W, NARROW_H, base);
+    snapshot("narrow_blame", &alone);
+    key(&mut blame, KeyCode::Char('g'));
+    key(&mut blame, KeyCode::Enter);
+    let its_commit = narrow_below_the_header(&mut blame, NARROW_W, NARROW_H, base);
+    snapshot("narrow_blame_commit", &its_commit);
+}
+
+#[test]
+fn a_narrow_popup_steps_back_to_the_list_with_esc_and_h() {
+    let repo = keys_repo();
+    let mut review = keys_app(&repo, View::Changes);
+    draw(&mut review, NARROW_W, NARROW_H);
+    assert_eq!(
+        review.changes.focus,
+        Focus::Rail,
+        "review opens on the list"
+    );
+    key(&mut review, KeyCode::Enter);
+    assert_eq!(review.changes.focus, Focus::Body);
+    key(&mut review, KeyCode::Esc);
+    assert_eq!(review.changes.focus, Focus::Rail);
+    assert!(review.outcome.is_none(), "esc on the diff goes to the list");
+    key(&mut review, KeyCode::Char('l'));
+    key(&mut review, KeyCode::Char('h'));
+    assert_eq!(review.changes.focus, Focus::Rail);
+
+    let mut commit = keys_commit_open(&repo);
+    draw(&mut commit, NARROW_W, NARROW_H);
+    key(&mut commit, KeyCode::Char('l'));
+    assert_eq!(commit.history.focus, Focus::Body);
+    key(&mut commit, KeyCode::Esc);
+    assert!(commit.commit_is_open(), "esc goes to the files first");
+    assert_eq!(commit.history.focus, Focus::Rail);
+
+    for view in [View::History, View::Branches, View::Worktrees] {
+        let mut app = keys_app(&repo, view);
+        draw(&mut app, NARROW_W, NARROW_H);
+        key(&mut app, KeyCode::Tab);
+        assert!(app.details_shown(), "{view:?}");
+        key(&mut app, KeyCode::Esc);
+        assert!(!app.details_shown(), "{view:?}");
+        assert!(app.outcome.is_none(), "{view:?}: esc goes to the list");
+        key(&mut app, KeyCode::Esc);
+        assert!(app.outcome.is_some(), "{view:?}: esc on the list closes");
+    }
+
+    let mut wide = keys_app(&repo, View::Changes);
+    draw(&mut wide, KEYS_W, KEYS_H);
+    assert_eq!(
+        wide.changes.focus,
+        Focus::Body,
+        "a wide review opens on the diff"
+    );
+}
+
+#[test]
+fn crossing_the_narrow_limit_keeps_the_selection_and_shows_the_focused_pane() {
+    let repo = keys_repo();
+    let mut app = keys_status_on_the_long_source(&repo);
+    let both = ui::buffer_text(&draw(&mut app, 100, 24));
+    assert!(
+        both.contains("not staged ·") && both.contains("long.rs"),
+        "{both}"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    let selected = app.status.selected().map(|f| f.path.clone());
+    let narrow = ui::buffer_text(&draw(&mut app, 69, 24));
+    assert!(!narrow.contains("not staged ·"), "only the diff\n{narrow}");
+    assert!(narrow.contains("long.rs"), "{narrow}");
+    let at_the_limit = ui::buffer_text(&draw(&mut app, 70, 24));
+    assert!(at_the_limit.contains("not staged ·"), "{at_the_limit}");
+    assert_eq!(app.status.selected().map(|f| f.path.clone()), selected);
+    key(&mut app, KeyCode::Tab);
+    let list = ui::buffer_text(&draw(&mut app, 69, 24));
+    assert!(list.contains("not staged ·"), "{list}");
+    let areas = ui::page_areas(ratatui::layout::Rect::new(0, 0, 69, 24), &app);
+    assert_eq!(areas.rail.width, 68, "the list takes the whole width");
+    assert_eq!(app.status.selected().map(|f| f.path.clone()), selected);
+}
+
+fn first_row(app: &mut App, w: u16, h: u16) -> String {
+    let frame = ui::buffer_text(&draw(app, w, h));
+    frame
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string()
+}
+
+#[test]
+fn tabs_that_do_not_fit_are_cut_others_first_and_the_window_too_small_says_so_in_steps() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::History);
+    assert_eq!(
+        first_row(&mut app, 40, 10),
+        "  sta…   rev…   history   bra…   wor…"
+    );
+    let whole = ["status", "review", "history", "branches", "worktrees"];
+    for w in 20..53 {
+        let row = first_row(&mut app, w, 10);
+        assert!(codemap::util::width(&row) <= w as usize, "{w}: {row:?}");
+        for name in row.split_whitespace() {
+            assert!(
+                whole.contains(&name) || name.ends_with('…'),
+                "{w}: {name:?} in {row:?}"
+            );
+        }
+        if !row.contains(" history ") {
+            for other in row.split_whitespace().filter(|name| !name.starts_with('h')) {
+                assert!(
+                    codemap::util::width(other) <= 2,
+                    "{w}: the selected tab is cut only after the others\n{row:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        first_row(&mut app, 40, 5),
+        "codeMap: the window is too small"
+    );
+    assert_eq!(first_row(&mut app, 19, 8), "too small");
+    assert_eq!(first_row(&mut app, 8, 3), "");
+}
+
+#[test]
+fn a_long_path_in_the_title_keeps_its_last_folders() {
+    let tmp = TempDir::new("title-path");
+    let root = tmp.path().join("deep").join("er").join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.txt", "a\n");
+    git(&root, &["add", "a.txt"]);
+    git(&root, &["commit", "-q", "-m", "initial"]);
+    let state = TempDir::new("title-path-state");
+    let mut app = loaded(Options {
+        context: None,
+        ..git_options(&root, &state, View::Files, no_gh())
+    });
+    let shown = "…/er/repo   main";
+    let w = 11 + codemap::util::width(shown) as u16;
+    let header = first_row(&mut app, w, 10);
+    assert!(header.ends_with(shown), "{header:?}");
+    assert!(header.starts_with("  files "), "{header:?}");
+}
+
+fn the_keys_box_at(app: &mut App, w: u16) -> String {
+    key(app, KeyCode::Char('?'));
+    let frame = ui::buffer_text(&draw(app, w, TALL_ENOUGH_FOR_EVERY_BOX));
+    key(app, KeyCode::Char('?'));
+    frame
+}
+
+#[test]
+fn the_keys_box_of_a_narrow_popup_says_what_tab_does_there() {
+    let repo = keys_repo();
+    let (_tmp, roots) = keys_custom_roots();
+    let state = TempDir::new("narrow-keys-state");
+    for (mut app, says) in [
+        (
+            keys_app(&repo, View::History),
+            "the details, back to the list",
+        ),
+        (
+            keys_app(&repo, View::Branches),
+            "the details, back to the list",
+        ),
+        (
+            keys_app(&repo, View::Worktrees),
+            "the details, back to the list",
+        ),
+        (
+            keys_file_history(&repo),
+            "into the diff, back to the commits",
+        ),
+        (
+            custom_app(&roots, state.path()),
+            "the file or its details, and back",
+        ),
+    ] {
+        let narrow = the_keys_box_at(&mut app, NARROW_W);
+        assert!(narrow.contains(says), "{narrow}");
+        let before = ui::buffer_text(&draw(&mut app, NARROW_W, NARROW_H));
+        key(&mut app, KeyCode::Tab);
+        let after = ui::buffer_text(&draw(&mut app, NARROW_W, NARROW_H));
+        assert_ne!(before, after, "tab does what the box says\n{after}");
+        key(&mut app, KeyCode::Tab);
+        let wide = the_keys_box_at(&mut app, KEYS_W);
+        assert!(!wide.contains(says), "{wide}");
+    }
+}
+
+#[test]
+fn a_long_message_wraps_over_several_rows_in_a_narrow_popup() {
+    let repo = keys_repo();
+    let mut app = keys_app(&repo, View::Status);
+    let said = format!("git refused: {}", "a long reason ".repeat(12));
+    for (w, h) in [(60u16, 16u16), (40, 12)] {
+        app.message = Some(said.clone());
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        let rows: Vec<&str> = frame
+            .lines()
+            .filter(|row| row.contains("a long reason") || row.contains("git refused"))
+            .collect();
+        assert!(rows.len() >= 2, "{w}x{h}\n{frame}");
+        assert!(frame.contains(" git refused: a long"), "{w}x{h}\n{frame}");
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
+        }
+        assert!(frame.contains("staged"), "the list stays above\n{frame}");
+    }
+}
+
+#[test]
+fn customisations_list_a_link_to_nothing_and_a_skill_folder_without_its_file_in_the_warning_colour()
+{
+    let (tmp, roots) = custom_roots();
+    let project = tmp.path().join("demo/.claude");
+    std::os::unix::fs::symlink("missing.md", project.join("commands/gone.md")).unwrap();
+    std::fs::create_dir_all(project.join("skills/half")).unwrap();
+    let state = TempDir::new("custom-broken-state");
+    let mut app = custom_app(&roots, state.path());
+    let t = text(&mut app);
+    for (section, counted) in [(" Commands ", "2"), (" Skills ", "2")] {
+        let row = t
+            .lines()
+            .find(|row| row.starts_with(section))
+            .unwrap_or_else(|| panic!("{section}\n{t}"));
+        let rail = row.split("  ").filter(|part| !part.is_empty()).nth(1);
+        assert_eq!(rail.map(str::trim), Some(counted), "{row:?}");
+    }
+    assert!(listed(&t, "/gone", "points at nothing"), "{t}");
+    assert!(listed(&t, "half", "no SKILL.md"), "{t}");
+    let warning = app.theme.modified;
+    assert_eq!(look_in(&mut app, true, "points at nothing").fg, warning);
+    assert_eq!(look_in(&mut app, true, "no SKILL.md").fg, warning);
+    assert_ne!(look_in(&mut app, true, "Ship the branch.").fg, warning);
+    while selected_name(&app).as_deref() != Some("/gone") {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let t = text(&mut app);
+    assert!(
+        t.contains("this link points at nothing · missing.md"),
+        "{t}"
+    );
+    key(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.message.as_deref(), Some("gone.md points at nothing"));
+}
+
+#[test]
+fn a_lock_reason_shows_as_git_kept_it_with_hidden_characters_as_dots() {
+    let repo = worktrees_repo();
+    let pinned = repo.pinned.to_str().unwrap().to_string();
+    let reason = "on a USB stick \u{1b}[31mred\nnext \"q\"";
+    git(&repo.main, &["worktree", "unlock", &pinned]);
+    git(
+        &repo.main,
+        &["worktree", "lock", "--reason", reason, &pinned],
+    );
+    let state = TempDir::new("worktrees-reason-state");
+    let mut app = loaded(Options {
+        context: None,
+        ..git_options(&repo.main, &state, View::Worktrees, no_gh())
+    });
+    select_worktree(&mut app, &repo.pinned);
+    let t = text(&mut app);
+    assert!(
+        t.contains("locked        on a USB stick ·[31mred·next \"q\""),
+        "{t}"
+    );
+    assert!(!t.contains("\\033") && !t.contains("\"on a"), "{t}");
+}
+
+fn rows_with_a_count(app: &mut App, w: u16, h: u16) -> (Vec<String>, String) {
+    let buf = draw(app, w, h);
+    let areas = ui::page_areas(buf.area, app);
+    let area = match areas.body.width {
+        0 => areas.rail,
+        _ if app.page() == View::Files => areas.body,
+        _ => areas.rail,
+    };
+    let rows = (area.y..area.y + area.height)
+        .filter_map(|y| {
+            let row: String = row_from(&buf, area.x, y)
+                .chars()
+                .take(usize::from(area.width))
+                .collect();
+            let at = row.find(['+', '−'])?;
+            let lead = row[..at].trim_start();
+            let marked = ["M ", "A ", "? ", "D ", "U "]
+                .iter()
+                .any(|mark| lead.starts_with(mark));
+            marked.then(|| row[..at].to_string())
+        })
+        .collect();
+    (rows, ui::buffer_text(&buf))
+}
+
+#[test]
+fn a_cut_name_always_leaves_a_cell_before_its_count() {
+    let long = format!("src/{}.txt", "L".repeat(70));
+    let spaced = "src/a name with spaces that goes on for a while.txt";
+    let repo = repo_with(&[(spaced, "one\n"), ("src/keep.txt", "keep\n")]);
+    write(repo.path(), spaced, "one\ntwo\n");
+    write(repo.path(), &long, "new\n");
+    git(repo.path(), &["add", "--", &long]);
+    write(repo.path(), &long, "new\nnewer\n");
+    let state = TempDir::new("gap-state");
+    let mut status = app_at(repo.path(), &state, View::Status);
+    let mut files = app_at(repo.path(), &state, View::Files);
+    files.select_path("src");
+    key(&mut files, KeyCode::Tab);
+    for w in 40..150u16 {
+        for (page, app) in [("status", &mut status), ("files", &mut files)] {
+            let (rows, frame) = rows_with_a_count(app, w, 30);
+            assert!(rows.len() >= 2, "{page} {w}\n{frame}");
+            for row in rows {
+                assert!(
+                    row.ends_with(' '),
+                    "{page} at {w}: the name runs into its count in {row:?}\n{frame}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_submodule_row_says_its_state_and_space_stages_only_a_new_commit() {
+    let repo = repo_with_submodules_in_each_state();
+    let state = TempDir::new("submodule-state");
+    let mut app = app_at(repo.path(), &state, View::Status);
+    let frame = ui::buffer_text(&draw(&mut app, 100, 16));
+    for name in ["changedfiles", "newcommits", "untracked"] {
+        assert!(frame.contains(&format!(" M {name}")), "{frame}");
+    }
+    assert!(!frame.contains("clean"), "{frame}");
+    assert!(!frame.contains("Subproject"), "{frame}");
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        let frame = ui::buffer_text(&draw(&mut app, 100, 16));
+        let selected = app.status.selected().map(|f| f.path.clone()).unwrap();
+        let words = app.status.selected().and_then(|f| f.submodule).unwrap();
+        assert!(frame.contains(&words.words()), "{frame}");
+        key(&mut app, KeyCode::Char('x'));
+        let discard = app.message.take().unwrap_or_default();
+        key(&mut app, KeyCode::Char(' '));
+        let stage = app.message.take().unwrap_or_default();
+        said.push((selected, discard, stage));
+        key(&mut app, KeyCode::Char('j'));
+    }
+    let inside = |verb: &str, name: &str| {
+        format!("nothing to {verb} here: the changes are inside the submodule {name}")
+    };
+    assert_eq!(
+        said,
+        [
+            (
+                "changedfiles".to_string(),
+                inside("discard", "changedfiles"),
+                inside("stage", "changedfiles")
+            ),
+            (
+                "newcommits".to_string(),
+                inside("discard", "newcommits"),
+                "staged newcommits".to_string()
+            ),
+            (
+                "untracked".to_string(),
+                inside("discard", "untracked"),
+                inside("stage", "untracked")
+            ),
+        ]
+    );
+    assert_eq!(app.confirm, None);
+    let staged = git(repo.path(), &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged, "newcommits\n");
+}
+
+#[test]
+fn a_pasted_tab_or_line_break_in_a_find_or_branch_line_is_a_space_and_never_a_key() {
+    let repo = repo_with(&[("a b c.txt", "one\n"), ("other.txt", "two\n")]);
+    let state = TempDir::new("paste-state");
+    let pasted = "a\tb\r\nc\u{7}";
+    for (view, opens) in [
+        (View::Files, '/'),
+        (View::History, '/'),
+        (View::Branches, 'n'),
+        (View::Custom, '/'),
+    ] {
+        let mut app = app_at(repo.path(), &state, view);
+        draw(&mut app, 100, 20);
+        key(&mut app, KeyCode::Char(opens));
+        let focus = app.focus();
+        assert_eq!(keys::paste(&mut app, pasted), Action::Redraw, "{view:?}");
+        let input = app.input.as_ref().unwrap_or_else(|| panic!("{view:?}"));
+        assert_eq!(input.text, "a b c", "{view:?}");
+        assert_eq!(app.focus(), focus, "{view:?}: a pasted tab moves nothing");
+        assert_eq!(app.page(), view);
+    }
+    let (repo, state) = work_repo();
+    let mut status = work_app(repo.path(), &state);
+    key(&mut status, KeyCode::Char(' '));
+    key(&mut status, KeyCode::Char('c'));
+    assert!(status.commit.open);
+    keys::paste(&mut status, "fix:\tone\ttwo");
+    assert_eq!(status.commit.subject, "fix: one two");
+    assert_eq!(status.commit.field, codemap::commit::Field::Subject);
+    key(&mut status, KeyCode::Tab);
+    keys::paste(&mut status, "\tindented\nnext");
+    assert_eq!(status.commit.body, " indented\nnext");
 }

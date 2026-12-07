@@ -12,9 +12,17 @@ use std::time::{Duration, Instant};
 pub struct Screen {
     cols: usize,
     rows: usize,
-    cells: Vec<Vec<char>>,
+    cells: Vec<Vec<String>>,
     x: usize,
     y: usize,
+    joining: bool,
+}
+
+const ZERO_WIDTH_JOINER: char = '\u{200d}';
+const SECOND_HALF: &str = "";
+
+fn blank_rows(cols: usize, rows: usize) -> Vec<Vec<String>> {
+    vec![vec![" ".to_string(); cols]; rows]
 }
 
 impl Screen {
@@ -22,9 +30,49 @@ impl Screen {
         Screen {
             cols,
             rows,
-            cells: vec![vec![' '; cols]; rows],
+            cells: blank_rows(cols, rows),
             x: 0,
             y: 0,
+            joining: false,
+        }
+    }
+
+    fn cell_before_the_cursor(&mut self) -> Option<&mut String> {
+        let row = self.cells.get_mut(self.y)?;
+        let mut x = self.x.min(row.len()).checked_sub(1)?;
+        while row[x] == SECOND_HALF {
+            x = x.checked_sub(1)?;
+        }
+        row.get_mut(x)
+    }
+
+    fn put(&mut self, c: char) {
+        let width = codemap::util::char_width(c);
+        let glued = std::mem::replace(&mut self.joining, c == ZERO_WIDTH_JOINER);
+        if width == 0 || glued {
+            if let Some(cell) = self.cell_before_the_cursor() {
+                cell.push(c);
+            }
+            return;
+        }
+        let (x, cols) = (self.x, self.cols);
+        self.x += width;
+        let Some(row) = self.cells.get_mut(self.y) else {
+            return;
+        };
+        if x + width > cols {
+            return;
+        }
+        if row[x] == SECOND_HALF && x > 0 {
+            row[x - 1] = " ".to_string();
+        }
+        let after = x + width;
+        if after < cols && row[after] == SECOND_HALF {
+            row[after] = " ".to_string();
+        }
+        row[x] = c.to_string();
+        for half in &mut row[x + 1..after] {
+            *half = SECOND_HALF.to_string();
         }
     }
 
@@ -32,6 +80,9 @@ impl Screen {
         let s = String::from_utf8_lossy(bytes);
         let mut it = s.chars().peekable();
         while let Some(c) = it.next() {
+            if c.is_control() {
+                self.joining = false;
+            }
             match c {
                 '\x1b' => match it.next() {
                     Some('[') => {
@@ -55,7 +106,7 @@ impl Screen {
                                 self.x = nums.get(1).copied().unwrap_or(1).max(1) - 1;
                             }
                             'J' if nums.first() == Some(&2) => {
-                                self.cells = vec![vec![' '; self.cols]; self.rows];
+                                self.cells = blank_rows(self.cols, self.rows);
                             }
                             _ => {}
                         }
@@ -76,16 +127,7 @@ impl Screen {
                 '\r' => self.x = 0,
                 '\n' => self.y = (self.y + 1).min(self.rows - 1),
                 c if c.is_control() => {}
-                c => {
-                    let w = codemap::util::char_width(c).max(1);
-                    if self.y < self.rows && self.x < self.cols {
-                        self.cells[self.y][self.x] = c;
-                        if w == 2 && self.x + 1 < self.cols {
-                            self.cells[self.y][self.x + 1] = '\0';
-                        }
-                    }
-                    self.x += w;
-                }
+                c => self.put(c),
             }
         }
     }
@@ -93,13 +135,7 @@ impl Screen {
     pub fn text(&self) -> String {
         self.cells
             .iter()
-            .map(|r| {
-                r.iter()
-                    .filter(|c| **c != '\0')
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
+            .map(|r| r.concat().trim_end().to_string())
             .collect::<Vec<_>>()
             .join("\n")
     }

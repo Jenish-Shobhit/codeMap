@@ -139,6 +139,9 @@ pub fn without_text(file: &FileDiff) -> Option<String> {
     if file.binary || !file.hunks.is_empty() || file.unread.is_some() {
         return None;
     }
+    if let Some(inside) = file.submodule {
+        return Some(inside.words());
+    }
     match file.status {
         FileStatus::Modified | FileStatus::Copied => {
             file.mode_change().map(|(old, new)| mode_words(old, new))
