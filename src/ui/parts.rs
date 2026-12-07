@@ -48,6 +48,15 @@ pub fn longest_that_fits(said: &[String], room: usize) -> Option<&String> {
     said.iter().find(|words| util::width(words) <= room)
 }
 
+pub const MORE_ABOVE: &str = "↑ more";
+pub const MORE_BELOW: &str = "↓ more";
+pub const BESIDE_THE_MARK: usize = 2;
+
+pub fn with_mark(left: Vec<Span>, mark: &str, width: usize, t: &Theme, bg: Color) -> Vec<Span> {
+    let right = vec![(mark.to_string(), style(t.text2, bg))];
+    super::diff::spread(left, right, width, style(t.text, bg))
+}
+
 pub fn chip(name: &str, fill: Color, t: &Theme) -> Span {
     (format!(" {} ", shown(name)), style(t.on_accent, fill))
 }

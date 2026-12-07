@@ -405,9 +405,6 @@ fn list_rows(status: &StatusState) -> Vec<ListRow> {
     rows
 }
 
-const MORE_ABOVE: &str = "↑ more";
-const MORE_BELOW: &str = "↓ more";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Slot<'a> {
     Title { title: &'a str, more_above: bool },
@@ -579,33 +576,27 @@ pub(super) fn visible(
     }
 }
 
-const BESIDE_THE_MARK: usize = 2;
-
 pub(super) fn folder_heading(name: &str, room: usize) -> String {
     let name = parts::shown_name(name);
     util::path_end(&name, room).unwrap_or_else(|| util::truncate_left(&name, room))
 }
 
 pub(super) fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
-    let right = match more_above {
-        true => vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))],
-        false => Vec::new(),
-    };
     let room = match more_above {
-        true => width.saturating_sub(util::width(MORE_ABOVE) + BESIDE_THE_MARK),
+        true => width.saturating_sub(util::width(parts::MORE_ABOVE) + parts::BESIDE_THE_MARK),
         false => width,
     };
-    let left = vec![(folder_heading(name, room), style(t.muted, t.rail))];
-    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
+    let left = Line::new().push(folder_heading(name, room), style(t.muted, t.rail));
+    with_more_above(left, more_above, width, t)
 }
 
 pub(super) fn more_below(width: usize, t: &Theme) -> Line<'static> {
-    let right = vec![(MORE_BELOW.to_string(), style(t.text2, t.rail))];
-    Line::new().extend(diff::spread(
+    Line::new().extend(parts::with_mark(
         Vec::new(),
-        right,
+        parts::MORE_BELOW,
         width,
-        style(t.text, t.rail),
+        t,
+        t.rail,
     ))
 }
 
@@ -618,9 +609,8 @@ fn with_more_above(
     if !more_above {
         return line;
     }
-    let right = vec![(MORE_ABOVE.to_string(), style(t.text2, t.rail))];
-    let left = line.spans;
-    Line::new().extend(diff::spread(left, right, width, style(t.text, t.rail)))
+    let marked = parts::with_mark(line.spans, parts::MORE_ABOVE, width, t, t.rail);
+    Line::new().extend(marked)
 }
 
 struct Columns {
