@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+The Git popup is redrawn to be read at a glance: Status opens on the branch
+and what is under way, files in conflict have a group of their own, History
+draws the commit tree, every diff marks the words that changed, and Blame is
+a page. The Files preview colours code and says what a file that is not text
+is. The keys that write (`space`, `x`, `c` and the branch keys) act on exactly
+the row they name, and say why when they will not. Four rounds of tests on
+the real popup found the faults fixed below; several were security weaknesses
+in 0.2.0, listed under Security, so update.
+
 ### Added
 
 - The Files preview shows code, configuration and Markdown in colours from
@@ -741,6 +752,7 @@ and codeMorph.
   and its state.
 - Prebuilt binaries for macOS and Linux on x86_64 and aarch64.
 
-[Unreleased]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Jenish-Shobhit/codeMap/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jenish-Shobhit/codeMap/releases/tag/v0.1.0
