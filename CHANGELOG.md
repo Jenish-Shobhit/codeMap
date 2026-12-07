@@ -429,6 +429,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a commit's author in History are cut at a folder or wrapped between
   words, never inside a name, and a folder with more changed files than rows
   says `and 3 more` (#113).
+- `space`, `x`, and on Branches `enter`, `m` and `D`, leave alone a file or a
+  branch whose name holds bytes that are not text, and any whose name reads
+  the same, and say to use git for it.
 
 ### Security
 

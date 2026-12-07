@@ -4,6 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use super::names;
 use super::on_disk::{self, Blocked, Kind, Stop};
 use super::{
     diff, git_cmd, run, run_cmd, stdout_of, FileDiff, FileStatus, GitError, Hunk, DIFF_FORMAT,
@@ -139,6 +140,44 @@ const STAGING_ONE: &str = "staging one would stage the other's text";
 const DISCARDING_ONE: &str = "discarding one would overwrite the other";
 const DELETING_ONE: &str = "deleting one would delete the other";
 
+fn every_name_git_has(root: &Path) -> Result<Vec<u8>, GitError> {
+    let mut here = git_cmd(root);
+    here.args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]);
+    let mut listed = run_cmd(here)?;
+    let mut committed = git_cmd(root);
+    committed.args(["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+    if let Ok(names) = run_cmd(committed) {
+        listed.push(0);
+        listed.extend(names);
+    }
+    Ok(listed)
+}
+
+fn exact_name_stops_at(root: &Path, shown: &str) -> Option<String> {
+    if !names::may_stand_for_another(shown) {
+        return None;
+    }
+    match every_name_git_has(root) {
+        Ok(listed) if names::another_reads_the_same(&listed, shown) => {
+            Some(names::not_exact(shown))
+        }
+        Ok(_) => None,
+        Err(e) => Some(e.0),
+    }
+}
+
+pub fn exact_names_stop_at(root: &Path, file: &FileDiff) -> Option<String> {
+    both_names(file)
+        .into_iter()
+        .find_map(|name| exact_name_stops_at(root, name))
+}
+
 fn is_a_repository_of_its_own(root: &Path, path: &str) -> bool {
     std::fs::symlink_metadata(root.join(path).join(".git")).is_ok()
 }
@@ -168,9 +207,11 @@ fn stage_name_stops_at(root: &Path, file: &FileDiff, name: &str) -> Option<Strin
 }
 
 pub fn stage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    both_names(file)
-        .into_iter()
-        .find_map(|name| stage_name_stops_at(root, file, name))
+    exact_names_stop_at(root, file).or_else(|| {
+        both_names(file)
+            .into_iter()
+            .find_map(|name| stage_name_stops_at(root, file, name))
+    })
 }
 
 pub fn stage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
@@ -193,11 +234,15 @@ fn put_back_by_unstaging(file: &FileDiff) -> Option<&str> {
 }
 
 pub fn unstage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(root, file) {
+        return Some(why);
+    }
     let name = put_back_by_unstaging(file)?;
     entries_in_the_way(root, name, "unstage").unwrap_or_else(|e| Some(e.0))
 }
 
 pub fn unstage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
+    refused(exact_names_stop_at(root, file))?;
     if !has_commits(root) {
         return run_cmd(on_paths(root, &["rm", "--cached", "-q"], &[&file.path])).map(drop);
     }
@@ -212,6 +257,9 @@ pub fn unstage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
 }
 
 pub fn resolve_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(root, file) {
+        return Some(why);
+    }
     match kind_now(root, &file.path) {
         Some(Kind::Folder) if !git_keeps_it_as_one_entry(file) => Some(now_a_folder(
             &file.path,
@@ -336,6 +384,7 @@ struct HunkWrite<'a> {
 }
 
 fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Result<(), GitError> {
+    refused(exact_names_stop_at(root, file))?;
     let shown = file
         .hunks
         .get(hunk)
@@ -354,6 +403,7 @@ fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Resu
 }
 
 pub fn stage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+    refused(exact_names_stop_at(root, file))?;
     refused(shares_its_file(root, &file.path, STAGING_ONE))?;
     let how = HunkWrite {
         read: UNSTAGED_DIFF,
@@ -373,7 +423,7 @@ pub fn unstage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), Git
 }
 
 pub fn discard_hunk_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    shares_its_file(root, &file.path, DISCARDING_ONE)
+    exact_names_stop_at(root, file).or_else(|| shares_its_file(root, &file.path, DISCARDING_ONE))
 }
 
 pub fn discard_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
@@ -398,6 +448,9 @@ fn not_a_folder_above(at: &str, kind: Kind, then: &str) -> String {
 }
 
 pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(root, file) {
+        return Some(why);
+    }
     let parts = on_disk::parts_of(&file.path)?;
     let reached = match on_disk::reach(root, &parts) {
         Ok(reached) => reached,
@@ -454,6 +507,7 @@ fn stopped_deleting(rel: &str, blocked: Blocked) -> GitError {
 fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitError> {
     let parts = on_disk::parts_of(rel)
         .ok_or_else(|| GitError(format!("{rel} is not a file in this repository")))?;
+    refused(exact_name_stops_at(root, rel))?;
     if tracked_as_named(root, rel)? {
         return Err(GitError(format!("{rel} is tracked now · nothing deleted")));
     }
