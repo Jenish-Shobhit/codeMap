@@ -221,6 +221,19 @@ fn commit_keys(field: Field) -> Vec<Keys> {
     ]
 }
 
+fn commit_keys_that_fit_both_fields(field: Field, width: usize) -> Vec<(usize, Keys)> {
+    commit_keys(Field::Subject)
+        .into_iter()
+        .zip(commit_keys(Field::Body))
+        .enumerate()
+        .filter(|(_, (on_subject, on_body))| on_subject.fits(width) && on_body.fits(width))
+        .map(|(shorter, (on_subject, on_body))| match field {
+            Field::Subject => (shorter, on_subject),
+            Field::Body => (shorter, on_body),
+        })
+        .collect()
+}
+
 struct Dialog<'a> {
     buf: &'a mut Buffer,
     inner: Rect,
@@ -733,7 +746,7 @@ fn share_rows(room: usize, wanted: &Wanted, problem_rows: usize) -> (Shown, Vec<
         1 - other,
         1 - state,
         problem_rows.saturating_sub(shown.problem),
-        wanted.body.saturating_sub(shown.body),
+        wanted.body.saturating_sub(1).saturating_sub(body_more),
     ];
     (shown, lost)
 }
@@ -817,10 +830,10 @@ fn plan_commit(area: Rect, app: &App, refusal: &Refusal) -> Option<CommitPlan> {
             body: body_rows,
             problem: !refusal.said.is_empty(),
         };
-        for (shorter, keys) in commit_keys(commit.field).into_iter().enumerate() {
+        for (shorter, keys) in commit_keys_that_fit_both_fields(commit.field, width) {
             let below = keys.rows.len() + frame.ends.gaps;
             let most = frame.most_rows(area);
-            if !keys.fits(width) || below > most {
+            if below > most {
                 continue;
             }
             let (shown, mut loss) = share_rows(most - below, &wanted, problem_rows);
@@ -1044,6 +1057,40 @@ mod tests {
         assert_eq!(shown(8, true, 3).problem, 3);
         assert_eq!(shown(8, true, 3).body, 3);
         assert_eq!(shown(40, true, 3).body, 6);
+    }
+
+    fn rows_of_shown(shown: &Shown) -> usize {
+        usize::from(shown.subject) + shown.body + usize::from(shown.state) + shown.problem
+    }
+
+    #[test]
+    fn what_a_frame_shows_and_loses_does_not_hang_on_the_field_in_focus() {
+        for room in 0..12 {
+            for problem_rows in [0, 1, 9] {
+                for body in 1..=BODY_ROWS {
+                    let wanted = |on_subject| Wanted {
+                        on_subject,
+                        body,
+                        problem: problem_rows > 0,
+                    };
+                    let (on_subject, subject_lost) =
+                        share_rows(room, &wanted(true), problem_rows);
+                    let (on_body, body_lost) = share_rows(room, &wanted(false), problem_rows);
+                    let what = format!("{room} rows, {problem_rows} refused, body {body}");
+                    assert_eq!(subject_lost, body_lost, "{what}");
+                    assert_eq!(rows_of_shown(&on_subject), rows_of_shown(&on_body), "{what}");
+                }
+            }
+        }
+        for width in 0..=90 {
+            let forms = |field| -> Vec<(usize, usize)> {
+                commit_keys_that_fit_both_fields(field, width)
+                    .iter()
+                    .map(|(shorter, keys)| (*shorter, keys.rows.len()))
+                    .collect()
+            };
+            assert_eq!(forms(Field::Subject), forms(Field::Body), "{width}");
+        }
     }
 
     #[test]

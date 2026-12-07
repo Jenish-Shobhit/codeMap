@@ -17652,3 +17652,165 @@ fn the_top_line_shows_a_line_break_in_the_folder_name_as_the_list_does() {
     let top = t.lines().next().unwrap_or_default();
     assert!(top.contains("wt·second line"), "{top}");
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BoxPlace {
+    left: u16,
+    top: u16,
+    right: u16,
+    bottom: u16,
+    keys_start: u16,
+}
+
+fn commit_box_place(buf: &ratatui::buffer::Buffer) -> Option<BoxPlace> {
+    let at = |x: u16, y: u16| buf[(x, y)].symbol().to_string();
+    let (w, h) = (buf.area.width, buf.area.height);
+    let (left, top) = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .find(|&(x, y)| at(x, y) == "╭" && row_from(buf, x + 1, y).starts_with("─ comm"))?;
+    let right = (left + 1..w).find(|&x| at(x, top) == "╮")?;
+    let bottom = (top + 1..h).find(|&y| at(left, y) == "╰")?;
+    let keys_start = (left + 1..right).find(|&x| at(x, bottom - 1) != " ")?;
+    Some(BoxPlace {
+        left,
+        top,
+        right,
+        bottom,
+        keys_start,
+    })
+}
+
+fn placed_box(app: &mut App, w: u16, h: u16) -> BoxPlace {
+    let buf = draw(app, w, h);
+    commit_box_place(&buf)
+        .unwrap_or_else(|| panic!("{w}x{h}: no commit box\n{}", ui::buffer_text(&buf)))
+}
+
+const EVERY_BOX_HEIGHT: [u16; 7] = [6, 7, 8, 10, 12, 24, 34];
+
+#[test]
+fn the_commit_box_keeps_its_width_and_place_when_tab_moves_between_subject_and_body() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "fix: a subject");
+    key(&mut app, KeyCode::Tab);
+    chars(&mut app, "a body line");
+    key(&mut app, KeyCode::Tab);
+    let refusals = [
+        None,
+        Some("the hook refused this commit because the subject line breaks the rules".to_string()),
+        Some(hook_said(31)),
+    ];
+    for refusal in refusals {
+        if let Some(said) = &refusal {
+            app.commit.refuse(said);
+        }
+        for w in (20..=84).chain([120, 164]) {
+            for h in EVERY_BOX_HEIGHT {
+                assert_eq!(app.commit.field, codemap::commit::Field::Subject);
+                let on_subject = placed_box(&mut app, w, h);
+                key(&mut app, KeyCode::Tab);
+                let on_body = placed_box(&mut app, w, h);
+                key(&mut app, KeyCode::Tab);
+                assert_eq!(
+                    on_body,
+                    on_subject,
+                    "{w}x{h} with {} refusal lines",
+                    app.commit.problem.len()
+                );
+            }
+        }
+    }
+}
+
+fn subject_shown(app: &mut App) -> String {
+    let rows = written(&box_titled(&draw(app, 80, 24), "commit").expect("the commit box"));
+    rows.into_iter()
+        .find_map(|row| row.strip_prefix("subject").map(|rest| rest.trim().to_string()))
+        .expect("the subject row")
+}
+
+#[test]
+fn delete_in_the_commit_box_takes_the_character_after_the_caret_and_backspace_the_one_before() {
+    let (repo, state) = work_repo();
+    let mut app = work_app(repo.path(), &state);
+    key(&mut app, KeyCode::Char(' '));
+    type_commit(&mut app, "abcdef");
+    key(&mut app, KeyCode::Left);
+    key(&mut app, KeyCode::Left);
+    assert_eq!(key(&mut app, KeyCode::Delete), Action::Redraw);
+    assert_eq!(app.commit.subject, "abcdf");
+    assert_eq!(subject_shown(&mut app), "abcdf", "the caret stands on f");
+    key(&mut app, KeyCode::End);
+    for (pasted, whole) in [
+        ("b🇯🇵", "🇯🇵"),
+        ("c👨\u{200d}👩\u{200d}👧", "👨\u{200d}👩\u{200d}👧"),
+        ("e\u{301}", "e\u{301}"),
+    ] {
+        keys::paste(&mut app, pasted);
+        key(&mut app, KeyCode::Left);
+        let before = app.commit.subject.clone();
+        key(&mut app, KeyCode::Delete);
+        assert_eq!(
+            format!("{}{whole}", app.commit.subject),
+            before,
+            "delete takes {whole:?} whole"
+        );
+        keys::paste(&mut app, whole);
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(app.commit.subject, before.replace(whole, ""), "{whole:?}");
+    }
+    assert_eq!(app.commit.subject, "abcdfbc");
+    assert_eq!(subject_shown(&mut app), "abcdfbc█");
+}
+
+fn typed_line(app: &App) -> Option<&str> {
+    app.input.as_ref().map(|input| input.text.as_str())
+}
+
+fn backspace_and_delete_take_whole_characters_off_the_line(app: &mut App, kind: &str) {
+    assert_eq!(typed_line(app), Some(""), "{kind} is open");
+    keys::paste(app, "b🇯🇵");
+    assert_eq!(key(app, KeyCode::Backspace), Action::Redraw);
+    assert_eq!(typed_line(app), Some("b"), "{kind}: the flag goes whole");
+    keys::paste(app, "c👨\u{200d}👩\u{200d}👧");
+    key(app, KeyCode::Delete);
+    assert_eq!(typed_line(app), Some("bc"), "{kind}: the family goes whole");
+    chars(app, "e\u{301}");
+    key(app, KeyCode::Delete);
+    assert_eq!(typed_line(app), Some("bc"), "{kind}: the letter and its mark");
+    key(app, KeyCode::Delete);
+    key(app, KeyCode::Backspace);
+    key(app, KeyCode::Delete);
+    assert_eq!(typed_line(app), Some(""), "{kind}: nothing before the start");
+}
+
+#[test]
+fn backspace_and_delete_take_the_last_whole_character_off_every_typed_line() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut history = app_at(p, &state, View::History);
+    key(&mut history, KeyCode::Char('/'));
+    backspace_and_delete_take_whole_characters_off_the_line(&mut history, "find a commit");
+
+    let mut files = app_at(p, &state, View::Files);
+    key(&mut files, KeyCode::Char('/'));
+    backspace_and_delete_take_whole_characters_off_the_line(&mut files, "find a file");
+
+    let (_tmp, roots) = keys_custom_roots();
+    let custom_state = TempDir::new("custom-typed-line-state");
+    let mut custom = custom_app(&roots, custom_state.path());
+    key(&mut custom, KeyCode::Char('/'));
+    backspace_and_delete_take_whole_characters_off_the_line(&mut custom, "find an entry");
+
+    let mut tab = branches_tab();
+    key(&mut tab.app, KeyCode::Char('n'));
+    backspace_and_delete_take_whole_characters_off_the_line(&mut tab.app, "new branch");
+
+    let mut review = app_at(p, &state, View::Changes);
+    key(&mut review, KeyCode::Enter);
+    key(&mut review, KeyCode::Char('j'));
+    key(&mut review, KeyCode::Char('c'));
+    backspace_and_delete_take_whole_characters_off_the_line(&mut review, "comment");
+}
