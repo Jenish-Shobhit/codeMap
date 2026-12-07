@@ -3149,3 +3149,34 @@ fn a_worktree_whose_folder_name_holds_a_line_break_is_read_in_the_real_popup() {
     assert!(!screen.contains("the folder is missing"), "{screen}");
     quits_with_q(p);
 }
+
+#[test]
+fn the_smallest_question_box_still_says_y_deletes_and_only_y_deletes() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    write(root, "notes.md", "my notes\n");
+    let (mut p, _state) = popup_at(root, "status", 40, 8);
+    wait_for_all(&p, &["notes.md"]);
+    let asking = [
+        "notes.md?",
+        "this cannot be undone",
+        "y deletes · any other key keeps",
+    ];
+    p.send(b"x");
+    wait_for_all(&p, &asking);
+    press(&mut p, b"n", "nothing discarded");
+    assert!(!p.screen().contains("y deletes"), "{}", p.screen());
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.md")).unwrap(),
+        "my notes\n"
+    );
+    p.send(b"x");
+    wait_for_all(&p, &asking);
+    press(&mut p, b"\x1b[200~y\x1b[201~", "nothing discarded");
+    assert!(root.join("notes.md").exists(), "a pasted y is not typed");
+    p.send(b"x");
+    wait_for_all(&p, &asking);
+    press(&mut p, b"y", "deleted notes.md");
+    assert!(!root.join("notes.md").exists());
+    quits_with_q(p);
+}

@@ -284,51 +284,97 @@ fn words_within(text: &str, width: usize) -> Vec<String> {
 struct Words {
     words: Vec<String>,
     name_at: usize,
-    name_cut: bool,
+    name: String,
+    glue: String,
+    width: usize,
 }
 
-fn name_within(name: &str, glue: &str, width: usize) -> (String, bool) {
+fn file_name_hidden(name: &str, shown: &str) -> usize {
+    let file_name = name.rsplit('/').next().unwrap_or(name);
+    if shown.ends_with(file_name) {
+        return 0;
+    }
+    util::width(file_name).saturating_sub(util::width(shown).saturating_sub(util::width(MORE)))
+}
+
+fn name_within(name: &str, glue: &str, width: usize) -> (String, usize) {
     let whole = format!("{name}{glue}");
     if util::width(&whole) <= width {
-        return (whole, false);
+        return (whole, 0);
     }
-    let room = width.saturating_sub(util::width(glue));
+    let room = width.saturating_sub(util::width(glue)).max(1);
     let cut = util::path_end(name, room).unwrap_or_else(|| util::truncate_left(name, room));
-    (util::truncate_left(&format!("{cut}{glue}"), width), true)
+    let hidden = file_name_hidden(name, &cut);
+    (util::truncate_left(&format!("{cut}{glue}"), width), hidden)
+}
+
+impl Words {
+    fn name_word_within(&self, more_after: bool, width: usize) -> String {
+        let glue = match more_after {
+            true => format!("{}{MORE}", self.glue),
+            false => self.glue.clone(),
+        };
+        name_within(&self.name, &glue, width).0
+    }
+
+    fn name_word(&self, more_after: bool) -> String {
+        self.name_word_within(more_after, self.width)
+    }
+
+    fn name_alone(&self, more_after: bool) -> String {
+        let word = self.name_word(more_after);
+        match self.name_at == 0 || word.starts_with(MORE) {
+            true => word,
+            false => self.name_word_within(more_after, util::width(&word).saturating_sub(1)),
+        }
+    }
+
+    fn file_name_hidden(&self) -> usize {
+        name_within(&self.name, &self.glue, self.width).1
+    }
+
+    fn marked(&self, start: usize, end: usize) -> Vec<String> {
+        let more_after = end + 1 < self.words.len();
+        let mut shown: Vec<String> = Vec::new();
+        let name_first_and_cut = start == self.name_at && self.words[start].starts_with(MORE);
+        if start > 0 && !name_first_and_cut {
+            shown.push(MORE.to_string());
+        }
+        for at in start..=end {
+            match at == self.name_at {
+                true => shown.push(self.name_word(more_after && at == end)),
+                false => shown.push(self.words[at].clone()),
+            }
+        }
+        if more_after && end != self.name_at {
+            if let Some(last) = shown.last_mut() {
+                *last = util::truncate(&format!("{last}{MORE}"), self.width);
+            }
+        }
+        wrap_words(&shown, self.width)
+    }
 }
 
 fn question_words(question: &Question, width: usize) -> Words {
     let width = width.max(1);
     let after = util::sanitize_line(&question.after);
     let (glue, rest) = after.split_at(after.find(' ').unwrap_or(after.len()));
+    let name = util::sanitize_line(&question.name);
     let mut words = words_within(&util::sanitize_line(&question.before), width);
     let name_at = words.len();
-    let (name, name_cut) = name_within(&util::sanitize_line(&question.name), glue, width);
-    words.push(name);
+    words.push(name_within(&name, glue, width).0);
     words.extend(words_within(rest, width));
     Words {
         words,
         name_at,
-        name_cut,
+        name,
+        glue: glue.to_string(),
+        width,
     }
 }
 
-fn marked(words: &[String], start: usize, end: usize, width: usize) -> Vec<String> {
-    let mut shown: Vec<String> = Vec::new();
-    if start > 0 {
-        shown.push(MORE.to_string());
-    }
-    shown.extend(words[start..=end].iter().cloned());
-    if end + 1 < words.len() {
-        if let Some(last) = shown.last_mut() {
-            *last = util::truncate(&format!("{last}{MORE}"), width);
-        }
-    }
-    wrap_words(&shown, width)
-}
-
-fn around_the_name(words: &Words, width: usize, rows: usize) -> (Vec<String>, usize) {
-    let all = wrap_words(&words.words, width);
+fn around_the_name(words: &Words, rows: usize) -> (Vec<String>, usize) {
+    let all = wrap_words(&words.words, words.width);
     let count = words.words.len();
     if all.len() <= rows {
         return (all, 0);
@@ -337,9 +383,9 @@ fn around_the_name(words: &Words, width: usize, rows: usize) -> (Vec<String>, us
         return (Vec::new(), count);
     }
     let at = words.name_at.min(count - 1);
-    let fits = |start: usize, end: usize| marked(&words.words, start, end, width).len() <= rows;
+    let fits = |start: usize, end: usize| words.marked(start, end).len() <= rows;
     if !fits(at, at) {
-        return (vec![words.words[at].clone()], count - 1);
+        return (vec![words.name_alone(at + 1 < count)], count - 1);
     }
     let (mut start, mut end) = (at, at);
     while start > 0 && fits(start - 1, end) {
@@ -348,10 +394,7 @@ fn around_the_name(words: &Words, width: usize, rows: usize) -> (Vec<String>, us
     while end + 1 < count && fits(start, end + 1) {
         end += 1;
     }
-    (
-        marked(&words.words, start, end, width),
-        count - (end - start + 1),
-    )
+    (words.marked(start, end), count - (end - start + 1))
 }
 
 fn caution_rows(forms: &[String], width: usize, room: usize) -> (Vec<String>, usize) {
@@ -409,14 +452,14 @@ fn plan_question(area: Rect, asked: &Ask) -> Option<QuestionPlan> {
                 continue;
             }
             let room = most - below;
-            let (asking, hidden) = around_the_name(&words, width, room);
+            let (asking, hidden) = around_the_name(&words, room);
             let (caution, caution_lost) =
                 caution_rows(&cautions, width, room.saturating_sub(asking.len()));
             tried.push(Tried {
                 loss: vec![
                     hidden,
                     caution_lost,
-                    usize::from(words.name_cut),
+                    words.file_name_hidden(),
                     shorter,
                     given_up[0],
                     given_up[1],
@@ -699,15 +742,20 @@ mod tests {
             rows(&long, 16),
             ["delete the", "untracked file", "…/to/notes.md?"]
         );
-        assert!(question_words(&long, 16).name_cut);
-        assert!(!question_words(&long, 40).name_cut);
+        assert_eq!(question_words(&long, 16).file_name_hidden(), 0);
+        assert_eq!(question_words(&long, 40).file_name_hidden(), 0);
         assert!(rows(&long, 1).iter().all(|row| util::width(row) <= 1));
+        let script = Question::naming("open ", "a-long-script-name.sh", " in its own application?");
+        assert_eq!(rows(&script, 12)[1], "…ipt-name.sh");
+        assert_eq!(question_words(&script, 12).file_name_hidden(), 10);
+        assert_eq!(question_words(&script, 20).file_name_hidden(), 2);
+        assert_eq!(question_words(&script, 30).file_name_hidden(), 0);
     }
 
     #[test]
     fn a_question_too_tall_for_its_rows_keeps_the_words_around_the_name() {
         let cut = |question: &Question, width, rows| {
-            around_the_name(&question_words(question, width), width, rows)
+            around_the_name(&question_words(question, width), rows)
         };
         let untracked = Question::naming("delete the untracked file ", "u.txt", "?");
         assert_eq!(
@@ -729,6 +777,15 @@ mod tests {
         assert_eq!(rows, ["l2f is a file…"]);
         assert!(hidden > 0);
         assert_eq!(cut(&untracked, 18, 0), (Vec::new(), 5));
+        let script = Question::naming(
+            "open ",
+            "a-script-with-a-rather-long-name-that-runs.sh",
+            " in its own application?",
+        );
+        assert_eq!(cut(&script, 16, 2).0, ["open", "…e-that-runs.sh…"]);
+        assert_eq!(cut(&script, 16, 1).0, ["…e-that-runs.sh…"]);
+        let deep = Question::naming("delete the untracked file ", "a/b/c/notes.md", "?");
+        assert_eq!(cut(&deep, 16, 1).0, ["…/c/notes.md?"]);
     }
 
     #[test]
