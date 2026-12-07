@@ -16,18 +16,34 @@ impl At {
     }
 }
 
+const REMEMBERED: usize = 8;
+
 pub struct Lines<F> {
     count: usize,
     height: F,
+    known: [Option<(usize, usize)>; REMEMBERED],
+    next: usize,
 }
 
 impl<F: FnMut(usize) -> usize> Lines<F> {
     pub fn new(count: usize, height: F) -> Lines<F> {
-        Lines { count, height }
+        Lines {
+            count,
+            height,
+            known: [None; REMEMBERED],
+            next: 0,
+        }
     }
 
     pub fn rows(&mut self, line: usize) -> usize {
-        (self.height)(line).max(1)
+        let known = self.known.iter().flatten().find(|(at, _)| *at == line);
+        if let Some(&(_, rows)) = known {
+            return rows;
+        }
+        let rows = (self.height)(line).max(1);
+        self.known[self.next] = Some((line, rows));
+        self.next = (self.next + 1) % REMEMBERED;
+        rows
     }
 
     pub fn last_row(&mut self) -> At {
@@ -271,6 +287,18 @@ mod tests {
         .settle(at(10, 1), 30);
         assert_eq!(settled, at(10, 1));
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_walk_through_a_tall_line_measures_it_once() {
+        let mut asked = Vec::new();
+        let moved = Lines::new(3, |line| {
+            asked.push(line);
+            [1, 300, 1][line]
+        })
+        .steps(at(1, 0), 1, 30, 10);
+        assert_eq!(moved, (at(1, 30), 1));
+        assert_eq!(asked, [1]);
     }
 
     #[test]
