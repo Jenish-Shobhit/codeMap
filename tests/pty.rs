@@ -2918,7 +2918,7 @@ fn one_row_down(before: &str, now: &str) -> bool {
         rows_of_tall_words(before, 'v'),
         rows_of_tall_words(now, 'v'),
     );
-    a_whole_frame(&now, 'v') && before.get(1).is_some() && before.get(1) == now.first()
+    a_whole_frame(&now, 'v') && before.len() > 1 && before.get(1) == now.first()
 }
 
 fn one_row_up(before: &str, now: &str) -> bool {
@@ -2926,7 +2926,7 @@ fn one_row_up(before: &str, now: &str) -> bool {
         rows_of_tall_words(before, 'v'),
         rows_of_tall_words(now, 'v'),
     );
-    a_whole_frame(&now, 'v') && before.first().is_some() && now.get(1) == before.first()
+    a_whole_frame(&now, 'v') && !before.is_empty() && now.get(1) == before.first()
 }
 
 struct RowByRow<'a> {
