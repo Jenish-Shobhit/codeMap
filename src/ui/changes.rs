@@ -71,14 +71,6 @@ fn notice(app: &App) -> Option<(String, Color)> {
     Some((said, t.muted))
 }
 
-fn human(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else {
-        format!("{} KB", n / 1024)
-    }
-}
-
 fn reviewed_of(done: usize, total: usize, t: &Theme) -> Vec<Span> {
     if total == 0 {
         return Vec::new();
@@ -171,7 +163,7 @@ fn diff_body(buf: &mut Buffer, body: Rect, app: &mut App) {
         let size = std::fs::metadata(app.root.join(&f.path))
             .map(|m| m.len())
             .unwrap_or(0);
-        let said = format!("binary · {}", human(size));
+        let said = format!("binary · {}", crate::files::human_size(size));
         put(
             buf,
             body.x,
