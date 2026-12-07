@@ -514,13 +514,14 @@ fn clipped(text: &str, room: usize) -> String {
 
 fn typed_spans(text: &str, caret: Option<usize>, room: usize, t: &Theme) -> Vec<Span> {
     let look = style(t.text, t.rail);
+    let with_the_cursor = room + CURSOR;
     let Some(at) = caret.map(|at| on_a_char(text, at)) else {
-        return vec![(clipped(text, room), look)];
+        return vec![(clipped(text, with_the_cursor), look)];
     };
     let (before, rest) = text.split_at(at);
     let (under, after) = rest.split_at(text::cluster_after(rest, 0));
     let used = util::width(before) + util::width(under);
-    if under.is_empty() || used > room {
+    if under.is_empty() || used > with_the_cursor {
         return vec![
             (clipped(before, room), look),
             (CARET_AT_THE_END.to_string(), look),
@@ -529,7 +530,7 @@ fn typed_spans(text: &str, caret: Option<usize>, room: usize, t: &Theme) -> Vec<
     vec![
         (before.to_string(), look),
         (under.to_string(), style(t.rail, t.text)),
-        (clipped(after, room - used), look),
+        (clipped(after, with_the_cursor - used), look),
     ]
 }
 
@@ -586,13 +587,13 @@ const MARKS_AS_ARROWS: Marks = Marks {
 
 impl Marks {
     fn for_room(typed: usize, rows: usize) -> Marks {
-        match typed >= MARKS_IN_WORDS.room(rows) + FEWEST_TYPED {
+        match typed >= MARKS_IN_WORDS.width_for(rows) + FEWEST_TYPED {
             true => MARKS_IN_WORDS,
             false => MARKS_AS_ARROWS,
         }
     }
 
-    fn room(&self, rows: usize) -> usize {
+    fn width_for(&self, rows: usize) -> usize {
         let widest = match rows {
             1 => self.both,
             _ => self.above,
@@ -637,7 +638,7 @@ fn show_body(body: &str, caret: usize, top: At, typed: usize, room: usize) -> Bo
     let marks = Marks::for_room(typed, room);
     let scrolls = room > 0 && Wrapped::new(body, typed).rows_up_to(room + 1) > room;
     let width = match scrolls {
-        true => typed.saturating_sub(marks.room(room)).max(1),
+        true => typed.saturating_sub(marks.width_for(room)).max(1),
         false => typed,
     };
     let wrapped = Wrapped::new(body, width);
@@ -646,17 +647,21 @@ fn show_body(body: &str, caret: usize, top: At, typed: usize, room: usize) -> Bo
     let top = lines.settle(top, room);
     let top = lines.keep_in_view(top, caret_at, room);
     let mut rows: Vec<BodyRow> = Vec::new();
+    let mut ranges = (top.line, wrapped.rows(top.line));
     let mut at = Some(top);
     while let Some(here) = at.filter(|_| rows.len() < room) {
-        let ranges = wrapped.rows(here.line);
-        let range = ranges[here.row.min(ranges.len() - 1)].clone();
+        if ranges.0 != here.line {
+            ranges = (here.line, wrapped.rows(here.line));
+        }
+        let in_line = &ranges.1;
+        let range = in_line[here.row.min(in_line.len() - 1)].clone();
         let starts_at = wrapped.start(here.line) + range.start;
         rows.push(BodyRow {
             text: wrapped.line(here.line)[range].to_string(),
             caret: (here == caret_at).then(|| caret - starts_at),
             mark: None,
         });
-        at = next_row(&wrapped, here, ranges.len());
+        at = next_row(&wrapped, here, in_line.len());
     }
     let (above, below) = (top != At::START, at.is_some());
     match rows.as_mut_slice() {

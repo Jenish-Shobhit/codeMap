@@ -501,4 +501,190 @@ mod tests {
         b.type_char('\t');
         assert_eq!(b.body, "ab\nc\nd", "control characters are not typed");
     }
+
+    fn in_the_body(text: &str, width: usize, rows: usize) -> CommitBox {
+        let mut b = typing("subject");
+        b.other_field();
+        b.paste(text);
+        b.view = BodyView {
+            width,
+            rows,
+            top: At::START,
+        };
+        b
+    }
+
+    fn split_at_the_caret(b: &CommitBox) -> (&str, &str) {
+        b.text_of(b.field).split_at(b.caret())
+    }
+
+    #[test]
+    fn the_caret_starts_at_the_end_and_what_is_typed_goes_in_at_the_caret() {
+        let mut b = typing("fix: loop");
+        assert_eq!(b.caret(), 9);
+        for _ in 0..4 {
+            b.left();
+        }
+        assert_eq!(split_at_the_caret(&b), ("fix: ", "loop"));
+        b.type_char('a');
+        b.paste("n endless\n");
+        b.type_char(' ');
+        assert_eq!(b.subject, "fix: an endless loop");
+        assert_eq!(split_at_the_caret(&b), ("fix: an endless ", "loop"));
+        b.backspace();
+        b.backspace();
+        assert_eq!(b.subject, "fix: an endlesloop");
+        b.home();
+        assert_eq!(b.caret(), 0);
+        b.backspace();
+        b.left();
+        assert_eq!(b.subject, "fix: an endlesloop", "nothing before the start");
+        b.end();
+        b.right();
+        assert_eq!(b.caret(), b.subject.len(), "nothing after the end");
+        b.left();
+        b.clear_field();
+        assert_eq!((b.subject.as_str(), b.caret()), ("", 0));
+        b.type_char('x');
+        assert_eq!(split_at_the_caret(&b), ("x", ""));
+    }
+
+    #[test]
+    fn left_and_right_step_over_a_letter_with_its_marks_and_a_wide_character_whole() {
+        let mut b = typing("e\u{301}日👩\u{200d}👩\u{200d}👧x");
+        let mut stops = vec![b.caret()];
+        while b.caret() > 0 {
+            b.left();
+            stops.push(b.caret());
+        }
+        assert_eq!(stops, [25, 24, 6, 3, 0]);
+        for _ in 0..3 {
+            b.right();
+        }
+        assert_eq!(split_at_the_caret(&b).1, "x");
+        b.backspace();
+        assert!(b.subject.ends_with("\u{200d}x"), "backspace takes one character");
+    }
+
+    #[test]
+    fn in_the_body_left_and_right_cross_lines_and_home_and_end_keep_to_the_line() {
+        let mut b = in_the_body("first\nsecond", 0, 6);
+        b.home();
+        assert_eq!(split_at_the_caret(&b), ("first\n", "second"));
+        b.left();
+        assert_eq!(split_at_the_caret(&b), ("first", "\nsecond"));
+        b.home();
+        assert_eq!(b.caret(), 0);
+        b.end();
+        b.right();
+        assert_eq!(split_at_the_caret(&b), ("first\n", "second"));
+        b.end();
+        assert_eq!(b.caret(), b.body.len());
+        b.type_char('!');
+        b.new_line();
+        b.type_char('3');
+        assert_eq!(b.body, "first\nsecond!\n3");
+    }
+
+    #[test]
+    fn up_and_down_move_the_caret_a_drawn_row_in_the_same_column() {
+        let mut b = in_the_body("one\ntwo words here\nthree", 5, 6);
+        let mut after_each = |b: &mut CommitBox, step: fn(&mut CommitBox)| {
+            step(b);
+            split_at_the_caret(b).1.to_string()
+        };
+        assert_eq!(after_each(&mut b, CommitBox::up), "\nthree", "a shorter row");
+        assert_eq!(after_each(&mut b, CommitBox::up), "s here\nthree");
+        b.left();
+        b.left();
+        assert_eq!(after_each(&mut b, CommitBox::up), "o words here\nthree");
+        assert_eq!(after_each(&mut b, CommitBox::up), "e\ntwo words here\nthree");
+        assert_eq!(
+            after_each(&mut b, CommitBox::up),
+            "e\ntwo words here\nthree",
+            "the first row"
+        );
+        for _ in 0..3 {
+            b.down();
+        }
+        assert_eq!(split_at_the_caret(&b).1, "re\nthree");
+        assert_eq!(after_each(&mut b, CommitBox::down), "ree");
+        assert_eq!(after_each(&mut b, CommitBox::down), "ree", "the last row");
+        let mut never_drawn = in_the_body("a long first line\nb", 0, 0);
+        never_drawn.up();
+        assert_eq!(split_at_the_caret(&never_drawn).1, " long first line\nb");
+    }
+
+    #[test]
+    fn a_page_key_moves_the_caret_and_the_view_by_the_rows_the_body_shows() {
+        let lines: Vec<String> = (1..=20).map(|n| format!("line {n}")).collect();
+        let mut b = in_the_body(&lines.join("\n"), 40, 6);
+        b.view.top = At::line(14);
+        b.page_up();
+        assert_eq!(b.view.top, At::line(8));
+        assert!(split_at_the_caret(&b).1.starts_with("\nline 15"));
+        b.page_up();
+        b.page_up();
+        assert_eq!(b.view.top, At::START);
+        assert_eq!(split_at_the_caret(&b).0, "line 1\nline 2");
+        b.page_down();
+        assert_eq!(b.view.top, At::line(6));
+        assert!(split_at_the_caret(&b).1.starts_with("\nline 9"));
+        for _ in 0..5 {
+            b.page_down();
+        }
+        assert_eq!(split_at_the_caret(&b).1, "0", "column 6 of the last line");
+        b.other_field();
+        let before = b.clone();
+        b.page_up();
+        b.up();
+        assert_eq!(b, before, "the subject has one row");
+    }
+
+    #[test]
+    fn moving_keeps_a_refusal_and_editing_clears_it() {
+        let mut b = in_the_body("a\nb", 10, 6);
+        b.refuse("hook said no");
+        for step in [
+            CommitBox::left,
+            CommitBox::right,
+            CommitBox::home,
+            CommitBox::end,
+            CommitBox::up,
+            CommitBox::down,
+            CommitBox::page_up,
+            CommitBox::page_down,
+        ] {
+            step(&mut b);
+            assert_eq!(b.problem, ["hook said no"]);
+        }
+        b.backspace();
+        assert!(b.problem.is_empty());
+    }
+
+    #[test]
+    fn a_subject_filled_in_for_a_merge_takes_the_caret_to_its_end() {
+        let mut b = typing("  ");
+        b.left();
+        b.fill_subject("Merge branch 'side'".to_string());
+        b.type_char('!');
+        assert_eq!(b.subject, "Merge branch 'side'!");
+    }
+
+    #[test]
+    fn a_wrapped_body_finds_the_row_and_column_of_any_caret() {
+        let body = "日本語のテキスト\n\ne\u{301}t\u{e9} done";
+        let wrapped = Wrapped::new(body, 6);
+        assert_eq!(wrapped.count(), 3);
+        assert_eq!(wrapped.rows_up_to(99), 6);
+        assert_eq!(wrapped.rows_up_to(2), 2);
+        assert_eq!(wrapped.spot(0), (At::START, 0));
+        assert_eq!(wrapped.spot(9), (At { line: 0, row: 1 }, 0));
+        assert_eq!(wrapped.spot(12), (At { line: 0, row: 1 }, 2));
+        assert_eq!(wrapped.spot(25), (At::line(1), 0));
+        assert_eq!(wrapped.spot(body.len()), (At { line: 2, row: 1 }, 4));
+        assert_eq!(wrapped.caret(At { line: 0, row: 1 }, 3), 12);
+        assert_eq!(wrapped.caret(At::line(1), 9), 25);
+        assert_eq!(wrapped.caret(At { line: 7, row: 7 }, 0), body.len());
+    }
 }
