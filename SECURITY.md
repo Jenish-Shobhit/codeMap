@@ -52,14 +52,24 @@ Only these change the repository the popup shows: files and index only in
 its worktree; commits, merges and deleted branches in refs all worktrees share.
 
 - Status: `space` stages or unstages the selected file or hunk (a hunk that
-  changed since it was read is refused); on a file in conflict it runs the
+  changed since it was read is refused): the one path its row names, and a
+  renamed file's old name, never the files of a folder at that path nor
+  another entry of the index; a path that is now a folder is refused, but
+  the deletion of a file whose place a folder took is staged alone
+  (`unstaging_a_deletion_never_takes_the_files_of_a_folder_along`). On a file in conflict it runs the
   same `add -A`, asking first while the file still has conflict marks, and a
-  hunk of such a file is refused; `c` opens the commit box, where `enter`
+  hunk of such a file or a file that is now a folder is refused; `c` opens the commit box, where `enter`
   on the subject runs `git commit`, which also finishes a stopped merge,
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
-  never a folder, and a link, not its target; a path that became a link or a
-  file gets back what the index holds, a link as a link. `x` is refused on a file in
+  never a folder, and a link, not its target; every folder above it must
+  still be a real folder, checked when `x` asks and again as it deletes,
+  where each folder is opened without following a link and only that one
+  name is removed in the last
+  (`deleting_an_untracked_file_never_follows_a_link_above_it`); a path that became a link or a
+  file gets back what the index holds, a link as a link. `x` and `space`
+  refuse a path that another path in the index reaches on this disk, as
+  `README` and `readme` do on a disk that does not tell case apart. `x` is refused on a file in
   conflict. On a submodule `space` stages only the commit it is on now, and
   only when that commit changed; `x` is refused.
 - Branches: `enter` runs `git switch --no-guess`, asking only while the agent
@@ -84,8 +94,9 @@ directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
 
 - No shell runs: every program starts from `Command::new` with an argument
   list; `grep -rn '"sh"' src` finds nothing.
-- File names go after `--` with `--literal-pathspecs`, so `-x` or `*.rs` is
-  that one file (`awkward_names_are_passed_to_git_literally`). Diffs run with
+- File names go after `--`, taken literally (`--literal-pathspecs`, or
+  `:(literal)` on each name), so `-x` or `*.rs` is that one file
+  (`awkward_names_are_passed_to_git_literally`). Diffs run with
   `--no-ext-diff --no-textconv`, blame with `--no-textconv`.
 - A commit id from git output is kept only if it is 40 or 64 hex digits
   (`is_object_id`) and goes after `--end-of-options`.

@@ -1,7 +1,10 @@
+use std::ffi::OsStr;
 use std::io::Write;
-use std::path::{Component, Path};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use super::on_disk::{self, Blocked, Kind, Stop};
 use super::{
     diff, git_cmd, run, run_cmd, stdout_of, FileDiff, FileStatus, GitError, Hunk, DIFF_FORMAT,
     STAGED_DIFF, UNSTAGED_DIFF,
@@ -16,27 +19,218 @@ fn on_paths(root: &Path, args: &[&str], paths: &[&str]) -> Command {
     cmd
 }
 
+fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+fn nothing_inside(path: &str) -> String {
+    format!(":(exclude,literal){path}/")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    IndexOnly,
+    TheFolder,
+}
+
+fn on_these_entries_only(root: &Path, args: &[&str], file: &FileDiff, reads: Reads) -> Command {
+    let names = both_names(file);
+    let mut cmd = git_cmd(root);
+    cmd.args(args)
+        .arg("--")
+        .args(names.iter().map(|n| literal(n)));
+    let refused_beside_a_link =
+        |name: &str| reads == Reads::TheFolder && kind_now(root, name) == Some(Kind::Link);
+    if !git_keeps_it_as_one_entry(file) {
+        cmd.args(
+            names
+                .iter()
+                .filter(|n| !n.ends_with('/') && !refused_beside_a_link(n))
+                .map(|n| nothing_inside(n)),
+        );
+    }
+    cmd
+}
+
 fn both_names(file: &FileDiff) -> Vec<&str> {
     std::iter::once(file.path.as_str())
         .chain(file.old_path.as_deref())
         .collect()
 }
 
+fn git_keeps_it_as_one_entry(file: &FileDiff) -> bool {
+    file.submodule.is_some() || [file.modes.old, file.modes.new].contains(&Some(diff::SUBMODULE))
+}
+
 fn has_commits(root: &Path) -> bool {
     run(root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"]).is_ok()
 }
 
+fn refused(why: Option<String>) -> Result<(), GitError> {
+    why.map_or(Ok(()), |why| Err(GitError(why)))
+}
+
+fn now_a_folder(path: &str, then: &str) -> String {
+    let now = if path.ends_with('/') { "" } else { " now" };
+    format!("{path} is a folder{now} · {then}")
+}
+
+fn kind_now(root: &Path, path: &str) -> Option<Kind> {
+    let parts = on_disk::parts_of(path)?;
+    on_disk::reach(root, &parts).ok()?.kind().ok()?
+}
+
+fn index_lists(root: &Path, pathspecs: &[String]) -> Result<bool, GitError> {
+    let mut cmd = git_cmd(root);
+    cmd.args(["ls-files", "-z", "--"]).args(pathspecs);
+    Ok(!run_cmd(cmd)?.is_empty())
+}
+
+fn folders_above(path: &str) -> Vec<String> {
+    let parts = on_disk::parts_of(path).unwrap_or_default();
+    (1..parts.len()).map(|n| parts[..n].join("/")).collect()
+}
+
+fn entries_in_the_way(root: &Path, path: &str, verb: &str) -> Result<Option<String>, GitError> {
+    let mine = path.trim_end_matches('/');
+    if index_lists(root, &[literal(&format!("{mine}/"))])? {
+        return Ok(Some(format!(
+            "{mine} is a folder in the index · {verb} the files in it first"
+        )));
+    }
+    for above in folders_above(mine) {
+        if index_lists(root, &[literal(&above), nothing_inside(&above)])? {
+            return Ok(Some(format!(
+                "{above} is a file in the index · {verb} {above} first"
+            )));
+        }
+    }
+    Ok(None)
+}
+
+fn one_file(path: &str, other: &str, then: &str) -> String {
+    format!("{path} and {other} are one file on this disk · {then}")
+}
+
+fn same_file_in_the_index(root: &Path, path: &str) -> Result<Option<String>, GitError> {
+    let mine = path.trim_end_matches('/');
+    let here = root.join(mine);
+    let mut cmd = git_cmd(root);
+    cmd.args(["ls-files", "-z"]);
+    let listed = run_cmd(cmd)?;
+    let found = listed
+        .split(|b| *b == 0)
+        .filter(|name| !name.is_empty() && *name != mine.as_bytes())
+        .find(|name| {
+            on_disk::may_name_one_file(&String::from_utf8_lossy(name), mine)
+                && on_disk::same_entry(&here, &root.join(OsStr::from_bytes(name)))
+        });
+    Ok(found.map(|name| String::from_utf8_lossy(name).into_owned()))
+}
+
+fn shares_its_file(root: &Path, path: &str, then: &str) -> Option<String> {
+    match same_file_in_the_index(root, path) {
+        Ok(found) => found.map(|other| one_file(path, &other, then)),
+        Err(e) => Some(e.0),
+    }
+}
+
+const STAGING_ONE: &str = "staging one would stage the other's text";
+const DISCARDING_ONE: &str = "discarding one would overwrite the other";
+const DELETING_ONE: &str = "deleting one would delete the other";
+
+fn is_a_repository_of_its_own(root: &Path, path: &str) -> bool {
+    std::fs::symlink_metadata(root.join(path).join(".git")).is_ok()
+}
+
+fn stage_name_stops_at(root: &Path, file: &FileDiff, name: &str) -> Option<String> {
+    let kind = kind_now(root, name);
+    if name.ends_with('/') && kind.is_some() && !is_a_repository_of_its_own(root, name) {
+        return Some(format!(
+            "{name} is no longer a repository of its own · codeMap will not stage a folder"
+        ));
+    }
+    let a_deletion = file.status == FileStatus::Deleted;
+    if kind == Some(Kind::Folder) && !git_keeps_it_as_one_entry(file) && !a_deletion {
+        return Some(now_a_folder(name, "codeMap will not stage a folder"));
+    }
+    if file.status == FileStatus::Untracked {
+        match entries_in_the_way(root, name, "stage") {
+            Ok(None) => {}
+            Ok(Some(why)) => return Some(why),
+            Err(e) => return Some(e.0),
+        }
+    }
+    match kind {
+        Some(Kind::File | Kind::Link) => shares_its_file(root, name, STAGING_ONE),
+        _ => None,
+    }
+}
+
+pub fn stage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    both_names(file)
+        .into_iter()
+        .find_map(|name| stage_name_stops_at(root, file, name))
+}
+
 pub fn stage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    run_cmd(on_paths(root, &["add", "-A"], &both_names(file))).map(drop)
+    refused(stage_stops_at(root, file))?;
+    run_cmd(on_these_entries_only(
+        root,
+        &["add", "-A"],
+        file,
+        Reads::TheFolder,
+    ))
+    .map(drop)
+}
+
+fn put_back_by_unstaging(file: &FileDiff) -> Option<&str> {
+    match file.status {
+        FileStatus::Deleted => Some(&file.path),
+        FileStatus::Renamed => file.old_path.as_deref(),
+        _ => None,
+    }
+}
+
+pub fn unstage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    let name = put_back_by_unstaging(file)?;
+    entries_in_the_way(root, name, "unstage").unwrap_or_else(|e| Some(e.0))
 }
 
 pub fn unstage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    let cmd = if has_commits(root) {
-        on_paths(root, &["restore", "--staged"], &both_names(file))
-    } else {
-        on_paths(root, &["rm", "--cached", "-q"], &[&file.path])
-    };
-    run_cmd(cmd).map(drop)
+    if !has_commits(root) {
+        return run_cmd(on_paths(root, &["rm", "--cached", "-q"], &[&file.path])).map(drop);
+    }
+    refused(unstage_stops_at(root, file))?;
+    run_cmd(on_these_entries_only(
+        root,
+        &["restore", "--staged"],
+        file,
+        Reads::IndexOnly,
+    ))
+    .map(drop)
+}
+
+pub fn resolve_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    match kind_now(root, &file.path) {
+        Some(Kind::Folder) if !git_keeps_it_as_one_entry(file) => Some(now_a_folder(
+            &file.path,
+            "codeMap will not mark a folder as resolved",
+        )),
+        Some(Kind::File | Kind::Link) => shares_its_file(root, &file.path, STAGING_ONE),
+        _ => None,
+    }
+}
+
+pub fn resolve_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
+    refused(resolve_stops_at(root, file))?;
+    run_cmd(on_these_entries_only(
+        root,
+        &["add", "-A"],
+        file,
+        Reads::TheFolder,
+    ))
+    .map(drop)
 }
 
 pub fn takes_hunks(file: &FileDiff) -> bool {
@@ -160,6 +354,7 @@ fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Resu
 }
 
 pub fn stage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+    refused(shares_its_file(root, &file.path, STAGING_ONE))?;
     let how = HunkWrite {
         read: UNSTAGED_DIFF,
         onto: Onto::OldSide,
@@ -177,7 +372,12 @@ pub fn unstage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), Git
     write_hunk(root, file, hunk, how)
 }
 
+pub fn discard_hunk_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
+    shares_its_file(root, &file.path, DISCARDING_ONE)
+}
+
 pub fn discard_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+    refused(discard_hunk_stops_at(root, file))?;
     let how = HunkWrite {
         read: UNSTAGED_DIFF,
         onto: Onto::NewSide,
@@ -193,44 +393,26 @@ pub fn restores_from_index(file: &FileDiff) -> bool {
     )
 }
 
-fn on_disk(path: &Path) -> Option<std::fs::FileType> {
-    std::fs::symlink_metadata(path).ok().map(|m| m.file_type())
-}
-
-fn kind_word(kind: std::fs::FileType) -> &'static str {
-    match kind {
-        _ if kind.is_symlink() => "a link",
-        _ if kind.is_dir() => "a folder",
-        _ => "a file",
-    }
+fn not_a_folder_above(at: &str, kind: Kind, then: &str) -> String {
+    format!("{at} is {} now · codeMap will not {then}", kind.words())
 }
 
 pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    let inside = Path::new(&file.path);
-    let mut above: Vec<&Path> = inside
-        .ancestors()
-        .skip(1)
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    above.reverse();
-    for folder in above {
-        match on_disk(&root.join(folder)) {
-            Some(kind) if !kind.is_dir() || kind.is_symlink() => {
-                return Some(format!(
-                    "{} is {} now · codeMap will not replace it",
-                    folder.display(),
-                    kind_word(kind)
-                ));
-            }
-            _ => {}
-        }
-    }
+    let parts = on_disk::parts_of(&file.path)?;
+    let reached = match on_disk::reach(root, &parts) {
+        Ok(reached) => reached,
+        Err(Blocked {
+            at,
+            stop: Stop::NotAFolder(kind),
+        }) => return Some(not_a_folder_above(&at, kind, "replace it")),
+        Err(_) => return None,
+    };
     let kept_by_git = file.modes.old == Some(diff::SUBMODULE);
-    match on_disk(&root.join(inside)) {
-        Some(kind) if kind.is_dir() && !kept_by_git => Some(format!(
-            "{} is a folder now · codeMap will not delete a folder",
-            file.path
-        )),
+    match reached.kind() {
+        Ok(Some(Kind::Folder)) if !kept_by_git => {
+            Some(now_a_folder(&file.path, "codeMap will not delete a folder"))
+        }
+        Ok(Some(Kind::File | Kind::Link)) => shares_its_file(root, &file.path, DISCARDING_ONE),
         _ => None,
     }
 }
@@ -241,35 +423,66 @@ pub fn discard_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
     }
     if !restores_from_index(file) {
         return Err(GitError(format!(
-            "{} is new to the index: there is nothing to restore it from",
+            "{} is new to the index · there is nothing to restore it from",
             file.path
         )));
     }
-    if let Some(why) = restore_stops_at(root, file) {
-        return Err(GitError(why));
-    }
+    refused(restore_stops_at(root, file))?;
     run_cmd(on_paths(root, &["restore", "--worktree"], &[&file.path])).map(drop)
 }
 
+fn tracked_as_named(root: &Path, rel: &str) -> Result<bool, GitError> {
+    let mine = rel.trim_end_matches('/').as_bytes();
+    let listed = run_cmd(on_paths(root, &["ls-files", "-z"], &[rel]))?;
+    Ok(listed.split(|b| *b == 0).any(|name| name == mine))
+}
+
+fn no_longer_there(rel: &str) -> GitError {
+    GitError(format!("{rel} is no longer there"))
+}
+
+fn stopped_deleting(rel: &str, blocked: Blocked) -> GitError {
+    match blocked.stop {
+        Stop::NotAFolder(kind) => {
+            GitError(not_a_folder_above(&blocked.at, kind, "delete through it"))
+        }
+        Stop::Gone => no_longer_there(rel),
+        Stop::Failed(e) => GitError(format!("{}: {e}", blocked.at)),
+    }
+}
+
+fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitError> {
+    let parts = on_disk::parts_of(rel)
+        .ok_or_else(|| GitError(format!("{rel} is not a file in this repository")))?;
+    if tracked_as_named(root, rel)? {
+        return Err(GitError(format!("{rel} is tracked now · nothing deleted")));
+    }
+    let reached = on_disk::reach(root, &parts).map_err(|blocked| stopped_deleting(rel, blocked))?;
+    match reached.kind() {
+        Ok(Some(Kind::Folder)) => Err(GitError(now_a_folder(
+            rel,
+            "codeMap will not delete a folder",
+        ))),
+        Ok(Some(Kind::File | Kind::Link)) => {
+            refused(shares_its_file(root, rel, DELETING_ONE))?;
+            Ok(reached)
+        }
+        Ok(None) => Err(no_longer_there(rel)),
+        Err(e) => Err(GitError(format!("{rel}: {e}"))),
+    }
+}
+
+pub fn delete_stops_at(root: &Path, rel: &str) -> Option<String> {
+    untracked_to_delete(root, rel).err().map(|e| e.0)
+}
+
 pub fn delete_untracked(root: &Path, rel: &str) -> Result<(), GitError> {
-    let inside = Path::new(rel);
-    let stays_inside = inside
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
-    if rel.is_empty() || !stays_inside {
-        return Err(GitError(format!("{rel} is not a file in this repository")));
-    }
-    if !run_cmd(on_paths(root, &["ls-files", "-z"], &[rel]))?.is_empty() {
-        return Err(GitError(format!("{rel} is tracked now: nothing deleted")));
-    }
-    let path = root.join(inside);
-    let told = |e: std::io::Error| GitError(format!("{rel}: {e}"));
-    if std::fs::symlink_metadata(&path).map_err(told)?.is_dir() {
-        return Err(GitError(format!(
-            "{rel} is a folder: codeMap deletes one file at a time"
-        )));
-    }
-    std::fs::remove_file(&path).map_err(told)
+    let reached = untracked_to_delete(root, rel)?;
+    reached.remove().map_err(|e| match reached.kind() {
+        Ok(Some(Kind::Folder)) => GitError(now_a_folder(rel, "codeMap will not delete a folder")),
+        Ok(None) => no_longer_there(rel),
+        _ => GitError(format!("{rel}: {e}")),
+    })
 }
 
 pub(super) fn as_typed(root: &Path) -> Command {

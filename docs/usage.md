@@ -222,6 +222,16 @@ Where one hunk means nothing on its own (an untracked, added, deleted, renamed
 or binary file, or a `T` row), `space` takes the whole file, and the top line
 counts no hunks.
 
+`space` acts on the one path its row names, as `x` does, and never on the
+files of a folder at that path. Where a deleted file's place is now taken by
+a folder, it stages the deletion alone and leaves the folder's files
+untracked. Any other row whose path is now a folder is refused before git
+runs: `f is a folder now · codeMap will not stage a folder`. When another
+entry of the index stands in the way, a file where a folder would go or the
+files of a folder where a file would go, it says which to do first: `f is a
+folder in the index · unstage the files in it first`. Under a folder that
+became a link, git itself refuses, and its words show.
+
 ### Reading a diff
 
 Every diff in the Git popup looks the same: in Status, Review, an opened
@@ -290,7 +300,13 @@ a pasted tab becomes one space, and other hidden characters are left out.
 `x` discards. It restores the selected file from the index, in the diff it
 takes back the hunk under the cursor, and on an untracked file it deletes the
 file. It always asks first, names what will be lost, and goes ahead only on
-`y`. It leaves staged changes alone: unstage them first. On a `T` row it puts
+`y`. An untracked file is deleted as one file, never a folder, and a link
+rather than the file it leads to; every folder above it must still be a real
+folder, both when `x` asks and when `y` answers, or nothing is deleted: `d is a
+link now · codeMap will not delete through it`. Where two paths in the index
+reach one file on this disk, as `README` and `readme` do on a disk that does
+not tell case apart, `x` and `space` leave both alone and say so. It leaves
+staged changes alone: unstage them first. On a `T` row it puts
 back what the index holds and says what the folder holds now: `l2f is a file
 now. Discard it and bring the link back? Its text will be lost.`, then `l2f is
 a link again`. A link is put back as a link; the file it points at is never
@@ -323,7 +339,9 @@ against our side, with git's conflict marks (`<<<<<<<`, `|||||||`,
 folder, it says which side deleted it and which changed it.
 
 `space` marks the selected file as resolved: it stages the file as it is in
-the working folder, kept if it is there, deleted if it is not. If the file
+the working folder, kept if it is there, deleted if it is not. A file that is
+now a folder is not marked resolved: `f is a folder now · codeMap will not
+mark a folder as resolved`. If the file
 still has conflict marks, codeMap asks first, and only `y` goes ahead. One
 hunk of a file in conflict cannot be staged alone, and `x` discards nothing
 in it: resolve the file, or stop the merge in a terminal.

@@ -341,6 +341,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `G` in the Files preview and in a file read in Customisations ends with the
   last row at the bottom of the pane; before, it ended on the last line alone
   at the top of an almost empty pane (#98).
+- `space` stages, unstages or marks resolved only the one path its row names.
+  Where a folder took the place of a deleted file, it stages that deletion
+  alone; a row whose path is now a folder, or whose entry would push another
+  out of the index, is refused before git runs in the words `x` uses, such as
+  `f is a folder now · codeMap will not stage a folder` or `f is a folder in
+  the index · unstage the files in it first`. Before, it also staged or
+  unstaged every file in that folder, and marked a file in conflict resolved
+  with the folder's files in it (#109).
+- `x` on an untracked file or link that stands where a tracked folder was
+  deletes it after the question, as it does any untracked file; before, it
+  said the file was tracked. Its refusals read like the others, with `·`
+  (#109).
 
 ### Security
 

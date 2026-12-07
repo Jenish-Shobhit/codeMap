@@ -488,6 +488,10 @@ impl App {
             ));
             return;
         }
+        if let Some(why) = write::resolve_stops_at(&self.root, &entry.file) {
+            self.message = Some(why);
+            return;
+        }
         if still_has_conflict_marks(&self.root, entry.path()) {
             self.confirm = Some(Ask::Resolve(entry));
             return;
@@ -505,7 +509,7 @@ impl App {
             (true, true) => format!("{path} kept"),
             (true, false) => format!("{path} marked as resolved"),
         };
-        let result = write::stage_file(&self.root, &entry.file);
+        let result = write::resolve_file(&self.root, &entry.file);
         let place = self.status.place();
         self.after_write(&place, result.map(|()| done));
     }
@@ -532,23 +536,26 @@ impl App {
             self.message = Some(inside_the_submodule("discard", &file.path));
             return;
         }
+        let stops_at = match target {
+            Target::Hunk(_) => write::discard_hunk_stops_at(&self.root, &file),
+            Target::File if file.status == FileStatus::Untracked => {
+                write::delete_stops_at(&self.root, &file.path)
+            }
+            Target::File if restores_from_index(&file) => {
+                write::restore_stops_at(&self.root, &file)
+            }
+            Target::File => Some(format!(
+                "{} is new to the index · there is nothing to restore it from",
+                file.path
+            )),
+        };
+        if let Some(why) = stops_at {
+            self.message = Some(why);
+            return;
+        }
         let asked = match target {
             Target::Hunk(h) => Discard::Hunk(file, h),
-            Target::File if file.status == FileStatus::Untracked => Discard::File(file),
-            Target::File if restores_from_index(&file) => {
-                if let Some(why) = write::restore_stops_at(&self.root, &file) {
-                    self.message = Some(why);
-                    return;
-                }
-                Discard::File(file)
-            }
-            Target::File => {
-                self.message = Some(format!(
-                    "{} is new to the index · there is nothing to restore it from",
-                    file.path
-                ));
-                return;
-            }
+            Target::File => Discard::File(file),
         };
         self.confirm = Some(Ask::Discard(asked));
     }

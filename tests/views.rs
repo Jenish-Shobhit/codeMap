@@ -14849,3 +14849,153 @@ fn a_file_in_conflict_with_no_rows_takes_every_moving_key_in_review() {
     }
     assert_eq!(selected_review_path(&app), "both.txt");
 }
+
+fn link_in_place_of(repo: &std::path::Path, folder: &str, to: &std::path::Path) {
+    std::fs::remove_dir_all(repo.join(folder)).unwrap();
+    std::os::unix::fs::symlink(to, repo.join(folder)).unwrap();
+}
+
+fn says(app: &mut App, words: &str) {
+    assert_eq!(app.message.as_deref(), Some(words));
+    let t = text(app);
+    assert!(t.contains(words), "{t}");
+}
+
+#[test]
+fn x_checks_the_folders_above_an_untracked_file_when_it_asks_and_when_y_answers() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    write(p, "d/x.txt", "junk\n");
+    let outside = TempDir::new("views-beside");
+    write(outside.path(), "x.txt", "precious\n");
+    let state = TempDir::new("views-beside-state");
+    let mut app = app_at(p, &state, View::Status);
+    let words = "d is a link now · codeMap will not delete through it";
+    select(&mut app, "d/x.txt", false);
+    link_in_place_of(p, "d", outside.path());
+    key(&mut app, KeyCode::Char('x'));
+    assert!(app.confirm.is_none(), "refused before it asks");
+    says(&mut app, words);
+    std::fs::remove_file(p.join("d")).unwrap();
+    write(p, "d/x.txt", "junk\n");
+    app.reload_status();
+    select(&mut app, "d/x.txt", false);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(question(&mut app)[0], "delete the untracked file d/x.txt?");
+    link_in_place_of(p, "d", outside.path());
+    key(&mut app, KeyCode::Char('y'));
+    says(&mut app, words);
+    assert_eq!(on_disk(outside.path(), "x.txt"), "precious\n");
+}
+
+#[test]
+fn x_deletes_an_untracked_link_that_stands_where_a_tracked_folder_was() {
+    let repo = repo_with(&[("d/f", "tracked d/f\n")]);
+    let p = repo.path();
+    let outside = TempDir::new("views-folder-was");
+    write(outside.path(), "d/f", "outside\n");
+    link_in_place_of(p, "d", &outside.path().join("d"));
+    let state = TempDir::new("views-folder-was-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "d", false);
+    key(&mut app, KeyCode::Char('x'));
+    assert_eq!(question(&mut app)[0], "delete the untracked file d?");
+    key(&mut app, KeyCode::Char('y'));
+    says(&mut app, "deleted d");
+    assert_eq!(porcelain(p), [" D d/f"]);
+    assert_eq!(on_disk(outside.path(), "d/f"), "outside\n");
+}
+
+#[test]
+fn space_acts_on_the_one_path_its_row_names_where_a_folder_now_stands() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("f", "tracked f\n")]);
+    let p = repo.path();
+    std::fs::remove_file(p.join("f")).unwrap();
+    write(p, "f/one", "1\n");
+    write(p, "f/two", "2\n");
+    let state = TempDir::new("views-one-path-state");
+    let mut app = app_at(p, &state, View::Status);
+    select(&mut app, "f", false);
+    key(&mut app, KeyCode::Char(' '));
+    says(&mut app, "staged f");
+    assert_eq!(porcelain(p), ["D  f", "?? f/one", "?? f/two"]);
+    git(p, &["add", "--", "f/one"]);
+    app.reload_status();
+    select(&mut app, "f", true);
+    key(&mut app, KeyCode::Char(' '));
+    says(
+        &mut app,
+        "f is a folder in the index · unstage the files in it first",
+    );
+    assert_eq!(porcelain(p), ["D  f", "A  f/one", "?? f/two"]);
+    select(&mut app, "f/one", true);
+    key(&mut app, KeyCode::Char(' '));
+    says(&mut app, "unstaged f/one");
+    select(&mut app, "f", true);
+    key(&mut app, KeyCode::Char(' '));
+    says(&mut app, "unstaged f");
+    assert_eq!(porcelain(p), [" D f", "?? f/one", "?? f/two"]);
+}
+
+#[test]
+fn space_on_a_file_in_conflict_that_became_a_folder_says_so_and_asks_nothing() {
+    let (repo, state) = merge_stopped();
+    let p = repo.path();
+    std::fs::remove_file(p.join("f.txt")).unwrap();
+    write(p, "f.txt/in", "in\n");
+    let mut app = app_at(p, &state, View::Status);
+    let before = porcelain(p);
+    let at = app
+        .status
+        .conflicts
+        .iter()
+        .position(|c| c.path() == "f.txt")
+        .unwrap();
+    key(&mut app, KeyCode::Char('g'));
+    for _ in 0..at {
+        key(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(app.status.selected().unwrap().path, "f.txt");
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.confirm.is_none());
+    says(
+        &mut app,
+        "f.txt is a folder now · codeMap will not mark a folder as resolved",
+    );
+    assert_eq!(porcelain(p), before);
+}
+
+#[test]
+fn x_and_space_refuse_two_index_names_for_one_file_on_the_disk() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let p = repo.path();
+    for (text, name) in [("upper line\n", "README"), ("lower line\n", "readme")] {
+        write(p, "blob.tmp", text);
+        let object = git(p, &["hash-object", "-w", "--", "blob.tmp"]);
+        std::fs::remove_file(p.join("blob.tmp")).unwrap();
+        let entry = format!("100644,{},{name}", object.trim());
+        git(p, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    git(p, &["commit", "-q", "-m", "two names"]);
+    write(p, "README", "upper line\nMY UNCOMMITTED WORK\n");
+    if !p.join("readme").exists() {
+        std::fs::hard_link(p.join("README"), p.join("readme")).unwrap();
+    }
+    let state = TempDir::new("views-two-names-state");
+    let mut app = app_at(p, &state, View::Status);
+    let before = (porcelain(p), on_disk(p, "README"));
+    select(&mut app, "readme", false);
+    let pair = "readme and README are one file on this disk";
+    key(&mut app, KeyCode::Char('x'));
+    assert!(app.confirm.is_none(), "refused before it asks");
+    says(
+        &mut app,
+        &format!("{pair} · discarding one would overwrite the other"),
+    );
+    key(&mut app, KeyCode::Char(' '));
+    says(
+        &mut app,
+        &format!("{pair} · staging one would stage the other's text"),
+    );
+    assert_eq!(before, (porcelain(p), on_disk(p, "README")));
+}

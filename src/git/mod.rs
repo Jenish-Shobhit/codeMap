@@ -3,6 +3,7 @@ pub mod branch;
 pub mod conflict;
 pub mod diff;
 pub mod graph;
+pub mod on_disk;
 pub mod progress;
 pub mod refusal;
 pub mod submodule;
