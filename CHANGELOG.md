@@ -449,6 +449,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   screen, and `space`, `x`, `enter`, `m` or `D` on one row could act on the
   other name. These keys now leave such a name alone, with any name that
   reads the same, and say to use git for it.
+- `x` asked about a file as the list had read it, and `y` then restored or
+  deleted the file as it was by then, so a file that changed in between lost
+  more than the question counted. `x` now reads the row again when it asks and
+  when `y` answers, and leaves a file that changed as it is.
 
 ## [0.2.0] - 2026-12-04
 
