@@ -71,7 +71,9 @@ are read. `/` finds a file by name, and a folder shows what changed inside it.
 Ignored files stay out of the tree. Names are coloured by kind from your
 herdr theme: folders, documents, configuration and media each have a colour,
 hidden files are muted, and source code keeps the text colour. A tab, a line
-break or another hidden character in a name shows as `·`.
+break, a zero-width or other hidden character in a name shows as `·`, and so
+does a space at the start or end of a name (`·lead.txt`, `end·`). Every
+question and message writes a name, a branch or a folder the same way.
 
 Links, submodules, pipes and sockets are in the tree too, each with a muted
 mark after its name: `→ target` for a link, `→ nothing` in the warning colour
@@ -331,10 +333,12 @@ row shows the part around the caret, cut with `…`.
 takes back the hunk under the cursor, and on an untracked file it deletes the
 file. It always asks first, names what will be lost, and goes ahead only on
 `y`. It reads the file's row again when it asks, so the question counts what
-is there at that moment, and again on `y`: a file that changed in between is
+is there at that moment, and again on `y`, and looks at the file once more
+just before it restores or deletes it: a file that changed in between is
 left as it is, `a.py changed since the question was asked · nothing
 discarded`. An untracked file is deleted as one file, never a folder, and a link
-rather than the file it leads to; every folder above it must still be a real
+rather than the file it leads to (the question says `delete the untracked
+link`); every folder above it must still be a real
 folder, both when `x` asks and when `y` answers, or nothing is deleted: `d is a
 link now · codeMap will not delete through it`. Where two paths in the index
 reach one file on this disk, as `README` and `readme` do on a disk that does

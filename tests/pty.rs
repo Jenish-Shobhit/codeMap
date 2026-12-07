@@ -3562,3 +3562,26 @@ fn x_and_y_on_a_file_the_agent_writes_as_x_asks() {
     );
     quits_with_q(p);
 }
+
+#[test]
+fn the_real_discard_question_names_a_hidden_character_as_the_list_does() {
+    let hidden = "a\u{200b}b.txt";
+    let repo = repo_with(&[(hidden, "base\n"), ("ab.txt", "other\n")]);
+    let root = repo.path();
+    write(root, hidden, "changed\n");
+    let (mut p, _state) = popup_at(root, "status", 120, 16);
+    wait_for_all(&p, &["M a·b.txt"]);
+    p.send(b"x");
+    let screen = wait_for_all(&p, &["discard 2 changed lines in a·b.txt?", "y discards"]);
+    assert!(!screen.contains("in ab.txt?"), "{screen}");
+    press(&mut p, b"y", "discarded the changes to a·b.txt");
+    assert_eq!(
+        std::fs::read_to_string(root.join(hidden)).unwrap(),
+        "base\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("ab.txt")).unwrap(),
+        "other\n"
+    );
+    quits_with_q(p);
+}

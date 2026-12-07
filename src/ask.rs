@@ -277,6 +277,45 @@ mod tests {
     }
 
     #[test]
+    fn every_question_names_its_file_or_branch_as_the_list_does() {
+        let resolve = Ask::Resolve(InConflict {
+            file: crate::git::diff::unchanged("tab\there.txt"),
+            conflict: crate::git::conflict::Conflict::BothChanged,
+            in_folder: true,
+        });
+        let switch = Ask::Switch {
+            branch: "feat\u{200c}x".into(),
+        };
+        let merge = Ask::Merge {
+            branch: "x\u{202e}y".into(),
+            into: "ma\u{200b}in".into(),
+            agent_working: false,
+        };
+        let delete = Ask::Delete(Deletion {
+            branch: "feat\u{200d}x".into(),
+            tip: "a384f27".into(),
+            only_here: 0,
+        });
+        let open = Ask::Open(Opening {
+            path: PathBuf::from("/repo/ run.sh"),
+            name: " run.sh".into(),
+            folder: false,
+        });
+        for (asked, said) in [
+            (
+                resolve,
+                "tab·here.txt still has conflict marks. Mark it as resolved anyway?",
+            ),
+            (switch, "switch to feat·x while the agent is working?"),
+            (merge, "merge x·y into ma·in?"),
+            (delete, "delete the branch feat·x?"),
+            (open, "open ·run.sh in its own application?"),
+        ] {
+            assert_eq!(asked.question().to_string(), said);
+        }
+    }
+
+    #[test]
     fn a_switch_question_says_the_agent_is_working() {
         let switch = Ask::Switch {
             branch: "feat/x".into(),

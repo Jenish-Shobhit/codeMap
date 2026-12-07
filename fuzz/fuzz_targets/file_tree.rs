@@ -11,6 +11,16 @@ fn reorders_or_controls(c: char) -> bool {
         || matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+fn check_shown_name(shown: &str) {
+    assert!(
+        !shown.chars().any(codemap::util::is_hidden_in_a_name),
+        "{shown:?}"
+    );
+    for part in shown.split('/') {
+        assert_eq!(part.trim(), part, "{shown:?}");
+    }
+}
+
 fn check_rows(tree: &Tree, listed: &[String]) {
     let open: BTreeSet<String> = listed
         .iter()
@@ -31,6 +41,10 @@ fn check_rows(tree: &Tree, listed: &[String]) {
             assert!(tree.has_file(&row.path), "{row:?}");
             assert_eq!(row.entry, tree.entry(&row.path));
             let shown = codemap::ui::parts::shown_name(row.name());
+            check_shown_name(&shown);
+            let whole = codemap::ui::parts::shown_name(&row.path);
+            check_shown_name(&whole);
+            assert_eq!(codemap::ui::parts::shown_name(&whole), whole);
             let mark = row.entry.mark().unwrap_or_default();
             for text in [shown, mark] {
                 assert!(!text.chars().any(reorders_or_controls), "{text:?}");

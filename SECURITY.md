@@ -63,8 +63,14 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   cherry-pick or revert once no file is in conflict; `x` asks, then restores
   the file or hunk from the index, or deletes the untracked file: one file,
   read again when `x` asks, so the question counts what is there then, and
-  again when `y` answers, when a file that changed since the question is
-  left as it is (`a_file_that_changed_since_the_question_is_not_discarded`);
+  again when `y` answers. The last thing before the write is a look at the
+  file itself (which entry it is, its kind, size and times), taken after its
+  row is read again: just before `git restore` starts, or, for a delete, on
+  the folder codeMap already holds open, right before it removes the name. A
+  file that changed since the question is left as it is
+  (`a_file_that_changed_since_the_question_is_not_discarded`,
+  `x_and_y_on_a_tracked_file_the_agent_keeps_writing`, and see
+  [known limits](#known-limits));
   never a folder, and a link, not its target; every folder above it must
   still be a real folder, checked when `x` asks and again as it deletes,
   where each folder is opened without following a link and only that one
@@ -293,12 +299,17 @@ Tests: `p_and_s_send_a_file_name_as_plain_text`, fuzz target `outgoing`.
 Nothing codeMap draws carries a control character (`ESC` and the other C0
 and C1 controls, `DEL`): ratatui drops them, and most views first show them
 as `·`. Every file name and link target on every page shows a tab, a line
-break and bidi and other format characters as `·` too (`shown_name` in
-`src/ui/parts.rs`), as do Customisations, History's commit subjects,
-messages, authors, branch and tag names, in Branches and Worktrees the branch
-and remote names, pull request titles, commit subjects, authors and agent
-names, and in Blame the authors and commit subjects; elsewhere they are drawn
-as they are, so a worktree's path can show reordered. The
+break, bidi, zero-width and other format characters, U+200C, U+200D and
+U+FE0F included, as `·` too, and a space at the start or end of a name or of
+a folder in it as `·` (`shown_name` in `src/util.rs`). Every question box and
+message names a file, branch or worktree folder by the same function, as do
+the Branches list, the worktree paths and the top line. Customisations,
+History's commit subjects, messages, authors, branch and tag names, in
+Worktrees the branch names, in Branches and Worktrees the remote names, pull
+request titles, commit subjects, authors and agent names, and in Blame the
+authors and commit subjects show controls, bidi and other format characters
+as `·` but keep U+200C, U+200D and U+FE0F, which join letters and emoji in
+text; elsewhere they are drawn as they are. The
 text of a file (a diff, the Files preview, Blame) and a commit's message show
 a carriage return inside a line as `␍`. The
 Files preview and Blame colour a file after this cleaning and change only the
@@ -391,6 +402,12 @@ only with `--force`. It does not check the attestation.
   crafted file, is beyond what codeMap can defend. The check and the opening
   are two steps, so someone writing to the repository at that moment could
   swap the file between them.
+- `x` looks at the file a last time and then restores or deletes it, which
+  are two steps too. A delete takes them back to back on the folder codeMap
+  holds open. A restore is done by `git restore`, so a write that lands
+  while git starts (a few milliseconds, longer in a very large repository) is
+  overwritten. The look sees a change only through what the file system
+  records of the file: which entry it is, its kind, size and times.
 - The popups show file contents, secrets included. Customisations shows the
   whole text of instruction, skill, agent, command and memory files, as the
   agent reads them, so a secret written there shows. Status, Review, the
