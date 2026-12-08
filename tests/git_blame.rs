@@ -168,7 +168,7 @@ fn a_renamed_file_keeps_the_names_it_had_and_each_diff_is_that_file() {
         .iter()
         .map(|i| {
             let c = blamed.commit_of(&blamed.lines[*i]).unwrap();
-            shown(&git::show_commit_paths(p, &c.sha, &c.paths()).unwrap())
+            shown(&git::show_commit_paths(&looking(p), &c.sha, &c.paths()).unwrap())
         })
         .collect();
     assert_eq!(
@@ -228,7 +228,7 @@ fn control_characters_in_an_author_or_a_subject_stay_inside_their_field() {
         blamed.commit_of(&blamed.lines[0]).unwrap().summary,
         "initial"
     );
-    git::show_commit_paths(p, &evil.sha, &evil.paths()).unwrap();
+    git::show_commit_paths(&looking(p), &evil.sha, &evil.paths()).unwrap();
     assert!(!target.exists());
 }
 
@@ -256,7 +256,7 @@ fn awkward_names_are_blamed_literally() {
         let edit = blamed.commit_of(&blamed.lines[1]).unwrap();
         assert_eq!(edit.filename, name);
         assert_eq!(
-            shown(&git::show_commit_paths(p, &edit.sha, &edit.paths()).unwrap()),
+            shown(&git::show_commit_paths(&looking(p), &edit.sha, &edit.paths()).unwrap()),
             [format!("M {name} +1 -0")]
         );
     }
@@ -348,9 +348,9 @@ fn nothing_in_blame_output_becomes_an_option_of_a_later_git_call() {
         assert!(!blamed.lines.is_empty(), "{path}");
         for c in &blamed.commits {
             assert!(is_object_id(&c.sha), "{path}: {}", c.sha);
-            git::show_commit_paths(p, &c.sha, &c.paths()).unwrap();
-            git::show_commit(p, &c.sha).unwrap();
-            branch::on_origin(p, &c.sha).unwrap();
+            git::show_commit_paths(&looking(p), &c.sha, &c.paths()).unwrap();
+            git::show_commit(&looking(p), &c.sha).unwrap();
+            branch::on_origin(&looking(p), &c.sha).unwrap();
         }
     }
     let plain = blamed(p, "plain.txt");
@@ -369,7 +369,7 @@ fn nothing_in_blame_output_becomes_an_option_of_a_later_git_call() {
     );
     assert_eq!(first.summary, format!("s\u{1e}{option}"));
     assert!(!target.exists(), "git wrote {}", target.display());
-    assert!(git::show_commit_paths(p, &option, &["plain.txt".to_string()]).is_err());
+    assert!(git::show_commit_paths(&looking(p), &option, &["plain.txt".to_string()]).is_err());
     assert!(!target.exists());
 }
 

@@ -1,6 +1,4 @@
-use std::path::Path;
-
-use super::{run, RepoInfo};
+use super::{Looking, RepoInfo};
 
 const LOCAL: &str = "refs/heads/";
 const BRANCH_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(authordate:raw)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(contents:subject)%00";
@@ -101,11 +99,13 @@ pub fn parse_log(out: &str) -> Tip {
     }
 }
 
-fn read(root: &Path, branch: Option<&str>) -> Option<Tip> {
+fn read(looking: &Looking, branch: Option<&str>) -> Option<Tip> {
     match branch {
         Some(branch) => {
             let wanted = format!("{LOCAL}{branch}");
-            let out = run(root, &["for-each-ref", BRANCH_FORMAT, "--", &wanted]).ok()?;
+            let out = looking
+                .run(&["for-each-ref", BRANCH_FORMAT, "--", &wanted])
+                .ok()?;
             Some(parse_branch(&out, branch))
         }
         None => {
@@ -118,16 +118,16 @@ fn read(root: &Path, branch: Option<&str>) -> Option<Tip> {
                 "HEAD",
                 "--",
             ];
-            Some(parse_log(&run(root, &args).ok()?))
+            Some(parse_log(&looking.run(&args).ok()?))
         }
     }
 }
 
-pub fn tip(info: &RepoInfo) -> Tip {
+pub fn tip(looking: &Looking, info: &RepoInfo) -> Tip {
     if info.is_empty() {
         return Tip::default();
     }
-    read(&info.root, info.branch.as_deref()).unwrap_or_default()
+    read(looking, info.branch.as_deref()).unwrap_or_default()
 }
 
 #[cfg(test)]

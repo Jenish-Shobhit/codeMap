@@ -37,6 +37,35 @@ impl Drop for TempDir {
     }
 }
 
+pub struct Looked {
+    pub looking: codemap::git::Looking,
+    pub scratch: TempDir,
+}
+
+impl std::ops::Deref for Looked {
+    type Target = codemap::git::Looking;
+
+    fn deref(&self) -> &codemap::git::Looking {
+        &self.looking
+    }
+}
+
+pub fn looking(root: &Path) -> Looked {
+    let info = codemap::git::discover(root).unwrap_or_else(|_| codemap::git::RepoInfo {
+        root: root.to_path_buf(),
+        git_dir: root.join(".git"),
+        common_dir: root.join(".git"),
+        head: None,
+        branch: None,
+        bare: false,
+    });
+    let scratch = TempDir::new("looking");
+    Looked {
+        looking: codemap::git::Looking::at(&info, scratch.path()),
+        scratch,
+    }
+}
+
 pub fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)

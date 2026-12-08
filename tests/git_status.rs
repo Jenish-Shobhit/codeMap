@@ -1424,21 +1424,21 @@ fn each_write_key_makes_the_kept_copy_again_and_the_status_is_what_git_says() {
             .unwrap()
     };
     let before = reader.reads_as_git_does();
-    git::write::stage_file(p, &row(&before, "c.txt")).unwrap();
+    git::write::stage_file(&looking(p), &row(&before, "c.txt")).unwrap();
     let staged = reader.reads_as_git_does();
     assert!(status_lines(&staged).contains(&"staged M c.txt".to_string()));
-    git::write::unstage_file(p, &row(&staged, "c.txt")).unwrap();
+    git::write::unstage_file(&looking(p), &row(&staged, "c.txt")).unwrap();
     let unstaged = reader.reads_as_git_does();
     assert!(status_lines(&unstaged).contains(&"unstaged M c.txt".to_string()));
-    git::write::discard_file(p, &row(&unstaged, "c.txt")).unwrap();
+    git::write::discard_file(&looking(p), &row(&unstaged, "c.txt")).unwrap();
     let discarded = reader.reads_as_git_does();
     assert_eq!(status_lines(&discarded), ["untracked new.txt"]);
-    git::write::stage_file(p, &row(&discarded, "new.txt")).unwrap();
+    git::write::stage_file(&looking(p), &row(&discarded, "new.txt")).unwrap();
     assert_eq!(
         status_lines(&reader.reads_as_git_does()),
         ["staged A new.txt"]
     );
-    git::write::commit(p, "add new", "").unwrap();
+    git::write::commit(&looking(p), "add new", "").unwrap();
     assert!(status_lines(&reader.reads_as_git_does()).is_empty());
     git(p, &["switch", "-q", "-c", "side", "HEAD~1"]);
     assert!(status_lines(&reader.reads_as_git_does()).is_empty());
@@ -1506,6 +1506,7 @@ fn reads_racing_a_write_never_show_an_index_older_than_the_last_write_before_the
     let reader = Reader::of(p);
     reader.reads_as_git_does();
     const WRITES: usize = 10;
+    let next = TempDir::new("written-whole-then-moved-in");
     let written = std::sync::atomic::AtomicUsize::new(0);
     let staged_generation = |status: &Status| -> usize {
         status
@@ -1533,7 +1534,9 @@ fn reads_racing_a_write_never_show_an_index_older_than_the_last_write_before_the
             })
             .collect();
         for generation in 1..=WRITES {
-            write(p, "f.txt", &format!("gen {generation:02}\n"));
+            let whole = next.path().join("f.txt");
+            std::fs::write(&whole, format!("gen {generation:02}\n")).unwrap();
+            std::fs::rename(&whole, p.join("f.txt")).unwrap();
             git(p, &["add", "f.txt"]);
             written.store(generation, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1798,8 +1801,12 @@ impl Reader {
             "{blamed}: {blame:?}"
         );
         let store = Store::new(self._state.path());
-        let checkouts = git::worktree::read(&self.info.root, &|info| store.shadow(info).dir);
+        let checkouts = git::worktree::read(&self.looking(), &|info| store.shadow(info).dir);
         assert!(!checkouts.unwrap().is_empty());
+    }
+
+    fn looking(&self) -> git::Looking {
+        git::Looking::at(&self.info, &self.scratch)
     }
 
     fn objects_kept_aside(&self) -> Vec<String> {
@@ -2134,5 +2141,219 @@ fn a_name_with_spaces_at_its_ends_is_renamed_only_when_git_says_so() {
             FileStatus::Renamed.letter(),
             Some("old ".to_string())
         )]
+    );
+}
+
+fn paths_of(mut listed: Vec<git::Listed>) -> Vec<String> {
+    listed.sort_by(|a, b| a.path().cmp(b.path()));
+    listed.dedup_by(|a, b| a.path() == b.path());
+    listed.iter().map(|one| one.path().to_string()).collect()
+}
+
+fn listed_by_plain_git(repo: &Path) -> Vec<String> {
+    let staged = git_output(repo, &["ls-files", "-z", "--stage", "--cached", "--sparse"]);
+    let untracked = git_output(repo, &["ls-files", "-z", "--others", "--exclude-standard"]);
+    let mut listed = git::parse_staged(&staged.stdout);
+    listed.extend(git::parse_untracked(&untracked.stdout));
+    paths_of(listed)
+}
+
+#[test]
+fn listing_the_files_beside_a_file_present_outside_the_cone_adds_nothing_to_the_git_folder() {
+    let repo = a_tree_to_make_sparse();
+    let p = repo.path();
+    if !with_a_sparse_index(p, "in") {
+        return;
+    }
+    write(p, "in/a.txt", "line one\nline two\nline three\nline four\n");
+    git(p, &["add", "in/a.txt"]);
+    write(p, "out/deeper/d.txt", "d present outside the cone\n");
+    write(p, "in/new.txt", "new\n");
+    let git_folder = names_and_bytes(&p.join(".git"));
+    let reader = Reader::of(p);
+    let mut listings = Vec::new();
+    for _ in 0..2 {
+        listings.push(paths_of(git::list_files(&reader.looking()).unwrap()));
+        assert_eq!(names_and_bytes(&p.join(".git")), git_folder);
+    }
+    assert!(listings
+        .iter()
+        .all(|listed| *listed == listed_by_plain_git(p)));
+    assert!(listings[0].contains(&"in/new.txt".to_string()));
+}
+
+fn hooks_that_leave_a_mark(repo: &Path, mark: &Path) {
+    commits_as_test(repo);
+    for name in [
+        "post-index-change",
+        "reference-transaction",
+        "post-checkout",
+        "post-commit",
+        "pre-auto-gc",
+    ] {
+        let script = format!("#!/bin/sh\necho {name} >> '{}'\n", mark.display());
+        hook(repo, name, &script);
+    }
+}
+
+impl Reader {
+    fn every_read_of_the_files_and_the_history(&self) {
+        let looking = self.looking();
+        let listed = paths_of(git::list_files(&looking).unwrap());
+        assert!(!listed.is_empty());
+        git::ignored(&looking, &listed).unwrap();
+        let commits = git::graph::log(&looking, 100).unwrap();
+        git::show_commit(&looking, &commits[0].sha).unwrap();
+        git::graph::file_log(&looking, "a.txt", 100).unwrap();
+        git::branch::list(&looking).unwrap();
+        git::worktrees(&looking).unwrap();
+    }
+}
+
+#[test]
+fn no_read_runs_a_hook_of_the_repository_and_each_reads_as_git_does() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    let marks = TempDir::new("hook-marks");
+    let mark = marks.path().join("ran");
+    write(p, "a.txt", "a staged\n");
+    git(p, &["add", "a.txt"]);
+    index_times_out_of_date(p);
+    hooks_that_leave_a_mark(p, &mark);
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        reader.every_read_through_a_copy("b.txt");
+        reader.every_read_of_the_files_and_the_history();
+        assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+    }
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M a.txt", "unstaged M c.txt", "untracked new.txt"]
+    );
+    assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+    git(p, &["status", "--porcelain"]);
+    let ran = std::fs::read_to_string(&mark).unwrap_or_default();
+    assert!(ran.contains("post-index-change"), "{ran:?}");
+}
+
+#[test]
+fn no_read_runs_a_hook_set_in_config() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    let marks = TempDir::new("config-hook-marks");
+    let mark = marks.path().join("ran");
+    let leaves_a_mark = format!("echo ran >> '{}'", mark.display());
+    index_times_out_of_date(p);
+    for event in ["post-index-change", "reference-transaction"] {
+        let named = format!("hook.marks-{event}");
+        git(p, &["config", &format!("{named}.event"), event]);
+        git(p, &["config", &format!("{named}.command"), &leaves_a_mark]);
+    }
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        reader.every_read_through_a_copy("b.txt");
+        reader.every_read_of_the_files_and_the_history();
+        assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+    }
+    git(p, &["status", "--porcelain"]);
+    let git_ran_it = std::fs::read_to_string(&mark).is_ok();
+    if git_version() < (2, 55) {
+        eprintln!("this git is older than 2.55 and runs no hook set in config");
+        return;
+    }
+    assert!(git_ran_it, "plain git status runs the hook set in config");
+}
+
+fn git_version() -> (u32, u32) {
+    let said = git(Path::new("/"), &["--version"]);
+    let mut numbers = said
+        .split_whitespace()
+        .nth(2)
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
+}
+
+struct Partial {
+    _source: TempDir,
+    parent: TempDir,
+    clone: std::path::PathBuf,
+}
+
+impl Partial {
+    fn contacted(&self) -> Option<String> {
+        std::fs::read_to_string(self.parent.path().join("contacted")).ok()
+    }
+}
+
+fn a_partial_clone_of_four_commits() -> Partial {
+    let source = repo_with(&[("a.txt", "one\n")]);
+    for (text, subject) in [
+        ("one\ntwo\n", "two"),
+        ("one\ntwo\nthree\n", "three"),
+        ("one\ntwo\nthree\nfour\n", "four"),
+    ] {
+        commit_file(source.path(), "a.txt", text, subject);
+    }
+    git(source.path(), &["config", "uploadpack.allowFilter", "true"]);
+    let parent = TempDir::new("partial");
+    let clone = parent.path().join("clone");
+    let url = format!("file://{}", source.path().display());
+    let into = clone.display().to_string();
+    git(
+        parent.path(),
+        &["clone", "-q", "--filter=blob:none", &url, &into],
+    );
+    let stand_in = parent.path().join("upload-pack");
+    let contacted = parent.path().join("contacted");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\nexec git upload-pack \"$@\"\n",
+        contacted.display()
+    );
+    executable(&stand_in, &script);
+    let uploads = stand_in.display().to_string();
+    git(&clone, &["config", "remote.origin.uploadpack", &uploads]);
+    Partial {
+        _source: source,
+        parent,
+        clone,
+    }
+}
+
+#[test]
+fn a_partial_clone_is_read_without_fetching_and_says_what_it_could_not_read() {
+    if git_version() < (2, 44) {
+        eprintln!("skipped: a git before 2.44 fetches what a partial clone left on its remote");
+        return;
+    }
+    let partial = a_partial_clone_of_four_commits();
+    let clone = &partial.clone;
+    assert!(clone.join(".git/objects/pack").is_dir());
+    write(clone, "a.txt", "one\ntwo\nthree\nfour\nfive\n");
+    let packs = names_and_bytes(&clone.join(".git/objects/pack"));
+    let reader = Reader::of(clone);
+    let looking = reader.looking();
+    let first = git(clone, &["rev-list", "--max-parents=0", "HEAD"]);
+    let first = first.trim();
+    for _ in 0..2 {
+        let status = reader.status();
+        assert_eq!(status_lines(&status), ["unstaged M a.txt"]);
+        let said = git::show_commit(&looking, first).unwrap_err();
+        assert_eq!(said.0.lines().next(), Some(git::NOT_FETCHED), "{said}");
+        let paths = ["a.txt".to_string()];
+        let said = git::show_commit_paths(&looking, first, &paths).unwrap_err();
+        assert_eq!(said.0.lines().next(), Some(git::NOT_FETCHED), "{said}");
+        let blamed = git::blame::blame(&reader.info, &reader.scratch, "a.txt", None);
+        let said = blamed.unwrap_err();
+        assert_eq!(said.0.lines().next(), Some(git::NOT_FETCHED), "{said}");
+        let log = git::graph::file_log(&looking, "a.txt", 100).unwrap();
+        assert_eq!(log.len(), 4);
+        assert_eq!(partial.contacted(), None);
+        assert_eq!(names_and_bytes(&clone.join(".git/objects/pack")), packs);
+    }
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M a.txt"]
     );
 }

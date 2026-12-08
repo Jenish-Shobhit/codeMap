@@ -7,13 +7,12 @@ use std::process::{Command, Output, Stdio};
 use super::names;
 use super::on_disk::{self, Blocked, Kind, Stop};
 use super::{
-    diff, git_cmd, run, run_cmd, stdout_of, FileDiff, FileStatus, GitError, Hunk, DIFF_FORMAT,
-    STAGED_DIFF, UNSTAGED_DIFF,
+    diff, git_that_writes, run_cmd, stdout_of, FileDiff, FileStatus, GitError, Hunk, Looking,
+    DIFF_FORMAT, STAGED_DIFF, UNSTAGED_DIFF,
 };
 use crate::util;
 
-fn on_paths(root: &Path, args: &[&str], paths: &[&str]) -> Command {
-    let mut cmd = git_cmd(root);
+fn on_paths(mut cmd: Command, args: &[&str], paths: &[&str]) -> Command {
     cmd.arg("--literal-pathspecs")
         .args(args)
         .arg("--")
@@ -37,7 +36,7 @@ enum Reads {
 
 fn on_these_entries_only(root: &Path, args: &[&str], file: &FileDiff, reads: Reads) -> Command {
     let names = both_names(file);
-    let mut cmd = git_cmd(root);
+    let mut cmd = git_that_writes(root);
     cmd.args(args)
         .arg("--")
         .args(names.iter().map(|n| literal(n)));
@@ -64,8 +63,10 @@ fn git_keeps_it_as_one_entry(file: &FileDiff) -> bool {
     file.submodule.is_some() || [file.modes.old, file.modes.new].contains(&Some(diff::SUBMODULE))
 }
 
-fn has_commits(root: &Path) -> bool {
-    run(root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"]).is_ok()
+fn has_commits(looking: &Looking) -> bool {
+    looking
+        .run(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+        .is_ok()
 }
 
 fn refused(why: Option<String>) -> Result<(), GitError> {
@@ -82,10 +83,10 @@ fn kind_now(root: &Path, path: &str) -> Option<Kind> {
     on_disk::reach(root, &parts).ok()?.kind().ok()?
 }
 
-fn index_lists(root: &Path, pathspecs: &[String]) -> Result<bool, GitError> {
-    let mut cmd = git_cmd(root);
+fn index_lists(looking: &Looking, pathspecs: &[String]) -> Result<bool, GitError> {
+    let mut cmd = looking.git()?;
     cmd.args(["ls-files", "-z", "--"]).args(pathspecs);
-    Ok(!run_cmd(cmd)?.is_empty())
+    Ok(!looking.ran(cmd)?.is_empty())
 }
 
 fn folders_above(path: &str) -> Vec<String> {
@@ -93,16 +94,20 @@ fn folders_above(path: &str) -> Vec<String> {
     (1..parts.len()).map(|n| parts[..n].join("/")).collect()
 }
 
-fn entries_in_the_way(root: &Path, path: &str, verb: &str) -> Result<Option<String>, GitError> {
+fn entries_in_the_way(
+    looking: &Looking,
+    path: &str,
+    verb: &str,
+) -> Result<Option<String>, GitError> {
     let mine = path.trim_end_matches('/');
-    if index_lists(root, &[literal(&format!("{mine}/"))])? {
+    if index_lists(looking, &[literal(&format!("{mine}/"))])? {
         return Ok(Some(format!(
             "{} is a folder in the index · {verb} the files in it first",
             util::shown_name(mine)
         )));
     }
     for above in folders_above(mine) {
-        if index_lists(root, &[literal(&above), nothing_inside(&above)])? {
+        if index_lists(looking, &[literal(&above), nothing_inside(&above)])? {
             let above = util::shown_name(&above);
             return Ok(Some(format!(
                 "{above} is a file in the index · {verb} {above} first"
@@ -117,24 +122,22 @@ fn one_file(path: &str, other: &str, then: &str) -> String {
     format!("{path} and {other} are one file on this disk · {then}")
 }
 
-fn same_file_in_the_index(root: &Path, path: &str) -> Result<Option<String>, GitError> {
+fn same_file_in_the_index(looking: &Looking, path: &str) -> Result<Option<String>, GitError> {
     let mine = path.trim_end_matches('/');
-    let here = root.join(mine);
-    let mut cmd = git_cmd(root);
-    cmd.args(["ls-files", "-z"]);
-    let listed = run_cmd(cmd)?;
+    let here = looking.root().join(mine);
+    let listed = looking.output(&["ls-files", "-z"])?;
     let found = listed
         .split(|b| *b == 0)
         .filter(|name| !name.is_empty() && *name != mine.as_bytes())
         .find(|name| {
             on_disk::may_name_one_file(&String::from_utf8_lossy(name), mine)
-                && on_disk::same_entry(&here, &root.join(OsStr::from_bytes(name)))
+                && on_disk::same_entry(&here, &looking.root().join(OsStr::from_bytes(name)))
         });
     Ok(found.map(|name| String::from_utf8_lossy(name).into_owned()))
 }
 
-fn shares_its_file(root: &Path, path: &str, then: &str) -> Option<String> {
-    match same_file_in_the_index(root, path) {
+fn shares_its_file(looking: &Looking, path: &str, then: &str) -> Option<String> {
+    match same_file_in_the_index(looking, path) {
         Ok(found) => found.map(|other| one_file(path, &other, then)),
         Err(e) => Some(e.0),
     }
@@ -144,30 +147,26 @@ const STAGING_ONE: &str = "staging one would stage the other's text";
 const DISCARDING_ONE: &str = "discarding one would overwrite the other";
 const DELETING_ONE: &str = "deleting one would delete the other";
 
-fn every_name_git_has(root: &Path) -> Result<Vec<u8>, GitError> {
-    let mut here = git_cmd(root);
-    here.args([
+fn every_name_git_has(looking: &Looking) -> Result<Vec<u8>, GitError> {
+    let mut listed = looking.output(&[
         "ls-files",
         "-z",
         "--cached",
         "--others",
         "--exclude-standard",
-    ]);
-    let mut listed = run_cmd(here)?;
-    let mut committed = git_cmd(root);
-    committed.args(["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
-    if let Ok(names) = run_cmd(committed) {
+    ])?;
+    if let Ok(names) = looking.output(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]) {
         listed.push(0);
         listed.extend(names);
     }
     Ok(listed)
 }
 
-fn exact_name_stops_at(root: &Path, shown: &str) -> Option<String> {
+fn exact_name_stops_at(looking: &Looking, shown: &str) -> Option<String> {
     if !names::may_stand_for_another(shown) {
         return None;
     }
-    match every_name_git_has(root) {
+    match every_name_git_has(looking) {
         Ok(listed) if names::another_reads_the_same(&listed, shown) => {
             Some(names::not_exact(shown))
         }
@@ -176,19 +175,19 @@ fn exact_name_stops_at(root: &Path, shown: &str) -> Option<String> {
     }
 }
 
-pub fn exact_names_stop_at(root: &Path, file: &FileDiff) -> Option<String> {
+pub fn exact_names_stop_at(looking: &Looking, file: &FileDiff) -> Option<String> {
     both_names(file)
         .into_iter()
-        .find_map(|name| exact_name_stops_at(root, name))
+        .find_map(|name| exact_name_stops_at(looking, name))
 }
 
 fn is_a_repository_of_its_own(root: &Path, path: &str) -> bool {
     std::fs::symlink_metadata(root.join(path).join(".git")).is_ok()
 }
 
-fn stage_name_stops_at(root: &Path, file: &FileDiff, name: &str) -> Option<String> {
-    let kind = kind_now(root, name);
-    if name.ends_with('/') && kind.is_some() && !is_a_repository_of_its_own(root, name) {
+fn stage_name_stops_at(looking: &Looking, file: &FileDiff, name: &str) -> Option<String> {
+    let kind = kind_now(looking.root(), name);
+    if name.ends_with('/') && kind.is_some() && !is_a_repository_of_its_own(looking.root(), name) {
         return Some(format!(
             "{} is no longer a repository of its own · codeMap will not stage a folder",
             util::shown_name(name)
@@ -199,30 +198,30 @@ fn stage_name_stops_at(root: &Path, file: &FileDiff, name: &str) -> Option<Strin
         return Some(now_a_folder(name, "codeMap will not stage a folder"));
     }
     if file.status == FileStatus::Untracked {
-        match entries_in_the_way(root, name, "stage") {
+        match entries_in_the_way(looking, name, "stage") {
             Ok(None) => {}
             Ok(Some(why)) => return Some(why),
             Err(e) => return Some(e.0),
         }
     }
     match kind {
-        Some(Kind::File | Kind::Link) => shares_its_file(root, name, STAGING_ONE),
+        Some(Kind::File | Kind::Link) => shares_its_file(looking, name, STAGING_ONE),
         _ => None,
     }
 }
 
-pub fn stage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    exact_names_stop_at(root, file).or_else(|| {
+pub fn stage_stops_at(looking: &Looking, file: &FileDiff) -> Option<String> {
+    exact_names_stop_at(looking, file).or_else(|| {
         both_names(file)
             .into_iter()
-            .find_map(|name| stage_name_stops_at(root, file, name))
+            .find_map(|name| stage_name_stops_at(looking, file, name))
     })
 }
 
-pub fn stage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    refused(stage_stops_at(root, file))?;
+pub fn stage_file(looking: &Looking, file: &FileDiff) -> Result<(), GitError> {
+    refused(stage_stops_at(looking, file))?;
     run_cmd(on_these_entries_only(
-        root,
+        looking.root(),
         &["add", "-A"],
         file,
         Reads::TheFolder,
@@ -238,22 +237,27 @@ fn put_back_by_unstaging(file: &FileDiff) -> Option<&str> {
     }
 }
 
-pub fn unstage_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    if let Some(why) = exact_names_stop_at(root, file) {
+pub fn unstage_stops_at(looking: &Looking, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(looking, file) {
         return Some(why);
     }
     let name = put_back_by_unstaging(file)?;
-    entries_in_the_way(root, name, "unstage").unwrap_or_else(|e| Some(e.0))
+    entries_in_the_way(looking, name, "unstage").unwrap_or_else(|e| Some(e.0))
 }
 
-pub fn unstage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    refused(exact_names_stop_at(root, file))?;
-    if !has_commits(root) {
-        return run_cmd(on_paths(root, &["rm", "--cached", "-q"], &[&file.path])).map(drop);
+pub fn unstage_file(looking: &Looking, file: &FileDiff) -> Result<(), GitError> {
+    refused(exact_names_stop_at(looking, file))?;
+    if !has_commits(looking) {
+        let unstaging = on_paths(
+            git_that_writes(looking.root()),
+            &["rm", "--cached", "-q"],
+            &[&file.path],
+        );
+        return run_cmd(unstaging).map(drop);
     }
-    refused(unstage_stops_at(root, file))?;
+    refused(unstage_stops_at(looking, file))?;
     run_cmd(on_these_entries_only(
-        root,
+        looking.root(),
         &["restore", "--staged"],
         file,
         Reads::IndexOnly,
@@ -261,24 +265,24 @@ pub fn unstage_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
     .map(drop)
 }
 
-pub fn resolve_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    if let Some(why) = exact_names_stop_at(root, file) {
+pub fn resolve_stops_at(looking: &Looking, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(looking, file) {
         return Some(why);
     }
-    match kind_now(root, &file.path) {
+    match kind_now(looking.root(), &file.path) {
         Some(Kind::Folder) if !git_keeps_it_as_one_entry(file) => Some(now_a_folder(
             &file.path,
             "codeMap will not mark a folder as resolved",
         )),
-        Some(Kind::File | Kind::Link) => shares_its_file(root, &file.path, STAGING_ONE),
+        Some(Kind::File | Kind::Link) => shares_its_file(looking, &file.path, STAGING_ONE),
         _ => None,
     }
 }
 
-pub fn resolve_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    refused(resolve_stops_at(root, file))?;
+pub fn resolve_file(looking: &Looking, file: &FileDiff) -> Result<(), GitError> {
+    refused(resolve_stops_at(looking, file))?;
     run_cmd(on_these_entries_only(
-        root,
+        looking.root(),
         &["add", "-A"],
         file,
         Reads::TheFolder,
@@ -388,8 +392,13 @@ struct HunkWrite<'a> {
     apply: &'a [&'a str],
 }
 
-fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Result<(), GitError> {
-    refused(exact_names_stop_at(root, file))?;
+fn write_hunk(
+    looking: &Looking,
+    file: &FileDiff,
+    hunk: usize,
+    how: HunkWrite,
+) -> Result<(), GitError> {
+    refused(exact_names_stop_at(looking, file))?;
     let name = util::shown_name(&file.path);
     let shown = file
         .hunks
@@ -397,10 +406,10 @@ fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Resu
         .filter(|_| takes_hunks(file))
         .ok_or_else(|| GitError(format!("{name} has no hunk to take on its own")))?;
     let read = [&["diff"], &DIFF_FORMAT[..], how.read].concat();
-    let raw = run_cmd(on_paths(root, &read, &[&file.path]))?;
+    let raw = looking.ran(on_paths(looking.git()?, &read, &[&file.path]))?;
     let patch = lone_hunk_patch(&raw, shown, how.onto)
         .ok_or_else(|| GitError(format!("{name} changed since this diff was read")))?;
-    let mut apply = git_cmd(root);
+    let mut apply = git_that_writes(looking.root());
     apply
         .arg("apply")
         .args(how.apply)
@@ -408,38 +417,39 @@ fn write_hunk(root: &Path, file: &FileDiff, hunk: usize, how: HunkWrite) -> Resu
     feed(apply, &patch)
 }
 
-pub fn stage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
-    refused(exact_names_stop_at(root, file))?;
-    refused(shares_its_file(root, &file.path, STAGING_ONE))?;
+pub fn stage_hunk(looking: &Looking, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+    refused(exact_names_stop_at(looking, file))?;
+    refused(shares_its_file(looking, &file.path, STAGING_ONE))?;
     let how = HunkWrite {
         read: UNSTAGED_DIFF,
         onto: Onto::OldSide,
         apply: &["--cached"],
     };
-    write_hunk(root, file, hunk, how)
+    write_hunk(looking, file, hunk, how)
 }
 
-pub fn unstage_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+pub fn unstage_hunk(looking: &Looking, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
     let how = HunkWrite {
         read: STAGED_DIFF,
         onto: Onto::NewSide,
         apply: &["--cached", "--reverse"],
     };
-    write_hunk(root, file, hunk, how)
+    write_hunk(looking, file, hunk, how)
 }
 
-pub fn discard_hunk_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    exact_names_stop_at(root, file).or_else(|| shares_its_file(root, &file.path, DISCARDING_ONE))
+pub fn discard_hunk_stops_at(looking: &Looking, file: &FileDiff) -> Option<String> {
+    exact_names_stop_at(looking, file)
+        .or_else(|| shares_its_file(looking, &file.path, DISCARDING_ONE))
 }
 
-pub fn discard_hunk(root: &Path, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
-    refused(discard_hunk_stops_at(root, file))?;
+pub fn discard_hunk(looking: &Looking, file: &FileDiff, hunk: usize) -> Result<(), GitError> {
+    refused(discard_hunk_stops_at(looking, file))?;
     let how = HunkWrite {
         read: UNSTAGED_DIFF,
         onto: Onto::NewSide,
         apply: &["--reverse"],
     };
-    write_hunk(root, file, hunk, how)
+    write_hunk(looking, file, hunk, how)
 }
 
 pub fn restores_from_index(file: &FileDiff) -> bool {
@@ -458,12 +468,12 @@ fn failed_on(path: &str, e: impl std::fmt::Display) -> GitError {
     GitError(format!("{}: {e}", util::shown_name(path)))
 }
 
-pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
-    if let Some(why) = exact_names_stop_at(root, file) {
+pub fn restore_stops_at(looking: &Looking, file: &FileDiff) -> Option<String> {
+    if let Some(why) = exact_names_stop_at(looking, file) {
         return Some(why);
     }
     let parts = on_disk::parts_of(&file.path)?;
-    let reached = match on_disk::reach(root, &parts) {
+    let reached = match on_disk::reach(looking.root(), &parts) {
         Ok(reached) => reached,
         Err(Blocked {
             at,
@@ -476,7 +486,7 @@ pub fn restore_stops_at(root: &Path, file: &FileDiff) -> Option<String> {
         Ok(Some(Kind::Folder)) if !kept_by_git => {
             Some(now_a_folder(&file.path, "codeMap will not delete a folder"))
         }
-        Ok(Some(Kind::File | Kind::Link)) => shares_its_file(root, &file.path, DISCARDING_ONE),
+        Ok(Some(Kind::File | Kind::Link)) => shares_its_file(looking, &file.path, DISCARDING_ONE),
         _ => None,
     }
 }
@@ -513,13 +523,13 @@ pub fn changed_since_asked(path: &str, kept: &str) -> GitError {
     ))
 }
 
-pub fn discard_file(root: &Path, file: &FileDiff) -> Result<(), GitError> {
-    discard_file_if(root, file, Expect::Anything)
+pub fn discard_file(looking: &Looking, file: &FileDiff) -> Result<(), GitError> {
+    discard_file_if(looking, file, Expect::Anything)
 }
 
-pub fn discard_file_if(root: &Path, file: &FileDiff, expect: Expect) -> Result<(), GitError> {
+pub fn discard_file_if(looking: &Looking, file: &FileDiff, expect: Expect) -> Result<(), GitError> {
     if file.status == FileStatus::Untracked {
-        return delete_untracked_if(root, &file.path, expect);
+        return delete_untracked_if(looking, &file.path, expect);
     }
     if !restores_from_index(file) {
         return Err(GitError(format!(
@@ -527,16 +537,21 @@ pub fn discard_file_if(root: &Path, file: &FileDiff, expect: Expect) -> Result<(
             util::shown_name(&file.path)
         )));
     }
-    refused(restore_stops_at(root, file))?;
-    if !expect.holds(on_disk::seen(root, &file.path)) {
+    refused(restore_stops_at(looking, file))?;
+    if !expect.holds(on_disk::seen(looking.root(), &file.path)) {
         return Err(changed_since_asked(&file.path, NOTHING_DISCARDED));
     }
-    run_cmd(on_paths(root, &["restore", "--worktree"], &[&file.path])).map(drop)
+    let restoring = on_paths(
+        git_that_writes(looking.root()),
+        &["restore", "--worktree"],
+        &[&file.path],
+    );
+    run_cmd(restoring).map(drop)
 }
 
-fn tracked_as_named(root: &Path, rel: &str) -> Result<bool, GitError> {
+fn tracked_as_named(looking: &Looking, rel: &str) -> Result<bool, GitError> {
     let mine = rel.trim_end_matches('/').as_bytes();
-    let listed = run_cmd(on_paths(root, &["ls-files", "-z"], &[rel]))?;
+    let listed = looking.ran(on_paths(looking.git()?, &["ls-files", "-z"], &[rel]))?;
     Ok(listed.split(|b| *b == 0).any(|name| name == mine))
 }
 
@@ -554,24 +569,25 @@ fn stopped_deleting(rel: &str, blocked: Blocked) -> GitError {
     }
 }
 
-fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitError> {
+fn untracked_to_delete(looking: &Looking, rel: &str) -> Result<on_disk::Reached, GitError> {
     let name = util::shown_name(rel);
     let parts = on_disk::parts_of(rel)
         .ok_or_else(|| GitError(format!("{name} is not a file in this repository")))?;
-    refused(exact_name_stops_at(root, rel))?;
-    if tracked_as_named(root, rel)? {
+    refused(exact_name_stops_at(looking, rel))?;
+    if tracked_as_named(looking, rel)? {
         return Err(GitError(format!(
             "{name} is tracked now · {NOTHING_DELETED}"
         )));
     }
-    let reached = on_disk::reach(root, &parts).map_err(|blocked| stopped_deleting(rel, blocked))?;
+    let reached =
+        on_disk::reach(looking.root(), &parts).map_err(|blocked| stopped_deleting(rel, blocked))?;
     match reached.kind() {
         Ok(Some(Kind::Folder)) => Err(GitError(now_a_folder(
             rel,
             "codeMap will not delete a folder",
         ))),
         Ok(Some(Kind::File | Kind::Link)) => {
-            refused(shares_its_file(root, rel, DELETING_ONE))?;
+            refused(shares_its_file(looking, rel, DELETING_ONE))?;
             Ok(reached)
         }
         Ok(None) => Err(no_longer_there(rel)),
@@ -579,16 +595,16 @@ fn untracked_to_delete(root: &Path, rel: &str) -> Result<on_disk::Reached, GitEr
     }
 }
 
-pub fn delete_stops_at(root: &Path, rel: &str) -> Option<String> {
-    untracked_to_delete(root, rel).err().map(|e| e.0)
+pub fn delete_stops_at(looking: &Looking, rel: &str) -> Option<String> {
+    untracked_to_delete(looking, rel).err().map(|e| e.0)
 }
 
-pub fn delete_untracked(root: &Path, rel: &str) -> Result<(), GitError> {
-    delete_untracked_if(root, rel, Expect::Anything)
+pub fn delete_untracked(looking: &Looking, rel: &str) -> Result<(), GitError> {
+    delete_untracked_if(looking, rel, Expect::Anything)
 }
 
-fn delete_untracked_if(root: &Path, rel: &str, expect: Expect) -> Result<(), GitError> {
-    let reached = untracked_to_delete(root, rel)?;
+fn delete_untracked_if(looking: &Looking, rel: &str, expect: Expect) -> Result<(), GitError> {
+    let reached = untracked_to_delete(looking, rel)?;
     if !expect.holds(reached.seen()) {
         return Err(changed_since_asked(rel, NOTHING_DELETED));
     }
@@ -601,12 +617,9 @@ fn delete_untracked_if(root: &Path, rel: &str, expect: Expect) -> Result<(), Git
 
 pub(super) fn as_typed(root: &Path) -> Command {
     let mut cmd = Command::new("git");
-    cmd.current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
+    cmd.current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
+    super::without_what_points_git_elsewhere(&mut cmd);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     super::looks_no_higher_than(&mut cmd, root);
@@ -647,15 +660,17 @@ fn output_fed(mut cmd: Command, input: Vec<u8>) -> Result<Output, GitError> {
     Ok(output)
 }
 
-pub fn commit(root: &Path, subject: &str, body: &str) -> Result<String, GitError> {
-    let mut cmd = as_typed(root);
+pub fn commit(looking: &Looking, subject: &str, body: &str) -> Result<String, GitError> {
+    let mut cmd = as_typed(looking.root());
     cmd.args(["commit", "--file=-"]);
     let output = output_fed(cmd, commit_message(subject, body).into_bytes())?;
     if refused_in_silence(&output) {
         return Err(GitError(String::new()));
     }
     said("commit", &output)?;
-    run(root, &["rev-parse", "--short", "HEAD"]).map(|sha| sha.trim().to_string())
+    looking
+        .run(&["rev-parse", "--short", "HEAD"])
+        .map(|sha| sha.trim().to_string())
 }
 
 fn refused_in_silence(output: &Output) -> bool {

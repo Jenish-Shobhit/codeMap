@@ -108,7 +108,7 @@ fn staging_a_file_takes_a_modification_a_new_file_and_a_deletion() {
     write(p, "pkg/new.py", "z = 3\n");
     std::fs::remove_file(p.join("gone.py")).unwrap();
     for path in ["a.py", "gone.py", "pkg/new.py"] {
-        write::stage_file(p, &unstaged(p, path)).unwrap();
+        write::stage_file(&looking(p), &unstaged(p, path)).unwrap();
     }
     assert_eq!(porcelain(p), ["M  a.py", "D  gone.py", "A  pkg/new.py"]);
     assert_eq!(text(on_disk(p, "a.py")), "x = 2\n", "the file is untouched");
@@ -121,7 +121,7 @@ fn staging_one_file_leaves_the_others_alone() {
     write(p, "a.py", "x = 2\n");
     write(p, "b.py", "y = 2\n");
     write(p, "c.py", "z = 2\n");
-    write::stage_file(p, &unstaged(p, "b.py")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "b.py")).unwrap();
     assert_eq!(porcelain(p), [" M a.py", "M  b.py", "?? c.py"]);
 }
 
@@ -131,11 +131,11 @@ fn a_name_that_reads_as_a_pattern_is_taken_as_that_one_file() {
     let p = repo.path();
     write(p, "a[1].txt", "two\n");
     write(p, "a1.txt", "two\n");
-    write::stage_file(p, &unstaged(p, "a[1].txt")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "a[1].txt")).unwrap();
     assert_eq!(porcelain(p), [" M a1.txt", "M  a[1].txt"]);
-    write::unstage_file(p, &staged(p, "a[1].txt")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "a[1].txt")).unwrap();
     assert_eq!(porcelain(p), [" M a1.txt", " M a[1].txt"]);
-    write::discard_file(p, &unstaged(p, "a[1].txt")).unwrap();
+    write::discard_file(&looking(p), &unstaged(p, "a[1].txt")).unwrap();
     assert_eq!(porcelain(p), [" M a1.txt"]);
     assert_eq!(text(on_disk(p, "a1.txt")), "two\n");
 }
@@ -148,7 +148,7 @@ fn staging_a_file_that_is_gone_from_git_and_disk_is_an_error() {
     let loose = unstaged(p, "loose.py");
     std::fs::remove_file(p.join("loose.py")).unwrap();
     let before = fingerprint(p);
-    let err = write::stage_file(p, &loose).unwrap_err();
+    let err = write::stage_file(&looking(p), &loose).unwrap_err();
     assert!(err.0.contains("loose.py"), "{err}");
     assert_eq!(before, fingerprint(p));
 }
@@ -175,13 +175,13 @@ fn unstaging_a_file_puts_the_index_back_to_head() {
             "R  old_name.py -> new_name.py"
         ]
     );
-    write::unstage_file(p, &staged(p, "a.py")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "a.py")).unwrap();
     assert_eq!(text(on_disk(p, "a.py")), "x = 2\n", "the edit is kept");
-    write::unstage_file(p, &staged(p, "new.py")).unwrap();
-    write::unstage_file(p, &staged(p, "gone.py")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "new.py")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "gone.py")).unwrap();
     let renamed = staged(p, "new_name.py");
     assert_eq!(renamed.status, FileStatus::Renamed);
-    write::unstage_file(p, &renamed).unwrap();
+    write::unstage_file(&looking(p), &renamed).unwrap();
     assert_eq!(
         porcelain(p),
         [
@@ -203,7 +203,7 @@ fn unstaging_before_the_first_commit_takes_the_file_out_of_the_index() {
     write(p, "first.py", "x = 1\n");
     write(p, "second.py", "y = 1\n");
     git(p, &["add", "-A"]);
-    write::unstage_file(p, &staged(p, "first.py")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "first.py")).unwrap();
     assert_eq!(porcelain(p), ["A  second.py", "?? first.py"]);
     assert_eq!(text(on_disk(p, "first.py")), "x = 1\n");
 }
@@ -216,7 +216,7 @@ fn unstaging_before_the_first_commit_keeps_content_that_is_nowhere_else() {
     write(p, "first.py", "x = 1\n");
     git(p, &["add", "-A"]);
     write(p, "first.py", "x = 2\n");
-    let err = write::unstage_file(p, &staged(p, "first.py")).unwrap_err();
+    let err = write::unstage_file(&looking(p), &staged(p, "first.py")).unwrap_err();
     assert!(err.0.contains("staged content different"), "{err}");
     assert_eq!(porcelain(p), ["AM first.py"]);
     assert_eq!(text(in_index(p, "first.py")), "x = 1\n");
@@ -228,7 +228,7 @@ fn staging_the_middle_hunk_stages_exactly_that_hunk() {
     let p = repo.path();
     let file = unstaged(p, "f.txt");
     assert_eq!(file.hunks.len(), 3);
-    write::stage_hunk(p, &file, 1).unwrap();
+    write::stage_hunk(&looking(p), &file, 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[15]));
     assert_eq!(
         text(on_disk(p, "f.txt")),
@@ -247,13 +247,13 @@ fn staging_the_middle_hunk_stages_exactly_that_hunk() {
 fn the_hunks_at_the_start_and_the_end_of_a_file_stage_on_their_own() {
     let (repo, lines) = three_hunks();
     let p = repo.path();
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[1]));
     let left = unstaged(p, "f.txt");
     assert_eq!(left.hunks.len(), 2);
-    write::stage_hunk(p, &left, 1).unwrap();
+    write::stage_hunk(&looking(p), &left, 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[1, 30]));
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(in_index(p, "f.txt"), on_disk(p, "f.txt"));
     assert_eq!(porcelain(p), ["M  f.txt"]);
 }
@@ -274,9 +274,9 @@ fn neighbouring_hunks_stage_one_at_a_time() {
         (2, 8, 10),
         "one unchanged line keeps the two hunks apart"
     );
-    write::stage_hunk(p, &file, 1).unwrap();
+    write::stage_hunk(&looking(p), &file, 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[13]));
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[5, 13]));
 }
 
@@ -292,14 +292,14 @@ fn a_hunk_that_grows_the_file_shifts_the_ones_below_it() {
     write(p, "f.txt", &joined(&grown));
     let file = unstaged(p, "f.txt");
     assert_eq!(file.hunks.len(), 3);
-    write::stage_hunk(p, &file, 2).unwrap();
+    write::stage_hunk(&looking(p), &file, 2).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[30]));
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 1).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 1).unwrap();
     let mut expected = lines.clone();
     expected[29] = "line 30 changed".into();
     expected.remove(14);
     assert_eq!(text(in_index(p, "f.txt")), joined(&expected));
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(in_index(p, "f.txt"), on_disk(p, "f.txt"));
 }
 
@@ -313,11 +313,11 @@ fn a_hunk_lands_on_its_own_lines_when_the_same_lines_repeat() {
     assert_eq!(file.hunks.len(), 2);
     assert_eq!((file.hunks[1].old_start, file.hunks[1].new_start), (17, 25));
 
-    write::stage_hunk(p, &file, 1).unwrap();
+    write::stage_hunk(&looking(p), &file, 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), stanzas(Some(3)));
 
     git(p, &["add", "f.txt"]);
-    write::unstage_hunk(p, &staged(p, "f.txt"), 1).unwrap();
+    write::unstage_hunk(&looking(p), &staged(p, "f.txt"), 1).unwrap();
     assert_eq!(
         text(in_index(p, "f.txt")),
         format!("{EIGHT_NEW}{}", stanzas(None))
@@ -329,7 +329,7 @@ fn a_hunk_lands_on_its_own_lines_when_the_same_lines_repeat() {
     );
 
     git(p, &["reset", "-q"]);
-    write::discard_hunk(p, &unstaged(p, "f.txt"), 1).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 1).unwrap();
     assert_eq!(
         text(on_disk(p, "f.txt")),
         format!("{EIGHT_NEW}{}", stanzas(None))
@@ -349,15 +349,15 @@ fn a_file_without_a_final_newline_stages_byte_for_byte() {
         let repo = repo_with(&[("f.txt", before)]);
         let p = repo.path();
         write(p, "f.txt", after);
-        write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+        write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
         assert_eq!(text(in_index(p, "f.txt")), after, "{before:?} to {after:?}");
-        write::unstage_hunk(p, &staged(p, "f.txt"), 0).unwrap();
+        write::unstage_hunk(&looking(p), &staged(p, "f.txt"), 0).unwrap();
         assert_eq!(
             text(in_index(p, "f.txt")),
             before,
             "{after:?} to {before:?}"
         );
-        write::discard_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+        write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
         assert_eq!(text(on_disk(p, "f.txt")), before, "{after:?} discarded");
     }
 }
@@ -370,15 +370,15 @@ fn a_file_that_was_empty_or_becomes_empty_stages_as_a_hunk() {
         write(p, "f.txt", after);
         let file = unstaged(p, "f.txt");
         assert_eq!((file.status, file.hunks.len()), (FileStatus::Modified, 1));
-        write::stage_hunk(p, &file, 0).unwrap();
+        write::stage_hunk(&looking(p), &file, 0).unwrap();
         assert_eq!(text(in_index(p, "f.txt")), after, "{before:?} to {after:?}");
-        write::unstage_hunk(p, &staged(p, "f.txt"), 0).unwrap();
+        write::unstage_hunk(&looking(p), &staged(p, "f.txt"), 0).unwrap();
         assert_eq!(
             text(in_index(p, "f.txt")),
             before,
             "{after:?} to {before:?}"
         );
-        write::discard_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+        write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
         assert_eq!(text(on_disk(p, "f.txt")), before, "{after:?} discarded");
     }
 }
@@ -390,7 +390,7 @@ fn a_hunk_stages_without_the_change_to_the_files_mode() {
     let p = repo.path();
     write(p, "run.sh", "echo two\n");
     std::fs::set_permissions(p.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    write::stage_hunk(p, &unstaged(p, "run.sh"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "run.sh"), 0).unwrap();
     assert_eq!(text(in_index(p, "run.sh")), "echo two\n");
     let entry = git(p, &["ls-files", "--stage", "run.sh"]);
     assert!(
@@ -399,7 +399,7 @@ fn a_hunk_stages_without_the_change_to_the_files_mode() {
     );
     let left = unstaged(p, "run.sh");
     assert!(left.hunks.is_empty() && !takes_hunks(&left));
-    write::stage_file(p, &left).unwrap();
+    write::stage_file(&looking(p), &left).unwrap();
     let entry = git(p, &["ls-files", "--stage", "run.sh"]);
     assert!(entry.starts_with("100755 "), "{entry}");
 }
@@ -415,9 +415,9 @@ fn one_hunk_of_a_file_without_a_final_newline_leaves_the_end_alone() {
     write(p, "f.txt", joined(&lines).trim_end());
     let file = unstaged(p, "f.txt");
     assert_eq!(file.hunks.len(), 2);
-    write::stage_hunk(p, &file, 0).unwrap();
+    write::stage_hunk(&looking(p), &file, 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), first_only.trim_end());
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(in_index(p, "f.txt"), on_disk(p, "f.txt"));
 }
 
@@ -431,11 +431,11 @@ fn bytes_that_are_not_utf8_and_carriage_returns_stage_as_they_are() {
     git(p, &["add", "latin.txt"]);
     git(p, &["commit", "-q", "-m", "latin"]);
     std::fs::write(p.join("latin.txt"), &edited).unwrap();
-    write::stage_hunk(p, &unstaged(p, "latin.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "latin.txt"), 0).unwrap();
     assert_eq!(in_index(p, "latin.txt"), edited);
-    write::unstage_hunk(p, &staged(p, "latin.txt"), 0).unwrap();
+    write::unstage_hunk(&looking(p), &staged(p, "latin.txt"), 0).unwrap();
     assert_eq!(in_index(p, "latin.txt"), latin);
-    write::discard_hunk(p, &unstaged(p, "latin.txt"), 0).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "latin.txt"), 0).unwrap();
     assert_eq!(on_disk(p, "latin.txt"), latin);
 }
 
@@ -446,10 +446,10 @@ fn a_hunk_of_a_file_with_an_awkward_name_stages() {
     let p = repo.path();
     write(p, name, "one\nTWO\n");
     let file = unstaged(p, name);
-    write::stage_hunk(p, &file, 0).unwrap();
+    write::stage_hunk(&looking(p), &file, 0).unwrap();
     assert_eq!(text(in_index(p, name)), "one\nTWO\n");
-    write::unstage_file(p, &staged(p, name)).unwrap();
-    write::discard_hunk(p, &unstaged(p, name), 0).unwrap();
+    write::unstage_file(&looking(p), &staged(p, name)).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, name), 0).unwrap();
     assert_eq!(text(on_disk(p, name)), "one\ntwo\n");
 }
 
@@ -459,9 +459,9 @@ fn unstaging_one_hunk_keeps_the_other_staged_and_the_file_as_it_is() {
     let p = repo.path();
     git(p, &["add", "f.txt"]);
     let all = with_changed(&lines, &[1, 15, 30]);
-    write::unstage_hunk(p, &staged(p, "f.txt"), 0).unwrap();
+    write::unstage_hunk(&looking(p), &staged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[15, 30]));
-    write::unstage_hunk(p, &staged(p, "f.txt"), 1).unwrap();
+    write::unstage_hunk(&looking(p), &staged(p, "f.txt"), 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[15]));
     assert_eq!(text(on_disk(p, "f.txt")), all);
     assert_eq!(porcelain(p), ["MM f.txt"]);
@@ -477,7 +477,7 @@ fn a_hunk_stages_on_top_of_what_is_already_staged() {
     write(p, "f.txt", &with_changed(&lines, &[1, 15, 30]));
     let file = unstaged(p, "f.txt");
     assert_eq!(file.hunks.len(), 2);
-    write::stage_hunk(p, &file, 1).unwrap();
+    write::stage_hunk(&looking(p), &file, 1).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[15, 30]));
 }
 
@@ -493,15 +493,15 @@ fn a_hunk_that_changed_since_it_was_read_is_refused() {
     write(p, "f.txt", &joined(&later));
     let before = fingerprint(p);
     for hunk in [
-        write::stage_hunk(p, &read, 1),
-        write::discard_hunk(p, &read, 1),
+        write::stage_hunk(&looking(p), &read, 1),
+        write::discard_hunk(&looking(p), &read, 1),
     ] {
         let err = hunk.unwrap_err();
         assert_eq!(err.0, "f.txt changed since this diff was read");
     }
     assert_eq!(before, fingerprint(p));
     assert_eq!(text(on_disk(p, "f.txt")), joined(&later));
-    write::stage_hunk(p, &read, 0).unwrap();
+    write::stage_hunk(&looking(p), &read, 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[1]));
 }
 
@@ -512,10 +512,10 @@ fn a_hunk_whose_final_newline_went_missing_since_it_was_read_is_refused() {
     write(p, "f.txt", "one\ntwo\nlast changed\n");
     let read = unstaged(p, "f.txt");
     write(p, "f.txt", "one\ntwo\nlast changed");
-    let err = write::stage_hunk(p, &read, 0).unwrap_err();
+    let err = write::stage_hunk(&looking(p), &read, 0).unwrap_err();
     assert_eq!(err.0, "f.txt changed since this diff was read");
     assert_eq!(text(in_index(p, "f.txt")), "one\ntwo\nlast\n");
-    write::stage_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(in_index(p, "f.txt")), "one\ntwo\nlast changed");
 }
 
@@ -538,9 +538,9 @@ fn a_hunk_is_refused_where_only_the_whole_file_makes_sense() {
     for file in status.unstaged.iter().chain(&status.staged) {
         assert!(!takes_hunks(file), "{}", file.path);
         for refused in [
-            write::stage_hunk(p, file, 0),
-            write::unstage_hunk(p, file, 0),
-            write::discard_hunk(p, file, 0),
+            write::stage_hunk(&looking(p), file, 0),
+            write::unstage_hunk(&looking(p), file, 0),
+            write::discard_hunk(&looking(p), file, 0),
         ] {
             let err = refused.unwrap_err();
             assert!(err.0.contains("no hunk to take on its own"), "{err}");
@@ -555,7 +555,7 @@ fn a_hunk_number_past_the_end_is_refused() {
     let (repo, _) = three_hunks();
     let p = repo.path();
     let before = fingerprint(p);
-    assert!(write::stage_hunk(p, &unstaged(p, "f.txt"), 3).is_err());
+    assert!(write::stage_hunk(&looking(p), &unstaged(p, "f.txt"), 3).is_err());
     assert_eq!(before, fingerprint(p));
 }
 
@@ -575,13 +575,13 @@ fn a_hunk_of_a_conflicted_file_is_refused_by_git() {
     assert!(status.unstaged.is_empty(), "{:?}", shown(&status.unstaged));
     let conflicted = named(&[status.conflicts[0].file.clone()], "f.py").clone();
     let marked = on_disk(p, "f.py");
-    let err = write::stage_hunk(p, &conflicted, 0).unwrap_err();
+    let err = write::stage_hunk(&looking(p), &conflicted, 0).unwrap_err();
     assert!(err.0.contains("f.py"), "{err}");
-    let err = write::discard_file(p, &conflicted).unwrap_err();
+    let err = write::discard_file(&looking(p), &conflicted).unwrap_err();
     assert!(err.0.contains("unmerged"), "{err}");
     assert_eq!(on_disk(p, "f.py"), marked);
     assert_eq!(porcelain(p), ["UU f.py"]);
-    write::stage_file(p, &conflicted).unwrap();
+    write::stage_file(&looking(p), &conflicted).unwrap();
     assert_eq!(porcelain(p), ["M  f.py"]);
 }
 
@@ -593,10 +593,10 @@ fn discarding_a_file_restores_it_from_the_index() {
     git(p, &["add", "a.py"]);
     write(p, "a.py", "one = 1\nstaged = 2\nlater = 3\n");
     std::fs::remove_file(p.join("gone.py")).unwrap();
-    write::discard_file(p, &unstaged(p, "a.py")).unwrap();
+    write::discard_file(&looking(p), &unstaged(p, "a.py")).unwrap();
     assert_eq!(text(on_disk(p, "a.py")), "one = 1\nstaged = 2\n");
     assert_eq!(text(in_index(p, "a.py")), "one = 1\nstaged = 2\n");
-    write::discard_file(p, &unstaged(p, "gone.py")).unwrap();
+    write::discard_file(&looking(p), &unstaged(p, "gone.py")).unwrap();
     assert_eq!(text(on_disk(p, "gone.py")), "y = 1\n");
     assert_eq!(porcelain(p), ["M  a.py"]);
 }
@@ -609,7 +609,7 @@ fn discarding_an_untracked_file_deletes_that_file_only() {
     write(p, "notes/one.md", "one\n");
     write(p, "notes/two.md", "two\n");
     let before = fingerprint(p).0;
-    write::discard_file(p, &unstaged(p, "notes/one.md")).unwrap();
+    write::discard_file(&looking(p), &unstaged(p, "notes/one.md")).unwrap();
     assert_eq!(porcelain(p), [" M a.py", "?? notes/two.md"]);
     assert!(!p.join("notes/one.md").exists());
     assert_eq!(text(on_disk(p, "a.py")), "x = 2\n");
@@ -628,7 +628,7 @@ fn a_file_that_became_tracked_is_not_deleted() {
     let seen = unstaged(p, "notes.md");
     assert_eq!(seen.status, FileStatus::Untracked);
     git(p, &["add", "notes.md"]);
-    let err = write::discard_file(p, &seen).unwrap_err();
+    let err = write::discard_file(&looking(p), &seen).unwrap_err();
     assert_eq!(err.0, "notes.md is tracked now · nothing deleted");
     assert_eq!(text(on_disk(p, "notes.md")), "one\n");
 }
@@ -647,7 +647,7 @@ fn a_folder_or_a_path_outside_the_repository_is_never_deleted() {
     git(&inner_repo, &["commit", "-q", "-m", "inner"]);
     let nested = unstaged(&p, "nested/");
     assert_eq!(nested.status, FileStatus::Untracked);
-    let err = write::discard_file(&p, &nested).unwrap_err();
+    let err = write::discard_file(&looking(&p), &nested).unwrap_err();
     assert!(err.0.contains("is a folder"), "{err}");
     let outside = outer.path().join("outside.md");
     for path in [
@@ -656,10 +656,10 @@ fn a_folder_or_a_path_outside_the_repository_is_never_deleted() {
         "",
         "nested/../../outside.md",
     ] {
-        let err = write::delete_untracked(&p, path).unwrap_err();
+        let err = write::delete_untracked(&looking(&p), path).unwrap_err();
         assert!(err.0.contains("is not a file in this repository"), "{err}");
     }
-    assert!(write::delete_untracked(&p, "missing.md").is_err());
+    assert!(write::delete_untracked(&looking(&p), "missing.md").is_err());
     assert_eq!(text(on_disk(outer.path(), "outside.md")), "keep\n");
     assert_eq!(text(on_disk(&p, "nested/inner.md")), "keep\n");
 }
@@ -672,7 +672,7 @@ fn a_file_added_with_intent_is_not_emptied_by_a_discard() {
     git(p, &["add", "--intent-to-add", "later.py"]);
     let later = unstaged(p, "later.py");
     assert_eq!(later.status, FileStatus::Added);
-    let err = write::discard_file(p, &later).unwrap_err();
+    let err = write::discard_file(&looking(p), &later).unwrap_err();
     assert!(err.0.contains("nothing to restore it from"), "{err}");
     assert_eq!(text(on_disk(p, "later.py")), "y = 2\n");
 }
@@ -682,16 +682,16 @@ fn discarding_one_hunk_leaves_the_other_hunks_and_the_index() {
     let (repo, lines) = three_hunks();
     let p = repo.path();
     let before = fingerprint(p).0;
-    write::discard_hunk(p, &unstaged(p, "f.txt"), 1).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 1).unwrap();
     assert_eq!(text(on_disk(p, "f.txt")), with_changed(&lines, &[1, 30]));
     assert_eq!(
         before,
         fingerprint(p).0,
         "a discarded hunk leaves .git alone"
     );
-    write::discard_hunk(p, &unstaged(p, "f.txt"), 1).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 1).unwrap();
     assert_eq!(text(on_disk(p, "f.txt")), with_changed(&lines, &[1]));
-    write::discard_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(on_disk(p, "f.txt")), joined(&lines));
     assert_eq!(porcelain(p), none());
 }
@@ -704,7 +704,7 @@ fn discarding_a_hunk_keeps_what_is_staged() {
     write(p, "f.txt", &with_changed(&lines, &[15]));
     git(p, &["add", "f.txt"]);
     write(p, "f.txt", &with_changed(&lines, &[1, 15, 30]));
-    write::discard_hunk(p, &unstaged(p, "f.txt"), 0).unwrap();
+    write::discard_hunk(&looking(p), &unstaged(p, "f.txt"), 0).unwrap();
     assert_eq!(text(on_disk(p, "f.txt")), with_changed(&lines, &[15, 30]));
     assert_eq!(text(in_index(p, "f.txt")), with_changed(&lines, &[15]));
 }
@@ -717,7 +717,7 @@ fn a_commit_takes_the_subject_and_the_body() {
     write(p, "a.py", "x = 2\n");
     write(p, "b.py", "y = 2\n");
     git(p, &["add", "a.py"]);
-    let short = write::commit(p, "fix: count from two", "").unwrap();
+    let short = write::commit(&looking(p), "fix: count from two", "").unwrap();
     assert_eq!(short, git(p, &["rev-parse", "--short", "HEAD"]).trim());
     assert_eq!(
         git(p, &["log", "-1", "--format=%an <%ae>%n%B"]),
@@ -726,7 +726,12 @@ fn a_commit_takes_the_subject_and_the_body() {
     assert_eq!(porcelain(p), ["?? b.py"], "only what was staged");
 
     git(p, &["add", "b.py"]);
-    write::commit(p, "feat: add b", "It holds y.\n\nSecond paragraph.\n\n").unwrap();
+    write::commit(
+        &looking(p),
+        "feat: add b",
+        "It holds y.\n\nSecond paragraph.\n\n",
+    )
+    .unwrap();
     assert_eq!(
         git(p, &["log", "-1", "--format=%B"]),
         "feat: add b\n\nIt holds y.\n\nSecond paragraph.\n\n"
@@ -742,7 +747,7 @@ fn the_first_commit_of_a_repository() {
     commits_as_test(p);
     write(p, "first.py", "x = 1\n");
     git(p, &["add", "first.py"]);
-    let short = write::commit(p, "-m is a fine subject", "").unwrap();
+    let short = write::commit(&looking(p), "-m is a fine subject", "").unwrap();
     assert_eq!(
         git(p, &["log", "--format=%h %s"]).trim(),
         format!("{short} -m is a fine subject")
@@ -762,7 +767,7 @@ fn a_commit_the_hook_rejects_changes_nothing_and_says_why() {
     write(p, "a.py", "x = 2\n");
     git(p, &["add", "a.py"]);
     let head = git(p, &["rev-parse", "HEAD"]);
-    let err = write::commit(p, "fix: count from two", "").unwrap_err();
+    let err = write::commit(&looking(p), "fix: count from two", "").unwrap_err();
     assert_eq!(err.0, "lint: a.py is not formatted");
     assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
     assert_eq!(porcelain(p), ["M  a.py"]);
@@ -778,7 +783,7 @@ fn a_commit_without_an_author_fails_with_gits_words() {
     write(p, "a.py", "x = 2\n");
     git(p, &["add", "a.py"]);
     let head = git(p, &["rev-parse", "HEAD"]);
-    let err = write::commit(p, "fix: count from two", "").unwrap_err();
+    let err = write::commit(&looking(p), "fix: count from two", "").unwrap_err();
     assert!(!err.0.trim().is_empty(), "git says why in its own words");
     assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
     assert_eq!(porcelain(p), ["M  a.py"]);
@@ -790,7 +795,7 @@ fn a_commit_with_nothing_staged_fails_with_gits_words() {
     let p = repo.path();
     commits_as_test(p);
     write(p, "a.py", "x = 2\n");
-    let err = write::commit(p, "fix: nothing", "").unwrap_err();
+    let err = write::commit(&looking(p), "fix: nothing", "").unwrap_err();
     assert!(
         err.0.contains("a.py"),
         "git lists what is not staged: {err}"
@@ -830,7 +835,7 @@ fn staging_unstaging_and_discarding_an_untracked_link_act_on_the_link_and_never_
         (link.status, link.is_link(), link.adds()),
         (FileStatus::Untracked, true, 1)
     );
-    write::stage_file(p, &link).unwrap();
+    write::stage_file(&looking(p), &link).unwrap();
     assert!(
         ls_stage(p, "out").starts_with("120000 "),
         "{}",
@@ -845,11 +850,11 @@ fn staging_unstaging_and_discarding_an_untracked_link_act_on_the_link_and_never_
         "staged, git shows the link as codeMap showed it"
     );
     untouched("after staging");
-    write::unstage_file(p, &staged).unwrap();
+    write::unstage_file(&looking(p), &staged).unwrap();
     assert_eq!(ls_stage(p, "out"), "");
     untouched("after unstaging");
     for name in ["out", "out-folder"] {
-        write::discard_file(p, &unstaged(p, name)).unwrap();
+        write::discard_file(&looking(p), &unstaged(p, name)).unwrap();
         assert!(std::fs::symlink_metadata(p.join(name)).is_err(), "{name}");
     }
     untouched("after discarding");
@@ -907,13 +912,13 @@ fn a_change_of_kind_is_one_path_that_stages_and_unstages_whole() {
         assert!(!takes_hunks(&file), "{name}");
         let before = (fingerprint(p), tree_bytes(p));
         for refused in [
-            write::stage_hunk(p, &file, 0),
-            write::discard_hunk(p, &file, 1),
+            write::stage_hunk(&looking(p), &file, 0),
+            write::discard_hunk(&looking(p), &file, 1),
         ] {
             assert!(refused.is_err(), "{name}");
         }
         assert_eq!(before, (fingerprint(p), tree_bytes(p)), "{name}");
-        write::stage_file(p, &file).unwrap();
+        write::stage_file(&looking(p), &file).unwrap();
     }
     assert_eq!(porcelain(p), ["T  f2l.txt", "T  l2f"]);
     assert!(ls_stage(p, "f2l.txt").starts_with("120000 "));
@@ -926,8 +931,11 @@ fn a_change_of_kind_is_one_path_that_stages_and_unstages_whole() {
     );
     for name in ["f2l.txt", "l2f"] {
         let file = staged(p, name);
-        assert!(write::unstage_hunk(p, &file, 0).is_err(), "{name}");
-        write::unstage_file(p, &file).unwrap();
+        assert!(
+            write::unstage_hunk(&looking(p), &file, 0).is_err(),
+            "{name}"
+        );
+        write::unstage_file(&looking(p), &file).unwrap();
     }
     assert_eq!(porcelain(p), [" T f2l.txt", " T l2f"]);
     kinds.target_is_untouched();
@@ -938,8 +946,8 @@ fn discarding_a_change_of_kind_puts_back_what_the_index_holds() {
     let kinds = kinds_changed();
     let p = kinds.repo.path();
     let l2f = unstaged(p, "l2f");
-    assert!(write::restore_stops_at(p, &l2f).is_none());
-    write::discard_file(p, &l2f).unwrap();
+    assert!(write::restore_stops_at(&looking(p), &l2f).is_none());
+    write::discard_file(&looking(p), &l2f).unwrap();
     assert!(std::fs::symlink_metadata(p.join("l2f"))
         .unwrap()
         .file_type()
@@ -951,7 +959,7 @@ fn discarding_a_change_of_kind_puts_back_what_the_index_holds() {
             .to_string(),
         kinds.target()
     );
-    write::discard_file(p, &unstaged(p, "f2l.txt")).unwrap();
+    write::discard_file(&looking(p), &unstaged(p, "f2l.txt")).unwrap();
     assert!(std::fs::symlink_metadata(p.join("f2l.txt"))
         .unwrap()
         .is_file());
@@ -990,8 +998,8 @@ fn discard_reads_what_the_folder_holds_now() {
         .iter()
         .filter(|f| write::restores_from_index(f))
         .map(|f| {
-            let why = write::discard_file(p, f).unwrap_err().0;
-            assert_eq!(write::restore_stops_at(p, f), Some(why.clone()));
+            let why = write::discard_file(&looking(p), f).unwrap_err().0;
+            assert_eq!(write::restore_stops_at(&looking(p), f), Some(why.clone()));
             (format!("{} {}", f.status.letter(), f.path), why)
         })
         .collect();
@@ -1056,12 +1064,15 @@ fn deleting_an_untracked_file_never_follows_a_link_above_it() {
     write(outside.path(), "x.txt", "precious\n");
     write(outside.path(), "other.txt", "keep\n");
     let row = unstaged(p, "d/x.txt");
-    assert_eq!(write::delete_stops_at(p, "d/x.txt"), None);
+    assert_eq!(write::delete_stops_at(&looking(p), "d/x.txt"), None);
     swap_for_a_link(p, "d", outside.path());
     let before = (whole_status(p), tree_bytes(outside.path()));
-    assert_eq!(write::discard_file(p, &row).unwrap_err().0, THROUGH_D);
     assert_eq!(
-        write::delete_stops_at(p, "d/x.txt").as_deref(),
+        write::discard_file(&looking(p), &row).unwrap_err().0,
+        THROUGH_D
+    );
+    assert_eq!(
+        write::delete_stops_at(&looking(p), "d/x.txt").as_deref(),
         Some(THROUGH_D)
     );
     assert_eq!(before, (whole_status(p), tree_bytes(outside.path())));
@@ -1076,7 +1087,10 @@ fn deleting_an_untracked_file_leaves_every_tracked_file_alone() {
     let row = unstaged(p, "d/x.txt");
     swap_for_a_link(p, "d", Path::new("kept"));
     let before = (whole_status(p), tree_bytes(p));
-    assert_eq!(write::discard_file(p, &row).unwrap_err().0, THROUGH_D);
+    assert_eq!(
+        write::discard_file(&looking(p), &row).unwrap_err().0,
+        THROUGH_D
+    );
     assert_eq!(before, (whole_status(p), tree_bytes(p)));
     assert_eq!(text(on_disk(p, "kept/x.txt")), "tracked\n");
 }
@@ -1107,8 +1121,11 @@ fn deleting_an_untracked_file_says_plainly_what_stands_in_its_way() {
     let told: Vec<String> = rows
         .iter()
         .map(|row| {
-            let why = write::discard_file(p, row).unwrap_err().0;
-            assert_eq!(write::delete_stops_at(p, &row.path), Some(why.clone()));
+            let why = write::discard_file(&looking(p), row).unwrap_err().0;
+            assert_eq!(
+                write::delete_stops_at(&looking(p), &row.path),
+                Some(why.clone())
+            );
             why
         })
         .collect();
@@ -1139,8 +1156,12 @@ fn an_untracked_path_is_tracked_only_when_git_holds_that_very_path() {
         }
         assert_eq!(whole_status(p), [" D d/f", "?? d"]);
         let row = unstaged(p, "d");
-        assert_eq!(write::delete_stops_at(p, "d"), None, "link {link}");
-        write::discard_file(p, &row).unwrap();
+        assert_eq!(
+            write::delete_stops_at(&looking(p), "d"),
+            None,
+            "link {link}"
+        );
+        write::discard_file(&looking(p), &row).unwrap();
         assert_eq!(whole_status(p), [" D d/f"], "link {link}");
         assert!(std::fs::symlink_metadata(p.join("d")).is_err());
     }
@@ -1167,7 +1188,7 @@ fn staging_a_deletion_where_a_folder_now_stands_stages_that_deletion_only() {
     let p = repo.path();
     f_becomes_a_folder(p);
     assert_eq!(whole_status(p), [" D f", "?? f/one", "?? f/two"]);
-    write::stage_file(p, &unstaged(p, "f")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "f")).unwrap();
     assert_eq!(whole_status(p), ["D  f", "?? f/one", "?? f/two"]);
     assert_eq!(text(on_disk(p, "f/one")), "1\n");
 }
@@ -1180,16 +1201,16 @@ fn unstaging_a_deletion_never_takes_the_files_of_a_folder_along() {
     git(p, &["add", "-A"]);
     assert_eq!(whole_status(p), ["D  f", "A  f/one", "A  f/two"]);
     let before = (whole_status(p), fingerprint(p).0);
-    let err = write::unstage_file(p, &staged(p, "f")).unwrap_err();
+    let err = write::unstage_file(&looking(p), &staged(p, "f")).unwrap_err();
     assert_eq!(
         err.0,
         "f is a folder in the index · unstage the files in it first"
     );
     assert_eq!(before, (whole_status(p), fingerprint(p).0));
-    write::unstage_file(p, &staged(p, "f/one")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "f/one")).unwrap();
     assert_eq!(whole_status(p), ["D  f", "A  f/two", "?? f/one"]);
-    write::unstage_file(p, &staged(p, "f/two")).unwrap();
-    write::unstage_file(p, &staged(p, "f")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "f/two")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "f")).unwrap();
     assert_eq!(whole_status(p), [" D f", "?? f/one", "?? f/two"]);
 }
 
@@ -1203,7 +1224,7 @@ fn a_change_whose_path_became_a_folder_is_not_staged() {
     f_becomes_a_folder(p);
     let before = (whole_status(p), fingerprint(p).0);
     assert_eq!(
-        write::stage_file(p, &row).unwrap_err().0,
+        write::stage_file(&looking(p), &row).unwrap_err().0,
         "f is a folder now · codeMap will not stage a folder"
     );
     assert_eq!(before, (whole_status(p), fingerprint(p).0));
@@ -1226,12 +1247,17 @@ fn a_new_file_is_staged_only_when_no_entry_of_the_index_stands_in_its_way() {
             "d is a folder in the index · stage the files in it first",
         ),
     ] {
-        assert_eq!(write::stage_file(p, &unstaged(p, path)).unwrap_err().0, why);
+        assert_eq!(
+            write::stage_file(&looking(p), &unstaged(p, path))
+                .unwrap_err()
+                .0,
+            why
+        );
     }
     assert_eq!(before, fingerprint(p).0);
     assert_eq!(whole_status(p), status);
-    write::stage_file(p, &unstaged(p, "d/f")).unwrap();
-    write::stage_file(p, &unstaged(p, "d")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "d/f")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "d")).unwrap();
     assert_eq!(
         whole_status(p),
         ["A  d", "D  d/f", " D f", "?? f/one", "?? f/two"]
@@ -1251,10 +1277,12 @@ fn staging_writes_only_entries_inside_the_repository() {
         fingerprint(p).0,
         tree_bytes(outside.path()),
     );
-    let err = write::stage_file(p, &unstaged(p, "d/f")).unwrap_err();
+    let err = write::stage_file(&looking(p), &unstaged(p, "d/f")).unwrap_err();
     assert!(!err.0.trim().is_empty(), "git says why in its own words");
     assert_eq!(
-        write::stage_file(p, &unstaged(p, "d")).unwrap_err().0,
+        write::stage_file(&looking(p), &unstaged(p, "d"))
+            .unwrap_err()
+            .0,
         "d is a folder in the index · stage the files in it first"
     );
     assert_eq!(
@@ -1277,13 +1305,15 @@ fn unstaging_one_entry_where_the_last_commit_had_a_folder_leaves_the_other_entri
     assert_eq!(whole_status(p), ["A  d", "D  d/f"]);
     let before = (whole_status(p), fingerprint(p).0);
     assert_eq!(
-        write::unstage_file(p, &staged(p, "d/f")).unwrap_err().0,
+        write::unstage_file(&looking(p), &staged(p, "d/f"))
+            .unwrap_err()
+            .0,
         "d is a file in the index · unstage d first"
     );
     assert_eq!(before, (whole_status(p), fingerprint(p).0));
-    write::unstage_file(p, &staged(p, "d")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "d")).unwrap();
     assert_eq!(whole_status(p), ["D  d/f", "?? d"]);
-    write::unstage_file(p, &staged(p, "d/f")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "d/f")).unwrap();
     assert_eq!(whole_status(p), [" D d/f", "?? d"]);
 }
 
@@ -1308,10 +1338,13 @@ fn a_file_in_conflict_that_became_a_folder_is_not_marked_resolved() {
     let before = (whole_status(p), fingerprint(p).0);
     let why = "f.py is a folder now · codeMap will not mark a folder as resolved";
     assert_eq!(
-        write::resolve_stops_at(p, &conflicted).as_deref(),
+        write::resolve_stops_at(&looking(p), &conflicted).as_deref(),
         Some(why)
     );
-    assert_eq!(write::resolve_file(p, &conflicted).unwrap_err().0, why);
+    assert_eq!(
+        write::resolve_file(&looking(p), &conflicted).unwrap_err().0,
+        why
+    );
     assert_eq!(before, (whole_status(p), fingerprint(p).0));
 }
 
@@ -1326,14 +1359,14 @@ fn a_nested_repository_stages_as_one_entry_and_never_as_the_files_in_it() {
     std::fs::remove_dir_all(inner.join(".git")).unwrap();
     let before = (fingerprint(p).0, tree_bytes(p));
     assert_eq!(
-        write::stage_file(p, &row).unwrap_err().0,
+        write::stage_file(&looking(p), &row).unwrap_err().0,
         "nested/ is no longer a repository of its own · codeMap will not stage a folder"
     );
     assert_eq!(before, (fingerprint(p).0, tree_bytes(p)));
     git(&inner, &["init", "-q"]);
     git(&inner, &["add", "-A"]);
     git(&inner, &["commit", "-q", "-m", "inner"]);
-    write::stage_file(p, &unstaged(p, "nested/")).unwrap();
+    write::stage_file(&looking(p), &unstaged(p, "nested/")).unwrap();
     assert_eq!(whole_status(p), ["A  nested"]);
 }
 
@@ -1355,7 +1388,10 @@ fn a_hunk_is_discarded_only_from_the_file_its_diff_names() {
         tree_bytes(outside.path()),
     );
     for hunk in 0..2 {
-        assert!(write::discard_hunk(p, &row, hunk).is_err(), "hunk {hunk}");
+        assert!(
+            write::discard_hunk(&looking(p), &row, hunk).is_err(),
+            "hunk {hunk}"
+        );
     }
     assert_eq!(
         before,
@@ -1412,16 +1448,31 @@ fn two_index_names_for_one_file_on_the_disk_are_neither_discarded_nor_staged() {
         let pair = format!("{name} and {other} are one file on this disk");
         let discarding = format!("{pair} · discarding one would overwrite the other");
         let staging = format!("{pair} · staging one would stage the other's text");
-        assert_eq!(write::restore_stops_at(p, &row), Some(discarding.clone()));
-        assert_eq!(write::discard_file(p, &row).unwrap_err().0, discarding);
         assert_eq!(
-            write::discard_hunk_stops_at(p, &row),
+            write::restore_stops_at(&looking(p), &row),
             Some(discarding.clone())
         );
-        assert_eq!(write::discard_hunk(p, &row, 0).unwrap_err().0, discarding);
-        assert_eq!(write::stage_stops_at(p, &row), Some(staging.clone()));
-        assert_eq!(write::stage_file(p, &row).unwrap_err().0, staging);
-        assert_eq!(write::stage_hunk(p, &row, 0).unwrap_err().0, staging);
+        assert_eq!(
+            write::discard_file(&looking(p), &row).unwrap_err().0,
+            discarding
+        );
+        assert_eq!(
+            write::discard_hunk_stops_at(&looking(p), &row),
+            Some(discarding.clone())
+        );
+        assert_eq!(
+            write::discard_hunk(&looking(p), &row, 0).unwrap_err().0,
+            discarding
+        );
+        assert_eq!(
+            write::stage_stops_at(&looking(p), &row),
+            Some(staging.clone())
+        );
+        assert_eq!(write::stage_file(&looking(p), &row).unwrap_err().0, staging);
+        assert_eq!(
+            write::stage_hunk(&looking(p), &row, 0).unwrap_err().0,
+            staging
+        );
     }
     assert_eq!(before, (whole_status(p), fingerprint(p).0, tree_bytes(p)));
     assert_eq!(
@@ -1431,7 +1482,7 @@ fn two_index_names_for_one_file_on_the_disk_are_neither_discarded_nor_staged() {
     let staged_text = format!("100644,{},README", object_of(p, "staged\n"));
     git(p, &["update-index", "--cacheinfo", &staged_text]);
     assert_eq!(whole_status(p), ["MM README", " M readme"]);
-    write::unstage_file(p, &staged(p, "README")).unwrap();
+    write::unstage_file(&looking(p), &staged(p, "README")).unwrap();
     assert_eq!(whole_status(p), [" M README", " M readme"]);
 }
 
@@ -1451,10 +1502,16 @@ fn an_untracked_name_the_disk_takes_for_a_tracked_file_is_neither_deleted_nor_st
     let before = (whole_status(p), fingerprint(p).0, tree_bytes(p));
     let pair = "readme and README are one file on this disk";
     let deleting = format!("{pair} · deleting one would delete the other");
-    assert_eq!(write::delete_stops_at(p, "readme"), Some(deleting.clone()));
-    assert_eq!(write::discard_file(p, &row).unwrap_err().0, deleting);
     assert_eq!(
-        write::stage_file(p, &row).unwrap_err().0,
+        write::delete_stops_at(&looking(p), "readme"),
+        Some(deleting.clone())
+    );
+    assert_eq!(
+        write::discard_file(&looking(p), &row).unwrap_err().0,
+        deleting
+    );
+    assert_eq!(
+        write::stage_file(&looking(p), &row).unwrap_err().0,
         format!("{pair} · staging one would stage the other's text")
     );
     assert_eq!(before, (whole_status(p), fingerprint(p).0, tree_bytes(p)));
@@ -1470,7 +1527,7 @@ fn a_commit_a_hook_refuses_without_a_word_comes_back_with_no_words_of_codemaps_o
         write(p, "a.py", "x = 2\n");
         git(p, &["add", "a.py"]);
         let head = git(p, &["rev-parse", "HEAD"]);
-        let err = write::commit(p, "fix: count from two", "").unwrap_err();
+        let err = write::commit(&looking(p), "fix: count from two", "").unwrap_err();
         assert_eq!(err.0, "", "{silent_hook}");
         assert_eq!(git(p, &["rev-parse", "HEAD"]), head);
         assert_eq!(porcelain(p), ["M  a.py"]);
@@ -1522,14 +1579,20 @@ fn no_write_acts_on_a_row_whose_name_reads_the_same_as_another() {
     assert_eq!(same.len(), 2, "{:?}", shown(&rows));
     for row in same {
         let what = format!("{} {}", row.status.letter(), row.path);
-        assert!(write::restore_stops_at(root, row).is_some(), "{what}");
-        assert!(write::stage_stops_at(root, row).is_some(), "{what}");
-        refused_for_its_name(write::discard_file(root, row), &what);
-        refused_for_its_name(write::stage_file(root, row), &what);
-        refused_for_its_name(write::resolve_file(root, row), &what);
+        assert!(
+            write::restore_stops_at(&looking(root), row).is_some(),
+            "{what}"
+        );
+        assert!(
+            write::stage_stops_at(&looking(root), row).is_some(),
+            "{what}"
+        );
+        refused_for_its_name(write::discard_file(&looking(root), row), &what);
+        refused_for_its_name(write::stage_file(&looking(root), row), &what);
+        refused_for_its_name(write::resolve_file(&looking(root), row), &what);
         if takes_hunks(row) {
-            refused_for_its_name(write::stage_hunk(root, row, 0), &what);
-            refused_for_its_name(write::discard_hunk(root, row, 0), &what);
+            refused_for_its_name(write::stage_hunk(&looking(root), row, 0), &what);
+            refused_for_its_name(write::discard_hunk(&looking(root), row, 0), &what);
         }
     }
     assert_eq!(text(on_disk(root, READS_THE_SAME)), "my edits\n");
@@ -1547,10 +1610,13 @@ fn no_unstaging_acts_on_a_row_whose_name_reads_the_same_as_another() {
     assert_eq!(same.len(), 2, "{:?}", shown(&rows));
     for row in same {
         let what = format!("{} {}", row.status.letter(), row.path);
-        assert!(write::unstage_stops_at(root, row).is_some(), "{what}");
-        refused_for_its_name(write::unstage_file(root, row), &what);
+        assert!(
+            write::unstage_stops_at(&looking(root), row).is_some(),
+            "{what}"
+        );
+        refused_for_its_name(write::unstage_file(&looking(root), row), &what);
         if takes_hunks(row) {
-            refused_for_its_name(write::unstage_hunk(root, row, 0), &what);
+            refused_for_its_name(write::unstage_hunk(&looking(root), row, 0), &what);
         }
     }
     assert_eq!(everything_git_sees(root), before);
@@ -1562,13 +1628,13 @@ fn a_name_that_holds_the_mark_itself_is_acted_on_as_any_other() {
     let root = repo.path();
     write(root, READS_THE_SAME, "my edits\n");
     let row = unstaged(root, READS_THE_SAME);
-    write::stage_file(root, &row).unwrap();
+    write::stage_file(&looking(root), &row).unwrap();
     assert_eq!(text(in_index(root, READS_THE_SAME)), "my edits\n");
-    write::unstage_file(root, &staged(root, READS_THE_SAME)).unwrap();
-    write::discard_file(root, &unstaged(root, READS_THE_SAME)).unwrap();
+    write::unstage_file(&looking(root), &staged(root, READS_THE_SAME)).unwrap();
+    write::discard_file(&looking(root), &unstaged(root, READS_THE_SAME)).unwrap();
     assert_eq!(text(on_disk(root, READS_THE_SAME)), "original\n");
     write(root, "u\u{fffd}.txt", "new\n");
-    write::delete_untracked(root, "u\u{fffd}.txt").unwrap();
+    write::delete_untracked(&looking(root), "u\u{fffd}.txt").unwrap();
     assert!(!root.join("u\u{fffd}.txt").exists());
 }
 
@@ -1583,11 +1649,11 @@ fn an_untracked_file_whose_name_is_not_text_is_not_deleted_for_another() {
     }
     write(root, "u\u{fffd}.txt", "reads the same\n");
     let before = everything_git_sees(root);
-    let why = write::delete_untracked(root, "u\u{fffd}.txt")
+    let why = write::delete_untracked(&looking(root), "u\u{fffd}.txt")
         .unwrap_err()
         .0;
     assert!(why.contains("is not the exact name"), "{why}");
-    assert!(write::delete_stops_at(root, "u\u{fffd}.txt").is_some());
+    assert!(write::delete_stops_at(&looking(root), "u\u{fffd}.txt").is_some());
     assert!(not_text.exists() && root.join("u\u{fffd}.txt").exists());
     assert_eq!(everything_git_sees(root), before);
 }
@@ -1605,7 +1671,7 @@ fn a_commit_message_reaches_git_whole_however_long_and_however_it_is_spelled() {
         body.len() > 128 * 1024,
         "longer than Linux lets one argument be"
     );
-    write::commit(p, "docs: a long message", &body).unwrap();
+    write::commit(&looking(p), "docs: a long message", &body).unwrap();
     let commit = git(p, &["cat-file", "commit", "HEAD"]);
     let (_, message) = commit.split_once("\n\n").expect("a message");
     assert_eq!(
@@ -1631,11 +1697,13 @@ fn git_run_in_a_folder_whose_own_repository_is_gone_never_reaches_the_one_around
     let found = git::discover(inner).unwrap();
     assert_eq!(found.root, outer);
     assert!(!found.is_the_repository(&opened));
-    assert!(git::run(inner, &["status", "--porcelain"]).is_err());
-    assert!(write::stage_file(inner, &m).is_err());
-    assert!(write::commit(inner, "typed in the popup", "").is_err());
-    assert!(git::branch::create(inner, "feat").is_err());
-    assert!(write::delete_untracked(inner, "u.txt").is_err());
+    let scratch = TempDir::new("as-opened");
+    let as_opened = git::Looking::at(&opened, scratch.path());
+    assert!(as_opened.run(&["status", "--porcelain"]).is_err());
+    assert!(write::stage_file(&as_opened, &m).is_err());
+    assert!(write::commit(&as_opened, "typed in the popup", "").is_err());
+    assert!(git::branch::create(&as_opened, "feat").is_err());
+    assert!(write::delete_untracked(&as_opened, "u.txt").is_err());
     assert_eq!(git(outer, &["rev-parse", "HEAD"]), head);
     assert_eq!(
         git(outer, &["diff", "--cached", "--name-only"]),
@@ -1723,9 +1791,9 @@ fn a_name_with_spaces_under_a_folder_named_like_a_file_is_staged_and_unstaged_al
             .collect()
     };
     for name in ["x b/y ", "end "] {
-        write::stage_file(p, &unstaged(p, name)).unwrap();
+        write::stage_file(&looking(p), &unstaged(p, name)).unwrap();
         assert_eq!(staged_now(p), [name], "staging {name:?}");
-        write::unstage_file(p, &staged(p, name)).unwrap();
+        write::unstage_file(&looking(p), &staged(p, name)).unwrap();
         assert_eq!(staged_now(p), none(), "unstaging {name:?}");
     }
     assert_eq!(text(in_index(p, "x")), "one\n");

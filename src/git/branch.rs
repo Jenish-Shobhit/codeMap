@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::graph::{self, Commit, LOG_FORMAT};
 use super::worktree::Change;
 use super::write::{as_typed, said};
-use super::{git_cmd, names, run, run_cmd, FileStatus, GitError};
+use super::{names, FileStatus, GitError, Looking};
 use crate::util;
 
 const FIELDS: &str = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)%00%(HEAD)%00%(worktreepath)%00%(authordate:unix)%00%(authorname)%00";
@@ -239,72 +239,74 @@ pub fn parse_files_differ(out: &str) -> Vec<Change> {
     changes
 }
 
-fn exists(root: &Path, refname: &str) -> bool {
-    run(root, &["show-ref", "--verify", "--quiet", refname]).is_ok()
+fn exists(looking: &Looking, refname: &str) -> bool {
+    looking
+        .run(&["show-ref", "--verify", "--quiet", refname])
+        .is_ok()
 }
 
-fn origin_head(root: &Path) -> Option<String> {
-    let target = run(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).ok()?;
+fn origin_head(looking: &Looking) -> Option<String> {
+    let target = looking
+        .run(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
+        .ok()?;
     let name = target.trim().strip_prefix("refs/remotes/origin/")?;
     Some(name.to_string())
 }
 
-pub fn default_branch(root: &Path) -> Option<String> {
-    let mut names: Vec<String> = origin_head(root).into_iter().collect();
+pub fn default_branch(looking: &Looking) -> Option<String> {
+    let mut names: Vec<String> = origin_head(looking).into_iter().collect();
     names.extend(["main".to_string(), "master".to_string()]);
     names
         .iter()
         .flat_map(|name| [format!("{LOCAL}{name}"), format!("{REMOTE}origin/{name}")])
-        .find(|refname| exists(root, refname))
+        .find(|refname| exists(looking, refname))
 }
 
-fn remotes(root: &Path) -> Result<Vec<Remote>, GitError> {
-    let names = run(root, &["remote"])?;
-    let refs = run(root, &["for-each-ref", REMOTE_FIELDS, "refs/remotes"])?;
+fn remotes(looking: &Looking) -> Result<Vec<Remote>, GitError> {
+    let names = looking.run(&["remote"])?;
+    let refs = looking.run(&["for-each-ref", REMOTE_FIELDS, "refs/remotes"])?;
     Ok(parse_remotes(&names, &refs))
 }
 
-pub fn local(root: &Path) -> Result<Vec<Branch>, GitError> {
-    let out = run(root, &["for-each-ref", FIELDS, "refs/heads"])?;
+pub fn local(looking: &Looking) -> Result<Vec<Branch>, GitError> {
+    let out = looking.run(&["for-each-ref", FIELDS, "refs/heads"])?;
     Ok(parse_branches(&out))
 }
 
-pub fn list(root: &Path) -> Result<Branches, GitError> {
+pub fn list(looking: &Looking) -> Result<Branches, GitError> {
     Ok(Branches {
-        local: local(root)?,
-        remotes: remotes(root)?,
-        default: default_branch(root),
+        local: local(looking)?,
+        remotes: remotes(looking)?,
+        default: default_branch(looking),
     })
 }
 
-pub fn find(root: &Path, name: &str) -> Result<Branch, GitError> {
-    let out = run(root, &["for-each-ref", FIELDS, &format!("{LOCAL}{name}")])?;
+pub fn find(looking: &Looking, name: &str) -> Result<Branch, GitError> {
+    let out = looking.run(&["for-each-ref", FIELDS, &format!("{LOCAL}{name}")])?;
     parse_branches(&out)
         .into_iter()
         .find(|branch| branch.name == name)
         .ok_or_else(|| GitError(format!("there is no branch named {name}")))
 }
 
-fn count(root: &Path, revisions: &[&str]) -> Result<usize, GitError> {
+fn count(looking: &Looking, revisions: &[&str]) -> Result<usize, GitError> {
     let args = [&["rev-list", "--count"], revisions, &["--"]].concat();
-    run(root, &args)?
+    looking
+        .run(&args)?
         .trim()
         .parse()
         .map_err(|_| GitError("git rev-list printed no count".into()))
 }
 
-fn behind_and_ahead(root: &Path, both_sides: &str) -> Result<(usize, usize), GitError> {
-    let out = run(
-        root,
-        &[
-            "rev-list",
-            "--left-right",
-            "--count",
-            "--end-of-options",
-            both_sides,
-            "--",
-        ],
-    )?;
+fn behind_and_ahead(looking: &Looking, both_sides: &str) -> Result<(usize, usize), GitError> {
+    let out = looking.run(&[
+        "rev-list",
+        "--left-right",
+        "--count",
+        "--end-of-options",
+        both_sides,
+        "--",
+    ])?;
     let mut counts = out.split_whitespace().map(str::parse::<usize>);
     match (counts.next(), counts.next()) {
         (Some(Ok(behind)), Some(Ok(ahead))) => Ok((behind, ahead)),
@@ -312,20 +314,17 @@ fn behind_and_ahead(root: &Path, both_sides: &str) -> Result<(usize, usize), Git
     }
 }
 
-fn commits_in(root: &Path, range: &str, shown: usize) -> Result<Vec<Commit>, GitError> {
+fn commits_in(looking: &Looking, range: &str, shown: usize) -> Result<Vec<Commit>, GitError> {
     let most = format!("-n{shown}");
-    let out = run(
-        root,
-        &[
-            "log",
-            &most,
-            "--no-show-signature",
-            LOG_FORMAT,
-            "--end-of-options",
-            range,
-            "--",
-        ],
-    )?;
+    let out = looking.run(&[
+        "log",
+        &most,
+        "--no-show-signature",
+        LOG_FORMAT,
+        "--end-of-options",
+        range,
+        "--",
+    ])?;
     Ok(graph::parse_log(&out)
         .into_iter()
         .map(|commit| Commit {
@@ -335,39 +334,36 @@ fn commits_in(root: &Path, range: &str, shown: usize) -> Result<Vec<Commit>, Git
         .collect())
 }
 
-pub fn files_differ(root: &Path, both_sides: &str) -> Result<Vec<Change>, GitError> {
-    let out = run(
-        root,
-        &[
-            "diff",
-            "--raw",
-            "--numstat",
-            "-z",
-            "-M",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--end-of-options",
-            both_sides,
-            "--",
-        ],
-    )?;
+pub fn files_differ(looking: &Looking, both_sides: &str) -> Result<Vec<Change>, GitError> {
+    let out = looking.run(&[
+        "diff",
+        "--raw",
+        "--numstat",
+        "-z",
+        "-M",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--end-of-options",
+        both_sides,
+        "--",
+    ])?;
     Ok(parse_files_differ(&out))
 }
 
 pub fn unique_commits(
-    root: &Path,
+    looking: &Looking,
     branch: &str,
     base: &str,
     shown: usize,
 ) -> Result<Unique, GitError> {
     let tip = format!("{LOCAL}{branch}");
     let both_sides = format!("{base}...{tip}");
-    let (behind, total) = behind_and_ahead(root, &both_sides)?;
-    let commits = commits_in(root, &format!("{base}..{tip}"), shown)?;
+    let (behind, total) = behind_and_ahead(looking, &both_sides)?;
+    let commits = commits_in(looking, &format!("{base}..{tip}"), shown)?;
     let files = match total {
         0 => Ok(Vec::new()),
-        _ => files_differ(root, &both_sides).map_err(|e| e.0),
+        _ => files_differ(looking, &both_sides).map_err(|e| e.0),
     };
     Ok(Unique {
         total,
@@ -377,9 +373,9 @@ pub fn unique_commits(
     })
 }
 
-pub fn only_here(root: &Path, branch: &str) -> Result<usize, GitError> {
+pub fn only_here(looking: &Looking, branch: &str) -> Result<usize, GitError> {
     count(
-        root,
+        looking,
         &[
             &format!("{LOCAL}{branch}"),
             "--not",
@@ -390,17 +386,14 @@ pub fn only_here(root: &Path, branch: &str) -> Result<usize, GitError> {
     )
 }
 
-pub fn on_origin(root: &Path, sha: &str) -> Result<bool, GitError> {
-    let holding = run(
-        root,
-        &[
-            "for-each-ref",
-            "--count=1",
-            "--format=%(refname)",
-            &format!("--contains={sha}"),
-            &format!("{REMOTE}origin/"),
-        ],
-    )?;
+pub fn on_origin(looking: &Looking, sha: &str) -> Result<bool, GitError> {
+    let holding = looking.run(&[
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        &format!("--contains={sha}"),
+        &format!("{REMOTE}origin/"),
+    ])?;
     Ok(!holding.trim().is_empty())
 }
 
@@ -416,13 +409,14 @@ fn acted_on(name: &str) -> Result<(), GitError> {
 
 const LOCAL_NAMES: &str = "--format=%(refname:lstrip=2)%00";
 
-fn exact_branch(root: &Path, name: &str) -> Result<(), GitError> {
+fn exact_branch(looking: &Looking, name: &str) -> Result<(), GitError> {
     if !names::may_stand_for_another(name) {
         return Ok(());
     }
-    let mut cmd = git_cmd(root);
+    let mut cmd = looking.git()?;
     cmd.args(["for-each-ref", LOCAL_NAMES, LOCAL]);
-    let listed: Vec<u8> = run_cmd(cmd)?
+    let listed: Vec<u8> = looking
+        .ran(cmd)?
         .into_iter()
         .filter(|byte| *byte != b'\n')
         .collect();
@@ -432,8 +426,8 @@ fn exact_branch(root: &Path, name: &str) -> Result<(), GitError> {
     }
 }
 
-pub fn exact_name_stops_at(root: &Path, name: &str) -> Option<String> {
-    exact_branch(root, name).err().map(|refused| refused.0)
+pub fn exact_name_stops_at(looking: &Looking, name: &str) -> Option<String> {
+    exact_branch(looking, name).err().map(|refused| refused.0)
 }
 
 fn typed(root: &Path, args: &[&str]) -> Result<(), GitError> {
@@ -444,48 +438,53 @@ fn typed(root: &Path, args: &[&str]) -> Result<(), GitError> {
     said(args[0], &output)
 }
 
-pub fn switch(root: &Path, name: &str) -> Result<(), GitError> {
+pub fn switch(looking: &Looking, name: &str) -> Result<(), GitError> {
     acted_on(name)?;
-    exact_branch(root, name)?;
-    typed(root, &["switch", "--no-guess", "--", name])
+    exact_branch(looking, name)?;
+    typed(looking.root(), &["switch", "--no-guess", "--", name])
 }
 
-pub fn create(root: &Path, name: &str) -> Result<(), GitError> {
-    let valid = run(root, &["check-ref-format", "--branch", name])
+pub fn create(looking: &Looking, name: &str) -> Result<(), GitError> {
+    let valid = looking
+        .run(&["check-ref-format", "--branch", name])
         .is_ok_and(|normal| normal.trim_end_matches('\n') == name);
     if !valid {
         return Err(GitError(format!(
             "{name:?} is not a valid branch name: nothing created"
         )));
     }
-    if exists(root, &format!("{LOCAL}{name}")) {
+    if exists(looking, &format!("{LOCAL}{name}")) {
         return Err(GitError(format!(
             "a branch named {} already exists: nothing created",
             util::shown_name(name)
         )));
     }
-    typed(root, &["switch", "-c", name])
+    typed(looking.root(), &["switch", "-c", name])
 }
 
-fn head(root: &Path) -> Option<String> {
-    run(root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+fn head(looking: &Looking) -> Option<String> {
+    looking
+        .run(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])
         .ok()
         .map(|sha| sha.trim().to_string())
 }
 
-fn merging(root: &Path) -> bool {
-    run(root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
+fn merging(looking: &Looking) -> bool {
+    looking
+        .run(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        .is_ok()
 }
 
-pub fn conflicted(root: &Path) -> usize {
-    run(root, &["diff", "--name-only", "--diff-filter=U", "-z"])
-        .map(|out| out.split('\0').filter(|path| !path.is_empty()).count())
+pub fn conflicted(looking: &Looking) -> usize {
+    looking
+        .output(&["ls-files", "-u", "-z"])
+        .map(|out| super::conflict::parse_unmerged(&out).len())
         .unwrap_or(0)
 }
 
-fn names_only_the_branch(root: &Path, branch: &Branch) -> Result<(), GitError> {
+fn names_only_the_branch(looking: &Looking, branch: &Branch) -> Result<(), GitError> {
     let spelled = format!("{}^{{commit}}", branch.name);
-    let resolved = run(root, &["rev-parse", "-q", "--verify", &spelled]).ok();
+    let resolved = looking.run(&["rev-parse", "-q", "--verify", &spelled]).ok();
     if resolved.as_deref().map(str::trim) == Some(branch.tip.as_str()) {
         return Ok(());
     }
@@ -495,33 +494,33 @@ fn names_only_the_branch(root: &Path, branch: &Branch) -> Result<(), GitError> {
     )))
 }
 
-pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
+pub fn merge(looking: &Looking, name: &str) -> Result<Merged, GitError> {
     acted_on(name)?;
-    exact_branch(root, name)?;
-    let branch = find(root, name)?;
+    exact_branch(looking, name)?;
+    let branch = find(looking, name)?;
     if branch.current {
         return Err(GitError(format!(
             "{} is the current branch: a branch does not merge into itself",
             util::shown_name(name)
         )));
     }
-    names_only_the_branch(root, &branch)?;
-    let before = head(root);
-    let was_merging = merging(root);
-    let output = as_typed(root)
+    names_only_the_branch(looking, &branch)?;
+    let before = head(looking);
+    let was_merging = merging(looking);
+    let output = as_typed(looking.root())
         .env("GIT_MERGE_AUTOEDIT", "no")
         .args(["merge", "--no-edit", "--", name])
         .output()
         .map_err(|e| GitError(format!("git: {e}")))?;
     let refused = said("merge", &output);
-    if let (Err(why), false, true) = (&refused, was_merging, merging(root)) {
-        return Ok(match conflicted(root) {
+    if let (Err(why), false, true) = (&refused, was_merging, merging(looking)) {
+        return Ok(match conflicted(looking) {
             0 => Merged::Unfinished(why.0.clone()),
             conflicts => Merged::Conflicts(conflicts),
         });
     }
     refused?;
-    let after = head(root);
+    let after = head(looking);
     Ok(if after == before {
         Merged::AlreadyUpToDate
     } else if after.as_deref() == Some(branch.tip.as_str()) {
@@ -531,10 +530,10 @@ pub fn merge(root: &Path, name: &str) -> Result<Merged, GitError> {
     })
 }
 
-pub fn deletion(root: &Path, name: &str, home: Option<&Path>) -> Result<Deletion, GitError> {
+pub fn deletion(looking: &Looking, name: &str, home: Option<&Path>) -> Result<Deletion, GitError> {
     acted_on(name)?;
-    exact_branch(root, name)?;
-    let branch = find(root, name)?;
+    exact_branch(looking, name)?;
+    let branch = find(looking, name)?;
     if branch.current {
         return Err(GitError(format!(
             "{} is the current branch: switch to another one before deleting it",
@@ -551,18 +550,18 @@ pub fn deletion(root: &Path, name: &str, home: Option<&Path>) -> Result<Deletion
     Ok(Deletion {
         branch: branch.name,
         tip: branch.tip,
-        only_here: only_here(root, name)?,
+        only_here: only_here(looking, name)?,
     })
 }
 
-pub fn delete(root: &Path, asked: &Deletion, home: Option<&Path>) -> Result<(), GitError> {
-    if deletion(root, &asked.branch, home)? != *asked {
+pub fn delete(looking: &Looking, asked: &Deletion, home: Option<&Path>) -> Result<(), GitError> {
+    if deletion(looking, &asked.branch, home)? != *asked {
         return Err(GitError(format!(
             "{} changed since the question was asked: nothing deleted",
             util::shown_name(&asked.branch)
         )));
     }
-    typed(root, &["branch", "-D", "--", &asked.branch])
+    typed(looking.root(), &["branch", "-D", "--", &asked.branch])
 }
 
 #[cfg(test)]
@@ -787,10 +786,19 @@ mod tests {
     #[test]
     fn a_name_that_starts_with_a_dash_is_never_passed_to_git() {
         let nowhere = Path::new("/codemap-test/not-a-repository");
+        let opened = super::super::RepoInfo {
+            root: nowhere.to_path_buf(),
+            git_dir: nowhere.join(".git"),
+            common_dir: nowhere.join(".git"),
+            head: None,
+            branch: None,
+            bare: false,
+        };
+        let nowhere = Looking::at(&opened, &nowhere.join("scratch"));
         for refused in [
-            switch(nowhere, "--detach").map(drop),
-            merge(nowhere, "-s").map(drop),
-            deletion(nowhere, "-D", None).map(drop),
+            switch(&nowhere, "--detach").map(drop),
+            merge(&nowhere, "-s").map(drop),
+            deletion(&nowhere, "-D", None).map(drop),
         ] {
             assert!(refused.unwrap_err().0.contains("starts with a dash"));
         }

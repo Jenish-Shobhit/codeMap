@@ -8,7 +8,7 @@ use codemap::git::{self, branch, FileDiff, FileStatus};
 use common::*;
 
 fn history_of(root: &Path, path: &str) -> Vec<FileCommit> {
-    graph::file_log(root, path, HISTORY_LIMIT).unwrap()
+    graph::file_log(&looking(root), path, HISTORY_LIMIT).unwrap()
 }
 
 fn subjects(history: &[FileCommit]) -> Vec<&str> {
@@ -16,7 +16,7 @@ fn subjects(history: &[FileCommit]) -> Vec<&str> {
 }
 
 fn diff_of(root: &Path, touched: &FileCommit) -> Vec<FileDiff> {
-    git::show_commit_paths(root, &touched.commit.sha, &touched.paths).unwrap()
+    git::show_commit_paths(&looking(root), &touched.commit.sha, &touched.paths).unwrap()
 }
 
 fn shown(diff: &[FileDiff]) -> Vec<String> {
@@ -138,7 +138,7 @@ fn the_history_is_capped_like_the_full_one() {
     for n in 1..=4 {
         commit_file(p, "count.txt", &format!("{n}\n"), &format!("count {n}"));
     }
-    let newest = graph::file_log(p, "count.txt", 2).unwrap();
+    let newest = graph::file_log(&looking(p), "count.txt", 2).unwrap();
     assert_eq!(subjects(&newest), ["count 4", "count 3"]);
 }
 
@@ -149,17 +149,17 @@ fn a_commit_is_on_origin_only_when_a_remote_tracking_branch_holds_it() {
     let pushed = git(p, &["rev-parse", "HEAD"]).trim().to_string();
     commit_file(p, "app.py", "x = 2\n", "fix: not pushed yet");
     let local = git(p, &["rev-parse", "HEAD"]).trim().to_string();
-    assert_eq!(branch::on_origin(p, &pushed), Ok(true));
-    assert_eq!(branch::on_origin(p, &local), Ok(false));
+    assert_eq!(branch::on_origin(&looking(p), &pushed), Ok(true));
+    assert_eq!(branch::on_origin(&looking(p), &local), Ok(false));
     git(p, &["branch", "-q", "only-here"]);
     assert_eq!(
-        branch::on_origin(p, &local),
+        branch::on_origin(&looking(p), &local),
         Ok(false),
         "a local branch is not origin"
     );
     let lone = repo_with(&[("a.txt", "a\n")]);
     let head = git(lone.path(), &["rev-parse", "HEAD"]).trim().to_string();
-    assert_eq!(branch::on_origin(lone.path(), &head), Ok(false));
+    assert_eq!(branch::on_origin(&looking(lone.path()), &head), Ok(false));
 }
 
 fn repo_with_option_in_a_subject() -> (common::TempDir, std::path::PathBuf) {
@@ -181,7 +181,7 @@ fn a_record_separator_in_a_subject_never_makes_a_commit_that_git_reads_as_an_opt
     let (repo, target) = repo_with_option_in_a_subject();
     let p = repo.path();
 
-    let full = graph::log(p, 100).unwrap();
+    let full = graph::log(&looking(p), 100).unwrap();
     let file = history_of(p, "a.txt");
     let listed: Vec<&str> = full.iter().map(|c| c.sha.as_str()).collect();
     assert_eq!(full.len(), 3, "{listed:?}");
@@ -201,7 +201,7 @@ fn a_record_separator_in_a_subject_never_makes_a_commit_that_git_reads_as_an_opt
     assert_eq!(subjects_of_full, ["plain", whole.as_str(), "initial"]);
 
     for c in &full {
-        git::show_commit(p, &c.sha).unwrap();
+        git::show_commit(&looking(p), &c.sha).unwrap();
     }
     for c in &file {
         diff_of(p, c);
@@ -215,8 +215,8 @@ fn a_sha_that_looks_like_an_option_is_a_revision_not_an_option() {
     let p = repo.path();
     let target = p.join("written-by-git.txt");
     let option = format!("--output={}", target.display());
-    assert!(git::show_commit(p, &option).is_err());
-    assert!(git::show_commit_paths(p, &option, &["a.txt".to_string()]).is_err());
+    assert!(git::show_commit(&looking(p), &option).is_err());
+    assert!(git::show_commit_paths(&looking(p), &option, &["a.txt".to_string()]).is_err());
     assert!(!target.exists());
 }
 
@@ -244,7 +244,7 @@ fn the_log_keeps_each_whole_message_and_names_each_ref_by_its_kind() {
     git(p, &["switch", "-q", "-c", "topic"]);
     git(p, &["update-ref", "refs/stash", "HEAD"]);
 
-    let commits = graph::log(p, 100).unwrap();
+    let commits = graph::log(&looking(p), 100).unwrap();
     assert_eq!(commits.len(), 2);
     let top = &commits[0];
     assert_eq!(top.subject, "feat: two");
@@ -288,15 +288,21 @@ fn only_this_branch_leaves_out_what_other_branches_hold() {
     git(p, &["switch", "-q", "main"]);
     commit_file(p, "a.txt", "2\n", "fix: here");
 
-    let all = graph::log_reaching(p, 100, graph::Reach::AllBranches).unwrap();
-    let here = graph::log_reaching(p, 100, graph::Reach::OnlyHead).unwrap();
+    let all = graph::log_reaching(&looking(p), 100, graph::Reach::AllBranches).unwrap();
+    let here = graph::log_reaching(&looking(p), 100, graph::Reach::OnlyHead).unwrap();
     let subjects =
         |c: &[graph::Commit]| -> Vec<String> { c.iter().map(|c| c.subject.clone()).collect() };
     assert_eq!(subjects(&all).len(), 3);
     assert_eq!(subjects(&here), ["fix: here", "initial"]);
-    assert_eq!(graph::count_reaching(p, graph::Reach::OnlyHead), 2);
-    assert_eq!(graph::count_reaching(p, graph::Reach::AllBranches), 3);
-    let one = graph::log_reaching(p, 1, graph::Reach::OnlyHead).unwrap();
+    assert_eq!(
+        graph::count_reaching(&looking(p), graph::Reach::OnlyHead),
+        2
+    );
+    assert_eq!(
+        graph::count_reaching(&looking(p), graph::Reach::AllBranches),
+        3
+    );
+    let one = graph::log_reaching(&looking(p), 1, graph::Reach::OnlyHead).unwrap();
     assert_eq!(one.len(), 1);
 }
 
@@ -305,11 +311,11 @@ fn a_repository_without_commits_counts_none_on_either_reach() {
     let empty = TempDir::new("no-commits");
     git(empty.path(), &["init", "-q"]);
     assert_eq!(
-        graph::count_reaching(empty.path(), graph::Reach::OnlyHead),
+        graph::count_reaching(&looking(empty.path()), graph::Reach::OnlyHead),
         0
     );
     assert_eq!(
-        graph::count_reaching(empty.path(), graph::Reach::AllBranches),
+        graph::count_reaching(&looking(empty.path()), graph::Reach::AllBranches),
         0
     );
 }
@@ -409,7 +415,7 @@ fn a_message_with_a_nul_byte_stays_one_commit() {
     assert_eq!(shas[1], rewritten);
     let wanted = paired(&shas, &["after", "cut", "initial"]);
     assert_eq!(read_back(&history_of(p, "a.txt")), wanted);
-    let full: Vec<(String, String)> = graph::log(p, 100)
+    let full: Vec<(String, String)> = graph::log(&looking(p), 100)
         .unwrap()
         .into_iter()
         .map(|c| (c.sha, c.subject))
@@ -531,7 +537,7 @@ fn a_name_that_is_not_utf8_leaves_each_commit_whole() {
 }
 
 fn subjects_reaching(root: &Path, reach: graph::Reach) -> Vec<String> {
-    let commits = graph::log_reaching(root, 100, reach).unwrap();
+    let commits = graph::log_reaching(&looking(root), 100, reach).unwrap();
     commits.iter().map(|c| c.subject.clone()).collect()
 }
 
@@ -553,8 +559,8 @@ fn all_branches_leaves_out_stashes_and_notes_and_keeps_a_detached_head() {
     git(p, &["stash", "push", "-q", "-m", "my stash"]);
     let all = graph::Reach::AllBranches;
     assert_eq!(subjects_reaching(p, all), ["feat: second", "initial"]);
-    assert_eq!(graph::count_reaching(p, all), 2);
-    let commits = graph::log_reaching(p, 100, all).unwrap();
+    assert_eq!(graph::count_reaching(&looking(p), all), 2);
+    let commits = graph::log_reaching(&looking(p), 100, all).unwrap();
     assert_eq!(
         chip_names(&commits),
         ["main"],
@@ -567,10 +573,10 @@ fn all_branches_leaves_out_stashes_and_notes_and_keeps_a_detached_head() {
         subjects_reaching(p, all),
         ["feat: only on a detached head", "feat: second", "initial"]
     );
-    assert_eq!(graph::count_reaching(p, all), 3);
+    assert_eq!(graph::count_reaching(&looking(p), all), 3);
     let only_head = graph::Reach::OnlyHead;
     assert_eq!(subjects_reaching(p, only_head).len(), 3);
-    assert_eq!(graph::count_reaching(p, only_head), 3);
+    assert_eq!(graph::count_reaching(&looking(p), only_head), 3);
 }
 
 #[test]
@@ -598,7 +604,7 @@ fn all_branches_takes_remote_branches_and_tags_and_names_each_branch_once() {
             "initial"
         ]
     );
-    let commits = graph::log_reaching(p, 100, graph::Reach::AllBranches).unwrap();
+    let commits = graph::log_reaching(&looking(p), 100, graph::Reach::AllBranches).unwrap();
     let first = commits.iter().find(|c| c.subject == "initial").unwrap();
     assert_eq!(
         chip_names(std::slice::from_ref(first)),
@@ -611,16 +617,16 @@ fn all_branches_takes_remote_branches_and_tags_and_names_each_branch_once() {
 fn the_branches_are_counted_from_the_refs() {
     let repo = repo_with(&[("a.txt", "1\n")]);
     let p = repo.path();
-    assert_eq!(graph::count_branches(p), 1);
+    assert_eq!(graph::count_branches(&looking(p)), 1);
     for n in 0..5 {
         git(p, &["branch", &format!("side-{n}")]);
     }
     git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(p, &["tag", "v1"]);
-    assert_eq!(graph::count_branches(p), 6);
+    assert_eq!(graph::count_branches(&looking(p)), 6);
     let none = TempDir::new("no-commits-no-branches");
     git(none.path(), &["init", "-q"]);
-    assert_eq!(graph::count_branches(none.path()), 0);
+    assert_eq!(graph::count_branches(&looking(none.path())), 0);
 }
 
 #[test]
@@ -634,7 +640,7 @@ fn a_shallow_clone_marks_where_its_history_ends_and_names_no_branch_for_it() {
     let url = format!("file://{}", source.path().display());
     git(tmp.path(), &["clone", "-q", "--depth", "2", &url, "copy"]);
     let p = tmp.path().join("copy");
-    let commits = graph::log(&p, 100).unwrap();
+    let commits = graph::log(&looking(&p), 100).unwrap();
     let read: Vec<(&str, bool)> = commits
         .iter()
         .map(|c| (c.subject.as_str(), c.history_ends_here()))
@@ -645,5 +651,5 @@ fn a_shallow_clone_marks_where_its_history_ends_and_names_no_branch_for_it() {
         ["main", "origin/main"],
         "grafted is not a branch"
     );
-    assert_eq!(graph::count_branches(&p), 1);
+    assert_eq!(graph::count_branches(&looking(&p)), 1);
 }

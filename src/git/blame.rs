@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::diff::unquote;
 use super::graph::is_object_id;
-use super::{run, GitError, IndexCopy, RepoInfo};
+use super::{GitError, IndexCopy, Looking, RepoInfo};
 use crate::contents::Unread;
 
 pub const BLAME_BYTES: u64 = 1024 * 1024;
@@ -145,32 +145,29 @@ pub fn parse_porcelain(out: &str) -> Blamed {
     blamed
 }
 
-fn in_head(root: &Path, path: &str) -> Result<bool, GitError> {
-    let listed = run(
-        root,
-        &[
-            "--literal-pathspecs",
-            "ls-tree",
-            "-z",
-            "--name-only",
-            "HEAD",
-            "--",
-            path,
-        ],
-    )?;
+fn in_head(looking: &Looking, path: &str) -> Result<bool, GitError> {
+    let listed = looking.run(&[
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        "--name-only",
+        "HEAD",
+        "--",
+        path,
+    ])?;
     Ok(listed.split('\0').any(|name| name == path))
 }
 
 fn committed_name<'a>(
-    root: &Path,
+    looking: &Looking,
     path: &'a str,
     was: Option<&'a str>,
 ) -> Result<Option<&'a str>, GitError> {
-    if in_head(root, path)? {
+    if in_head(looking, path)? {
         return Ok(Some(path));
     }
     match was {
-        Some(old) if in_head(root, old)? => Ok(Some(old)),
+        Some(old) if in_head(looking, old)? => Ok(Some(old)),
         _ => Ok(None),
     }
 }
@@ -214,7 +211,7 @@ pub fn blame(
     if !is_link && !meta.file_type().is_file() {
         return Ok(BlameRead::NotRegular);
     }
-    let Some(name) = committed_name(&info.root, path, was)? else {
+    let Some(name) = committed_name(&Looking::at(info, scratch), path, was)? else {
         return Ok(BlameRead::NotCommitted);
     };
     if is_link && name != path {

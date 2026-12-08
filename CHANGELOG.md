@@ -144,6 +144,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file whose name ends in a space is no longer shown as renamed from
   itself (`end  ← end`). Only git's own rename and copy lines say where a
   file came from (#146).
+- Every git command codeMap runs to look, in Files, History, Branches,
+  Worktrees and blame as in Status and Review, keeps any object it writes in
+  the private folder of the state folder, runs no hook, and in a partial clone
+  downloads nothing: a page that needs a file the clone left on its remote
+  says `codeMap could not read it: this partial clone may lack it, and codeMap
+  downloads nothing`. The keys that write run git as before.
+- Every git command codeMap runs drops `GIT_DIR`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY` and the other variables that point git at another
+  repository, so a popup reads the repository it shows whatever its
+  environment holds. Turn diffs read a repository whose path holds a `:`.
 
 ## [0.3.0] - 2026-12-08
 

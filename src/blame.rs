@@ -322,7 +322,7 @@ impl App {
         };
         let (sha, paths) = (commit.sha.clone(), commit.paths());
         let path = commit.filename.clone();
-        let (Some(repo), Some(page)) = (self.repo.clone(), self.blame.as_mut()) else {
+        let (Some(looking), Some(page)) = (self.looking(), self.blame.as_mut()) else {
             return;
         };
         let line = page.selected_line().map_or(1, |l| l.original);
@@ -335,7 +335,7 @@ impl App {
         });
         let ask = page.ask;
         self.spawn(move |tx| {
-            let read = git::show_commit_paths(&repo.root, &sha, &paths).map_err(|e| e.0);
+            let read = git::show_commit_paths(&looking, &sha, &paths).map_err(|e| e.0);
             let _ = tx.send(Msg::BlameDiff { ask, sha, read });
         });
         self.drain_if_sync();

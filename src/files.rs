@@ -424,18 +424,18 @@ impl Tree {
     }
 }
 
-pub fn listing(root: &Path, tracked: bool) -> Vec<(String, Entry)> {
+pub fn listing(root: &Path, tracked: Option<&git::Looking>) -> Vec<(String, Entry)> {
     let listed = match tracked {
-        true => git::list_files(root).unwrap_or_default(),
-        false => git::walk(root, MAX_FILES + 1),
+        Some(looking) => git::list_files(looking).unwrap_or_default(),
+        None => git::walk(root, MAX_FILES + 1),
     };
     let mut on_disk = OnDisk::read(root, &listed);
     let mut entries: Vec<(String, Entry)> = listed
         .into_iter()
         .filter_map(|listed| on_disk.entry_of(root, listed))
         .collect();
-    if tracked {
-        entries.extend(on_disk.pipes_sockets_and_devices_git_does_not_ignore(root));
+    if let Some(looking) = tracked {
+        entries.extend(on_disk.pipes_sockets_and_devices_git_does_not_ignore(root, looking));
     }
     entries
 }
@@ -495,7 +495,11 @@ impl OnDisk {
         }
     }
 
-    fn pipes_sockets_and_devices_git_does_not_ignore(self, root: &Path) -> Vec<(String, Entry)> {
+    fn pipes_sockets_and_devices_git_does_not_ignore(
+        self,
+        root: &Path,
+        looking: &git::Looking,
+    ) -> Vec<(String, Entry)> {
         let found: Vec<(String, Entry)> = self
             .kinds
             .into_iter()
@@ -506,7 +510,7 @@ impl OnDisk {
             return found;
         }
         let paths: Vec<String> = found.iter().map(|(path, _)| path.clone()).collect();
-        let ignored: HashSet<String> = git::ignored(root, &paths)
+        let ignored: HashSet<String> = git::ignored(looking, &paths)
             .unwrap_or_default()
             .into_iter()
             .collect();

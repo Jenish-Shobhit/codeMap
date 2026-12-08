@@ -382,12 +382,15 @@ impl Gh {
         })
     }
 
-    pub fn pull_requests(&self, root: &Path) -> Result<PullRequests, Unavailable> {
-        let remotes = crate::git::run(root, &["remote"]);
+    pub fn pull_requests(
+        &self,
+        looking: &crate::git::Looking,
+    ) -> Result<PullRequests, Unavailable> {
+        let remotes = looking.run(&["remote"]);
         if remotes.is_ok_and(|names| names.trim().is_empty()) {
             return Err(Unavailable::NoRemote);
         }
-        let answer = self.answer(root)?;
+        let answer = self.answer(looking.root())?;
         if !answer.success {
             return Err(refusal(&answer.stderr));
         }
