@@ -154,6 +154,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GIT_OBJECT_DIRECTORY` and the other variables that point git at another
   repository, so a popup reads the repository it shows whatever its
   environment holds. Turn diffs read a repository whose path holds a `:`.
+- After the repository's folder was removed with the popup open, `n` on
+  Branches said the new name was not a valid branch name, a switch, a commit
+  and the other writes put `git:` before codeMap's own words, Status said it
+  twice, Worktrees showed `unreadable` and git's `fatal:` line, and History
+  stayed on `reading files…`. Each now says
+  `codeMap could not run git: the folder is gone` and names the folder, once.
+  A commit whose files cannot be read, as in a partial clone that left them on
+  its remote, says why where its files would be, also in the open commit,
+  with no `reading files…` above it, and the last row no longer says it
+  again. When the folder is still there but no longer the repository, the
+  Worktrees page says so as the other pages do, and a branch write says it
+  once (#147).
 
 ## [0.3.0] - 2026-12-08
 

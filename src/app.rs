@@ -333,7 +333,7 @@ pub struct HistoryState {
     pub show_diff: bool,
     pub diff_scroll: At,
     pub loading_detail: bool,
-    pub unreadable_detail: Option<String>,
+    pub unreadable_detail: Option<(String, String)>,
     pub reach: Reach,
     pub keep: Option<String>,
     pub find: Option<Find>,
@@ -344,23 +344,36 @@ pub struct HistoryState {
     pub again: ReadAgain,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail<'a> {
+    Reading,
+    Files(&'a [FileDiff]),
+    Unread(&'a str),
+}
+
 impl HistoryState {
-    pub(crate) fn detail_read(
-        &mut self,
-        sha: String,
-        read: Result<Vec<FileDiff>, String>,
-    ) -> Option<String> {
+    pub(crate) fn detail_read(&mut self, sha: String, read: Result<Vec<FileDiff>, String>) {
         self.loading_detail = false;
         match read {
-            Ok(diff) => {
-                self.detail = Some((sha, diff));
-                None
-            }
-            Err(e) => {
-                self.unreadable_detail = Some(sha);
-                Some(e)
-            }
+            Ok(diff) => self.detail = Some((sha, diff)),
+            Err(why) => self.unreadable_detail = Some((sha, why)),
         }
+    }
+
+    pub fn detail_of(&self, sha: &str) -> Detail<'_> {
+        if let Some((_, files)) = self.detail.as_ref().filter(|(of, _)| of == sha) {
+            return Detail::Files(files);
+        }
+        match self.unreadable_detail.as_ref().filter(|(of, _)| of == sha) {
+            Some((_, why)) => Detail::Unread(why),
+            None => Detail::Reading,
+        }
+    }
+
+    pub(crate) fn commits_read(&mut self, commits: Vec<Commit>) {
+        self.commits = commits;
+        self.error = None;
+        self.unreadable_detail = None;
     }
 
     pub(crate) fn unread(&mut self, why: String) {
@@ -380,9 +393,7 @@ impl HistoryState {
     }
 
     fn should_read_detail_of(&self, sha: &str) -> bool {
-        !self.loading_detail
-            && self.detail.as_ref().map(|(s, _)| s.as_str()) != Some(sha)
-            && self.unreadable_detail.as_deref() != Some(sha)
+        !self.loading_detail && self.detail_of(sha) == Detail::Reading
     }
 }
 
@@ -803,11 +814,7 @@ impl App {
                 branches,
                 worktrees,
             } => self.history_read(reach, commits, total, branches, worktrees),
-            Msg::CommitDiff(sha, read) => {
-                if let Some(e) = self.history.detail_read(sha, read) {
-                    self.message = Some(util::kept_apart(&e));
-                }
-            }
+            Msg::CommitDiff(sha, read) => self.history.detail_read(sha, read),
             Msg::FileHistory { ask, read } => self.file_history_read(ask, read),
             Msg::FileCommitDiff { ask, sha, read } => self.file_commit_diff_read(ask, sha, read),
             Msg::Blame { ask, read, colours } => self.blame_read(ask, read, colours),
@@ -1076,8 +1083,7 @@ impl App {
         match commits {
             Ok(c) => {
                 self.history.rows = graph::layout(&c);
-                self.history.commits = c;
-                self.history.error = None;
+                self.history.commits_read(c);
             }
             Err(e) => self.history.unread(e),
         }

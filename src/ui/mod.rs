@@ -637,7 +637,11 @@ fn bottom_lines(app: &App, width: u16, room: usize) -> Vec<Line<'static>> {
             keys => line.push(format!("{KEYS_GAP}{keys}"), style(t.muted, t.body)),
         }];
     }
-    let Some(said) = &app.message else {
+    let Some(said) = app
+        .message
+        .as_ref()
+        .filter(|said| !the_body_says(app, said))
+    else {
         return Vec::new();
     };
     let text = util::rows_of_a_message(said);
@@ -645,6 +649,22 @@ fn bottom_lines(app: &App, width: u16, room: usize) -> Vec<Line<'static>> {
         .into_iter()
         .map(|row| Line::new().push(row, style(t.text2, t.body)))
         .collect()
+}
+
+fn the_body_says(app: &App, said: &str) -> bool {
+    let notice = match app.page() {
+        View::Status => status::notice(app),
+        View::Branches => branches::notice(app),
+        View::Worktrees => worktrees::notice(app),
+        _ => None,
+    };
+    let details_seen = !app.narrow || pane_alone(app) == help::Pane::Body;
+    let in_the_details = branches::failed_in_the_details(app).filter(|_| details_seen);
+    notice
+        .map(|(_, in_the_body, _)| in_the_body)
+        .into_iter()
+        .chain(in_the_details)
+        .any(|in_the_body| util::kept_apart(&in_the_body) == said)
 }
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {

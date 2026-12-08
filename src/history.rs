@@ -1,5 +1,7 @@
 use crate::again::Page;
-use crate::app::{App, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT};
+use crate::app::{
+    App, Detail, Focus, HistoryState, Input, InputKind, Location, Msg, View, HISTORY_LIMIT,
+};
 use crate::git::{self, branch, graph, Commit, FileCommit, FileDiff};
 use crate::open;
 use crate::scroll::At;
@@ -305,10 +307,9 @@ impl App {
                 let shown = file.log.commits.get(file.log.sel).map(|c| c.sha.clone());
                 file.copied = touched.iter().map(|t| t.copied).collect();
                 let (commits, paths) = touched.into_iter().map(|t| (t.commit, t.paths)).unzip();
-                file.log.commits = commits;
+                file.log.commits_read(commits);
                 file.paths = paths;
                 file.log.total = file.log.commits.len();
-                file.log.error = None;
                 file.log.select_again(shown);
             }
             Err(e) => {
@@ -341,11 +342,8 @@ impl App {
         sha: String,
         read: Result<Vec<FileDiff>, String>,
     ) {
-        let Some(file) = self.file_history.as_mut().filter(|f| f.ask == ask) else {
-            return;
-        };
-        if let Some(e) = file.log.detail_read(sha, read) {
-            self.message = Some(util::kept_apart(&e));
+        if let Some(file) = self.file_history.as_mut().filter(|f| f.ask == ask) {
+            file.log.detail_read(sha, read);
         }
     }
 
@@ -446,14 +444,19 @@ impl App {
         self.drain_if_sync();
     }
 
-    pub fn open_commit_files(&self) -> Option<&[FileDiff]> {
+    pub fn open_commit_detail(&self) -> Detail<'_> {
         let history = &self.history;
-        let sha = &history.commits.get(history.sel)?.sha;
-        history
-            .detail
-            .as_ref()
-            .filter(|(of, _)| of == sha)
-            .map(|(_, files)| files.as_slice())
+        match history.commits.get(history.sel) {
+            Some(commit) => history.detail_of(&commit.sha),
+            None => Detail::Reading,
+        }
+    }
+
+    pub fn open_commit_files(&self) -> Option<&[FileDiff]> {
+        match self.open_commit_detail() {
+            Detail::Files(files) => Some(files),
+            Detail::Reading | Detail::Unread(_) => None,
+        }
     }
 
     pub fn open_commit_file(&self) -> Option<&FileDiff> {

@@ -431,10 +431,9 @@ pub fn exact_name_stops_at(looking: &Looking, name: &str) -> Option<String> {
 }
 
 fn typed(root: &Path, args: &[&str]) -> Result<(), GitError> {
-    let output = as_typed(root)
-        .args(args)
-        .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+    let mut cmd = as_typed(root);
+    cmd.args(args);
+    let output = cmd.output().map_err(|e| super::not_started(&cmd, &e))?;
     said(args[0], &output)
 }
 
@@ -445,9 +444,11 @@ pub fn switch(looking: &Looking, name: &str) -> Result<(), GitError> {
 }
 
 pub fn create(looking: &Looking, name: &str) -> Result<(), GitError> {
-    let valid = looking
-        .run(&["check-ref-format", "--branch", name])
-        .is_ok_and(|normal| normal.trim_end_matches('\n') == name);
+    let valid = match looking.run(&["check-ref-format", "--branch", name]) {
+        Ok(normal) => normal.trim_end_matches('\n') == name,
+        Err(refused) if super::refused_by_git(&refused.0) => false,
+        Err(not_checked) => return Err(not_checked),
+    };
     if !valid {
         return Err(GitError(format!(
             "{name:?} is not a valid branch name: nothing created"
@@ -507,11 +508,10 @@ pub fn merge(looking: &Looking, name: &str) -> Result<Merged, GitError> {
     names_only_the_branch(looking, &branch)?;
     let before = head(looking);
     let was_merging = merging(looking);
-    let output = as_typed(looking.root())
-        .env("GIT_MERGE_AUTOEDIT", "no")
-        .args(["merge", "--no-edit", "--", name])
-        .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+    let mut cmd = as_typed(looking.root());
+    cmd.env("GIT_MERGE_AUTOEDIT", "no")
+        .args(["merge", "--no-edit", "--", name]);
+    let output = cmd.output().map_err(|e| super::not_started(&cmd, &e))?;
     let refused = said("merge", &output);
     if let (Err(why), false, true) = (&refused, was_merging, merging(looking)) {
         return Ok(match conflicted(looking) {

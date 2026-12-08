@@ -8,7 +8,7 @@ use super::history::{self, Row as CommitRow};
 use super::parts::{self, Span};
 use super::worktrees::{change_columns, change_line};
 use super::{bold, style, Areas, Line, Rail};
-use crate::app::App;
+use crate::app::{App, View};
 use crate::branches::{Ahead, BranchesState, Pulls};
 use crate::gh::{Ci, PullRequest, State};
 use crate::git::branch::{short_sha, Branch, Remote, Unique, Upstream};
@@ -62,6 +62,17 @@ pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
         .error
         .as_ref()
         .map(|e| (crate::git::lead_for(e), e.clone(), t.del))
+}
+
+pub(super) fn failed_in_the_details(app: &App) -> Option<String> {
+    if app.page() != View::Branches || notice(app).is_some() {
+        return None;
+    }
+    let selected = app.branches.selected()?;
+    match app.branches.ahead.get(&selected.name) {
+        Some(Ahead::Failed(why)) => Some(why.clone()),
+        _ => None,
+    }
 }
 
 fn git_said(said: &str, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {

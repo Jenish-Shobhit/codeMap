@@ -112,6 +112,17 @@ impl Checkout {
 pub type Scratch<'a> = &'a dyn Fn(&RepoInfo) -> PathBuf;
 
 fn changes_in(folder: &Path, scratch: Scratch) -> Changes {
+    missing_if_gone_meanwhile(changes_read_in(folder, scratch), folder)
+}
+
+fn missing_if_gone_meanwhile(read: Changes, folder: &Path) -> Changes {
+    match read {
+        Changes::Unreadable(_) if !folder.is_dir() => Changes::Missing,
+        read => read,
+    }
+}
+
+fn changes_read_in(folder: &Path, scratch: Scratch) -> Changes {
     if !folder.is_dir() {
         return Changes::Missing;
     }
@@ -212,10 +223,24 @@ pub fn read(looking: &Looking, scratch: Scratch) -> Result<Vec<Checkout>, GitErr
             .collect(),
         last: last_commits(looking, &heads),
     };
-    Ok(listed
+    let checkouts: Vec<Checkout> = listed
         .into_iter()
         .map(|worktree| checkout(worktree, &known, scratch))
-        .collect())
+        .collect();
+    match lost_while_read(looking.root(), &checkouts) {
+        Some(lost) => Err(lost),
+        None => Ok(checkouts),
+    }
+}
+
+fn lost_while_read(root: &Path, checkouts: &[Checkout]) -> Option<GitError> {
+    if !root.is_dir() {
+        return Some(super::the_folder_is_gone(root));
+    }
+    checkouts
+        .iter()
+        .any(|own| own.path == root && own.is_missing())
+        .then(|| super::not_the_repository_opened(root))
 }
 
 #[cfg(test)]
@@ -317,5 +342,44 @@ mod tests {
             (None, "no commits")
         );
         assert!(unborn.is_missing());
+    }
+
+    #[test]
+    fn a_read_whose_own_folder_went_away_or_lost_its_repository_says_so_for_the_whole_page() {
+        let at = |path: &Path, changes: Changes| Checkout {
+            path: path.to_path_buf(),
+            head: None,
+            branch: Some("main".into()),
+            upstream: None,
+            locked: None,
+            prunable: None,
+            changes,
+            last: None,
+        };
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let elsewhere = root.join("codemap-a-worktree-that-is-not-there");
+        let read = Changes::Read(Uncommitted::default());
+        let other_missing = [at(&root, read.clone()), at(&elsewhere, Changes::Missing)];
+        assert_eq!(lost_while_read(&root, &other_missing), None);
+        let own_missing = [at(&root, Changes::Missing), at(&elsewhere, read)];
+        assert_eq!(
+            lost_while_read(&root, &own_missing),
+            Some(crate::git::not_the_repository_opened(&root))
+        );
+        assert_eq!(
+            lost_while_read(&elsewhere, &other_missing),
+            Some(crate::git::the_folder_is_gone(&elsewhere))
+        );
+    }
+
+    #[test]
+    fn a_worktree_whose_folder_went_while_it_was_read_is_missing_not_unreadable() {
+        let here = std::env::temp_dir();
+        let gone = here.join("codemap-a-worktree-folder-that-went-away");
+        let said = || Changes::Unreadable("fatal: Unable to read current working directory".into());
+        assert_eq!(missing_if_gone_meanwhile(said(), &gone), Changes::Missing);
+        assert_eq!(missing_if_gone_meanwhile(said(), &here), said());
+        let read = Changes::Read(Uncommitted::default());
+        assert_eq!(missing_if_gone_meanwhile(read.clone(), &gone), read);
     }
 }
