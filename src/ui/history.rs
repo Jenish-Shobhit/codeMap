@@ -865,7 +865,11 @@ mod tests {
         let whole = FileColumns::fit(&listed, 60, BESIDE);
         assert_eq!((whole.name, whole.counts, whole.bar), (26, 11, BAR_CELLS));
         let narrow = FileColumns::fit(&listed, 28, BESIDE);
-        assert_eq!((narrow.counts, narrow.bar), (11, 0), "the bar gives way first");
+        assert_eq!(
+            (narrow.counts, narrow.bar),
+            (11, 0),
+            "the bar gives way first"
+        );
         assert!(narrow.name > util::width("CHANGELOG.md"), "{narrow:?}");
         let long = files(&["CONTRIBUTING.md", "tests/no_comments.rs"]);
         let narrow = FileColumns::fit(&long, 28, BESIDE);

@@ -675,7 +675,10 @@ mod tests {
                 let cut = path_within(path, max);
                 assert!(width(&cut) <= max, "{path:?} in {max}: {cut:?}");
                 let starts_inside_a_name = cut.starts_with('…') && !cut.starts_with("…/");
-                assert!(max < 2 || !starts_inside_a_name, "{path:?} in {max}: {cut:?}");
+                assert!(
+                    max < 2 || !starts_inside_a_name,
+                    "{path:?} in {max}: {cut:?}"
+                );
             }
         }
         assert_eq!(shortest_whole_name("CHANGELOG.md"), "CHANGELOG.md");

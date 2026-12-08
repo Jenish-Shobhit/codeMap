@@ -507,7 +507,10 @@ mod tests {
         assert_eq!(name_and_hint("x", broken, 11).1, "not read");
         assert_eq!(name_and_hint("x", broken, 10).1, "");
         let said = "Deploy the app to the staging servers";
-        assert_eq!(name_and_hint("deploy", said, 30).1, "Deploy the app to the…");
+        assert_eq!(
+            name_and_hint("deploy", said, 30).1,
+            "Deploy the app to the…"
+        );
         assert_eq!(name_and_hint("deploy", said, 29).1, "Deploy the app to…");
         assert_eq!(name_and_hint("deploy", said, 15).1, "Deploy…");
         assert_eq!(name_and_hint("deploy", said, 14).1, "");

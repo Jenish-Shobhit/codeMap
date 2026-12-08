@@ -302,6 +302,7 @@ The top line of the preview says where you are on its right:
 | --- | --- |
 | `M` `A` `D` | modified, added, deleted |
 | `R` `C` `?` | renamed, copied, not tracked yet |
+| `U` | in conflict, as Status marks it |
 | `●` | a folder with changes inside |
 | `+` | in the preview, a line that was added |
 

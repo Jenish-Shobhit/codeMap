@@ -8,8 +8,8 @@ use super::parts::{self, Span};
 use super::{bold, put, style, Areas, Line, Rail};
 use crate::app::{App, Focus};
 use crate::git::conflict::{is_conflict_mark, InConflict};
-use crate::git::write::takes_hunks;
 use crate::git::tip::Track;
+use crate::git::write::takes_hunks;
 use crate::git::{FileDiff, FileStatus};
 use crate::scroll::Lines;
 use crate::status::{diff_rows, DiffRow, Group, StatusState};
@@ -1731,7 +1731,10 @@ mod tests {
         assert_eq!(counts_at(&state, 22), "2 staged");
         let mut state = with_conflicts(0, &["a.txt"], &["c.txt"]);
         state.unstaged[0].status = FileStatus::Untracked;
-        assert_eq!(counts_at(&state, 40), "1 staged · 1 not staged · 1 of them new");
+        assert_eq!(
+            counts_at(&state, 40),
+            "1 staged · 1 not staged · 1 of them new"
+        );
         assert_eq!(counts_at(&state, 32), "1 staged · 1 not staged · 1 new");
         assert_eq!(counts_at(&state, 25), "1 staged · 1 not staged");
     }
@@ -1775,10 +1778,16 @@ mod tests {
             for name in ["uu.txt", "name with space.txt", "日本語のファイル名.txt"] {
                 let shown = name_and_its_words(name, "deleted by them", 8, width).concat();
                 let room = width.saturating_sub(CONFLICT_LETTER.len());
-                assert!(util::width(&shown) <= room, "{name:?} at {width}: {shown:?}");
+                assert!(
+                    util::width(&shown) <= room,
+                    "{name:?} at {width}: {shown:?}"
+                );
                 let words_whole = shown.ends_with("deleted by them");
                 let without_words = !shown.contains("deleted") && !shown.contains("by them");
-                assert!(words_whole || without_words, "{name:?} at {width}: {shown:?}");
+                assert!(
+                    words_whole || without_words,
+                    "{name:?} at {width}: {shown:?}"
+                );
             }
         }
     }
