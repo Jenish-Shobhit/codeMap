@@ -137,6 +137,7 @@ const FILES: Sections = &[
         &[
             mark("M   A   D", "modified, added, deleted"),
             mark("R   C   ?", "renamed, copied, not tracked yet"),
+            mark("U", "in conflict, as Status marks it"),
             mark("●", "a folder with changes inside"),
             mark("+", "in the preview, a line that was added"),
             note("they count what the header names; s switches it"),

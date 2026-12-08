@@ -296,7 +296,6 @@ enum Said {
 enum Files {
     InFull,
     InConflict,
-    Conflict,
     Unsaid,
 }
 
@@ -305,7 +304,6 @@ fn files_said(in_conflict: usize, files: Files) -> Option<String> {
         (0, _) | (_, Files::Unsaid) => None,
         (n, Files::InFull) => Some(util::plural(n, "file in conflict", "files in conflict")),
         (n, Files::InConflict) => Some(format!("{n} in conflict")),
-        (n, Files::Conflict) => Some(format!("{n} conflict")),
     }
 }
 
@@ -330,9 +328,8 @@ pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec
         .map(|how| said(how, Files::InFull));
     let shorter = [
         said(Said::WithoutName, Files::InConflict),
-        said(Said::WithoutName, Files::Conflict),
-        said(Said::StepInShort, Files::Conflict),
-        said(Said::VerbAlone, Files::Conflict),
+        said(Said::StepInShort, Files::InConflict),
+        said(Said::VerbAlone, Files::InConflict),
         said(Said::StepInShort, Files::Unsaid),
     ];
     let last = match doing {
@@ -624,7 +621,6 @@ mod tests {
                 "merging other · 1 file in conflict",
                 "merging · 1 file in conflict",
                 "merging · 1 in conflict",
-                "merging · 1 conflict",
                 "merging"
             ]
         );
@@ -649,7 +645,7 @@ mod tests {
         );
         assert_eq!(
             under_way_longest_first(None, 3),
-            ["3 files in conflict", "3 in conflict", "3 conflict"]
+            ["3 files in conflict", "3 in conflict"]
         );
         assert!(under_way_longest_first(None, 0).is_empty());
         assert_eq!(under_way(None, 0), None);
@@ -674,13 +670,12 @@ mod tests {
         assert!(said.contains(&"rebasing fe…ch · 25 of 50 · 1 file in conflict".to_string()));
         assert!(!said.iter().any(|words| words.contains("rebasing f…h")));
         assert_eq!(
-            said[said.len() - 7..],
+            said[said.len() - 6..],
             [
                 "rebasing · 25 of 50 · 1 file in conflict",
                 "rebasing · 25 of 50 · 1 in conflict",
-                "rebasing · 25 of 50 · 1 conflict",
-                "rebasing 25/50 · 1 conflict",
-                "rebasing · 1 conflict",
+                "rebasing 25/50 · 1 in conflict",
+                "rebasing · 1 in conflict",
                 "rebasing 25/50",
                 "rebasing",
             ]
@@ -721,6 +716,13 @@ mod tests {
                 );
                 let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
                 assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
+                let count_without_its_words = |words: &&String| {
+                    words.contains(" conflict") && !words.contains(" in conflict")
+                };
+                assert!(
+                    !said.iter().any(|words| count_without_its_words(&words)),
+                    "{said:#?}"
+                );
             }
         }
         assert_eq!(
@@ -729,11 +731,11 @@ mod tests {
                     step: Some(Step { at: 1, of: 3 })
                 }),
                 1
-            )[2..],
+            )[1..],
             [
-                "applying patches · 1 of 3 · 1 conflict",
-                "applying patches 1/3 · 1 conflict",
-                "applying patches · 1 conflict",
+                "applying patches · 1 of 3 · 1 in conflict",
+                "applying patches 1/3 · 1 in conflict",
+                "applying patches · 1 in conflict",
                 "applying patches 1/3",
                 "applying patches",
             ]

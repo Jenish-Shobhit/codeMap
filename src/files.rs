@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use crate::app::{App, Focus, Location};
+use crate::app::{App, Focus, Location, Msg, View};
 use crate::binary::{self, Binary};
 use crate::contents::{self, Unread};
 use crate::git::{self, FileDiff, LineKind, Listed};
@@ -866,6 +866,7 @@ pub struct FilesState {
     pub loaded: bool,
     pub truncated: bool,
     pub placed: bool,
+    pub status_asked: bool,
     pub user_chose: bool,
     pub open: BTreeSet<String>,
     pub sel: usize,
@@ -955,7 +956,23 @@ impl App {
             .collect()
     }
 
+    fn read_the_status_for_the_marks(&mut self) {
+        if self.view != View::Files || self.files.status_asked {
+            return;
+        }
+        self.files.status_asked = true;
+        let Some(repo) = self.repo.clone().filter(|repo| !repo.bare) else {
+            return;
+        };
+        let scratch = self.store.shadow(&repo).dir;
+        self.spawn(move |tx| {
+            let status = git::status(&repo, &scratch).map_err(|e| e.0);
+            let _ = tx.send(Msg::Status(status));
+        });
+    }
+
     pub fn place_files(&mut self) {
+        self.read_the_status_for_the_marks();
         let waiting_for_diffs = self.repo.is_some() && !self.diffs_loaded;
         if self.files.placed || !self.files.loaded || waiting_for_diffs {
             return;

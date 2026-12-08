@@ -2795,7 +2795,6 @@ fn held_keys_change_nothing_in_the_real_popup(
 #[test]
 fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
     the_clock_set_to_the_real_time();
-    let world = keys_world();
     for (name, view) in [
         ("files, held keys", View::Files),
         ("status, held keys", View::Status),
@@ -2804,7 +2803,13 @@ fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
         ("branches, held keys", View::Branches),
         ("worktrees, held keys", View::Worktrees),
     ] {
-        held_keys_change_nothing_in_the_real_popup(name, view, nowhere, &world);
+        let a_world_no_popup_has_run_in = keys_world();
+        held_keys_change_nothing_in_the_real_popup(
+            name,
+            view,
+            nowhere,
+            &a_world_no_popup_has_run_in,
+        );
     }
     let custom = custom_keys_world();
     let name = "customisations, held keys";
@@ -3733,6 +3738,56 @@ fn the_real_popup_keeps_its_copy_of_the_index_while_open_and_removes_it_when_it_
     assert!(kept[0].starts_with("index.kept.") && kept[1].starts_with("index.source."));
     quits_with_q(p);
     assert_eq!(index_copies_under(state.path()), Vec::<String>::new());
+}
+
+fn a_merge_stopped_on_one_file_with_a_file_not_tracked() -> TempDir {
+    let repo = repo_with(&[("f.txt", "a\nb\nc\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    git(root, &["checkout", "-q", "-b", "other"]);
+    write(root, "f.txt", "a\nOTHER\nc\n");
+    git(root, &["commit", "-q", "-am", "other"]);
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "f.txt", "a\nMAIN\nc\n");
+    git(root, &["commit", "-q", "-am", "main"]);
+    let merge = git_output(root, &["merge", "-q", "other"]);
+    assert_eq!(merge.status.code(), Some(1));
+    write(root, "notes.txt", "not tracked\n");
+    repo
+}
+
+fn mark_after(screen: &str, name: &str) -> Option<char> {
+    screen
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix(&format!("{name} ")))
+        .and_then(|rest| rest.trim_start().chars().next())
+}
+
+#[test]
+fn the_real_popups_mark_a_conflict_u_and_say_why_space_waits_from_the_review_list() {
+    let repo = a_merge_stopped_on_one_file_with_a_file_not_tracked();
+    let root = repo.path();
+    let (p, _state) = popup_at(root, "files", 80, 24);
+    let deadline = std::time::Instant::now() + NEVER;
+    loop {
+        let screen = p.screen();
+        let marks = (
+            mark_after(&screen, "f.txt"),
+            mark_after(&screen, "notes.txt"),
+        );
+        if marks == (Some('U'), Some('?')) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{marks:?}\n{screen}");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    quits_with_q(p);
+
+    let (mut p, _state) = popup_at(root, "review", 80, 24);
+    wait_for_all(&p, &["U f.txt", "<<<<<<< HEAD"]);
+    p.send(b"\t");
+    press(&mut p, b" ", "f.txt is in conflict: resolve it first");
+    quits_with_q(p);
 }
 
 fn git_whose_status_read_waits_for(

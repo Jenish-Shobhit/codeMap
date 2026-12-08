@@ -77,6 +77,25 @@ fn note(buf: &mut Buffer, body: Rect, t: &Theme, text: &str) {
     );
 }
 
+const IN_CONFLICT: char = 'U';
+
+fn mark_of(app: &App, d: &FileDiff, t: &Theme) -> (char, Color) {
+    let same_path = |path: &str| path.trim_end_matches('/') == d.path.trim_end_matches('/');
+    let untracked = app
+        .status
+        .unstaged
+        .iter()
+        .any(|f| f.status == FileStatus::Untracked && same_path(&f.path));
+    let shown_as = match untracked {
+        true => FileStatus::Untracked,
+        false => d.status,
+    };
+    match app.status.conflict_of(&d.path) {
+        Some(_) => (IN_CONFLICT, t.conflict),
+        None => (shown_as.letter(), status_color(t, shown_as)),
+    }
+}
+
 pub(super) fn status_color(t: &Theme, status: FileStatus) -> Color {
     match status {
         FileStatus::Added | FileStatus::Untracked => t.add,
@@ -193,11 +212,9 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
     for (i, d) in changed.iter().take(listed).enumerate() {
         let counts = parts::counts(d.adds(), d.dels(), &t, t.body);
         let path = util::path_within(&inside(d), name_w.saturating_sub(1));
+        let (mark, mark_color) = mark_of(app, d, &t);
         Line::new()
-            .push(
-                format!("{} ", d.status.letter()),
-                style(status_color(&t, d.status), t.body),
-            )
+            .push(format!("{mark} "), style(mark_color, t.body))
             .push(util::pad(&path, name_w), style(t.text, t.body))
             .extend(parts::fill_to(counts, counts_w, style(t.text, t.body)))
             .extend(parts::bar(
@@ -289,15 +306,15 @@ fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Optio
         _ => format!("   {size}"),
     };
     let with_status = |line: Line<'static>| match app.file_diff(&preview.path) {
-        Some(d) => counts(
-            line.push(
-                format!("   {}", d.status.letter()),
-                style(status_color(&t, d.status), t.body),
-            ),
-            d,
-            &t,
-            t.body,
-        ),
+        Some(d) => {
+            let (mark, mark_color) = mark_of(app, d, &t);
+            counts(
+                line.push(format!("   {mark}"), style(mark_color, t.body)),
+                d,
+                &t,
+                t.body,
+            )
+        }
         None => line,
     };
     let width = usize::from(body.width);
@@ -666,7 +683,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App, rows: &[Row]) {
             }
         } else {
             match app.file_diff(&row.path) {
-                Some(d) => (d.status.letter(), status_color(&t, d.status)),
+                Some(d) => mark_of(app, d, &t),
                 None => (' ', t.muted),
             }
         };

@@ -217,7 +217,8 @@ file's first 20,000 lines within its first 4 MiB, noting when the rest is
 left out, and a new link as git would add it: the path it points at, with
 nothing read through it
 (`an_untracked_link_is_the_path_it_points_at_and_its_target_is_never_read`);
-blame refuses files over 1 MiB. Customisations reads Markdown and text up to 1 MiB, JSON or
+blame refuses files over 1 MiB. The Files popup reads the same status as
+Status, by the same rules, for its `?` and `U` marks. Customisations reads Markdown and text up to 1 MiB, JSON or
 TOML up to 16 MiB; walked Markdown also counts against 32 MiB per scope
 (repository and other files apart), then is listed by name and size. The text
 it shows of the selected file is read again when it is selected, by the same

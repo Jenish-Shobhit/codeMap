@@ -34,6 +34,7 @@
 │ marks                                                                │
 │  M   A   D        modified, added, deleted                           │
 │  R   C   ?        renamed, copied, not tracked yet                   │
+│  U                in conflict, as Status marks it                    │
 │  ●                a folder with changes inside                       │
 │  +                in the preview, a line that was added              │
 │                   they count what the header names; s switches it    │
