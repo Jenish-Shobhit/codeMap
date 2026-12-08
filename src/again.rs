@@ -38,6 +38,10 @@ impl Page {
     fn needs_a_working_folder(self) -> bool {
         matches!(self, Page::Status | Page::Review)
     }
+
+    fn reads_on_the_key_thread(self) -> bool {
+        matches!(self, Page::Status | Page::Review | Page::Branches)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -53,11 +57,23 @@ impl ReadAgain {
     pub fn answered(&mut self) -> bool {
         std::mem::take(&mut self.asked)
     }
+
+    fn is_out(&self) -> bool {
+        self.asked
+    }
 }
 
 impl App {
     pub fn reads_again_here(&self) -> bool {
         Page::of(self).is_some()
+    }
+
+    pub fn read_on_the_key_thread(&self) -> bool {
+        self.key_thread_read.is_out()
+    }
+
+    pub(crate) fn keys_typed_after_the_read(&mut self) {
+        self.key_thread_read.answered();
     }
 
     pub fn read_again(&mut self) -> bool {
@@ -70,8 +86,11 @@ impl App {
         if repo.bare && page.needs_a_working_folder() {
             return false;
         }
-        if self.asked_on(page).is_some_and(|asked| !asked.ask()) {
+        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| !asked.ask()) {
             return false;
+        }
+        if page.reads_on_the_key_thread() {
+            self.key_thread_read.ask();
         }
         if let Ok(repo) = git::discover(&self.root) {
             self.repo = Some(repo);
@@ -149,9 +168,22 @@ mod tests {
         let mut again = ReadAgain::default();
         assert!(!again.answered(), "nothing was asked");
         assert!(again.ask());
+        assert!(again.is_out());
         assert!(!again.ask(), "a second ask while the first is out");
         assert!(again.answered());
+        assert!(!again.is_out());
         assert!(!again.answered(), "answered once");
         assert!(again.ask());
+    }
+
+    #[test]
+    fn status_review_and_branches_read_on_the_key_thread_and_the_rest_elsewhere() {
+        let on_the_key_thread = [Page::Status, Page::Review, Page::Branches];
+        for page in on_the_key_thread {
+            assert!(page.reads_on_the_key_thread(), "{page:?}");
+        }
+        for page in [Page::History, Page::FileHistory, Page::Worktrees] {
+            assert!(!page.reads_on_the_key_thread(), "{page:?}");
+        }
     }
 }

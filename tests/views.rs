@@ -17851,3 +17851,57 @@ fn backspace_and_delete_take_the_last_whole_character_off_every_typed_line() {
     key(&mut review, KeyCode::Char('c'));
     backspace_and_delete_take_whole_characters_off_the_line(&mut review, "comment");
 }
+
+fn typed_during_the_read(app: &mut App, code: KeyCode) -> Action {
+    keys::handle_typed_during_a_read(app, KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+#[test]
+fn keys_typed_while_status_or_branches_read_act_after_it_but_r_reads_no_more() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let first = selected_status_path(&app);
+    assert!(!app.read_on_the_key_thread());
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert!(app.read_on_the_key_thread(), "it read on the key's thread");
+    let said = app.message.clone().expect("it says what it read");
+    write(p, "later.md", "written by the agent\n");
+
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('r')),
+        Action::None
+    );
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('j')),
+        Action::Redraw
+    );
+    assert_ne!(selected_status_path(&app), first, "j moved");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()), "{said}");
+    let t = text(&mut app);
+    assert!(!t.contains("later.md"), "one read\n{t}");
+    assert!(t.contains(&said), "{t}");
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("? later.md"), "an r typed after it reads\n{t}");
+
+    let rows = many_rows_repo();
+    let rows_state = TempDir::new("typed-during-a-branches-read");
+    let mut app = app_at(rows.path(), &rows_state, View::Branches);
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    let said = app.message.clone().expect("it says what it read");
+    git(rows.path(), &["branch", "a-new-branch"]);
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('r')),
+        Action::None
+    );
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert!(!text(&mut app).contains("a-new-branch"), "one read");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert!(text(&mut app).contains("a-new-branch"));
+
+    let mut history = app_at(rows.path(), &rows_state, View::History);
+    assert_eq!(key(&mut history, KeyCode::Char('r')), Action::Redraw);
+    assert!(!history.read_on_the_key_thread(), "history reads elsewhere");
+}

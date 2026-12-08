@@ -58,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   popup was open. The popup now keeps the copy of the index git brought up
   to date and uses it until the repository's own index changes, so only the
   first read is slow (#133).
+- `r` held on Status, Review or Branches read the page once for every press,
+  one read after another, and the popup answered nothing until all had run.
+  Now an `r` typed before the read is back does nothing there too, as on the
+  other pages, and the keys typed meanwhile still act once it is back
+  (#134).
 
 ## [0.3.0] - 2026-12-08
 

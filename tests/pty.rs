@@ -3777,7 +3777,11 @@ fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_move
     git(root, &["branch", "other"]);
     git(root, &["branch", "side"]);
     for name in ["one", "three", "two"] {
-        write(root, &format!("{name}.txt"), &format!("{name}\n{name} changed\n"));
+        write(
+            root,
+            &format!("{name}.txt"),
+            &format!("{name}\n{name} changed\n"),
+        );
     }
     let stubs = TempDir::new("pty-held-r-git");
     let gate = stubs.path().join("open");
@@ -3792,10 +3796,8 @@ fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_move
     wait_for_all(&p, &["read 3 files again", "three changed"]);
 
     press(&mut p, b"4", "local · 3");
-    let screen = wait_for_all(&p, &["main is the default branch"]);
-    println!("{screen}");
-    held_r_reads_once(&mut p, &gate, &asked, "other ");
-    let screen = wait_for_all(&p, &["read 3 branches again"]);
-    println!("{screen}");
+    wait_for_all(&p, &["main is the default branch"]);
+    held_r_reads_once(&mut p, &gate, &asked, "no commits that main does not have");
+    wait_for_all(&p, &["read 3 branches again", "against main"]);
     quits_with_q(p);
 }

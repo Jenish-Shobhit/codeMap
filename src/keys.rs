@@ -134,6 +134,20 @@ pub fn caught_up(app: &mut App) -> bool {
 }
 
 pub fn handle(app: &mut App, key: KeyEvent) -> Action {
+    app.keys_typed_after_the_read();
+    handled(app, key)
+}
+
+pub fn handle_typed_during_a_read(app: &mut App, key: KeyEvent) -> Action {
+    let said_by_the_read = app.message.take();
+    let done = handled(app, key);
+    if app.message.is_none() {
+        app.message = said_by_the_read;
+    }
+    done
+}
+
+fn handled(app: &mut App, key: KeyEvent) -> Action {
     let done = handle_now(app, key);
     app.held.forget_unless_at(&place(app));
     done
