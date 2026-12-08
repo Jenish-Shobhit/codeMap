@@ -66,9 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `r` after the repository's folder was removed said
   `git: git: No such file or directory`, as if git were missing, and History
   kept its old commits under a title that counted them. Every page now says
-  `codeMap could not run git: the folder is gone` and the folder, History
-  and a file's history drop the commits they can no longer read, and only
-  what git itself said starts with `git:` (#134).
+  `codeMap could not run git: the folder is gone` and names the folder.
+  History and a file's history drop the commits they can no longer read.
+  Only what git itself said starts with `git:` (#134).
 
 ## [0.3.0] - 2026-12-08
 
