@@ -17905,3 +17905,81 @@ fn keys_typed_while_status_or_branches_read_act_after_it_but_r_reads_no_more() {
     assert_eq!(key(&mut history, KeyCode::Char('r')), Action::Redraw);
     assert!(!history.read_on_the_key_thread(), "history reads elsewhere");
 }
+
+const FOLDER_GONE: &str = "codeMap could not run git: the folder is gone";
+
+#[test]
+fn r_after_the_folder_is_gone_says_so_in_one_plain_line_on_every_page() {
+    for (view, old) in [
+        (View::Status, "f1.txt"),
+        (View::Changes, "f1.txt"),
+        (View::History, "change 8"),
+        (View::Branches, "branch-1"),
+        (View::Worktrees, "f1.txt"),
+    ] {
+        let parent = TempDir::new("folder-gone");
+        let repo = many_rows_repo();
+        let root = parent.path().join("r");
+        std::fs::rename(repo.path(), &root).unwrap();
+        let state = TempDir::new("folder-gone-state");
+        let mut app = app_at(&root, &state, view);
+        assert!(text(&mut app).contains(old), "{view:?}");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        key(&mut app, KeyCode::Char('r'));
+        let t = text(&mut app);
+        assert!(t.contains(FOLDER_GONE), "{view:?}\n{t}");
+        for doubled in ["git: git:", "git: codeMap", "os error"] {
+            assert!(!t.contains(doubled), "{view:?}: {doubled}\n{t}");
+        }
+        assert!(!t.contains(old), "{view:?}: an old row {old}\n{t}");
+        assert!(!t.contains("reading"), "{view:?}\n{t}");
+    }
+}
+
+#[test]
+fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
+    let repo = many_rows_repo();
+    let state = TempDir::new("history-read-again-fails");
+    let mut app = app_at(repo.path(), &state, View::History);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Enter]);
+    assert!(app.commit_is_open());
+    let said = format!("{FOLDER_GONE} · /work/gone/r");
+    let reach = app.history.reach;
+    app.apply(Msg::History {
+        reach,
+        commits: Err(said.clone()),
+        total: 0,
+        branches: 0,
+        worktrees: 0,
+    });
+    assert!(
+        !app.commit_is_open(),
+        "the open commit is gone with its list"
+    );
+    let t = text(&mut app);
+    assert!(t.contains(&said), "{t}");
+    assert!(t.contains("history · all branches"), "{t}");
+    for wrong in [
+        "git: ",
+        "change 7",
+        "0 commits",
+        "0 branches",
+        "no commits yet",
+        "reading files…",
+    ] {
+        assert!(!t.contains(wrong), "{wrong}\n{t}");
+    }
+    snapshot("history_read_again_fails", &t);
+    for (w, h) in [(80, 24), (60, 12), (40, 8)] {
+        let small = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(small.contains("codeMap could"), "{w}x{h}\n{small}");
+        for row in small.lines() {
+            assert!(codemap::util::width(row) <= w as usize, "{w}x{h}: {row:?}");
+        }
+    }
+
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.commit_is_open(), "nothing to open");
+}

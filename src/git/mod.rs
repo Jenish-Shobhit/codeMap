@@ -1282,6 +1282,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn git_that_cannot_start_says_so_once_in_codemaps_own_words() {
+        let scratch = Scratch::new("gone");
+        let gone = scratch.0.join("r\u{202e}x");
+        let said = run(&gone, &["status"]).unwrap_err();
+        let shown = crate::util::shown_name(&gone.to_string_lossy());
+        assert!(shown.ends_with("/r·x"), "{shown}");
+        assert_eq!(
+            said.0,
+            format!("codeMap could not run git: the folder is gone · {shown}")
+        );
+        assert_eq!(lead_for(&said.0), "");
+
+        let mut nowhere = git_cmd(&scratch.0);
+        nowhere.env("PATH", scratch.0.join("no-programs-here"));
+        let said = run_cmd(nowhere).unwrap_err();
+        assert!(said.0.starts_with("codeMap could not run git: "), "{said}");
+        assert!(!said.0.contains("the folder is gone"), "{said}");
+        assert_eq!(lead_for(&said.0), "");
+    }
+
     struct Scratch(PathBuf);
 
     impl Scratch {
