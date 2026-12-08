@@ -127,5 +127,14 @@ the terminal to mark pasted text; marked text goes into the commit box, the
 branch name, the search or the comment being typed, answers no to a
 question, or goes nowhere, and is never read as key presses.
 
+Every key acts on what is on screen. A question is answered only by a key
+typed after it was shown, an `enter` typed before the commit box or a name
+box was shown commits or creates nothing, and while `r` reads Status, Review
+or Branches again only the keys that move, `?`, `q`, `esc` and `ctrl c` act
+on what was typed meanwhile. A popup reads and writes only the repository it
+opened on: git looks for it in the popup's folder and never above, and if the
+folder stops being that repository every Git page says so, shows none of its
+rows and no key writes.
+
 Reviewed marks and unsent comments are stored next to the checkpoints. Delete
 the state directory to forget them.

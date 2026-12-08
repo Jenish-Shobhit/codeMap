@@ -86,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `r` held on Status, Review or Branches read the page once for every press,
   one read after another, and the popup answered nothing until all had run.
   Now an `r` typed before the read is back does nothing there too, as on the
-  other pages, and the keys typed meanwhile still act once it is back
+  other pages, and the moving keys typed meanwhile act once it is back
   (#134).
 - `r` after the repository's folder was removed said
   `git: git: No such file or directory`, as if git were missing, and History
@@ -102,6 +102,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`M …GELOG.md`). A fact in a Customisations entry, such as its sections,
   now gives way a whole part or a whole word at a time, and ends with `…`
   to say there is more.
+- A key acts only on a page or a question that is on screen. While `r` reads
+  Status, Review or Branches again, the moving keys typed meanwhile act in
+  order, `?`, `q`, `esc` and `ctrl c` act as always, and any other key or
+  paste does nothing; the last row says so once, as in
+  `x typed before the page was read again · nothing done`. A question is
+  answered only by a key typed after it is shown, and an `enter` typed before
+  the commit box or a name box is shown commits, creates or saves nothing.
+- A popup acts only on the repository it opened on. git looks for it in the
+  popup's folder and never above, and when the folder is no longer that
+  repository, as when its `.git` is removed or points at another repository,
+  every Git page says `codeMap could not run git: the folder is no longer the
+  repository that was opened` and names the folder, shows none of the rows it
+  read, and no key writes until `r` finds the same repository there again.
 
 ## [0.3.0] - 2026-12-08
 

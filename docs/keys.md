@@ -226,6 +226,12 @@ and act in order once it has been read. Other keys are not kept: a key that
 opens, copies, writes or switches does nothing until the list is shown, so it
 never acts on a row you have not seen.
 
+The same holds while `r` reads Status, Review or Branches again. The keys
+above, typed before the page is back, act in order on the page as it was read
+again; `?`, `q`, `esc` and `ctrl c` do what they always do; any other key, and
+any pasted text, does nothing. The last row says so once, for example
+`x typed before the page was read again · nothing done`.
+
 ### On the selected file
 
 These work on the selected file in Files, Customisations, Status and Review,
@@ -510,6 +516,15 @@ on the last row.
 A question goes ahead only on a plain `y`; any other key, and any pasted text,
 answers no. In a small popup the answer line may read `y deletes · other keys
 keep`, or take two rows; it means the same.
+
+Only a key typed after the question is on screen answers it. Keys typed
+before it was shown, such as a `y` typed right after `x`, are dropped and the
+question waits; the last row says `y typed before the question was shown ·
+nothing done`. In the commit box and when you name a branch or write a review
+comment, what you typed before the box was shown goes into it, but an `enter`
+typed before then, and every key after that `enter`, is dropped: nothing is
+committed, created or saved until you press `enter` in the box, and the last
+row says `enter typed before the box was shown · nothing done`.
 
 ## The editor, the browser and copying
 

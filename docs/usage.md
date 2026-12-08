@@ -666,7 +666,9 @@ branch and says they would become unreachable. The current branch, and a
 branch checked out in another worktree, are never deleted.
 
 Every question goes ahead only on a plain `y`. Any other key, and any pasted
-text, keeps things as they are.
+text, keeps things as they are. Only a key typed after the question is on
+screen answers it; a `y` typed before it was shown is dropped and the question
+waits.
 
 Pull requests come from your own [`gh`](https://cli.github.com): the first
 time the tab is shown codeMap runs `gh pr list` in the repository, in the
