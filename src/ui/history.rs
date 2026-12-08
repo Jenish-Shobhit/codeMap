@@ -41,10 +41,6 @@ pub fn file_summary(app: &App) -> Option<String> {
     Some(line)
 }
 
-fn said_by_a_read(e: &str) -> String {
-    format!("{}{e}", crate::git::lead_for(e))
-}
-
 fn history_read(app: &App) -> bool {
     app.history_loaded && app.history.error.is_none()
 }
@@ -691,9 +687,6 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
     r.section(&format!("history of {}", parts::shown_name(&file.path)));
-    if let Some(e) = &file.log.error {
-        r.line(Line::new().push(said_by_a_read(e), style(t.del, t.rail)));
-    }
     for (i, c) in file
         .log
         .commits
@@ -767,17 +760,13 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let t = app.theme;
     let now = util::now_unix();
     let title = history_title(app, area.width.saturating_sub(1).into());
-    let errors = usize::from(app.history.error.is_some());
-    let rows = (area.height as usize).saturating_sub(1 + errors).max(1);
+    let rows = (area.height as usize).saturating_sub(1).max(1);
     let history = &mut app.history;
     history.scroll = keep_in_view(history.sel, history.scroll, rows);
     let history = &*history;
     let width = area.width.saturating_sub(1) as usize;
     let mut r = Rail::new(buf, area, t);
     r.section(&title);
-    if let Some(e) = &history.error {
-        r.line(Line::new().push(said_by_a_read(e), style(t.del, t.rail)));
-    }
     let end = (history.scroll + rows).min(history.commits.len().min(history.rows.len()));
     let shown = history.scroll.min(end)..end;
     let widest = history.rows[shown.clone()]

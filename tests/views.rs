@@ -17976,7 +17976,7 @@ fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
         "the open commit is gone with its list"
     );
     let t = text(&mut app);
-    assert!(t.contains(&said), "{t}");
+    assert_eq!(t.matches(&said).count(), 1, "said once\n{t}");
     assert!(t.contains("history · all branches"), "{t}");
     for wrong in [
         "git: codeMap",
