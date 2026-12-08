@@ -259,14 +259,22 @@ fn only_this_process_keeps_a_copy(scratch: &Path) {
     assert_eq!(mode & 0o777, 0o700, "only you can open the folder");
     let ours = std::process::id();
     let kept = names(&folder);
-    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept.len(), 3, "{kept:?}");
     let serial = kept[0].rsplit('.').next().unwrap();
     assert_eq!(
         kept,
         [
             format!("index.kept.{ours}.{serial}"),
-            format!("index.source.{ours}.{serial}")
+            format!("index.source.{ours}.{serial}"),
+            format!("objects.{ours}")
         ]
+    );
+    let objects = std::fs::symlink_metadata(folder.join(format!("objects.{ours}"))).unwrap();
+    assert!(objects.is_dir());
+    assert_eq!(
+        objects.permissions().mode() & 0o777,
+        0o700,
+        "only you can open the folder of objects a read writes"
     );
 }
 
@@ -375,6 +383,8 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
     let its_lock = format!("index.kept.{ended_id}.4.lock");
     let being_read = format!("index.head.{}.999999", std::process::id());
     let copies = scratch.join("index-copies");
+    let its_objects = copies.join(format!("objects.{ended_id}"));
+    write(&its_objects, "ab/cdef", "an object it wrote\n");
     for folder in [&scratch, &copies] {
         for name in [
             left_behind.as_str(),
@@ -396,10 +406,12 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
             .map(|file| file.file_name().to_string_lossy().into_owned())
             .filter(|name| !name.starts_with(&format!("index.kept.{}.", std::process::id())))
             .filter(|name| !name.starts_with(&format!("index.source.{}.", std::process::id())))
+            .filter(|name| *name != format!("objects.{}", std::process::id()))
             .collect();
         names.sort();
         names
     };
+    assert!(!its_objects.exists(), "{}", its_objects.display());
     assert_eq!(
         names(&scratch),
         [
@@ -1734,5 +1746,347 @@ fn an_edit_that_keeps_the_size_and_the_time_is_seen_whatever_the_stat_settings()
     assert_eq!(
         status_lines(&reader.reads_as_git_does()),
         ["unstaged M a.txt"]
+    );
+}
+
+fn as_it_stands(folder: &Path) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(here) = folders.pop() {
+        for entry in std::fs::read_dir(&here).unwrap().flatten() {
+            let about = std::fs::symlink_metadata(entry.path()).unwrap();
+            let rel = entry
+                .path()
+                .strip_prefix(folder)
+                .unwrap()
+                .display()
+                .to_string();
+            let time = format!("{}.{:09}", about.mtime(), about.mtime_nsec());
+            match about.is_dir() {
+                true => {
+                    folders.push(entry.path());
+                    found.push(format!("{rel}/ {time}"));
+                }
+                false => found.push(format!("{rel} {} {time}", about.size())),
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+const SHARED_INDEX: &str = "sharedindex.";
+
+fn without_the_time_git_gives_a_shared_index(listing: Vec<String>) -> Vec<String> {
+    listing
+        .into_iter()
+        .map(|entry| match entry.starts_with(SHARED_INDEX) {
+            true => entry.rsplit_once(' ').unwrap().0.to_string(),
+            false => entry,
+        })
+        .collect()
+}
+
+impl Reader {
+    fn every_read_through_a_copy(&self, blamed: &str) {
+        self.status();
+        git::diff_head(&self.info, &self.scratch).unwrap();
+        let blame = git::blame::blame(&self.info, &self.scratch, blamed, None).unwrap();
+        assert!(
+            matches!(blame, git::blame::BlameRead::Lines(_)),
+            "{blamed}: {blame:?}"
+        );
+        let store = Store::new(self._state.path());
+        let checkouts = git::worktree::read(&self.info.root, &|info| store.shadow(info).dir);
+        assert!(!checkouts.unwrap().is_empty());
+    }
+
+    fn objects_kept_aside(&self) -> Vec<String> {
+        let folder = self
+            .scratch
+            .join("index-copies")
+            .join(format!("objects.{}", std::process::id()));
+        files_under(&folder)
+            .into_iter()
+            .map(|(rel, ..)| rel)
+            .collect()
+    }
+}
+
+fn reads_keep_the_git_folder_as_it_was(repo: &Path, blamed: &str) -> Reader {
+    let git_folder = repo.join(".git");
+    let before = without_the_time_git_gives_a_shared_index(as_it_stands(&git_folder));
+    let reader = Reader::of(repo);
+    for _ in 0..2 {
+        reader.every_read_through_a_copy(blamed);
+        let after = without_the_time_git_gives_a_shared_index(as_it_stands(&git_folder));
+        let gone: Vec<&String> = before.iter().filter(|e| !after.contains(e)).collect();
+        let new: Vec<&String> = after.iter().filter(|e| !before.contains(e)).collect();
+        assert!(
+            gone.is_empty() && new.is_empty(),
+            "the reads changed the git folder\nbefore: {gone:#?}\nafter: {new:#?}"
+        );
+    }
+    reader
+}
+
+fn with_a_sparse_index(repo: &Path, cone: &str) -> bool {
+    commits_as_test(repo);
+    let made = git_output(
+        repo,
+        &["sparse-checkout", "init", "--cone", "--sparse-index"],
+    );
+    if !made.status.success() {
+        eprintln!(
+            "skipped: this git cannot make a sparse index: {}",
+            String::from_utf8_lossy(&made.stderr).trim()
+        );
+        return false;
+    }
+    git(repo, &["sparse-checkout", "set", cone]);
+    let listed = git_output(repo, &["ls-files", "--sparse"]);
+    let sparse = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .any(|path| path.ends_with('/'));
+    if !sparse {
+        eprintln!("skipped: this git did not make the index sparse");
+    }
+    sparse
+}
+
+fn a_tree_to_make_sparse() -> TempDir {
+    let repo = repo_with(&[
+        ("in/a.txt", "line one\nline two\n"),
+        ("in/deeper/b.txt", "b\n"),
+        ("out/c.txt", "c\n"),
+        ("out/deeper/d.txt", "d\n"),
+        ("top.txt", "t\n"),
+    ]);
+    write(repo.path(), "in/a.txt", "line one\nline two\nline three\n");
+    git(repo.path(), &["commit", "-q", "-am", "second"]);
+    repo
+}
+
+#[test]
+fn reads_through_a_copy_keep_an_ordinary_git_folder_as_it_was() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    write(p, "a.txt", "a staged\n");
+    git(p, &["add", "a.txt"]);
+    index_times_out_of_date(p);
+    let reader = reads_keep_the_git_folder_as_it_was(p, "b.txt");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M a.txt", "unstaged M c.txt", "untracked new.txt"]
+    );
+    assert_eq!(reader.objects_kept_aside(), none());
+}
+
+#[test]
+fn reads_through_a_copy_keep_the_git_folder_of_a_split_index_as_it_was() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    git(p, &["update-index", "--split-index"]);
+    write(p, "a.txt", "a staged\n");
+    git(p, &["add", "a.txt"]);
+    index_times_out_of_date(p);
+    let reader = reads_keep_the_git_folder_as_it_was(p, "b.txt");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M a.txt", "unstaged M c.txt", "untracked new.txt"]
+    );
+    assert_eq!(reader.kept_copies(), none());
+}
+
+#[test]
+fn reads_through_a_copy_keep_the_git_folder_of_a_sparse_index_as_it_was() {
+    let repo = a_tree_to_make_sparse();
+    let p = repo.path();
+    if !with_a_sparse_index(p, "in") {
+        return;
+    }
+    index_times_out_of_date(p);
+    let reader = reads_keep_the_git_folder_as_it_was(p, "in/a.txt");
+    assert_eq!(status_lines(&reader.reads_as_git_does()), none());
+    assert_eq!(reader.kept_copies().len(), 1, "{:?}", reader.copies());
+
+    write(p, "in/a.txt", "line one\nline two\nline three\nline four\n");
+    git(p, &["add", "in/a.txt"]);
+    write(p, "in/deeper/b.txt", "b changed\n");
+    write(p, "in/new.txt", "new\n");
+    index_times_out_of_date(p);
+    let reader = reads_keep_the_git_folder_as_it_was(p, "in/a.txt");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        [
+            "staged M in/a.txt",
+            "unstaged M in/deeper/b.txt",
+            "untracked in/new.txt"
+        ]
+    );
+    assert_eq!(reader.kept_copies().len(), 1, "{:?}", reader.copies());
+}
+
+#[test]
+fn reads_through_a_copy_keep_the_git_folder_as_it_was_with_a_change_staged_outside_the_cone() {
+    let repo = a_tree_to_make_sparse();
+    let p = repo.path();
+    if !with_a_sparse_index(p, "in") {
+        return;
+    }
+    let blob = git_command(p, &["hash-object", "-w", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut hashing| {
+            use std::io::Write;
+            hashing
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"d staged outside the cone\n")?;
+            hashing.wait_with_output()
+        })
+        .unwrap();
+    let blob = String::from_utf8_lossy(&blob.stdout).trim().to_string();
+    let staged = format!("100644,{blob},out/deeper/d.txt");
+    git(p, &["update-index", "--cacheinfo", &staged]);
+    git(p, &["update-index", "--skip-worktree", "out/deeper/d.txt"]);
+    index_times_out_of_date(p);
+    let reader = reads_keep_the_git_folder_as_it_was(p, "in/a.txt");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M out/deeper/d.txt"]
+    );
+}
+
+#[test]
+fn a_file_present_outside_the_cone_adds_nothing_to_the_git_folder_and_reads_as_git_does() {
+    let repo = a_tree_to_make_sparse();
+    let p = repo.path();
+    if !with_a_sparse_index(p, "in") {
+        return;
+    }
+    write(p, "in/a.txt", "line one\nline two\nline three\nline four\n");
+    git(p, &["add", "in/a.txt"]);
+    write(p, "out/deeper/d.txt", "d present outside the cone\n");
+    index_times_out_of_date(p);
+    let git_folder = names_and_bytes(&p.join(".git"));
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        reader.every_read_through_a_copy("in/a.txt");
+        assert_eq!(names_and_bytes(&p.join(".git")), git_folder);
+    }
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M in/a.txt", "unstaged M out/deeper/d.txt"]
+    );
+}
+
+#[test]
+fn an_index_no_longer_split_keeps_its_copy_beside_a_shared_index_left_behind() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    git(p, &["update-index", "--split-index"]);
+    git(p, &["update-index", "--no-split-index"]);
+    let left_behind = std::fs::read_dir(p.join(".git"))
+        .unwrap()
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(SHARED_INDEX)
+        });
+    if !left_behind {
+        write(
+            p,
+            &format!(".git/{SHARED_INDEX}{}", "0".repeat(40)),
+            "left\n",
+        );
+    }
+    index_times_out_of_date(p);
+    let git_folder = names_and_bytes(&p.join(".git"));
+    let reader = Reader::of(p);
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        assert_eq!(
+            status_lines(&reader.reads_as_git_does()),
+            ["unstaged M c.txt", "untracked new.txt"]
+        );
+        kept.push(reader.kept_copies());
+    }
+    assert_eq!(kept[0].len(), 1, "{:?}", reader.copies());
+    assert!(kept.iter().all(|copies| *copies == kept[0]), "{kept:?}");
+    assert_eq!(names_and_bytes(&p.join(".git")), git_folder);
+}
+
+#[test]
+fn a_clone_that_borrows_objects_and_a_shallow_clone_read_as_git_does() {
+    let source = repo_with(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    commit_file(source.path(), "a.txt", "a twice\n", "second");
+    let parent = TempDir::new("borrowing");
+    let borrowing = parent.path().join("borrowing");
+    let shallow = parent.path().join("shallow");
+    let from = source.path().display().to_string();
+    let url = format!("file://{from}");
+    git(
+        parent.path(),
+        &[
+            "clone",
+            "-q",
+            "--shared",
+            &from,
+            &borrowing.display().to_string(),
+        ],
+    );
+    git(
+        parent.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &url,
+            &shallow.display().to_string(),
+        ],
+    );
+    assert!(borrowing.join(".git/objects/info/alternates").is_file());
+    assert!(shallow.join(".git/shallow").is_file());
+    for clone in [&borrowing, &shallow] {
+        write(clone, "a.txt", "a changed\n");
+        write(clone, "b.txt", "b staged\n");
+        git(clone, &["add", "b.txt"]);
+        index_times_out_of_date(clone);
+        let reader = reads_keep_the_git_folder_as_it_was(clone, "a.txt");
+        assert_eq!(
+            status_lines(&reader.reads_as_git_does()),
+            ["staged M b.txt", "unstaged M a.txt"],
+            "{}",
+            clone.display()
+        );
+    }
+}
+
+#[test]
+fn a_repository_whose_path_holds_a_colon_reads_as_git_does() {
+    let holder = TempDir::new("colon");
+    let p = holder.path().join("one:two");
+    std::fs::create_dir_all(&p).unwrap();
+    git(&p, &["init", "-q"]);
+    for (rel, text) in [("a.txt", "a\n"), ("b.txt", "b\n"), (".gitmodules", "")] {
+        write(&p, rel, text);
+    }
+    git(&p, &["add", "-A"]);
+    git(&p, &["commit", "-q", "-m", "initial"]);
+    write(&p, "a.txt", "a changed\n");
+    git(&p, &["add", "a.txt"]);
+    write(&p, "b.txt", "b changed\n");
+    index_times_out_of_date(&p);
+    let reader = reads_keep_the_git_folder_as_it_was(&p, "b.txt");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M a.txt", "unstaged M b.txt"]
     );
 }

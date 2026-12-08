@@ -3890,6 +3890,59 @@ fn r_after_the_real_folder_is_gone_says_so_once_and_history_keeps_no_old_commit(
     quits_with_q(p);
 }
 
+fn made_by_a_popup_under(state: &std::path::Path) -> Vec<String> {
+    let mut found = index_copies_under(state);
+    let mut folders = vec![state.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !entry.file_type().unwrap().is_dir() || name == "shadow.git" {
+                continue;
+            }
+            if name.starts_with("objects.") {
+                found.push(format!("{name}/"));
+            }
+            folders.push(entry.path());
+        }
+    }
+    found
+}
+
+#[test]
+fn the_real_popup_closed_while_a_read_still_runs_leaves_no_copy_of_the_index() {
+    for (key, named) in [(b"q", "q"), (b"\x03", "ctrl c")] {
+        let repo = repo_with(&[("app.py", "x = 1\n"), ("lib.py", "y = 1\n")]);
+        let root = repo.path();
+        write(root, "app.py", "x = 2\n");
+        let stubs = TempDir::new("pty-closed-mid-read-git");
+        let gate = stubs.path().join("open");
+        let asked = stubs.path().join("asked");
+        git_whose_status_read_waits_for(&gate, &asked, stubs.path());
+        let state = TempDir::new("pty-closed-mid-read-state");
+        let mut p = status_page_with_git(root, &stubs, &state);
+        asked_until(&asked, 1);
+        let while_reading = made_by_a_popup_under(state.path());
+        assert!(
+            while_reading
+                .iter()
+                .any(|name| name.starts_with("index.kept."))
+                && while_reading
+                    .iter()
+                    .any(|name| name.starts_with("index.source."))
+                && while_reading
+                    .iter()
+                    .any(|name| name.starts_with("objects.")),
+            "{named}: {while_reading:?}"
+        );
+        p.send(key);
+        let ended = p.wait_exit(NEVER);
+        assert!(ended.is_some(), "{named} closes the popup");
+        let left = made_by_a_popup_under(state.path());
+        std::fs::write(&gate, "").unwrap();
+        assert_eq!(left, Vec::<String>::new(), "{named} left them behind");
+    }
+}
+
 const NOT_TAKEN_WHILE_IT_READ: &str = "typed before the page was read again · nothing done";
 const Y_BEFORE_THE_QUESTION: &str = "y typed before the question was shown · nothing done";
 const NO_LONGER_ITS_REPOSITORY: &str = "the folder is no longer the repository that was opened";

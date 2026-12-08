@@ -713,7 +713,7 @@ pub fn untouched(worktrees: &Worktrees) -> impl PartialEq + std::fmt::Debug {
 }
 
 pub fn index_copies_left_after_closing(state: &Path) -> Vec<String> {
-    codemap::git::forget_kept_index_copies();
+    codemap::git::remove_this_popups_index_copies_under(state);
     let Ok(folders) = std::fs::read_dir(state.join("repos")) else {
         return Vec::new();
     };

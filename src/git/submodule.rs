@@ -38,6 +38,21 @@ pub struct Entry {
     pub inside: Submodule,
 }
 
+pub const GITMODULES: &str = ".gitmodules";
+
+const MERGED: &str = "0";
+
+pub fn staged_blob(listed: &[u8], wanted: &str) -> Option<String> {
+    listed.split(|b| *b == 0).find_map(|record| {
+        let record = std::str::from_utf8(record).ok()?;
+        let (about, path) = record.split_once('\t')?;
+        let mut words = about.split(' ');
+        let (_mode, object, stage) = (words.next()?, words.next()?, words.next()?);
+        let one_entry = words.next().is_none() && path == wanted && stage == MERGED;
+        (one_entry && super::graph::is_object_id(object)).then(|| object.to_string())
+    })
+}
+
 const PATH_KEY_END: &str = ".path";
 
 pub fn paths_listed(out: &[u8]) -> Vec<String> {
@@ -169,6 +184,31 @@ mod tests {
                 ("moved", false, "submodule".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn the_blob_of_gitmodules_is_its_merged_entry_in_the_index() {
+        let other = "0123456789012345678901234567890123456789";
+        let listed = format!(
+            "100644 {other} 1\t.gitmodules\0100644 {other} 0\tsub/.gitmodules\0\
+             100644 {other} 0\t.gitmodules.old\0100644 nothex 0\t.gitmodules\0\
+             100644 {other} 0 extra\t.gitmodules\0100644 {SHA} 0\t.gitmodules\0"
+        );
+        assert_eq!(
+            staged_blob(listed.as_bytes(), GITMODULES).as_deref(),
+            Some(SHA)
+        );
+        let conflicted = format!("100644 {SHA} 2\t.gitmodules\0100644 {other} 3\t.gitmodules\0");
+        assert_eq!(staged_blob(conflicted.as_bytes(), GITMODULES), None);
+        assert_eq!(staged_blob(b"", GITMODULES), None);
+        let long = "a".repeat(64);
+        let sha256 = format!("100644 {long} 0\t.gitmodules\0");
+        assert_eq!(
+            staged_blob(sha256.as_bytes(), GITMODULES),
+            Some(long.clone())
+        );
+        let bytes_after = [sha256.as_bytes(), b"\xff\0"].concat();
+        assert_eq!(staged_blob(&bytes_after, GITMODULES), Some(long));
     }
 
     #[test]
