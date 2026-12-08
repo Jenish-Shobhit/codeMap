@@ -62,7 +62,7 @@ pub struct TypedAhead {
 }
 
 impl TypedAhead {
-    pub fn next(&mut self) -> Option<Typed> {
+    pub fn take_next(&mut self) -> Option<Typed> {
         self.waiting.pop_front()
     }
 

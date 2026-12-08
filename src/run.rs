@@ -91,7 +91,7 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
             terminal.draw(|f| crate::ui::render(f, &mut app))?;
             dirty = false;
         }
-        let typed = match ahead.next() {
+        let typed = match ahead.take_next() {
             Some(typed) => typed,
             None if event::poll(Duration::from_millis(30))? => Typed::now(event::read()?),
             None => continue,

@@ -18758,7 +18758,7 @@ fn said_once_the_kept_keys_are_taken(
 }
 
 fn kept_for_the_box(ahead: &mut codemap::ahead::TypedAhead) -> Vec<KeyCode> {
-    std::iter::from_fn(|| ahead.next())
+    std::iter::from_fn(|| ahead.take_next())
         .map(|typed| {
             assert!(!typed.during_a_read);
             match typed.event {
