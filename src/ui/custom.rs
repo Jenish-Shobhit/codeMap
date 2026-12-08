@@ -14,7 +14,6 @@ const RAIL_SHARE: usize = 38;
 const RAIL_MARGINS: usize = 2;
 const INDENT: &str = "  ";
 const GAP: usize = 2;
-const FEWEST_HINT: usize = 6;
 const MEASURE: usize = 96;
 const DESC_LINES: usize = 6;
 const HEAD_GAP: &str = "   ";
@@ -157,13 +156,39 @@ fn item_line(item: &Item, width: usize, chosen: bool, t: &Theme) -> Line<'static
 }
 
 fn name_and_hint(name: &str, hint: &str, room: usize) -> (String, String) {
-    let name_w = util::width(name);
-    let hint_w = util::width(hint);
-    if hint.is_empty() || name_w + GAP + FEWEST_HINT.min(hint_w) > room {
-        return (util::truncate(name, room), String::new());
+    let room_for_hint = room.checked_sub(util::width(name) + GAP);
+    match room_for_hint.and_then(|left| hint_within(hint, left)) {
+        Some(hint) => (name.to_string(), hint),
+        None => (util::truncate(name, room), String::new()),
     }
-    let hint = util::truncate(hint, room - name_w - GAP);
-    (name.to_string(), hint)
+}
+
+const HINT_PARTS_BETWEEN: &str = " · ";
+const MORE_WORDS: &str = "…";
+
+fn hint_within(hint: &str, room: usize) -> Option<String> {
+    hint_longest_first(hint)
+        .into_iter()
+        .find(|shorter| util::width(shorter) <= room)
+}
+
+fn hint_longest_first(hint: &str) -> Vec<String> {
+    let parts: Vec<&str> = hint.split(HINT_PARTS_BETWEEN).collect();
+    let leading_parts = (1..parts.len())
+        .rev()
+        .map(|kept| parts[..kept].join(HINT_PARTS_BETWEEN));
+    let words: Vec<&str> = match parts.len() {
+        1 => hint.split(' ').collect(),
+        _ => Vec::new(),
+    };
+    let leading_words = (1..words.len())
+        .rev()
+        .map(|kept| format!("{}{MORE_WORDS}", words[..kept].join(" ")));
+    std::iter::once(hint.to_string())
+        .chain(leading_parts)
+        .chain(leading_words)
+        .filter(|shorter| !shorter.trim().is_empty())
+        .collect()
 }
 
 fn head(buf: &mut Buffer, body: Rect, t: &Theme, name: &str, rights: &[String]) {
@@ -432,7 +457,7 @@ mod tests {
         );
         assert_eq!(
             name_and_hint(name, "a much longer hint than fits", 60),
-            (name.to_string(), "a much longe…".to_string())
+            (name.to_string(), "a much…".to_string())
         );
         assert_eq!(
             name_and_hint(name, "feedback", 50),
@@ -459,6 +484,52 @@ mod tests {
                     let used = util::width(&n) + gap + util::width(&h);
                     assert!(used <= room, "{name:?} {hint:?} in {room}: {n:?} {h:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hint_is_written_whole_or_gives_way_a_whole_part_or_word_at_a_time() {
+        let name = "explain-in-few-plain-words";
+        let room = |hint_room: usize| util::width(name) + GAP + hint_room;
+        assert_eq!(name_and_hint(name, "feedback", room(8)).1, "feedback");
+        assert_eq!(name_and_hint(name, "feedback", room(7)).1, "");
+        assert_eq!(
+            name_and_hint(name, "feedback", room(7)).0,
+            name,
+            "the name stays whole when its hint gives way"
+        );
+        let settings = "fable · auto mode";
+        assert_eq!(name_and_hint("settings.json", settings, 40).1, settings);
+        assert_eq!(name_and_hint("settings.json", settings, 25).1, "fable");
+        assert_eq!(name_and_hint("settings.json", settings, 19).1, "");
+        let broken = "not read · too large";
+        assert_eq!(name_and_hint("x", broken, 11).1, "not read");
+        assert_eq!(name_and_hint("x", broken, 10).1, "");
+        let said = "Deploy the app to the staging servers";
+        assert_eq!(
+            name_and_hint("deploy", said, 30).1,
+            "Deploy the app to the…"
+        );
+        assert_eq!(name_and_hint("deploy", said, 29).1, "Deploy the app to…");
+        assert_eq!(name_and_hint("deploy", said, 15).1, "Deploy…");
+        assert_eq!(name_and_hint("deploy", said, 14).1, "");
+        for room in 0..60 {
+            for hint in ["feedback", settings, said, "not read · too large"] {
+                let (_, shown) = name_and_hint(name, hint, room);
+                if shown.is_empty() {
+                    continue;
+                }
+                let whole_words = shown.trim_end_matches(MORE_WORDS);
+                assert!(
+                    hint.starts_with(whole_words),
+                    "{hint:?} in {room}: {shown:?}"
+                );
+                let next = hint[whole_words.len()..].chars().next();
+                assert!(
+                    matches!(next, None | Some(' ')),
+                    "{hint:?} in {room}: {shown:?} cuts a word"
+                );
             }
         }
     }

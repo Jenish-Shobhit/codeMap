@@ -58,6 +58,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   popup was open. The popup now keeps the copy of the index git brought up
   to date and uses it until the repository's own index changes, so only the
   first read is slow (#133).
+- A name or a word on a narrow page is shown whole or gives way whole (#136):
+  - History's side cut a file name with no folder at its start (`…GELOG.md`).
+    The name now takes the room of the bar, then of the counts, and only a
+    name that still does not fit is cut, at a folder or in its middle.
+  - Status's count line dropped the words of its counts at 80 columns
+    (`17 conflict · 0 · 1 not`). Each count now keeps its words, a count of
+    nothing goes first, then the others from the right
+    (`17 in conflict · 1 not staged`). What is under way says `1 in conflict`
+    in Status, Branches and Worktrees, never `1 conflict`.
+  - A file in conflict in Status no longer has its name cut to make room for
+    what happened to it: the words go first.
+  - Status's branch row cut the upstream's name (`origin/ma…`). The name now
+    goes whole, then how far the branch is, and a long branch name is cut in
+    its middle, as Branches cuts it.
+  - Customisations cut a row's hint inside a word (`feedb…`, `fable · au…`).
+    A hint now shows whole, keeps its first parts, or keeps whole words of a
+    description, or goes.
+- Files marked a file git does not track yet, and a repository of its own,
+  `A`, though its `?` list says `?` means not tracked yet; it now marks them
+  `?`, as Status does. A file in conflict was marked `M`, `A` or nothing; it
+  is now `U` in the conflict colour, as in Status and Review, and the `?` list
+  says so (#136).
+- `space` on a file in conflict in Review's list said nothing. It now says
+  what it says in the diff: `f.txt is in conflict: resolve it first, then
+  review it` (#136).
 
 ## [0.3.0] - 2026-12-08
 

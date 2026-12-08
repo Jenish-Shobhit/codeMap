@@ -1002,11 +1002,18 @@ fn diff_sideways_key(app: &mut App, key: KeyEvent) -> DiffKey {
     DiffKey::Done
 }
 
+fn the_listed_file_is_in_conflict(app: &App) -> bool {
+    app.diffs
+        .get(app.changes.file)
+        .is_some_and(|f| app.status.conflict_of(&f.path).is_some())
+}
+
 fn changes_key(app: &mut App, key: KeyEvent) -> Action {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if app.changes.focus == Focus::Rail {
         match key.code {
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => app.changes.focus = Focus::Body,
+            KeyCode::Char(' ') if the_listed_file_is_in_conflict(app) => app.toggle_reviewed(),
             _ => match moved_by(key) {
                 Some(rows) => app.next_file(as_far_as(rows)),
                 None => return Action::None,

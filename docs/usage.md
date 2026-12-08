@@ -65,7 +65,9 @@ image at the top of the [README](../README.md) is a capture of a real herdr clie
 
 The worktree as a tree, with the selected file's contents beside it. Files the
 last turn touched carry `M`, `A` or `R`, their folders a `●`, and the preview
-puts a `+` and a tinted band on each line the turn added. The popup opens on
+puts a `+` and a tinted band on each line the turn added. As in Status, a file
+git does not track yet carries `?`, a repository of its own too, and a file in
+conflict carries `U`. The popup opens on
 the first changed file, unless you have already moved by the time the changes
 are read. `/` finds a file by name, and a folder shows what changed inside it.
 Ignored files stay out of the tree. Names are coloured by kind from your
@@ -203,14 +205,15 @@ The first tab of the Git popup: what `git status` reports, as two lists.
 Above them, the branch, how far it is from its upstream (`↑2 ↓0
 origin/feat/graph`, `no upstream`, or `gone` once the upstream branch was
 deleted) and its last commit with its age; a detached `HEAD` and a repository
-with no commits yet say so. Then one bar splits what changed into files in
+with no commits yet say so. When the list is narrow the upstream's name goes
+first, then how far it is, and a branch name too long for the row is cut in
+its middle, as Branches cuts it. Then one bar splits what changed into files in
 conflict (orange), staged (green), not staged (yellow) and new files
 (blue-green), and a line counts them: `3 staged · 3 not staged · 1 of them
-new`. When the list is narrow the line shortens and keeps every number whole:
-`3 staged · 3 not staged · 1 new`, then `3 staged · 3 not · 1 new`; then a
-count of nothing gives up its words, `2 conflict · 0 · 1 not`, then the others
-from the right, `2 conflict · 0 · 1`, and only where nothing else fits is it
-`2 · 0 · 1`, each number in its own colour. A clean tree has no bar. A bare repository has no working folder, and
+new`. When the list is narrow the line shortens and keeps every count with
+its words: `3 staged · 3 not staged · 1 new`; then a count of nothing goes,
+`2 in conflict · 1 not staged`, then the others from the right, down to
+`2 in conflict`, each count in its own colour. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
@@ -370,15 +373,16 @@ this from the worktree's own git folder, so each worktree of a repository
 shows its own. During a rebase the branch row names the branch being rebased.
 When the row is narrow, a rebase gives up `onto main` first, then the
 branch name is cut in its middle and then left out, and only then do the
-words beside the count of files shorten, to `2 in conflict` and `2 conflict`;
-then the step reads `2/5`. After that the step goes (`rebasing · 2 conflict`),
+words beside the count of files shorten, to `2 in conflict`; then the step
+reads `2/5`. After that the step goes (`rebasing · 2 in conflict`),
 then the count (`rebasing 2/5`), and last only `rebasing` stays: what is under
 way is the last thing a row gives up. No number is ever cut. Worktrees and
 Branches shorten what is under way in the same steps.
 
 Files in conflict get their own list, **in conflict**, above **staged**. Each
 is marked `U` and says what happened to it: both changed, both added, both
-deleted, added by us, added by them, deleted by us or deleted by them. The
+deleted, added by us, added by them, deleted by us or deleted by them. Where
+the row has no room for both, the name stays whole and the words go. The
 count line starts with them, `2 in conflict · 1 staged · 0 not staged`, and
 `j` and `k` move through all three lists. The diff shows the working folder
 against our side, with git's conflict marks (`<<<<<<<`, `|||||||`,

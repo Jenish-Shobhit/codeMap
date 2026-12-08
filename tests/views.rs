@@ -2689,18 +2689,16 @@ fn status_opens_the_selected_file_at_the_first_change_of_the_shown_diff() {
 }
 
 #[test]
-fn only_the_git_popup_reads_the_status() {
+fn only_the_git_popup_and_the_marks_of_files_read_the_status() {
     let pm = status_repo();
-    for view in View::Status.tabs() {
+    for view in View::Status.tabs().iter().chain([&View::Files]) {
         let app = app_for(&pm, *view, true);
         assert!(app.status.loaded, "{view:?}");
         assert_eq!(app.status.len(), 8, "{view:?}");
     }
-    for view in [View::Files, View::Custom] {
-        let app = app_for(&pm, view, true);
-        assert!(!app.status.loaded, "{view:?}");
-        assert!(app.status.is_empty(), "{view:?}");
-    }
+    let app = app_for(&pm, View::Custom, true);
+    assert!(!app.status.loaded);
+    assert!(app.status.is_empty());
 }
 
 #[test]
@@ -14212,12 +14210,12 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
     let (repo, state) = merge_stopped();
     let mut app = work_app(repo.path(), &state);
     let whole = "2 in conflict · 1 staged · 0 not staged";
-    let short = "2 conflict · 1 staged · 0 not";
+    let short = "2 in conflict · 1 staged";
     let merging = "merging other · 2 files in conflict";
     let steps = [
         (W, whole, merging),
         (100, short, "merging · 2 files in conflict"),
-        (80, "2 conflict · 1 staged · 0", "merging · 2 in conflict"),
+        (80, short, "merging · 2 in conflict"),
         (NARROW_W, whole, merging),
         (40, short, merging),
     ];
@@ -14228,8 +14226,8 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
         assert!(has(progress), "{progress:?} at {w}\n{}", rows.join("\n"));
     }
     let t = dracula();
-    for (number, color) in [("2", t.conflict), ("1", t.add), ("0", t.modified)] {
-        let row = " 2 conflict · 1 staged · 0";
+    for (number, color) in [("2 in", t.conflict), ("1 staged", t.add)] {
+        let row = " 2 in conflict · 1 staged";
         assert_eq!(fg_in_row(&mut app, 80, 30, row, number), color);
     }
 }
@@ -14274,7 +14272,7 @@ fn a_rebase_gives_up_its_base_then_the_middle_of_the_branch_and_keeps_the_number
         progress_at(&mut app, 100),
         "rebasing · 1 of 1 · 1 in conflict"
     );
-    assert_eq!(progress_at(&mut app, 76), "rebasing 1/1 · 1 conflict");
+    assert_eq!(progress_at(&mut app, 76), "rebasing · 1 in conflict");
     for w in [40, 120] {
         assert_eq!(
             progress_at(&mut app, w),
@@ -16406,10 +16404,10 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
     assert_eq!(app.status.conflicts.len(), 17);
     let steps = [
         (120, "17 in conflict · 0 staged · 1 not staged"),
-        (80, "17 conflict · 0 · 1 not"),
-        (76, "17 conflict · 0 · 1 not"),
+        (80, "17 in conflict"),
+        (76, "17 in conflict"),
         (60, "17 in conflict · 0 staged · 1 not staged"),
-        (40, "17 conflict · 0 staged · 1 not"),
+        (40, "17 in conflict · 1 not staged"),
     ];
     for (w, said) in steps {
         let rows = rail_rows_at(&mut app, w, 24);
@@ -16420,9 +16418,13 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
         );
     }
     let t = dracula();
-    let row = " 17 conflict · 0 · 1 not";
-    for (number, color) in [("17", t.conflict), ("0 ·", t.add), ("1 not", t.modified)] {
-        assert_eq!(fg_in_row(&mut app, 80, 24, row, number), color);
+    assert_eq!(
+        fg_in_row(&mut app, 80, 24, " 17 in conflict", "17"),
+        t.conflict
+    );
+    let row = "17 in conflict · 1 not staged";
+    for (number, color) in [("17", t.conflict), ("1 not", t.modified)] {
+        assert_eq!(fg_in_row(&mut app, 40, 24, row, number), color);
     }
 }
 
@@ -17850,4 +17852,274 @@ fn backspace_and_delete_take_the_last_whole_character_off_every_typed_line() {
     key(&mut review, KeyCode::Char('j'));
     key(&mut review, KeyCode::Char('c'));
     backspace_and_delete_take_whole_characters_off_the_line(&mut review, "comment");
+}
+
+const EVERY_SIZE: [(u16, u16); 5] = [(80, 24), (100, 30), (120, 30), (164, 34), (60, 12)];
+
+fn a_name_is_cut_inside_after(frame: &str, mark: &str) -> Option<String> {
+    let cut = format!("{mark} …");
+    frame
+        .lines()
+        .find(|line| {
+            line.match_indices(&cut)
+                .any(|(at, _)| !line[at + cut.len()..].starts_with('/'))
+        })
+        .map(str::to_string)
+}
+
+fn a_commit_of_long_top_level_names() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("README.md", "read me\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "CHANGELOG.md", "one\ntwo\n");
+    write(p, "CONTRIBUTING.md", "three\n");
+    write(p, "src/again.rs", "fn again() {}\n");
+    write(p, "docs/usage.md", "use it\n");
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-q", "-m", "add the long names"]);
+    (repo, TempDir::new("long-names-state"))
+}
+
+#[test]
+fn a_file_name_beside_the_history_is_whole_or_cut_at_a_folder_at_every_size() {
+    let (repo, state) = a_commit_of_long_top_level_names();
+    let mut app = app_at(repo.path(), &state, View::History);
+    for (w, h) in EVERY_SIZE {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        assert_eq!(
+            a_name_is_cut_inside_after(&frame, "A"),
+            None,
+            "{w}x{h}\n{frame}"
+        );
+        if w >= 80 {
+            for whole in ["A CHANGELOG.md", "A CONTRIBUTING.md"] {
+                assert!(frame.contains(whole), "{whole:?} at {w}x{h}\n{frame}");
+            }
+        }
+    }
+}
+
+fn on_a_long_branch_with_a_change() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(
+        p,
+        &[
+            "switch",
+            "-q",
+            "-c",
+            "feature/a-rather-long-branch-name-for-status",
+        ],
+    );
+    write(p, "app.py", "x = 2\n");
+    (repo, TempDir::new("long-branch-state"))
+}
+
+#[test]
+fn the_branch_row_of_status_gives_way_a_whole_fact_at_a_time() {
+    let remoted = repo_with_origin();
+    write(&remoted.root, "app.py", "x = 2\n");
+    let state = TempDir::new("branch-row-state");
+    let mut app = app_at(&remoted.root, &state, View::Status);
+    let branch_row = |app: &mut App, w: u16, h: u16| {
+        rail_rows_at(app, w, h)
+            .into_iter()
+            .find(|row| row.trim_start().starts_with("main "))
+            .map(|row| row.trim().to_string())
+            .unwrap_or_else(|| panic!("no branch row at {w}x{h}"))
+    };
+    for (w, h) in EVERY_SIZE {
+        let row = branch_row(&mut app, w, h);
+        assert!(!row.contains('…'), "{row:?} at {w}x{h}");
+        let upstream_whole = row.ends_with("origin/main");
+        let in_step_alone = row.ends_with("in step");
+        assert!(upstream_whole || in_step_alone, "{row:?} at {w}x{h}");
+    }
+    assert!(branch_row(&mut app, 164, 34).ends_with("in step  origin/main"));
+    assert_eq!(branch_row(&mut app, 80, 24), "main   in step");
+
+    let (repo, state) = on_a_long_branch_with_a_change();
+    let mut app = app_at(repo.path(), &state, View::Status);
+    let rows = rail_rows_at(&mut app, 80, 24);
+    let row = rows
+        .iter()
+        .find(|row| row.trim_start().starts_with("feature/"))
+        .unwrap_or_else(|| panic!("{rows:#?}"));
+    let (start, end) = row.trim().split_once('…').expect("cut in its middle");
+    assert!(start.len() > 8 && end.ends_with("for-status"), "{row:?}");
+    assert!(!row.contains("no upstream"), "{row:?}");
+}
+
+fn the_mark_beside(app: &mut App, w: u16, h: u16, name: &str) -> Option<(String, Color)> {
+    let buf = draw(app, w, h);
+    let rail = ui::page_areas(buf.area, app).rail;
+    let y = (rail.y..rail.y + rail.height)
+        .find(|&y| rail_text_row(&buf, rail, y).trim_start().split("  ").next() == Some(name))?;
+    let x = (rail.x..rail.x + rail.width)
+        .rev()
+        .find(|&x| !buf[(x, y)].symbol().trim().is_empty())?;
+    Some((buf[(x, y)].symbol().to_string(), buf[(x, y)].fg))
+}
+
+fn files_not_tracked_and_a_repository_of_its_own() -> (TempDir, TempDir) {
+    let repo = repo_with(&[("a.txt", "one\n"), ("src/kept.rs", "fn main() {}\n")]);
+    let p = repo.path();
+    commits_as_test(p);
+    write(p, "a.txt", "one\ntwo\n");
+    write(p, "new.txt", "fresh\n");
+    write(p, "src/also_new.rs", "fn f() {}\n");
+    let nested = p.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-q"]);
+    commits_as_test(&nested);
+    write(&nested, "inner.txt", "inner\n");
+    git(&nested, &["add", "-A"]);
+    git(&nested, &["commit", "-q", "-m", "inner"]);
+    (repo, TempDir::new("not-tracked-state"))
+}
+
+#[test]
+fn files_marks_a_file_not_tracked_and_a_repository_of_its_own_as_status_does() {
+    let (repo, state) = files_not_tracked_and_a_repository_of_its_own();
+    let t = dracula();
+    let mut status = app_at(repo.path(), &state, View::Status);
+    let listed = text(&mut status);
+    for shown in ["? new.txt", "? nested/", "? also_new.rs"] {
+        assert!(listed.contains(shown), "{shown:?}\n{listed}");
+    }
+    let mut app = app_at(repo.path(), &state, View::Files);
+    let marks = [
+        ("a.txt", "M", t.modified),
+        ("new.txt", "?", t.add),
+        ("nested repository", "?", t.add),
+        ("also_new.rs", "?", t.add),
+    ];
+    for (w, h) in EVERY_SIZE {
+        for (name, mark, color) in marks {
+            let Some(found) = the_mark_beside(&mut app, w, h, name) else {
+                assert_eq!((w, h), (60, 12), "{name} is listed at {w}x{h}");
+                continue;
+            };
+            assert_eq!(found, (mark.to_string(), color), "{name} at {w}x{h}");
+        }
+    }
+    key(&mut app, KeyCode::Char('g'));
+    let shown = text(&mut app);
+    assert!(shown.contains("? also_new.rs"), "{shown}");
+    assert!(!shown.contains("A also_new.rs"), "{shown}");
+}
+
+#[test]
+fn files_marks_a_file_in_conflict_u_as_status_and_review_do_and_keeps_the_added_lines() {
+    let (repo, state) = merge_stopped();
+    let t = dracula();
+    let mut app = app_at(repo.path(), &state, View::Files);
+    let marks = [
+        ("f.txt", "U", t.conflict),
+        ("both.txt", "U", t.conflict),
+        ("h.txt", "A", t.add),
+    ];
+    for (w, h) in EVERY_SIZE {
+        for (name, mark, color) in marks {
+            let Some(found) = the_mark_beside(&mut app, w, h, name) else {
+                assert_eq!((w, h), (60, 12), "{name} is listed at {w}x{h}");
+                continue;
+            };
+            assert_eq!(found, (mark.to_string(), color), "{name} at {w}x{h}");
+        }
+    }
+    let shown = text(&mut app);
+    assert!(shown.contains("+ <<<<<<< HEAD"), "{shown}");
+    let mut status = app_at(repo.path(), &state, View::Status);
+    let listed = text(&mut status);
+    for shown in ["U both.txt", "U f.txt"] {
+        assert!(listed.contains(shown), "{shown:?}\n{listed}");
+    }
+}
+
+#[test]
+fn space_on_a_file_in_conflict_says_why_from_the_list_as_from_the_diff() {
+    let (repo, state) = merge_stopped();
+    let mut app = app_at(repo.path(), &state, View::Changes);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.changes.focus, Focus::Rail);
+    let path_of = |app: &App| app.diffs[app.changes.file].path.clone();
+    while path_of(&app) != "f.txt" {
+        let before = app.changes.file;
+        key(&mut app, KeyCode::Char('j'));
+        assert_ne!(app.changes.file, before, "f.txt is listed");
+    }
+    let said = "f.txt is in conflict: resolve it first, then review it";
+    assert_eq!(key(&mut app, KeyCode::Char(' ')), Action::Redraw);
+    assert_eq!(app.message.as_deref(), Some(said));
+    for (w, h) in EVERY_SIZE {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        let words: Vec<&str> = frame.split_whitespace().collect();
+        assert!(words.join(" ").contains(said), "{w}x{h}\n{frame}");
+    }
+    app.message = None;
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.changes.focus, Focus::Body);
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.message.as_deref(), Some(said));
+
+    app.message = None;
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.changes.focus, Focus::Rail);
+    while path_of(&app) != "h.txt" {
+        let before = app.changes.file;
+        key(&mut app, KeyCode::Char('j'));
+        assert_ne!(app.changes.file, before, "h.txt is listed");
+    }
+    assert_eq!(key(&mut app, KeyCode::Char(' ')), Action::None);
+    assert_eq!(app.message, None);
+}
+
+fn a_hint_is_whole_or_cut_between_words(hint: &str, shown: &str) -> bool {
+    let words = shown.strip_suffix('…').unwrap_or(shown);
+    let at_a_boundary = hint
+        .strip_prefix(words)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    shown.is_empty() || at_a_boundary
+}
+
+#[test]
+fn a_customisation_hint_is_whole_or_cut_between_words_at_every_size() {
+    let (_tmp, roots) = custom_roots();
+    let state = TempDir::new("custom-hints-state");
+    let mut app = custom_app(&roots, state.path());
+    let items: Vec<(String, String)> = app
+        .custom
+        .scanned
+        .iter()
+        .flat_map(|(_, groups)| groups.iter())
+        .flat_map(|group| group.items.iter())
+        .filter(|item| !item.hint.is_empty())
+        .map(|item| (item.name.clone(), item.hint.clone()))
+        .collect();
+    assert!(
+        items.iter().any(|(_, hint)| hint.contains(' ')),
+        "{items:#?}"
+    );
+    for (w, h) in EVERY_SIZE {
+        for row in rail_rows_at(&mut app, w, h) {
+            let row = row.trim();
+            let shown_beside = |name: &str| {
+                let rest = row.strip_prefix(name)?;
+                (rest.is_empty() || rest.starts_with("  ")).then(|| rest.trim())
+            };
+            let hints: Vec<(&str, &str)> = items
+                .iter()
+                .filter_map(|(name, hint)| Some((hint.as_str(), shown_beside(name)?)))
+                .collect();
+            assert!(
+                hints.is_empty()
+                    || hints
+                        .iter()
+                        .any(|(hint, shown)| a_hint_is_whole_or_cut_between_words(hint, shown)),
+                "{row:?} at {w}x{h}: {hints:?}"
+            );
+        }
+    }
 }
