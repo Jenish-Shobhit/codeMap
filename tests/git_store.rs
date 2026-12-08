@@ -581,3 +581,41 @@ fn the_index_copies_a_popup_kept_are_removed_when_it_ends_and_a_read_after_makes
     read();
     assert_eq!(names_under(&copies).len(), 3, "{:?}", names_under(&copies));
 }
+
+#[test]
+fn a_turn_and_the_files_read_the_objects_of_a_repository_whose_path_holds_a_colon() {
+    let holder = TempDir::new("colon-store");
+    let root = holder.path().join("one:two");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    write(&root, "a.py", "x = 1\n");
+    write(&root, "b.py", "y = 1\n");
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "initial"]);
+    let state = TempDir::new("colon-store-state");
+    let store = store_in(&state);
+    let info = git::discover(&root).unwrap();
+    let shadow = store.shadow(&info);
+    let start = shadow.snapshot("start").unwrap();
+    write(&root, "a.py", "x = 2\n");
+    write(&root, "c.py", "z = 1\n");
+    let end = shadow.snapshot("end").unwrap();
+    let head = info.head.clone().unwrap();
+    for (from, to, changed) in [
+        (head.as_str(), end.tree.as_str(), vec!["a.py", "c.py"]),
+        (start.tree.as_str(), end.tree.as_str(), vec!["a.py", "c.py"]),
+        (head.as_str(), start.tree.as_str(), vec![]),
+    ] {
+        let diff = shadow.diff(from, to).unwrap();
+        let paths: Vec<&str> = diff.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, changed, "{from} to {to}");
+    }
+    assert_eq!(shadow.read_file(&head, "a.py").as_deref(), Some("x = 1\n"));
+    let listed = listed_with_words(&root, true);
+    let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["a.py", "b.py", "c.py"]);
+    let looking = store.looking(&info);
+    let commits = git::graph::log(&looking, 10).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].sha, head);
+}

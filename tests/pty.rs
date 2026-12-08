@@ -4289,3 +4289,55 @@ fn the_real_popup_at_80_columns_names_the_files_in_conflict_on_every_row_of_a_me
     assert!(!worktrees.contains("1 file +1"), "{worktrees}");
     quits_with_q(p);
 }
+
+#[test]
+fn the_real_popups_read_their_own_repository_whatever_git_variables_they_inherit_and_run_no_hook() {
+    let repo = repo_with(&[("app.py", "x = 1\n"), ("lib.py", "y = 1\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    write(root, "app.py", "x = 2\n");
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("lib.py"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    let marks = TempDir::new("pty-hook-marks");
+    let mark = marks.path().join("ran");
+    hook(
+        root,
+        "post-index-change",
+        &format!("#!/bin/sh\necho ran >> '{}'\n", mark.display()),
+    );
+    let elsewhere = repo_with(&[("other.py", "z = 1\n")]);
+    write(elsewhere.path(), "other.py", "z = 2\n");
+    let untouched_elsewhere = fingerprint(elsewhere.path());
+    let other_git = elsewhere.path().join(".git");
+    let named = |path: &std::path::Path| path.display().to_string();
+    let inherited = [
+        ("GIT_DIR", named(&other_git)),
+        ("GIT_WORK_TREE", named(elsewhere.path())),
+        ("GIT_INDEX_FILE", named(&other_git.join("index"))),
+        ("GIT_OBJECT_DIRECTORY", named(&other_git.join("objects"))),
+        ("GIT_COMMON_DIR", named(&other_git)),
+    ];
+    let state = TempDir::new("pty-inherited-state");
+    let mut envs = vec![("CODEMAP_STATE_DIR", named(state.path()))];
+    envs.extend(inherited.iter().cloned());
+    let envs: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let root_s = named(root);
+    let mut p = spawn(&[&root_s, "--view", "status"], &envs, 120, 30);
+    wait_for_all(&p, &[" not staged · 1", "M app.py", "x = 2"]);
+    press(&mut p, b"2", "since HEAD · 1 file");
+    press(&mut p, b"3", "initial");
+    press(&mut p, b"5", "worktrees · 1");
+    let screen = wait_for_all(&p, &["worktrees · 1"]);
+    assert!(!screen.contains("other.py"), "{screen}");
+    quits_with_q(p);
+    let p = spawn(&[&root_s, "--view", "files"], &envs, 120, 30);
+    let screen = wait_for_all(&p, &["app.py", "lib.py"]);
+    assert!(!screen.contains("other.py"), "{screen}");
+    quits_with_q(p);
+    assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+    assert_eq!(fingerprint(elsewhere.path()), untouched_elsewhere);
+}
