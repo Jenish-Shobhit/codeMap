@@ -2165,7 +2165,7 @@ fn customisations_writes_long_names_in_full_and_widens_the_list() {
         "the hint gives way first\n{shown}"
     );
     let small = ui::buffer_text(&draw(&mut app, 80, 30));
-    assert!(small.contains("   security-findings-stay-pr…"), "{small}");
+    assert!(small.contains("   security-find…til-released"), "{small}");
 }
 
 #[test]
@@ -5727,6 +5727,22 @@ fn colour_at(app: &mut App, shown: &str) -> Option<Color> {
     })
 }
 
+fn a_worktree_cut_at_its_folder_as_under_tmp(frame: &str) -> String {
+    let rows: Vec<String> = frame
+        .lines()
+        .map(|row| {
+            ["   …/", " ● …/"]
+                .iter()
+                .find_map(|lead| {
+                    let rest = row.strip_prefix(lead)?;
+                    Some(format!("{}<tmp>/{rest}", &lead[..lead.len() - "…/".len()]))
+                })
+                .unwrap_or_else(|| row.to_string())
+        })
+        .collect();
+    rows.join("\n")
+}
+
 fn rail_and_body_rows(app: &mut App, base: &std::path::Path) -> Vec<String> {
     let frame = text(app);
     let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
@@ -5734,15 +5750,13 @@ fn rail_and_body_rows(app: &mut App, base: &std::path::Path) -> Vec<String> {
     let fixed = |row: usize, line: &str| -> String {
         let cells: Vec<char> = line.chars().collect();
         if row == 0 || cells.len() <= split {
-            return normalize(line, base).trim_end().to_string();
+            let line = normalize(line, base);
+            return a_worktree_cut_at_its_folder_as_under_tmp(line.trim_end());
         }
         let left: String = cells[..split].iter().collect();
         let right: String = cells[split..].iter().collect();
-        let joined = format!(
-            "{:<split$}{}",
-            normalize(&left, base).trim_end(),
-            normalize(&right, base).trim_end()
-        );
+        let left = a_worktree_cut_at_its_folder_as_under_tmp(normalize(&left, base).trim_end());
+        let joined = format!("{left:<split$}{}", normalize(&right, base).trim_end());
         joined.trim_end().to_string()
     };
     frame
@@ -5973,7 +5987,10 @@ fn a_short_rail_scrolls_with_the_selected_worktree() {
     let mut tab = worktrees_tab();
     let base = tab.repo.base().to_path_buf();
     let app = &mut tab.app;
-    let frame = |app: &mut App| normalize(&ui::buffer_text(&draw(app, W, 8)), &base);
+    let frame = |app: &mut App| {
+        let shown = normalize(&ui::buffer_text(&draw(app, W, 8)), &base);
+        a_worktree_cut_at_its_folder_as_under_tmp(&shown)
+    };
     let t = frame(app);
     assert!(
         t.contains(" worktrees · 4") && t.contains("<tmp>/docs"),
@@ -11025,7 +11042,8 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
 }
 
 #[test]
-fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_than_24_cells() {
+fn a_name_too_long_for_the_list_is_cut_in_its_middle_and_asks_the_columns_for_no_more_than_24_cells(
+) {
     let (_repo, _state, mut app) = a_narrow_review();
     let mut files = app.diffs.clone();
     files.push(changed_by(
@@ -11037,16 +11055,16 @@ fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_t
     let rows = rail_rows_at(&mut app, 90, 16);
     assert_eq!(rows[3], "M keep.txt", "{rows:#?}");
     assert_eq!(rows[6], "src/", "{rows:#?}");
-    assert_eq!(rows[7], "A …r_too_long_for_the_list.tsx", "{rows:#?}");
+    assert_eq!(rows[7], "A a_component_wi…_the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 76, 12);
-    assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
+    assert_eq!(rows[7], "A a_component_…the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 164, 16);
     assert_eq!(
         rows[3], "M keep.txt                                   +1      0/1",
         "{rows:#?}"
     );
     assert_eq!(
-        rows[7], "A …h_a_name_far_too_long_for_the_list.tsx    +1      0/1",
+        rows[7], "A a_component_with_a_…ng_for_the_list.tsx    +1      0/1",
         "{rows:#?}"
     );
 }
@@ -11072,9 +11090,10 @@ fn at_the_approved_size_one_name_of_sixty_letters_leaves_every_row_its_counts_an
     }
     let long_row = file_rows
         .iter()
-        .find(|r| r.starts_with("A …"))
-        .expect("the long name is cut at its start");
-    assert!(long_row.contains(&long[long.len() - 30..]), "{long_row}");
+        .find(|r| r.starts_with("A abc") && r.contains('…'))
+        .expect("the long name is cut in its middle");
+    assert!(long_row.contains(&long[..12]), "{long_row}");
+    assert!(long_row.contains(&long[long.len() - 12..]), "{long_row}");
 }
 
 #[test]
@@ -13643,7 +13662,7 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains("nothing to commit"), "{t}");
-    assert!(row_with(&t, "main   ").contains("main   clean"), "{t}");
+    assert!(row_with(&t, " main   ").contains("main   clean"), "{t}");
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
@@ -14416,8 +14435,10 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
             match codemap::util::width(&name) <= room {
                 true => assert_eq!(shown_name, name, "at {w}"),
                 false => {
-                    let kept = shown_name.strip_prefix('…').expect(&top);
-                    assert!(name.ends_with(kept), "at {w}: {top:?}");
+                    let (start, end) = shown_name.split_once('…').expect(&top);
+                    assert!(name.starts_with(start), "at {w}: {top:?}");
+                    assert!(name.ends_with(end) && end.ends_with(".txt"), "at {w}: {top:?}");
+                    assert!(!start.is_empty() || end.starts_with('/'), "at {w}: {top:?}");
                 }
             }
         }

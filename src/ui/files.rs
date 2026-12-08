@@ -5,7 +5,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use super::history::{FileColumns, Wanted};
 use super::parts::{self, Span};
 use super::text::{self, Row as TextRow};
 use super::{bold, put, style, Areas, Line, Rail};
@@ -189,24 +188,19 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         .map(|d| parts::spans_width(&parts::counts(d.adds(), d.dels(), &t, t.body)))
         .max()
         .unwrap_or(0);
-    let wanted = Wanted {
-        name: (longest + 2).max(FOLDER_NAME),
-        counts: FOLDER_COUNTS.max(widest_counts + 1),
-        bar: FOLDER_BAR,
-        after_bar: 0,
-    };
-    let room = body.height.saturating_sub(3) as usize;
-    let listed = match changed.len() <= room {
-        true => changed.len(),
-        false => room.saturating_sub(1),
-    };
-    let shown: Vec<String> = changed.iter().take(listed).map(|d| inside(d)).collect();
-    let columns = FileColumns::fit_paths(shown.iter().map(String::as_str), width, wanted);
+    let counts_w = FOLDER_COUNTS.max(widest_counts + 1);
+    let room_for_name = width.saturating_sub(2 + counts_w + FOLDER_BAR);
+    let name_w = (longest + 2).max(FOLDER_NAME).min(room_for_name).max(4);
     let largest = changed
         .iter()
         .map(|d| d.adds() + d.dels())
         .max()
         .unwrap_or(0);
+    let room = body.height.saturating_sub(3) as usize;
+    let listed = match changed.len() <= room {
+        true => changed.len(),
+        false => room.saturating_sub(1),
+    };
     if listed < changed.len() && room > 0 {
         put(
             buf,
@@ -217,22 +211,23 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
             body.width,
         );
     }
-    for (i, (d, inside)) in changed.iter().zip(&shown).enumerate() {
+    for (i, d) in changed.iter().take(listed).enumerate() {
         let counts = parts::counts(d.adds(), d.dels(), &t, t.body);
-        let path = util::path_within(inside, columns.name.saturating_sub(1));
+        let path = util::path_within(&inside(d), name_w.saturating_sub(1));
         let (mark, mark_color) = mark_of(app, d, &t);
-        let line = Line::new()
+        Line::new()
             .push(format!("{mark} "), style(mark_color, t.body))
-            .push(util::pad(&path, columns.name), style(t.text, t.body));
-        let line = match columns.counts {
-            0 => line,
-            cells => line.extend(parts::fill_to(counts, cells, style(t.text, t.body))),
-        };
-        let line = match columns.bar {
-            0 => line,
-            cells => line.extend(parts::bar(d.adds(), d.dels(), largest, cells, &t, t.body)),
-        };
-        line.draw(buf, body.x, body.y + 3 + i as u16, body.width);
+            .push(util::pad(&path, name_w), style(t.text, t.body))
+            .extend(parts::fill_to(counts, counts_w, style(t.text, t.body)))
+            .extend(parts::bar(
+                d.adds(),
+                d.dels(),
+                largest,
+                FOLDER_BAR,
+                &t,
+                t.body,
+            ))
+            .draw(buf, body.x, body.y + 3 + i as u16, body.width);
     }
 }
 
