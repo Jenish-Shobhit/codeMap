@@ -340,6 +340,13 @@ impl HistoryState {
         }
     }
 
+    pub(crate) fn unread(&mut self, why: String) {
+        self.commits.clear();
+        self.rows.clear();
+        self.detail = None;
+        self.error = Some(why);
+    }
+
     pub(crate) fn select_again(&mut self, sha: Option<String>) {
         let found = sha.and_then(|sha| self.commits.iter().position(|c| c.sha == sha));
         if found.is_none() {
@@ -965,7 +972,7 @@ impl App {
                 self.history.commits = c;
                 self.history.error = None;
             }
-            Err(e) => self.history.error = Some(e),
+            Err(e) => self.history.unread(e),
         }
         self.history.select_again(kept);
         self.history.total = total;

@@ -17935,6 +17935,24 @@ fn r_after_the_folder_is_gone_says_so_in_one_plain_line_on_every_page() {
         assert!(!t.contains(old), "{view:?}: an old row {old}\n{t}");
         assert!(!t.contains("reading"), "{view:?}\n{t}");
     }
+
+    let parent = TempDir::new("folder-gone-file");
+    let repo = many_rows_repo();
+    let root = parent.path().join("r");
+    std::fs::rename(repo.path(), &root).unwrap();
+    let state = TempDir::new("folder-gone-file-state");
+    let mut app = app_at(&root, &state, View::Files);
+    app.select_path("f0.txt");
+    key(&mut app, KeyCode::Char('L'));
+    assert!(text(&mut app).contains("change 8"));
+    std::fs::remove_dir_all(&root).unwrap();
+    key(&mut app, KeyCode::Char('r'));
+    let t = text(&mut app);
+    assert!(t.contains(FOLDER_GONE), "{t}");
+    assert!(
+        !t.contains("change 8") && !t.contains("git: codeMap"),
+        "{t}"
+    );
 }
 
 #[test]
@@ -17961,7 +17979,7 @@ fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
     assert!(t.contains(&said), "{t}");
     assert!(t.contains("history · all branches"), "{t}");
     for wrong in [
-        "git: ",
+        "git: codeMap",
         "change 7",
         "0 commits",
         "0 branches",

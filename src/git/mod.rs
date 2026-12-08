@@ -56,8 +56,19 @@ pub fn run_cmd(mut cmd: Command) -> Result<Vec<u8>, GitError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     stdout_of(output)
+}
+
+fn not_started(cmd: &Command, e: &std::io::Error) -> GitError {
+    let gone = cmd.get_current_dir().filter(|folder| !folder.is_dir());
+    GitError(match gone {
+        Some(folder) => format!(
+            "{NOT_SAID_BY_GIT}run git: the folder is gone · {}",
+            crate::util::shown_name(&folder.to_string_lossy())
+        ),
+        None => format!("{NOT_SAID_BY_GIT}run git: {e}"),
+    })
 }
 
 fn stdout_of(output: Output) -> Result<Vec<u8>, GitError> {
@@ -282,7 +293,7 @@ fn with_warnings(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), GitError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     let warnings = output.stderr.clone();
     Ok((stdout_of(output)?, warnings))
 }
@@ -324,7 +335,7 @@ pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| GitError(format!("git: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| not_started(&cmd, &e))?;
     let input: Vec<u8> = paths
         .iter()
         .flat_map(|path| HERE.bytes().chain(path.bytes()).chain([0]))
@@ -337,7 +348,7 @@ pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     });
     let output = child
         .wait_with_output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     let _ = writer.join();
     const SOME_IGNORED: i32 = 0;
     const NONE_IGNORED: i32 = 1;

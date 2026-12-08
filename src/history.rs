@@ -308,7 +308,12 @@ impl App {
                 file.log.error = None;
                 file.log.select_again(shown);
             }
-            Err(e) => file.log.error = Some(e),
+            Err(e) => {
+                file.log.unread(e);
+                file.paths.clear();
+                file.copied.clear();
+                file.log.select_again(None);
+            }
         }
         if asked_again && file.log.error.is_none() {
             self.message = Some(Page::FileHistory.read_again(file.log.commits.len()));

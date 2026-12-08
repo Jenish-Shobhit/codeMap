@@ -41,10 +41,22 @@ pub fn file_summary(app: &App) -> Option<String> {
     Some(line)
 }
 
+fn said_by_a_read(e: &str) -> String {
+    format!("{}{e}", crate::git::lead_for(e))
+}
+
+fn history_read(app: &App) -> bool {
+    app.history_loaded && app.history.error.is_none()
+}
+
+fn said_in_the_body(buf: &mut Buffer, body: Rect, e: &str, t: &Theme) {
+    let lead = crate::git::lead_for(e);
+    super::said(buf, body, lead, e, style(t.del, t.body));
+}
+
 fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme) {
     if let Some(e) = &file.log.error {
-        let said = format!("git: {e}");
-        put(buf, body.x, body.y, &said, style(t.del, t.body), body.width);
+        said_in_the_body(buf, body, e, t);
         return;
     }
     let lines = [
@@ -66,7 +78,7 @@ fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme)
 }
 
 pub fn header_summary(app: &App) -> Option<String> {
-    let repo = app.repo.as_ref().filter(|_| app.history_loaded)?;
+    let repo = app.repo.as_ref().filter(|_| history_read(app))?;
     if repo.head.is_none() {
         return Some("no commits yet".into());
     }
@@ -236,16 +248,19 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     if app.shown_history().commits.is_empty() {
         match &app.file_history {
             Some(file) => no_commits_touch(buf, body, file, &t),
-            None => {
-                put(
-                    buf,
-                    body.x,
-                    body.y,
-                    "no commits yet",
-                    style(t.muted, t.body),
-                    body.width,
-                );
-            }
+            None => match &app.history.error {
+                Some(e) => said_in_the_body(buf, body, e, &t),
+                None => {
+                    put(
+                        buf,
+                        body.x,
+                        body.y,
+                        "no commits yet",
+                        style(t.muted, t.body),
+                        body.width,
+                    );
+                }
+            },
         }
         return;
     }
@@ -624,7 +639,7 @@ pub fn history_title(app: &App, width: usize) -> String {
         Reach::AllBranches => "all branches".to_string(),
         Reach::OnlyHead => format!("only {}", head_name(app)),
     };
-    let longest_first = match app.history_loaded {
+    let longest_first = match history_read(app) {
         true => vec![
             format!("history · {count} · {reach}"),
             format!("history · {count}"),
@@ -677,7 +692,7 @@ fn file_rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let mut r = Rail::new(buf, area, t);
     r.section(&format!("history of {}", parts::shown_name(&file.path)));
     if let Some(e) = &file.log.error {
-        r.line(Line::new().push(format!("git: {e}"), style(t.del, t.rail)));
+        r.line(Line::new().push(said_by_a_read(e), style(t.del, t.rail)));
     }
     for (i, c) in file
         .log
@@ -761,7 +776,7 @@ fn rail(buf: &mut Buffer, area: Rect, app: &mut App) {
     let mut r = Rail::new(buf, area, t);
     r.section(&title);
     if let Some(e) = &history.error {
-        r.line(Line::new().push(format!("git: {e}"), style(t.del, t.rail)));
+        r.line(Line::new().push(said_by_a_read(e), style(t.del, t.rail)));
     }
     let end = (history.scroll + rows).min(history.commits.len().min(history.rows.len()));
     let shown = history.scroll.min(end)..end;
