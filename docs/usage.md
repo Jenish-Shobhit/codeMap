@@ -46,6 +46,11 @@ left edge come back to the list. Review opens on its file list there. Tabs
 that do not fit are cut, the others before the one you are on, and a long
 folder in the header keeps its last names, as in `…/work/repo`.
 
+Wherever a file's name does not fit, a path is cut at a folder, as in
+`…/guides/setup.md`, and a name with no folder is cut in its middle, as in
+`a-rather-lon…CHANGELOG.md`, so its start and its extension both show. Text
+you type, such as a filter or a commit subject, keeps showing its end.
+
 A Git tab shows what git said when it was read. When the agent edits, stages
 or commits while you look, `r` reads the page again: Status, Review, History,
 a file's history, Branches or Worktrees. The page stays on screen while it is
@@ -166,7 +171,9 @@ or a `CLAUDE.md`, and on global otherwise. Backup copies such as
 
 Names are written in full. The list grows to fit its longest row, up to about
 two fifths of the popup; when a row still does not fit, its muted hint gives
-way before its name is cut.
+way before its name is cut in its middle. A fact on the right that does not
+fit, such as the sections of an instruction file, keeps its first whole parts
+or words and ends with `…` to say there is more.
 
 Under the facts of an instruction file, skill, agent, command or memory file
 comes its text, with line numbers and in colours from your herdr theme:
@@ -265,7 +272,8 @@ lines it adds and removes; in Status a chip says `staged`, `not staged`,
 reviewed`). When the pane is narrow, the file's name and its counts stay:
 `✓ 1 of 4 reviewed` becomes `✓ 1/4`, the chip loses its words and then goes,
 long words about what changed are cut, then `hunk 2 of 4` or `✓ 1/4` goes,
-then the place in a long line, and only then is the name cut at its start. Each hunk starts with a heading in blue-green: the function git
+then the place in a long line, and only then is the name cut, at a folder or
+in its middle. Each hunk starts with a heading in blue-green: the function git
 names for it and the lines it covers, as in `@@ fn render · 120–148`, or
 `@@ lines 1–12` when git names none. Each line has two muted numbers, its line
 in the old file and in the new one, then `−` or `+`, then the code in the
@@ -427,7 +435,8 @@ keeps its end, `…/d38/d39/`. In a narrow
 popup names of up to 24 letters keep their room: the reviewed hunks give way
 first, then the counts. A longer name takes no more than that, so at full size
 every file keeps its counts and reviewed hunks; a name too long for the room
-it gets is cut at its start, so its end and extension stay. The diff is drawn as
+it gets is cut at a folder, or in its middle when it has none, so its start
+and its extension stay. The diff is drawn as
 [in Status](#reading-a-diff), with `✓ 2 of 3 reviewed` for the file at the
 right of its top line; `l` in the list steps into it, and `h` at its left edge
 comes back.

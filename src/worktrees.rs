@@ -208,7 +208,7 @@ pub fn shown_path(path: &Path, home: Option<&Path>) -> String {
 }
 
 fn named(path: &Path, home: Option<&Path>) -> String {
-    util::truncate_left(&shown_path(path, home), NAMED_IN_A_MESSAGE)
+    util::path_within(&shown_path(path, home), NAMED_IN_A_MESSAGE)
 }
 
 impl App {

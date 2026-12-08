@@ -19,6 +19,7 @@ const BOX_WIDTH: u16 = 78;
 const BODY_ROWS: usize = 6;
 const LABEL: u16 = 9;
 const MORE: &str = "…";
+const FEWEST_NAME_CELLS: usize = 5;
 const BETWEEN_ANSWERS: &str = " · ";
 const BETWEEN_KEYS: &str = "   ";
 
@@ -322,7 +323,7 @@ fn name_within(name: &str, glue: &str, width: usize) -> (String, usize) {
         return (whole, 0);
     }
     let room = width.saturating_sub(util::width(glue)).max(1);
-    let cut = util::path_end(name, room).unwrap_or_else(|| util::truncate_left(name, room));
+    let cut = util::path_within(name, room);
     let hidden = file_name_hidden(name, &cut);
     (util::truncate_left(&format!("{cut}{glue}"), width), hidden)
 }
@@ -342,9 +343,20 @@ impl Words {
 
     fn name_alone(&self, more_after: bool) -> String {
         let word = self.name_word(more_after);
-        match self.name_at == 0 || word.starts_with(MORE) {
-            true => word,
-            false => self.name_word_within(more_after, util::width(&word).saturating_sub(1)),
+        if self.name_at == 0 || word.starts_with(MORE) {
+            return word;
+        }
+        let cut_at_a_folder =
+            self.name_word_within(more_after, util::width(&word).saturating_sub(1));
+        if cut_at_a_folder.starts_with(MORE) {
+            return cut_at_a_folder;
+        }
+        let words_before = format!("{MORE} ");
+        match self.width.checked_sub(util::width(&words_before)) {
+            Some(room) if room >= FEWEST_NAME_CELLS => {
+                format!("{words_before}{}", self.name_word_within(more_after, room))
+            }
+            _ => word,
         }
     }
 
@@ -961,7 +973,7 @@ mod tests {
         assert_eq!(question_words(&long, 40).file_name_hidden(), 0);
         assert!(rows(&long, 1).iter().all(|row| util::width(row) <= 1));
         let script = Question::naming("open ", "a-long-script-name.sh", " in its own application?");
-        assert_eq!(rows(&script, 12)[1], "…ipt-name.sh");
+        assert_eq!(rows(&script, 12)[1], "a-long…me.sh");
         assert_eq!(question_words(&script, 12).file_name_hidden(), 10);
         assert_eq!(question_words(&script, 20).file_name_hidden(), 2);
         assert_eq!(question_words(&script, 30).file_name_hidden(), 0);
@@ -997,8 +1009,9 @@ mod tests {
             "a-script-with-a-rather-long-name-that-runs.sh",
             " in its own application?",
         );
-        assert_eq!(cut(&script, 16, 2).0, ["open", "…e-that-runs.sh…"]);
-        assert_eq!(cut(&script, 16, 1).0, ["…e-that-runs.sh…"]);
+        assert_eq!(cut(&script, 16, 2).0, ["open", "a-scrip…runs.sh…"]);
+        assert_eq!(cut(&script, 16, 1).0, ["… a-scri…uns.sh…"]);
+        assert_eq!(cut(&script, 6, 1).0, ["a-…sh…"]);
         let deep = Question::naming("delete the untracked file ", "a/b/c/notes.md", "?");
         assert_eq!(cut(&deep, 16, 1).0, ["…/c/notes.md?"]);
     }

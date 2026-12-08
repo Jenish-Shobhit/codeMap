@@ -99,7 +99,7 @@ fn path_line(
     let mark = if shown { "● " } else { "  " };
     let room = width.saturating_sub(util::width(mark));
     Line::new().bg(bg).push(mark, style(t.add, bg)).push(
-        util::truncate_left(&shown_path(&checkout.path, home), room),
+        util::path_within(&shown_path(&checkout.path, home), room),
         path,
     )
 }
@@ -565,7 +565,7 @@ pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
 }
 
 pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<'static> {
-    let name = util::truncate_left(
+    let name = util::path_within(
         &parts::shown_name(&change.path),
         columns.name.saturating_sub(1),
     );
@@ -694,7 +694,7 @@ fn conflict_name_width(rows: &[Row], columns: &ChangeColumns, width: usize) -> u
 }
 
 fn conflict_line(entry: &Unmerged, name_width: usize, t: &Theme) -> Line<'static> {
-    let name = util::truncate_left(
+    let name = util::path_within(
         &parts::shown_name(&entry.path),
         name_width.saturating_sub(1),
     );
@@ -760,7 +760,7 @@ fn detail(app: &App, entry: &Entry, body: Rect) -> Vec<Line<'static>> {
     let t = app.theme;
     let checkout = &entry.checkout;
     let width = body.width as usize;
-    let path = util::truncate_left(
+    let path = util::path_within(
         &shown_path(&checkout.path, app.settings.home.as_deref()),
         width,
     );
@@ -1166,6 +1166,65 @@ mod tests {
         );
         let narrow = change_columns(&[&edited], 30);
         assert_eq!(narrow.name, 30 - 2 - COUNTS_WIDTH - BAR_CELLS - 1);
+    }
+
+    #[test]
+    fn a_changed_file_is_cut_at_a_folder_or_in_its_middle_and_never_at_its_start() {
+        let t = Theme::from_config_text("");
+        let listed = [
+            change("a-rather-long-file-name-with-no-folder-CHANGELOG.md"),
+            change("docs/guides/deep/inside/a-long-guide-name-for-the-path.md"),
+            change("aa.txt"),
+            change("docs/日本語のファイル名.md"),
+            change("re\u{301}sume\u{301}-de\u{301}taille\u{301}-for-the-list.txt"),
+        ];
+        let rows: Vec<&Change> = listed.iter().collect();
+        for width in 20..120 {
+            let columns = change_columns(&rows, width);
+            for change in &listed {
+                let line = change_line(change, &columns, &t);
+                let row = words(&line);
+                assert!(util::width(row.trim_end()) <= width, "{row:?} at {width}");
+                let name = line.spans[1].0.trim_end();
+                let cut_inside = name
+                    .strip_prefix('…')
+                    .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'));
+                assert!(!cut_inside, "{name:?} at {width}");
+                let ending = util::extension_of(&change.path).unwrap_or_default();
+                let room_for_an_ending = columns.name > 12;
+                assert!(
+                    name.ends_with(&ending) || !room_for_an_ending,
+                    "{name:?} at {width}"
+                );
+            }
+        }
+        let shown = |change, width| words(&change_line(change, &change_columns(&rows, width), &t));
+        assert_eq!(
+            shown(&listed[0], 40).trim_end(),
+            format!(
+                "M a-rather-l…NGELOG.md +1{:9}{}",
+                "",
+                parts::BAR_CELL.repeat(BAR_CELLS)
+            )
+        );
+        assert_eq!(
+            shown(&listed[1], 55).trim_end(),
+            format!(
+                "M …/a-long-guide-name-for-the-path.md +1{:9}{}",
+                "",
+                parts::BAR_CELL.repeat(BAR_CELLS)
+            )
+        );
+        assert!(
+            shown(&listed[3], 40).starts_with("M docs/日本…イル名.md  +1"),
+            "{}",
+            shown(&listed[3], 40)
+        );
+        assert!(
+            shown(&listed[4], 40).starts_with("M re\u{301}sume\u{301}-de\u{301}t…-list.txt +1"),
+            "{}",
+            shown(&listed[4], 40)
+        );
     }
 
     #[test]

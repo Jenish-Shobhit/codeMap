@@ -94,6 +94,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `codeMap could not run git: the folder is gone` and names the folder.
   History and a file's history drop the commits they can no longer read.
   Only what git itself said starts with `git:` (#134).
+- No list cuts a name at its start any more (#142). Status, Review, the
+  Worktrees and Branches pages, Files, Customisations and the questions that
+  name a file cut a long path at a folder (`…/guides/setup.md`) and a name
+  with no folder in its middle (`a-rather-lon…CHANGELOG.md`), so its start and
+  its extension both show. Before, they showed only its end
+  (`M …GELOG.md`). A fact in a Customisations entry, such as its sections,
+  now gives way a whole part or a whole word at a time, and ends with `…`
+  to say there is more.
 
 ## [0.3.0] - 2026-12-08
 

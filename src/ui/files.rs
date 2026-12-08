@@ -143,16 +143,19 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         1 => " · 1 folder cannot be read".to_string(),
         n => format!(" · {n} folders cannot be read"),
     };
-    Line::new()
-        .push(
-            format!("{}/", parts::shown_name(&row.path)),
-            bold(style(t.text, t.body)),
-        )
-        .push(
+    let width = usize::from(body.width);
+    let named = format!("{}/", parts::shown_name(&row.path));
+    let heading = match util::width(&named) <= width {
+        true => Line::new().push(named, bold(style(t.text, t.body))).push(
             format!("   {}{unread}", util::plural(total, "file", "files")),
             style(t.muted, t.body),
-        )
-        .draw(buf, body.x, body.y, body.width);
+        ),
+        false => Line::new().push(
+            util::path_within(&named, width),
+            bold(style(t.text, t.body)),
+        ),
+    };
+    heading.draw(buf, body.x, body.y, body.width);
     let changed = app.changed_under(&row.path);
     let within = in_the_scope(&app.scope_info.noun);
     if changed.is_empty() {
@@ -180,7 +183,6 @@ fn folder(buf: &mut Buffer, body: Rect, app: &App, row: &Row) {
         .map(|d| util::width(&inside(d)))
         .max()
         .unwrap_or(0);
-    let width = usize::from(body.width);
     let widest_counts = changed
         .iter()
         .map(|d| parts::spans_width(&parts::counts(d.adds(), d.dels(), &t, t.body)))
@@ -292,7 +294,7 @@ fn not_shown(entry: &Entry, room: usize) -> String {
         return util::truncate(&format!("{what}{BETWEEN}{said}"), room);
     }
     let left = room.saturating_sub(util::width(what) + util::width(BETWEEN));
-    format!("{what}{BETWEEN}{}", util::truncate_left(&said, left))
+    format!("{what}{BETWEEN}{}", util::path_within(&said, left))
 }
 
 fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Option<&str>) {
@@ -332,16 +334,14 @@ fn head(buf: &mut Buffer, body: Rect, app: &App, preview: &Preview, place: Optio
         .into_iter()
         .find(|line| line.width() <= room_for_left);
     let shown_path = |room: usize| {
-        Line::new().push(
-            util::truncate_left(&shown, room),
-            bold(style(t.text, t.body)),
-        )
+        Line::new().push(util::path_within(&shown, room), bold(style(t.text, t.body)))
     };
     let (left, place) = match (fitting, place) {
         (Some(left), place) => (left, place),
         (None, Some(place)) if room_for_left >= FEWEST_PATH_COLUMNS => {
             (shown_path(room_for_left), Some(place))
         }
+        (None, _) if util::width(&shown) > width => (shown_path(width), None),
         (None, _) => (
             with_status(path().push(facts, style(t.muted, t.body))),
             None,
@@ -607,18 +607,20 @@ fn indent(depth: usize, room: usize) -> String {
 
 fn label(app: &App, row: &Row, filtering: bool, room: usize) -> String {
     if filtering {
-        return util::truncate_left(&parts::shown_name(&row.path), room);
+        return util::path_within(&parts::shown_name(&row.path), room);
     }
     let name = parts::shown_name(row.name());
     let indent = indent(row.depth, room);
+    let room_for_the_name = room.saturating_sub(util::width(&indent) + FOLD_MARK);
     if !row.dir {
-        return format!("{indent}  {name}");
+        return format!("{indent}  {}", util::path_within(&name, room_for_the_name));
     }
     let arrow = match app.files.open.contains(&row.path) {
         true => "▾",
         false => "▸",
     };
-    format!("{indent}{arrow} {name}/")
+    let folder = util::path_within(&format!("{name}/"), room_for_the_name);
+    format!("{indent}{arrow} {folder}")
 }
 
 fn entry_mark_color(t: &Theme, entry: &Entry) -> Color {

@@ -2165,7 +2165,7 @@ fn customisations_writes_long_names_in_full_and_widens_the_list() {
         "the hint gives way first\n{shown}"
     );
     let small = ui::buffer_text(&draw(&mut app, 80, 30));
-    assert!(small.contains("   security-findings-stay-pr…"), "{small}");
+    assert!(small.contains("   security-find…til-released"), "{small}");
 }
 
 #[test]
@@ -5727,6 +5727,22 @@ fn colour_at(app: &mut App, shown: &str) -> Option<Color> {
     })
 }
 
+fn a_worktree_cut_at_its_folder_as_under_tmp(frame: &str) -> String {
+    let rows: Vec<String> = frame
+        .lines()
+        .map(|row| {
+            ["   …/", " ● …/"]
+                .iter()
+                .find_map(|lead| {
+                    let rest = row.strip_prefix(lead)?;
+                    Some(format!("{}<tmp>/{rest}", &lead[..lead.len() - "…/".len()]))
+                })
+                .unwrap_or_else(|| row.to_string())
+        })
+        .collect();
+    rows.join("\n")
+}
+
 fn rail_and_body_rows(app: &mut App, base: &std::path::Path) -> Vec<String> {
     let frame = text(app);
     let rail = ui::areas(ratatui::layout::Rect::new(0, 0, W, H), app.view).rail;
@@ -5734,15 +5750,13 @@ fn rail_and_body_rows(app: &mut App, base: &std::path::Path) -> Vec<String> {
     let fixed = |row: usize, line: &str| -> String {
         let cells: Vec<char> = line.chars().collect();
         if row == 0 || cells.len() <= split {
-            return normalize(line, base).trim_end().to_string();
+            let line = normalize(line, base);
+            return a_worktree_cut_at_its_folder_as_under_tmp(line.trim_end());
         }
         let left: String = cells[..split].iter().collect();
         let right: String = cells[split..].iter().collect();
-        let joined = format!(
-            "{:<split$}{}",
-            normalize(&left, base).trim_end(),
-            normalize(&right, base).trim_end()
-        );
+        let left = a_worktree_cut_at_its_folder_as_under_tmp(normalize(&left, base).trim_end());
+        let joined = format!("{left:<split$}{}", normalize(&right, base).trim_end());
         joined.trim_end().to_string()
     };
     frame
@@ -5973,7 +5987,10 @@ fn a_short_rail_scrolls_with_the_selected_worktree() {
     let mut tab = worktrees_tab();
     let base = tab.repo.base().to_path_buf();
     let app = &mut tab.app;
-    let frame = |app: &mut App| normalize(&ui::buffer_text(&draw(app, W, 8)), &base);
+    let frame = |app: &mut App| {
+        let shown = normalize(&ui::buffer_text(&draw(app, W, 8)), &base);
+        a_worktree_cut_at_its_folder_as_under_tmp(&shown)
+    };
     let t = frame(app);
     assert!(
         t.contains(" worktrees · 4") && t.contains("<tmp>/docs"),
@@ -11025,7 +11042,8 @@ fn a_narrow_review_gives_the_names_room_before_the_counts_and_the_reviewed_hunks
 }
 
 #[test]
-fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_than_24_cells() {
+fn a_name_too_long_for_the_list_is_cut_in_its_middle_and_asks_the_columns_for_no_more_than_24_cells(
+) {
     let (_repo, _state, mut app) = a_narrow_review();
     let mut files = app.diffs.clone();
     files.push(changed_by(
@@ -11037,16 +11055,16 @@ fn a_name_too_long_for_the_list_keeps_its_end_and_asks_the_columns_for_no_more_t
     let rows = rail_rows_at(&mut app, 90, 16);
     assert_eq!(rows[3], "M keep.txt", "{rows:#?}");
     assert_eq!(rows[6], "src/", "{rows:#?}");
-    assert_eq!(rows[7], "A …r_too_long_for_the_list.tsx", "{rows:#?}");
+    assert_eq!(rows[7], "A a_component_wi…_the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 76, 12);
-    assert_eq!(rows[7], "A …oo_long_for_the_list.tsx", "{rows:#?}");
+    assert_eq!(rows[7], "A a_component_…the_list.tsx", "{rows:#?}");
     let rows = rail_rows_at(&mut app, 164, 16);
     assert_eq!(
         rows[3], "M keep.txt                                   +1      0/1",
         "{rows:#?}"
     );
     assert_eq!(
-        rows[7], "A …h_a_name_far_too_long_for_the_list.tsx    +1      0/1",
+        rows[7], "A a_component_with_a_…ng_for_the_list.tsx    +1      0/1",
         "{rows:#?}"
     );
 }
@@ -11072,9 +11090,10 @@ fn at_the_approved_size_one_name_of_sixty_letters_leaves_every_row_its_counts_an
     }
     let long_row = file_rows
         .iter()
-        .find(|r| r.starts_with("A …"))
-        .expect("the long name is cut at its start");
-    assert!(long_row.contains(&long[long.len() - 30..]), "{long_row}");
+        .find(|r| r.starts_with("A abc") && r.contains('…'))
+        .expect("the long name is cut in its middle");
+    assert!(long_row.contains(&long[..12]), "{long_row}");
+    assert!(long_row.contains(&long[long.len() - 12..]), "{long_row}");
 }
 
 #[test]
@@ -13643,7 +13662,7 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
         assert!(t.contains(needle), "missing {needle:?}\n{t}");
     }
     assert!(!t.contains("nothing to commit"), "{t}");
-    assert!(row_with(&t, "main   ").contains("main   clean"), "{t}");
+    assert!(row_with(&t, " main   ").contains("main   clean"), "{t}");
     let theme = dracula();
     assert_eq!(
         colour_at(&mut app, "merging other · 1 file in conflict"),
@@ -14416,8 +14435,13 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
             match codemap::util::width(&name) <= room {
                 true => assert_eq!(shown_name, name, "at {w}"),
                 false => {
-                    let kept = shown_name.strip_prefix('…').expect(&top);
-                    assert!(name.ends_with(kept), "at {w}: {top:?}");
+                    let (start, end) = shown_name.split_once('…').expect(&top);
+                    assert!(name.starts_with(start), "at {w}: {top:?}");
+                    assert!(
+                        name.ends_with(end) && end.ends_with(".txt"),
+                        "at {w}: {top:?}"
+                    );
+                    assert!(!start.is_empty() || end.starts_with('/'), "at {w}: {top:?}");
                 }
             }
         }
@@ -18272,4 +18296,327 @@ fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
     key(&mut app, KeyCode::Char('j'));
     key(&mut app, KeyCode::Enter);
     assert!(!app.commit_is_open(), "nothing to open");
+}
+
+const EVERY_SIZE_DOWN_TO_40X8: [(u16, u16); 6] =
+    [(80, 24), (100, 30), (120, 30), (164, 34), (60, 12), (40, 8)];
+const LONG_NAME: &str = "a-rather-long-file-name-with-no-folder-CHANGELOG.md";
+const LONG_PATH: &str = "docs/guides/deep/inside/a-long-guide-name-for-the-path.md";
+const SHORT_NAME: &str = "aa.txt";
+const LINKED_FOLDER: &str = "linked-worktree-folder-whose-name-runs-on-for-the-list";
+const NAME_STARTS_AND_ENDINGS: [(&str, &str); 4] = [
+    ("a-ra", "md"),
+    ("a-lo", "md"),
+    ("docs/g", "md"),
+    ("aa.t", "txt"),
+];
+
+fn starts_a_word(cells: &[char], at: usize) -> bool {
+    at == 0 || cells[at - 1].is_whitespace() || cells[at - 1] == '│'
+}
+
+fn rows_with_a_name_cut_at_its_start(frame: &str) -> Vec<String> {
+    frame
+        .lines()
+        .skip(1)
+        .filter(|row| {
+            let cells: Vec<char> = row.chars().collect();
+            cells.iter().enumerate().any(|(at, cell)| {
+                let next = cells.get(at + 1).copied().unwrap_or(' ');
+                *cell == '…' && starts_a_word(&cells, at) && next != '/' && !next.is_whitespace()
+            })
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+const EDGES_OF_A_BOX: [char; 3] = ['│', '╭', '╰'];
+
+fn words_not_hidden_behind_a_box(row: &str) -> Vec<&str> {
+    row.split(char::is_whitespace)
+        .flat_map(|word| match word.rfind(EDGES_OF_A_BOX) {
+            Some(edge) => word[edge..]
+                .split(EDGES_OF_A_BOX)
+                .filter(|after| !after.is_empty())
+                .collect(),
+            None => vec![word],
+        })
+        .collect()
+}
+
+fn names_shown_without_their_ending(frame: &str) -> Vec<String> {
+    frame
+        .lines()
+        .skip(1)
+        .flat_map(words_not_hidden_behind_a_box)
+        .filter(|word| !word.ends_with('/'))
+        .filter(|word| {
+            NAME_STARTS_AND_ENDINGS.iter().any(|(start, ending)| {
+                word.contains(start) && !word.trim_end_matches('?').ends_with(ending)
+            })
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn no_name_is_cut_at_its_start_or_loses_its_ending(app: &mut App, what: &str) {
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(app, w, h));
+        assert_eq!(
+            rows_with_a_name_cut_at_its_start(&frame),
+            Vec::<String>::new(),
+            "{what} at {w}x{h}\n{frame}"
+        );
+        assert_eq!(
+            names_shown_without_their_ending(&frame),
+            Vec::<String>::new(),
+            "{what} at {w}x{h}\n{frame}"
+        );
+    }
+}
+
+fn select_in_status(app: &mut App, path: &str) {
+    let at = app.status.files().position(|file| file.path == path);
+    app.status.sel = at.unwrap_or_else(|| panic!("{path} is listed"));
+}
+
+struct LongNames {
+    repo: TempDir,
+    _beside: TempDir,
+    linked: std::path::PathBuf,
+    state: TempDir,
+}
+
+fn a_repository_of_long_names() -> LongNames {
+    let repo = repo_with(&[
+        (LONG_NAME, "one\n"),
+        (LONG_PATH, "two\n"),
+        (SHORT_NAME, "three\n"),
+    ]);
+    let p = repo.path();
+    commits_as_test(p);
+    let beside = TempDir::new("long-names-beside");
+    let linked = beside.path().join(LINKED_FOLDER);
+    git(
+        p,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            linked.to_str().unwrap(),
+        ],
+    );
+    for root in [p, linked.as_path()] {
+        write(root, LONG_NAME, "one\nmore\n");
+        write(root, LONG_PATH, "two\nmore\n");
+        write(root, SHORT_NAME, "three\nmore\n");
+    }
+    git(p, &["add", "--", SHORT_NAME]);
+    LongNames {
+        repo,
+        _beside: beside,
+        linked,
+        state: TempDir::new("long-names-state"),
+    }
+}
+
+#[test]
+fn no_name_in_status_is_cut_at_its_start_and_every_name_keeps_its_ending() {
+    let names = a_repository_of_long_names();
+    let mut app = app_at(names.repo.path(), &names.state, View::Status);
+    for path in [LONG_NAME, LONG_PATH, SHORT_NAME] {
+        select_in_status(&mut app, path);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, path);
+    }
+    let wide = ui::buffer_text(&draw(&mut app, 164, 34));
+    assert!(wide.contains(&format!("M {SHORT_NAME}")), "{wide}");
+}
+
+#[test]
+fn no_name_in_review_is_cut_at_its_start_and_every_name_keeps_its_ending() {
+    let names = a_repository_of_long_names();
+    let mut app = app_at(names.repo.path(), &names.state, View::Changes);
+    for path in [LONG_NAME, LONG_PATH, SHORT_NAME] {
+        let at = app.diffs.iter().position(|file| file.path == path);
+        app.select_file(at.unwrap_or_else(|| panic!("{path} is listed")));
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, path);
+        key(&mut app, KeyCode::Tab);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, path);
+        key(&mut app, KeyCode::Tab);
+    }
+    let list = rail_rows_at(&mut app, 80, 24);
+    let long = list
+        .iter()
+        .find(|row| row.starts_with("M a-rather"))
+        .unwrap_or_else(|| panic!("{list:#?}"));
+    let (start, end) = long[2..].split_once('…').expect("cut in its middle");
+    let end = end.split(' ').next().unwrap_or_default();
+    assert!(
+        LONG_NAME.starts_with(start) && LONG_NAME.ends_with(end),
+        "{long:?}"
+    );
+}
+
+#[test]
+fn no_name_on_the_worktrees_page_is_cut_at_its_start_and_every_name_keeps_its_ending() {
+    let names = a_repository_of_long_names();
+    let mut app = loaded(git_options(
+        names.repo.path(),
+        &names.state,
+        View::Worktrees,
+        no_gh(),
+    ));
+    for folder in [names.repo.path().to_path_buf(), names.linked.clone()] {
+        select_worktree(&mut app, &folder);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "the list");
+        key(&mut app, KeyCode::Tab);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "the details");
+        key(&mut app, KeyCode::Tab);
+    }
+    let wide = ui::buffer_text(&draw(&mut app, 164, 34));
+    assert!(wide.contains(&format!("/{LINKED_FOLDER}")), "{wide}");
+    assert!(wide.contains(&format!("M {LONG_NAME}")), "{wide}");
+}
+
+#[test]
+fn no_path_on_the_branches_page_is_cut_at_its_start() {
+    let names = a_repository_of_long_names();
+    let mut app = loaded(git_options(
+        names.repo.path(),
+        &names.state,
+        View::Branches,
+        no_gh(),
+    ));
+    select_branch(&mut app, "topic");
+    no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "topic");
+    key(&mut app, KeyCode::Tab);
+    no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "topic in the details");
+    let wide = ui::buffer_text(&draw(&mut app, 164, 34));
+    assert!(wide.contains("checked out in "), "{wide}");
+    assert!(wide.contains(&format!("/{LINKED_FOLDER}")), "{wide}");
+}
+
+#[test]
+fn no_name_in_files_is_cut_at_its_start_and_every_name_keeps_its_ending() {
+    let names = a_repository_of_long_names();
+    let mut app = app_at(names.repo.path(), &names.state, View::Files);
+    for path in [LONG_NAME, LONG_PATH, SHORT_NAME, "docs/guides/deep/inside"] {
+        app.select_path(path);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, path);
+        key(&mut app, KeyCode::Tab);
+        no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, path);
+        key(&mut app, KeyCode::Esc);
+    }
+    key(&mut app, KeyCode::Char('/'));
+    chars(&mut app, "long");
+    no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "the matches");
+    let wide = ui::buffer_text(&draw(&mut app, 164, 34));
+    assert!(wide.contains(&format!(" {LONG_PATH} ")), "{wide}");
+    assert!(wide.contains(" …/inside/a-long-guide"), "{wide}");
+}
+
+#[test]
+fn a_question_names_a_long_file_cut_in_its_middle_with_its_ending() {
+    let names = a_repository_of_long_names();
+    let mut app = app_at(names.repo.path(), &names.state, View::Status);
+    select_in_status(&mut app, LONG_NAME);
+    key(&mut app, KeyCode::Char('x'));
+    no_name_is_cut_at_its_start_or_loses_its_ending(&mut app, "the question");
+    let small = ui::buffer_text(&draw(&mut app, 40, 8));
+    assert!(small.contains("CHANGELOG.md?"), "{small}");
+    assert!(small.contains("│a-rather-long"), "{small}");
+    key(&mut app, KeyCode::Esc);
+    assert!(
+        app.status.files().any(|file| file.path == LONG_NAME),
+        "nothing was discarded"
+    );
+}
+
+const LONG_SKILL: &str = "review-skill-whose-name-runs-on-and-on-for-the-list";
+const SECTIONS: &str = "No comments in code · How changes land · Releases and the rehearsal";
+
+fn customisations_of_long_names() -> (TempDir, codemap::custom::Roots) {
+    let (tmp, roots) = custom_roots();
+    write(
+        tmp.path(),
+        "demo/CLAUDE.md",
+        "# demo\n\nA test of long names.\n\n## No comments in code\n\ntext\n\n## How changes land\n\ntext\n\n## Releases and the rehearsal\n\ntext\n",
+    );
+    write(
+        tmp.path(),
+        &format!("demo/.claude/skills/{LONG_SKILL}/SKILL.md"),
+        &format!("---\nname: {LONG_SKILL}\ndescription: Checks a long name.\n---\n\nbody\n"),
+    );
+    (tmp, roots)
+}
+
+fn a_fact_is_whole_or_says_there_is_more(fact: &str, shown: &str) -> bool {
+    let kept = shown
+        .strip_suffix(" · …")
+        .or_else(|| shown.strip_suffix('…'));
+    match kept {
+        None => shown == fact,
+        Some(kept) => fact
+            .strip_prefix(kept)
+            .is_some_and(|rest| rest.starts_with(' ')),
+    }
+}
+
+fn sections_shown(frame: &str) -> Option<String> {
+    let row = frame.lines().find(|row| row.contains("Sections  "))?;
+    let (_, after) = row.split_once("Sections  ")?;
+    Some(after.split("  ").next().unwrap_or("").trim().to_string())
+}
+
+#[test]
+fn the_details_of_a_customisation_cut_its_path_at_a_folder_and_its_facts_between_words() {
+    let (_tmp, roots) = customisations_of_long_names();
+    let state = TempDir::new("custom-long-state");
+    let mut app = custom_app(&roots, state.path());
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        assert_eq!(
+            rows_with_a_name_cut_at_its_start(&frame),
+            Vec::<String>::new(),
+            "{w}x{h}\n{frame}"
+        );
+        if let Some(shown) = sections_shown(&frame) {
+            assert!(
+                a_fact_is_whole_or_says_there_is_more(SECTIONS, &shown),
+                "{shown:?} at {w}x{h}\n{frame}"
+            );
+        }
+    }
+    assert_eq!(
+        sections_shown(&ui::buffer_text(&draw(&mut app, 80, 24))).as_deref(),
+        Some("No comments in code · …")
+    );
+    while app.custom.selected().map(|item| item.name.as_str()) != Some(LONG_SKILL) {
+        let before = app.custom.selected_index();
+        key(&mut app, KeyCode::Char('j'));
+        assert_ne!(
+            app.custom.selected_index(),
+            before,
+            "{LONG_SKILL} is listed"
+        );
+    }
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        assert_eq!(
+            rows_with_a_name_cut_at_its_start(&frame),
+            Vec::<String>::new(),
+            "{w}x{h}\n{frame}"
+        );
+        for word in frame
+            .split(|cell: char| cell.is_whitespace() || cell == '│')
+            .filter(|word| word.starts_with("review-skill"))
+        {
+            assert!(
+                word == LONG_SKILL || word.ends_with("list"),
+                "{word:?} at {w}x{h}\n{frame}"
+            );
+        }
+    }
 }

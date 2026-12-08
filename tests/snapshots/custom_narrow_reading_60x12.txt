@@ -1,7 +1,7 @@
   project   global   tools   other agents              demo
 
  CLAUDE.md         lines 1–7 of 62   instructions · project
- <tmp>/demo/CLAUDE.md
+ …/demo/CLAUDE.md
 
     1  # demo
     2
