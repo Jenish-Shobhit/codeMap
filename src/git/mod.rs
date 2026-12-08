@@ -255,6 +255,7 @@ fn holds_a_listed_path(folder: &str, listed: &[Listed]) -> bool {
 }
 
 const GITLINK_MODE: &str = "160000";
+const SPARSE_DIRECTORY_MODE: &str = "040000";
 
 fn nul_separated(out: &[u8]) -> impl Iterator<Item = String> + '_ {
     out.split(|b| *b == 0)
@@ -268,6 +269,9 @@ pub fn parse_staged(out: &[u8]) -> Vec<Listed> {
             let (about, path) = record.split_once('\t')?;
             let mut words = about.split(' ');
             let (mode, object) = (words.next()?, words.next()?);
+            if mode == SPARSE_DIRECTORY_MODE {
+                return None;
+            }
             let path = path.to_string();
             Some(match mode == GITLINK_MODE && graph::is_object_id(object) {
                 true => Listed::Submodule(path, Some(object.to_string())),
@@ -304,9 +308,10 @@ pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
         cmd.args(args);
         with_warnings(cmd)
     };
+    let staged = ["ls-files", "-z", "--stage", "--cached"];
     let (staged, untracked) = std::thread::scope(|scope| {
         let untracked = scope.spawn(|| ls(&["ls-files", "-z", "--others", "--exclude-standard"]));
-        let staged = ls(&["ls-files", "-z", "--stage", "--cached"]);
+        let staged = ls(&[&staged[..], &["--sparse"]].concat()).or_else(|_| ls(&staged));
         let untracked = untracked
             .join()
             .unwrap_or_else(|_| Err(GitError("git ls-files stopped".into())));
@@ -1294,7 +1299,7 @@ mod tests {
         let staged = format!(
             "100644 {sha} 0\tsrc/a.rs\0160000 {sha} 0\tvendor/lib\0120000 {sha} 0\tlink\0\
              100644 {sha} 1\tboth.rs\0100644 {sha} 2\tboth.rs\0160000 nothex 0\tfake\0\
-             no tab here\0160000 {sha} 0\t\0"
+             040000 {sha} 0\tnot/checked/out/\0no tab here\0160000 {sha} 0\t\0"
         );
         assert_eq!(
             parse_staged(staged.as_bytes()),
