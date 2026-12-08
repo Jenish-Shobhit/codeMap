@@ -2023,6 +2023,53 @@ fn an_index_no_longer_split_keeps_its_copy_beside_a_shared_index_left_behind() {
 }
 
 #[test]
+fn a_clone_that_borrows_objects_and_a_shallow_clone_read_as_git_does() {
+    let source = repo_with(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    commit_file(source.path(), "a.txt", "a twice\n", "second");
+    let parent = TempDir::new("borrowing");
+    let borrowing = parent.path().join("borrowing");
+    let shallow = parent.path().join("shallow");
+    let from = source.path().display().to_string();
+    let url = format!("file://{from}");
+    git(
+        parent.path(),
+        &[
+            "clone",
+            "-q",
+            "--shared",
+            &from,
+            &borrowing.display().to_string(),
+        ],
+    );
+    git(
+        parent.path(),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &url,
+            &shallow.display().to_string(),
+        ],
+    );
+    assert!(borrowing.join(".git/objects/info/alternates").is_file());
+    assert!(shallow.join(".git/shallow").is_file());
+    for clone in [&borrowing, &shallow] {
+        write(clone, "a.txt", "a changed\n");
+        write(clone, "b.txt", "b staged\n");
+        git(clone, &["add", "b.txt"]);
+        index_times_out_of_date(clone);
+        let reader = reads_keep_the_git_folder_as_it_was(clone, "a.txt");
+        assert_eq!(
+            status_lines(&reader.reads_as_git_does()),
+            ["staged M b.txt", "unstaged M a.txt"],
+            "{}",
+            clone.display()
+        );
+    }
+}
+
+#[test]
 fn a_repository_whose_path_holds_a_colon_reads_as_git_does() {
     let holder = TempDir::new("colon");
     let p = holder.path().join("one:two");
