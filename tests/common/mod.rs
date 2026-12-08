@@ -1078,3 +1078,29 @@ impl Nested {
         assert_eq!(git(outer, &["log", "--format=%s"]), "initial\n");
     }
 }
+
+pub struct PartialClone {
+    pub source: TempDir,
+    pub parent: TempDir,
+    pub clone: PathBuf,
+}
+
+pub fn a_partial_clone_of_three_commits() -> PartialClone {
+    let source = repo_with(&[("a.txt", "one\n")]);
+    commit_file(source.path(), "a.txt", "one\ntwo\n", "two");
+    commit_file(source.path(), "a.txt", "one\ntwo\nthree\n", "three");
+    git(source.path(), &["config", "uploadpack.allowFilter", "true"]);
+    let parent = TempDir::new("partial-clone");
+    let clone = parent.path().join("clone");
+    let url = format!("file://{}", source.path().display());
+    let into = clone.display().to_string();
+    git(
+        parent.path(),
+        &["clone", "-q", "--filter=blob:none", &url, &into],
+    );
+    PartialClone {
+        source,
+        parent,
+        clone,
+    }
+}

@@ -19699,3 +19699,40 @@ fn keys_in_a_folder_whose_repository_went_say_why_once_before_and_after_the_loss
     app.history.details = true;
     said_once_at_every_size(&mut app, &first_words_shown(&why), "the side");
 }
+
+const COULD_NOT_READ_IT: &str = "codeMap could not read it";
+
+fn could_not_read_it_said_once_and_nothing_still_reading(app: &mut App, what: &str) {
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(app, w, h));
+        assert_eq!(
+            said_in_the_panes(app, w, h, COULD_NOT_READ_IT),
+            1,
+            "{what} {w}x{h}\n{frame}"
+        );
+        for wrong in ["reading files…", "reading the diff…", "git: codeMap"] {
+            assert!(!frame.contains(wrong), "{what} {w}x{h}: {wrong}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn a_commit_whose_files_a_partial_clone_left_on_its_remote_says_so_where_its_files_would_be() {
+    let partial = a_partial_clone_of_three_commits();
+    let state = TempDir::new("partial-history-state");
+    let mut app = app_at(&partial.clone, &state, View::History);
+    text(&mut app);
+    let Some((_, why)) = app.history.unreadable_detail.clone() else {
+        eprintln!("skipped: this git downloads what a partial clone left on its remote");
+        return;
+    };
+    assert_eq!(why.lines().next(), Some(codemap::git::NOT_FETCHED), "{why}");
+    assert_eq!(app.message, None, "said where the files would be");
+    app.history.details = true;
+    could_not_read_it_said_once_and_nothing_still_reading(&mut app, "the side");
+    key(&mut app, KeyCode::Char('j'));
+    could_not_read_it_said_once_and_nothing_still_reading(&mut app, "the side of an older commit");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    could_not_read_it_said_once_and_nothing_still_reading(&mut app, "the open commit");
+}

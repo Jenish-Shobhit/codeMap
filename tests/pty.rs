@@ -4372,10 +4372,10 @@ fn without_borders(rows: &str) -> String {
         .join(" ")
 }
 
-fn said_from_where_it_starts(screen: &str) -> Option<String> {
+fn said_from_where_it_starts(screen: &str, first_words: &str) -> Option<String> {
     let rows: Vec<&str> = screen.lines().collect();
     let (at, column) = rows.iter().enumerate().find_map(|(at, row)| {
-        row.find(CODEMAP_COULD_NOT_RUN_GIT)
+        row.find(first_words)
             .map(|byte| (at, row[..byte].chars().count()))
     })?;
     let pane: Vec<String> = rows[at..]
@@ -4387,7 +4387,8 @@ fn said_from_where_it_starts(screen: &str) -> Option<String> {
 
 fn says_once_the_folder_is_gone(p: &Pty, never_shown: &[&str]) -> String {
     let screen = screen_once_it_holds(p, THE_FOLDER_IS_GONE, |screen| {
-        said_from_where_it_starts(screen).is_some_and(|said| said.starts_with(THE_FOLDER_IS_GONE))
+        said_from_where_it_starts(screen, CODEMAP_COULD_NOT_RUN_GIT)
+            .is_some_and(|said| said.starts_with(THE_FOLDER_IS_GONE))
             && !never_shown.iter().any(|wrong| screen.contains(wrong))
     });
     assert_eq!(
@@ -4482,6 +4483,45 @@ fn the_real_commit_box_says_once_that_its_folder_is_gone_and_keeps_the_subject()
             ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
             "commit to main",
         );
+        quits_with_q(p);
+    }
+}
+
+const COULD_NOT_READ_IT: &str = "codeMap could not read it";
+const STILL_READING: [&str; 2] = ["reading files…", "reading the diff…"];
+
+fn says_once_it_could_not_read_it_and_reads_no_more(p: &mut Pty) {
+    let holds = |screen: &str| {
+        said_from_where_it_starts(screen, COULD_NOT_READ_IT).is_some()
+            && !STILL_READING.iter().any(|reading| screen.contains(reading))
+    };
+    screen_once_it_holds(p, COULD_NOT_READ_IT, holds);
+    every_key_before_this_one_was_read(p);
+    let screen = screen_once_it_holds(p, COULD_NOT_READ_IT, holds);
+    assert_eq!(
+        screen.matches(COULD_NOT_READ_IT).count(),
+        1,
+        "said once\n{screen}"
+    );
+    assert!(!screen.contains("git: codeMap"), "{screen}");
+}
+
+#[test]
+fn the_real_popup_says_once_why_a_partial_clone_cannot_show_a_commits_files() {
+    for (cols, rows) in AT_80_AND_164_COLUMNS {
+        let partial = a_partial_clone_of_three_commits();
+        let (mut p, _state) = popup_at(&partial.clone, "history", cols, rows);
+        let screen = wait_for_one_of(&p, &[COULD_NOT_READ_IT, "1 file"]);
+        if !screen.contains(COULD_NOT_READ_IT) {
+            eprintln!("skipped: this git downloads what a partial clone left on its remote");
+            quits_with_q(p);
+            return;
+        }
+        says_once_it_could_not_read_it_and_reads_no_more(&mut p);
+        p.send(b"j");
+        says_once_it_could_not_read_it_and_reads_no_more(&mut p);
+        p.send(b"\r");
+        says_once_it_could_not_read_it_and_reads_no_more(&mut p);
         quits_with_q(p);
     }
 }
