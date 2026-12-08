@@ -14437,7 +14437,10 @@ fn the_top_row_of_a_review_diff_keeps_the_name_and_its_counts_whole() {
                 false => {
                     let (start, end) = shown_name.split_once('…').expect(&top);
                     assert!(name.starts_with(start), "at {w}: {top:?}");
-                    assert!(name.ends_with(end) && end.ends_with(".txt"), "at {w}: {top:?}");
+                    assert!(
+                        name.ends_with(end) && end.ends_with(".txt"),
+                        "at {w}: {top:?}"
+                    );
                     assert!(!start.is_empty() || end.starts_with('/'), "at {w}: {top:?}");
                 }
             }
@@ -18295,14 +18298,8 @@ fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
     assert!(!app.commit_is_open(), "nothing to open");
 }
 
-const EVERY_SIZE_DOWN_TO_40X8: [(u16, u16); 6] = [
-    (80, 24),
-    (100, 30),
-    (120, 30),
-    (164, 34),
-    (60, 12),
-    (40, 8),
-];
+const EVERY_SIZE_DOWN_TO_40X8: [(u16, u16); 6] =
+    [(80, 24), (100, 30), (120, 30), (164, 34), (60, 12), (40, 8)];
 const LONG_NAME: &str = "a-rather-long-file-name-with-no-folder-CHANGELOG.md";
 const LONG_PATH: &str = "docs/guides/deep/inside/a-long-guide-name-for-the-path.md";
 const SHORT_NAME: &str = "aa.txt";
@@ -18402,7 +18399,14 @@ fn a_repository_of_long_names() -> LongNames {
     let linked = beside.path().join(LINKED_FOLDER);
     git(
         p,
-        &["worktree", "add", "-q", "-b", "topic", linked.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "topic",
+            linked.to_str().unwrap(),
+        ],
     );
     for root in [p, linked.as_path()] {
         write(root, LONG_NAME, "one\nmore\n");
@@ -18580,7 +18584,11 @@ fn the_details_of_a_customisation_cut_its_path_at_a_folder_and_its_facts_between
     while app.custom.selected().map(|item| item.name.as_str()) != Some(LONG_SKILL) {
         let before = app.custom.selected_index();
         key(&mut app, KeyCode::Char('j'));
-        assert_ne!(app.custom.selected_index(), before, "{LONG_SKILL} is listed");
+        assert_ne!(
+            app.custom.selected_index(),
+            before,
+            "{LONG_SKILL} is listed"
+        );
     }
     for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
         let frame = ui::buffer_text(&draw(&mut app, w, h));
