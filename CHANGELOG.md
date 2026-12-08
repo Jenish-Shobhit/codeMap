@@ -129,6 +129,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every Git page says `codeMap could not run git: the folder is no longer the
   repository that was opened` and names the folder, shows none of the rows it
   read, and no key writes until `r` finds the same repository there again.
+- At 80 columns a merge or a rebase keeps its files in conflict on every row
+  again. A count of files in conflict reads `17 conflicts` (`1 conflict`)
+  where `17 in conflict` does not fit, before any other fact goes; a row that
+  says what is under way always names the files in conflict, and they are the
+  last thing it gives up. A merge with 17 files in conflict and one more
+  changed file reads `17 conflicts · 1 not staged` on the Status count line
+  and `merging · 17 conflicts` on Branches, not `17 in conflict` alone and
+  `merging`; the Worktrees row says `17 in conflict`, not `merging · 1 file
+  +1`. A rebase stopped at 25 of 50 reads `rebasing 25/50 · 1 conflict` on
+  Status and `rebasing · 1 conflict` on Branches. Counts of nothing on the
+  count line go together, so `1 in conflict · 0 staged` no longer keeps one
+  of them (#146).
+- A file whose name ends in a space is no longer shown as renamed from
+  itself (`end  ← end`). Only git's own rename and copy lines say where a
+  file came from (#146).
 
 ## [0.3.0] - 2026-12-08
 

@@ -218,9 +218,11 @@ its middle, as Branches cuts it. Then one bar splits what changed into files in
 conflict (orange), staged (green), not staged (yellow) and new files
 (blue-green), and a line counts them: `3 staged · 3 not staged · 1 of them
 new`. When the list is narrow the line shortens and keeps every count with
-its words: `3 staged · 3 not staged · 1 new`; then a count of nothing goes,
-`2 in conflict · 1 not staged`, then the others from the right, down to
-`2 in conflict`, each count in its own colour. A clean tree has no bar. A bare repository has no working folder, and
+its words: `3 staged · 3 not staged · 1 new`, and files in conflict read
+`2 conflicts`; then the counts of nothing go, all of them at once,
+`2 in conflict · 1 not staged` (`2 conflicts · 1 not staged` where that does
+not fit), then the others from the right. The files in conflict go last, down
+to `2 conflicts`, and each count keeps its own colour. A clean tree has no bar. A bare repository has no working folder, and
 Status, Review, Worktrees and Files say so; History and Branches still work.
 
 **staged** is the index against `HEAD`, and **not staged** is the working tree
@@ -382,10 +384,15 @@ shows its own. During a rebase the branch row names the branch being rebased.
 When the row is narrow, a rebase gives up `onto main` first, then the
 branch name is cut in its middle and then left out, and only then do the
 words beside the count of files shorten, to `2 in conflict`; then the step
-reads `2/5`. After that the step goes (`rebasing · 2 in conflict`),
-then the count (`rebasing 2/5`), and last only `rebasing` stays: what is under
-way is the last thing a row gives up. No number is ever cut. Worktrees and
-Branches shorten what is under way in the same steps.
+reads `2/5`, and the count reads `2 conflicts` (or `1 conflict`) where
+`2 in conflict` does not fit. After that the step goes
+(`rebasing · 2 in conflict`, then `rebasing · 2 conflicts`), then `rebasing`
+itself, and last only the count stays (`2 in conflict`, down to
+`2 conflicts`): the files in conflict are the last thing a row gives up, and a
+row that says what is under way always names them. With no file in conflict,
+`rebasing` is the last to go. No number is ever cut. Worktrees and Branches
+shorten what is under way in the same steps, from the same list, so the same
+room shows the same words.
 
 Files in conflict get their own list, **in conflict**, above **staged**. Each
 is marked `U` and says what happened to it: both changed, both added, both
@@ -620,8 +627,9 @@ the current branch, or the branch being rebased, says so in orange in the
 words Status uses, `merging other · 2 files in conflict`, on a row of its
 own under its name on the right, wrapped when it is long, and in its row. In
 the row the age, the upstream column and the chip give way to it, then the
-name is cut, and only then does it shorten (`merging · 2 in conflict`, down to
-`merging`). The row of the branch being rebased does not name it again:
+name is cut, and only then does it shorten (`merging · 2 in conflict`,
+`merging · 2 conflicts`, and last `2 in conflict` alone; with no file in
+conflict, down to `merging`). The row of the branch being rebased does not name it again:
 `rebasing onto main · 2 of 5`. Where git would refuse a key at such a time, codeMap says so at once
 and runs nothing: `enter` and `n` say `a merge is in progress: finish it in
 Status, or stop it in a terminal` (a rebase or `git am` is finished in a
@@ -692,10 +700,11 @@ uncommitted there, as in `3 files +62 −26`, or `clean`, with `locked` after it
 when git keeps the worktree locked. A worktree stopped in a merge, rebase,
 cherry-pick, revert, `git am` or bisect says so first, in orange, with its
 files in conflict, as in `merging other · 1 file in conflict · 2 files +3 −1`,
-in shorter words when the row is narrow (`merging · 1 in conflict`, down to
-`merging`). On a narrow row the counts give way first, then the files,
-`locked` and the agents, then the chip is cut in its middle, and what is under
-way goes last. `clean` means nothing at all is uncommitted, in conflict or
+in shorter words when the row is narrow (`merging · 1 in conflict`,
+`merging · 1 conflict`, and last `1 in conflict` alone; with no file in
+conflict, down to `merging`). On a narrow row the counts give way first, then
+the files, `locked` and the agents, then the chip is cut in its middle, and
+what is under way goes last, its files in conflict after everything else. `clean` means nothing at all is uncommitted, in conflict or
 under way. `↑ more` and `↓ more` mark worktrees hidden above and below. Each worktree's state is read from its own git folder. The chip is in the branch colour on the
 worktree the popup is showing, in a steady colour of its own for every other
 branch, and muted with the short hash when `HEAD` is detached. The right side
