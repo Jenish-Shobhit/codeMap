@@ -92,7 +92,18 @@ stash, no index changes and no objects.
   `GIT_ALTERNATE_OBJECT_DIRECTORIES`. When git must unfold a sparse index all
   the same (a file present outside the sparse-checkout cone, or an older git),
   it can still touch the time of objects your repository already holds, as
-  plain `git status` does there.
+  plain `git status` does there. Every read keeps its objects there, Files
+  and History included.
+- Reads and snapshots run no hook: each git command they run starts with
+  `-c core.hooksPath=/dev/null`. Every git command codeMap runs drops the
+  variables that would point git at another repository, index or object
+  folder, such as `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY`, so
+  it reads the repository the popup shows whatever its environment holds.
+- In a partial clone, reads download nothing: they run with
+  `GIT_NO_LAZY_FETCH=1`, and a page that needs a file the clone left on its
+  remote says `codeMap could not read it: this partial clone may lack it, and
+  codeMap downloads nothing`. git before 2.44 does not know that variable and
+  downloads it.
 - When the popup closes, with `q`, ctrl c or after an error, it removes its
   copies and that folder, also those a read still uses. The next codeMap to
   read there removes those of a popup that ended without closing.
@@ -105,8 +116,9 @@ stash, no index changes and no objects.
   reading a blame and the diff of a blamed line, and fails on any change in
   any worktree.
 - codeMap itself opens no network connection. It talks to the local herdr
-  socket, the git commands it runs stay on this machine, and it sends text to
-  an agent only when you press `P` or `S`.
+  socket, the git commands it runs to look stay on this machine, and it sends
+  text to an agent only when you press `P` or `S`. In a partial clone the
+  keys that write run git as you would, so git may download what they need.
 - One program it runs does use the network: your own `gh`. The first time the
   Branches tab is shown, and only if `gh` is installed, codeMap runs `gh pr
   list` once to read this repository's pull requests, and `gh` contacts GitHub
@@ -136,7 +148,8 @@ No other key writes, and nothing pushes, pulls, fetches, stashes, amends,
 rebases or resets, or creates, changes or deletes anything on a remote. Each
 key runs the git command you would type yourself (`git add`, `git restore`,
 `git apply`, `git commit`, `git switch`, `git merge`, `git branch -D`), so
-hooks you have set for those commands run as well. In every tab codeMap asks
+hooks you have set for those commands run as well, and in a partial clone git
+may download what they need. In every tab codeMap asks
 the terminal to mark pasted text; marked text goes into the commit box, the
 branch name, the search or the comment being typed, answers no to a
 question, or goes nowhere, and is never read as key presses.

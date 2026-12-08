@@ -39,8 +39,19 @@ Customisations reads.
 ### Looking writes nothing
 
 Reading, `r` that reads a Git tab again included, and recording turns write
-no file and run no writing git command in the repository: reads that compare with the index use a private copy, and
-snapshots go to a separate git directory. Tests fingerprint the repository
+no file and run no writing git command in the repository: reads that compare with the index use a private copy, any
+object git writes while it reads goes to a private folder of the
+[state directory](#turn-checkpoints-and-other-state), and
+snapshots go to a separate git directory. Reads and snapshots run no hook:
+each git command they run starts with `-c core.hooksPath=/dev/null`
+(`no_read_runs_a_hook_of_the_repository_and_each_reads_as_git_does`). Every
+git command codeMap runs drops the variables that would point git at another
+repository, index or object folder (`GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+`GIT_COMMON_DIR` and the like), so a popup reads the repository it shows
+whatever its environment holds
+(`the_real_popups_read_their_own_repository_whatever_git_variables_they_inherit_and_run_no_hook`).
+Tests fingerprint the repository
 before and after (`walking_the_status_tab_writes_nothing`). The exception is
 git's fsmonitor daemon, if your config turns it on ([known limits](#known-limits)).
 Elsewhere codeMap writes only its [state directory](#turn-checkpoints-and-other-state)
@@ -129,7 +140,9 @@ the repository are, from these keys: `add -A`, `restore --staged`,
 `restore --worktree`, `rm --cached`, `apply` (`--cached`, `--reverse` or
 both), `commit --file=-` (the message on standard input), `switch --no-guess`, `switch -c`, `merge --no-edit`,
 `branch -D`. Every other git command only reads, or writes only the state
-directory. Nothing pushes, pulls, fetches, stashes, rebases or resets.
+directory. Nothing pushes, pulls, fetches, stashes, rebases or resets; in a
+partial clone git may download what one of these commands needs from the
+remote, as when you type it.
 
 ### Untrusted text is never an option or a command
 
@@ -222,6 +235,14 @@ as JSON (`src/gh.rs`). `CODEMAP_GH` names another program, or a missing one
 to turn this off. The `B` keys open only `https://github.com/` addresses
 built from `origin`, or a pull request address from `gh` that starts with
 `https://` and holds no space or control character.
+
+In a partial clone, what the clone left on its remote stays there while
+codeMap looks: every git command a read runs has `GIT_NO_LAZY_FETCH=1`, and a
+page that needs such a file says `codeMap could not read it: this partial
+clone may lack it, and codeMap downloads nothing`, above git's own words
+(`a_partial_clone_is_read_without_fetching_and_says_what_it_could_not_read`).
+The keys that write run git as you would, so git may download what they need
+([known limits](#known-limits)).
 
 ### Reads take only regular files
 
@@ -363,7 +384,7 @@ reads: a copy of the index and the index it was made from. It makes them
 again when the repository's index changes. A split index, and a read that
 finds the index changed while an earlier read still uses the kept copy, get
 a copy for that read alone, removed when it ends. Any object git writes
-while it reads through a copy goes to `index-copies/objects.<process>`, a
+while it reads goes to `index-copies/objects.<process>`, a
 folder only you can open, not to your repository. When the popup closes it
 removes all its copies and that folder, also those a read still uses; the
 next codeMap to read there removes those of a popup that ended without
@@ -424,10 +445,17 @@ only with `--force`. It does not check the attestation.
   `gh`, editor or herdr is beyond what it can defend.
 - The keys that write run your hooks and signing program as git would:
   `commit`, `merge`, `switch`, and `reference-transaction` on every ref
-  change, `D` included; a global `core.hooksPath` also applies to each
-  turn's snapshot `update-ref`. Hooks kept in the repository (as husky sets
-  `core.hooksPath`) are its code. Reads, snapshots and writes run the clean
-  and smudge filters `.gitattributes` names, if your config defines them.
+  change, `D` included. Hooks kept in the repository (as husky sets
+  `core.hooksPath`) are its code. Reads and snapshots run no hook. Reads,
+  snapshots and writes run the clean and smudge filters `.gitattributes`
+  names, if your config defines them.
+- In a partial clone the keys that write can download what their git
+  command needs from the remote, as git would. git before 2.44 does not know
+  `GIT_NO_LAZY_FETCH`, so with it a read can download too.
+- When a read makes git write an object your repository already holds, as
+  when git must unfold a sparse index, git touches the time of that object
+  in your repository instead of writing it again; its content stays as it
+  was.
 - Reads run git in the repository, so its `.git/config` applies, as when you
   type git. A clone never copies it; an unpacked archive can. git refuses
   repositories you do not own. With `core.fsmonitor=true` in your config, a
