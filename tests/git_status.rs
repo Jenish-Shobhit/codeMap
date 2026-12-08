@@ -220,12 +220,16 @@ fn reading_the_status_writes_nothing_into_the_repository() {
     let state = TempDir::new("status-state");
     let info = git::discover(p).unwrap();
     let scratch = Store::new(state.path()).shadow(&info).dir;
-    let status = git::status(&info, &scratch).unwrap();
-    assert_eq!(shown(&status.staged), ["M staged.py +1 -1"]);
-    assert_eq!(
-        shown(&status.unstaged),
-        ["M edited.py +1 -1", "? untracked.py +1 -0"]
-    );
+    for _ in 0..2 {
+        let status = git::status(&info, &scratch).unwrap();
+        assert_eq!(shown(&status.staged), ["M staged.py +1 -1"]);
+        assert_eq!(
+            shown(&status.unstaged),
+            ["M edited.py +1 -1", "? untracked.py +1 -0"]
+        );
+        assert_eq!(git::diff_head(&info, &scratch).unwrap().len(), 3);
+        only_this_process_keeps_a_copy(&scratch);
+    }
 
     let after = fingerprint(p);
     assert_eq!(
@@ -233,8 +237,37 @@ fn reading_the_status_writes_nothing_into_the_repository() {
         ".git changed: codeMap wrote into the repo"
     );
     assert_eq!(before.1, after.1, "git status changed");
-    let left_behind: Vec<_> = std::fs::read_dir(&scratch).unwrap().flatten().collect();
-    assert!(left_behind.is_empty(), "{left_behind:?}");
+}
+
+fn only_this_process_keeps_a_copy(scratch: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let names = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(scratch), ["index-copies"]);
+    let folder = scratch.join("index-copies");
+    let mode = std::fs::symlink_metadata(&folder)
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "only you can open the folder");
+    let ours = std::process::id();
+    let kept = names(&folder);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let serial = kept[0].rsplit('.').next().unwrap();
+    assert_eq!(
+        kept,
+        [
+            format!("index.kept.{ours}.{serial}"),
+            format!("index.source.{ours}.{serial}")
+        ]
+    );
 }
 
 #[test]
@@ -317,8 +350,7 @@ fn many_reads_of_one_repository_at_once_all_see_the_same_index() {
         wrong.join("\n")
     );
 
-    let left_behind: Vec<_> = std::fs::read_dir(&scratch).unwrap().flatten().collect();
-    assert!(left_behind.is_empty(), "{left_behind:?}");
+    only_this_process_keeps_a_copy(&scratch);
     let after = fingerprint(p);
     assert_eq!(before.0, after.0, ".git changed while reading");
     assert_eq!(before.1, after.1, "git status changed while reading");
@@ -338,23 +370,49 @@ fn a_copy_left_by_a_process_that_ended_is_removed_and_no_other_file_is() {
     let ended_id = ended.id();
     ended.wait().unwrap();
     let left_behind = format!("index.status.{ended_id}.3");
+    let kept_by_it = format!("index.kept.{ended_id}.4");
+    let its_source = format!("index.source.{ended_id}.4");
+    let its_lock = format!("index.kept.{ended_id}.4.lock");
     let being_read = format!("index.head.{}.999999", std::process::id());
-    for name in [
-        left_behind.as_str(),
-        being_read.as_str(),
-        "index.status",
-        "notes.txt",
-    ] {
-        write(&scratch, name, "not an index\n");
+    let copies = scratch.join("index-copies");
+    for folder in [&scratch, &copies] {
+        for name in [
+            left_behind.as_str(),
+            kept_by_it.as_str(),
+            its_source.as_str(),
+            its_lock.as_str(),
+            being_read.as_str(),
+            "index.status",
+            "notes.txt",
+        ] {
+            write(folder, name, "not an index\n");
+        }
     }
     assert_eq!(changed(&git::status(&info, &scratch).unwrap()), (0, 0));
-    let mut kept: Vec<String> = std::fs::read_dir(&scratch)
-        .unwrap()
-        .flatten()
-        .map(|file| file.file_name().to_string_lossy().into_owned())
-        .collect();
-    kept.sort();
-    assert_eq!(kept, [being_read.as_str(), "index.status", "notes.txt"]);
+    let names = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with(&format!("index.kept.{}.", std::process::id())))
+            .filter(|name| !name.starts_with(&format!("index.source.{}.", std::process::id())))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(&scratch),
+        [
+            "index-copies",
+            being_read.as_str(),
+            "index.status",
+            "notes.txt"
+        ]
+    );
+    assert_eq!(
+        names(&copies),
+        [being_read.as_str(), "index.status", "notes.txt"]
+    );
 }
 
 #[test]
@@ -1082,4 +1140,599 @@ fn an_index_that_cannot_be_read_is_said_with_what_codemap_was_doing() {
         assert_eq!(git::lead_for(&error.0), "");
     }
     assert_eq!(git::lead_for("fatal: not a git repository"), "git: ");
+}
+
+fn plain_records(repo: &Path) -> Vec<(String, Vec<String>)> {
+    let said = git_command(
+        repo,
+        &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
+    )
+    .env("GIT_OPTIONAL_LOCKS", "0")
+    .output()
+    .unwrap();
+    assert!(
+        said.status.success(),
+        "{}",
+        String::from_utf8_lossy(&said.stderr)
+    );
+    let text = String::from_utf8_lossy(&said.stdout).into_owned();
+    let mut records = text.split('\0').filter(|record| !record.is_empty());
+    let mut found = Vec::new();
+    while let Some(record) = records.next() {
+        let (kind, rest) = record.split_once(' ').unwrap();
+        let fields: Vec<String> = match kind {
+            "1" => rest.splitn(8, ' ').map(str::to_string).collect(),
+            "2" => rest.splitn(9, ' ').map(str::to_string).collect(),
+            "u" => rest.splitn(10, ' ').map(str::to_string).collect(),
+            _ => vec![rest.to_string()],
+        };
+        if kind == "2" {
+            records.next();
+        }
+        found.push((kind.to_string(), fields));
+    }
+    found
+}
+
+fn plain_status(repo: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (kind, fields) in plain_records(repo) {
+        let path = fields.last().unwrap();
+        match kind.as_str() {
+            "1" | "2" => {
+                let xy: Vec<char> = fields[0].chars().collect();
+                if xy[0] != '.' {
+                    lines.push(format!("staged {} {path}", xy[0]));
+                }
+                if xy[1] != '.' {
+                    lines.push(format!("unstaged {} {path}", xy[1]));
+                }
+            }
+            "u" => lines.push(format!("conflict {path}")),
+            "?" => lines.push(format!("untracked {path}")),
+            _ => {}
+        }
+    }
+    lines.sort();
+    lines
+}
+
+fn plain_since_head(repo: &Path) -> Vec<String> {
+    let mut paths: Vec<String> = plain_records(repo)
+        .into_iter()
+        .filter(|(kind, _)| ["1", "2", "?"].contains(&kind.as_str()))
+        .map(|(_, fields)| fields.last().unwrap().clone())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn status_lines(status: &Status) -> Vec<String> {
+    let mut lines: Vec<String> = status
+        .staged
+        .iter()
+        .map(|f| format!("staged {} {}", f.status.letter(), f.path))
+        .collect();
+    lines.extend(status.unstaged.iter().map(|f| match f.status {
+        FileStatus::Untracked => format!("untracked {}", f.path),
+        other => format!("unstaged {} {}", other.letter(), f.path),
+    }));
+    lines.extend(
+        status
+            .conflicts
+            .iter()
+            .map(|c| format!("conflict {}", c.path())),
+    );
+    lines.sort();
+    lines
+}
+
+struct Reader {
+    info: git::RepoInfo,
+    scratch: std::path::PathBuf,
+    _state: TempDir,
+}
+
+impl Reader {
+    fn of(repo: &Path) -> Reader {
+        let state = TempDir::new("kept-copy-state");
+        let info = git::discover(repo).unwrap();
+        let scratch = Store::new(state.path()).shadow(&info).dir;
+        Reader {
+            info,
+            scratch,
+            _state: state,
+        }
+    }
+
+    fn status(&self) -> Status {
+        git::status(&self.info, &self.scratch).unwrap()
+    }
+
+    fn reads_as_git_does(&self) -> Status {
+        let status = self.status();
+        let root = &self.info.root;
+        assert_eq!(
+            status_lines(&status),
+            plain_status(root),
+            "{}",
+            root.display()
+        );
+        let mut since_head: Vec<String> = git::diff_head(&self.info, &self.scratch)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        since_head.dedup();
+        assert_eq!(since_head, plain_since_head(root), "{}", root.display());
+        status
+    }
+
+    fn copies(&self) -> Vec<(String, u64, u64, i64, i64)> {
+        files_under(&self.scratch)
+    }
+
+    fn kept_copies(&self) -> Vec<String> {
+        self.copies()
+            .into_iter()
+            .map(|(rel, ..)| rel)
+            .filter(|rel| rel.contains("index.kept."))
+            .collect()
+    }
+}
+
+fn files_under(folder: &Path) -> Vec<(String, u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(here) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&here) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let about = std::fs::symlink_metadata(entry.path()).unwrap();
+            if about.is_dir() {
+                folders.push(entry.path());
+                continue;
+            }
+            let rel = entry
+                .path()
+                .strip_prefix(folder)
+                .unwrap()
+                .display()
+                .to_string();
+            found.push((
+                rel,
+                about.ino(),
+                about.size(),
+                about.mtime(),
+                about.mtime_nsec(),
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+fn long_ago() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)
+}
+
+fn set_time(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+fn rewritten_as_a_copy_does(repo: &Path, rels: &[&str], content: Option<&str>) {
+    for rel in rels {
+        let path = repo.join(rel);
+        let bytes = match content {
+            Some(text) => text.as_bytes().to_vec(),
+            None => std::fs::read(&path).unwrap(),
+        };
+        let fresh = path.with_extension("rewritten");
+        std::fs::write(&fresh, bytes).unwrap();
+        set_time(&fresh, long_ago());
+        std::fs::rename(&fresh, &path).unwrap();
+    }
+}
+
+fn index_times_out_of_date(repo: &Path) {
+    let tracked = git(repo, &["ls-files", "-z"]);
+    let rels: Vec<&str> = tracked
+        .split('\0')
+        .filter(|rel| !rel.is_empty() && repo.join(rel).is_file())
+        .collect();
+    rewritten_as_a_copy_does(repo, &rels, None);
+}
+
+fn copied_with_one_change() -> TempDir {
+    let repo = repo_with(&[
+        ("a.txt", "a\n"),
+        ("b.txt", "b\n"),
+        ("c.txt", "c\n"),
+        ("deep/d.txt", "d\n"),
+    ]);
+    index_times_out_of_date(repo.path());
+    write(repo.path(), "c.txt", "c changed\n");
+    write(repo.path(), "new.txt", "new\n");
+    repo
+}
+
+#[test]
+fn a_second_read_of_an_unchanged_repository_uses_the_copy_git_refreshed_and_leaves_it_as_it_was() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    let reader = Reader::of(p);
+    let first = reader.reads_as_git_does();
+    assert_eq!(
+        status_lines(&first),
+        ["unstaged M c.txt", "untracked new.txt"]
+    );
+    let kept = reader.copies();
+    let index = std::fs::read(p.join(".git/index")).unwrap();
+    let refreshed: Vec<&String> = kept
+        .iter()
+        .map(|(rel, ..)| rel)
+        .filter(|rel| std::fs::read(reader.scratch.join(rel)).unwrap() != index)
+        .collect();
+    assert_eq!(
+        refreshed.len(),
+        1,
+        "git wrote the times it read into the one copy kept: {kept:?}"
+    );
+    for _ in 0..3 {
+        reader.reads_as_git_does();
+        assert_eq!(
+            reader.copies(),
+            kept,
+            "the copy is neither made again nor written again by git"
+        );
+    }
+}
+
+#[test]
+fn each_write_key_makes_the_kept_copy_again_and_the_status_is_what_git_says() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    commits_as_test(p);
+    let reader = Reader::of(p);
+    let row = |status: &Status, path: &str| -> FileDiff {
+        status
+            .staged
+            .iter()
+            .chain(&status.unstaged)
+            .find(|f| f.path == path)
+            .cloned()
+            .unwrap()
+    };
+    let before = reader.reads_as_git_does();
+    git::write::stage_file(p, &row(&before, "c.txt")).unwrap();
+    let staged = reader.reads_as_git_does();
+    assert!(status_lines(&staged).contains(&"staged M c.txt".to_string()));
+    git::write::unstage_file(p, &row(&staged, "c.txt")).unwrap();
+    let unstaged = reader.reads_as_git_does();
+    assert!(status_lines(&unstaged).contains(&"unstaged M c.txt".to_string()));
+    git::write::discard_file(p, &row(&unstaged, "c.txt")).unwrap();
+    let discarded = reader.reads_as_git_does();
+    assert_eq!(status_lines(&discarded), ["untracked new.txt"]);
+    git::write::stage_file(p, &row(&discarded, "new.txt")).unwrap();
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged A new.txt"]
+    );
+    git::write::commit(p, "add new", "").unwrap();
+    assert!(status_lines(&reader.reads_as_git_does()).is_empty());
+    git(p, &["switch", "-q", "-c", "side", "HEAD~1"]);
+    assert!(status_lines(&reader.reads_as_git_does()).is_empty());
+    assert!(!p.join("new.txt").exists());
+    git(p, &["switch", "-q", "main"]);
+    write(p, "a.txt", "a changed\n");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M a.txt"]
+    );
+    assert_eq!(reader.kept_copies().len(), 1, "{:?}", reader.copies());
+}
+
+#[test]
+fn an_index_rewritten_with_its_size_and_its_time_kept_is_read_again() {
+    let repo = repo_with(&[("f.txt", "zero\n"), ("g.txt", "g\n")]);
+    let p = repo.path();
+    write(p, "f.txt", "one!\n");
+    git(p, &["add", "f.txt"]);
+    let reader = Reader::of(p);
+    let first = reader.reads_as_git_does();
+    assert_eq!(added_text(&first.staged[0]), ["one!"]);
+    let index = p.join(".git/index");
+    let about = std::fs::metadata(&index).unwrap();
+    write(p, "f.txt", "two!\n");
+    git(p, &["add", "f.txt"]);
+    set_time(&index, about.modified().unwrap());
+    let now = std::fs::metadata(&index).unwrap();
+    assert_eq!(
+        (now.len(), now.modified().unwrap()),
+        (about.len(), about.modified().unwrap())
+    );
+    let second = reader.reads_as_git_does();
+    assert_eq!(added_text(&second.staged[0]), ["two!"]);
+}
+
+#[test]
+fn a_copy_kept_by_another_popup_is_neither_read_nor_removed() {
+    let repo = copied_with_one_change();
+    let reader = Reader::of(repo.path());
+    reader.reads_as_git_does();
+    let folder = reader.scratch.join("index-copies");
+    let other = std::os::unix::process::parent_id();
+    let theirs = [
+        format!("index.kept.{other}.0"),
+        format!("index.source.{other}.0"),
+    ];
+    for name in &theirs {
+        write(&folder, name, "not an index\n");
+    }
+    reader.reads_as_git_does();
+    for name in &theirs {
+        assert_eq!(
+            std::fs::read_to_string(folder.join(name)).unwrap(),
+            "not an index\n"
+        );
+    }
+}
+
+#[test]
+fn reads_racing_a_write_never_show_an_index_older_than_the_last_write_before_them() {
+    let repo = repo_with(&[("f.txt", "gen 00\n"), ("g.txt", "g\n")]);
+    let p = repo.path();
+    index_times_out_of_date(p);
+    let reader = Reader::of(p);
+    reader.reads_as_git_does();
+    const WRITES: usize = 10;
+    let written = std::sync::atomic::AtomicUsize::new(0);
+    let staged_generation = |status: &Status| -> usize {
+        status
+            .staged
+            .iter()
+            .find(|f| f.path == "f.txt")
+            .map(|f| added_text(f)[0].trim_start_matches("gen ").parse().unwrap())
+            .unwrap_or(0)
+    };
+    let stale: Vec<String> = std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (reader, written) = (&reader, &written);
+                scope.spawn(move || {
+                    let mut stale = Vec::new();
+                    while written.load(std::sync::atomic::Ordering::SeqCst) < WRITES {
+                        let before = written.load(std::sync::atomic::Ordering::SeqCst);
+                        let seen = staged_generation(&reader.status());
+                        if seen < before {
+                            stale.push(format!("saw {seen} after {before} was written"));
+                        }
+                    }
+                    stale
+                })
+            })
+            .collect();
+        for generation in 1..=WRITES {
+            write(p, "f.txt", &format!("gen {generation:02}\n"));
+            git(p, &["add", "f.txt"]);
+            written.store(generation, std::sync::atomic::Ordering::SeqCst);
+        }
+        readers
+            .into_iter()
+            .flat_map(|reader| reader.join().unwrap())
+            .collect()
+    });
+    assert!(stale.is_empty(), "{stale:?}");
+    assert_eq!(staged_generation(&reader.reads_as_git_does()), WRITES);
+}
+
+#[test]
+fn a_worktree_keeps_its_own_copy_of_its_own_index() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")]);
+    let main = repo.path();
+    let linked_parent = TempDir::new("kept-linked");
+    let linked = linked_parent.path().join("wt");
+    let linked_s = linked.display().to_string();
+    git(main, &["worktree", "add", "-q", "-b", "side", &linked_s]);
+    index_times_out_of_date(main);
+    index_times_out_of_date(&linked);
+    let in_main = Reader::of(main);
+    let in_linked = Reader::of(&linked);
+    assert_ne!(in_main.scratch, in_linked.scratch);
+    assert_eq!(status_lines(&in_main.reads_as_git_does()), none());
+    assert_eq!(status_lines(&in_linked.reads_as_git_does()), none());
+    write(&linked, "a.txt", "a in the worktree\n");
+    git(&linked, &["add", "a.txt"]);
+    assert_eq!(
+        status_lines(&in_linked.reads_as_git_does()),
+        ["staged M a.txt"]
+    );
+    assert_eq!(status_lines(&in_main.reads_as_git_does()), none());
+    write(main, "b.txt", "b in main\n");
+    git(main, &["add", "b.txt"]);
+    assert_eq!(
+        status_lines(&in_main.reads_as_git_does()),
+        ["staged M b.txt"]
+    );
+    assert_eq!(
+        status_lines(&in_linked.reads_as_git_does()),
+        ["staged M a.txt"]
+    );
+    assert_eq!(in_main.kept_copies().len(), 1);
+    assert_eq!(in_linked.kept_copies().len(), 1);
+}
+
+#[test]
+fn a_repository_with_no_index_yet_and_one_whose_index_is_deleted_read_as_git_does() {
+    let unborn = TempDir::new("kept-no-index");
+    let p = unborn.path();
+    git(p, &["init", "-q"]);
+    write(p, "a.txt", "a\n");
+    let reader = Reader::of(p);
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["untracked a.txt"]
+    );
+    assert!(reader.kept_copies().is_empty(), "{:?}", reader.copies());
+    git(p, &["add", "a.txt"]);
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged A a.txt"]
+    );
+    std::fs::remove_file(p.join(".git/index")).unwrap();
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["untracked a.txt"]
+    );
+    assert!(reader.kept_copies().is_empty(), "{:?}", reader.copies());
+
+    let repo = copied_with_one_change();
+    let reader = Reader::of(repo.path());
+    reader.reads_as_git_does();
+    std::fs::remove_file(repo.path().join(".git/index")).unwrap();
+    let without = reader.reads_as_git_does();
+    assert!(
+        status_lines(&without).contains(&"staged D a.txt".to_string()),
+        "{without:?}"
+    );
+}
+
+#[test]
+fn an_index_that_cannot_be_read_is_said_even_with_a_copy_kept_from_before() {
+    let repo = changed_in_each_group();
+    let reader = Reader::of(repo.path());
+    reader.reads_as_git_does();
+    let Some(unreadable) = ModesTaken::read_from(&repo.path().join(".git/index")) else {
+        return;
+    };
+    let said = [
+        git::status(&reader.info, &reader.scratch).unwrap_err(),
+        git::diff_head(&reader.info, &reader.scratch).unwrap_err(),
+    ];
+    for error in said {
+        assert!(
+            error.0.starts_with("codeMap could not read the index: "),
+            "{error}"
+        );
+    }
+    drop(unreadable);
+    reader.reads_as_git_does();
+}
+
+fn names_and_bytes(folder: &Path) -> Vec<(String, u64)> {
+    files_under(folder)
+        .into_iter()
+        .map(|(rel, ..)| {
+            let bytes = std::fs::read(folder.join(&rel)).unwrap_or_default();
+            (rel, codemap::util::fnv64(&bytes))
+        })
+        .collect()
+}
+
+#[test]
+fn a_split_index_is_copied_again_for_every_read_and_reads_as_git_does() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")]);
+    let p = repo.path();
+    git(p, &["update-index", "--split-index"]);
+    index_times_out_of_date(p);
+    write(p, "c.txt", "c changed\n");
+    let git_folder = names_and_bytes(&p.join(".git"));
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        assert_eq!(
+            status_lines(&reader.reads_as_git_does()),
+            ["unstaged M c.txt"]
+        );
+        assert!(reader.copies().is_empty(), "{:?}", reader.copies());
+    }
+    assert_eq!(names_and_bytes(&p.join(".git")), git_folder);
+}
+
+#[test]
+fn with_split_index_turned_on_reading_adds_no_file_to_the_git_folder() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    git(p, &["config", "core.splitIndex", "true"]);
+    let git_folder = names_and_bytes(&p.join(".git"));
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        assert_eq!(
+            status_lines(&reader.reads_as_git_does()),
+            ["unstaged M c.txt", "untracked new.txt"]
+        );
+    }
+    assert_eq!(names_and_bytes(&p.join(".git")), git_folder);
+}
+
+#[test]
+fn a_sparse_index_reads_as_git_does_before_and_after_the_cone_changes() {
+    let repo = repo_with(&[
+        ("in/a.txt", "a\n"),
+        ("in/b.txt", "b\n"),
+        ("out/c.txt", "c\n"),
+        ("top.txt", "t\n"),
+    ]);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["config", "index.sparse", "true"]);
+    git(p, &["sparse-checkout", "init", "--cone"]);
+    git(p, &["sparse-checkout", "set", "in"]);
+    assert!(!p.join("out/c.txt").exists());
+    index_times_out_of_date(p);
+    let reader = Reader::of(p);
+    assert_eq!(status_lines(&reader.reads_as_git_does()), none());
+    write(p, "in/a.txt", "a changed\n");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M in/a.txt"]
+    );
+    git(p, &["add", "in/a.txt"]);
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["staged M in/a.txt"]
+    );
+    git(p, &["commit", "-q", "-m", "a changed"]);
+    git(p, &["sparse-checkout", "set", "out"]);
+    assert!(p.join("out/c.txt").exists() && !p.join("in/a.txt").exists());
+    assert_eq!(status_lines(&reader.reads_as_git_does()), none());
+    write(p, "out/c.txt", "c changed\n");
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M out/c.txt"]
+    );
+    git(p, &["sparse-checkout", "disable"]);
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M out/c.txt"]
+    );
+}
+
+#[test]
+fn an_edit_that_keeps_the_size_and_the_time_is_seen_whatever_the_stat_settings() {
+    let repo = repo_with(&[("a.txt", "one\n"), ("b.txt", "two\n"), ("c.txt", "six\n")]);
+    let p = repo.path();
+    for (key, value) in [
+        ("core.trustctime", "false"),
+        ("core.checkStat", "minimal"),
+        ("core.ignoreStat", "true"),
+    ] {
+        git(p, &["config", key, value]);
+    }
+    index_times_out_of_date(p);
+    let reader = Reader::of(p);
+    assert_eq!(status_lines(&reader.reads_as_git_does()), none());
+    assert_eq!(reader.kept_copies().len(), 1, "{:?}", reader.copies());
+    rewritten_as_a_copy_does(p, &["a.txt"], Some("ONE\n"));
+    assert_eq!(
+        status_lines(&reader.reads_as_git_does()),
+        ["unstaged M a.txt"]
+    );
 }

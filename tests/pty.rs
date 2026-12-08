@@ -3689,3 +3689,48 @@ fn the_real_find_line_takes_back_a_whole_character_with_backspace_and_with_delet
     press_until_gone(&mut p, ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY, "/ bcd█");
     quits_with_q(p);
 }
+
+fn index_copies_under(state: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![state.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type().unwrap().is_dir() {
+                if name != "shadow.git" {
+                    folders.push(entry.path());
+                }
+            } else if name.starts_with("index.") {
+                found.push(name);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_real_popup_keeps_its_copy_of_the_index_while_open_and_removes_it_when_it_closes() {
+    let repo = repo_with(&[("app.py", "x = 1\n"), ("lib.py", "y = 1\n")]);
+    let root = repo.path();
+    write(root, "app.py", "x = 2\n");
+    let state = TempDir::new("pty-kept-index-state");
+    let state_s = state.path().display().to_string();
+    let root_s = root.display().to_string();
+    let mut p = spawn(
+        &[&root_s, "--view", "status"],
+        &[("CODEMAP_STATE_DIR", &state_s)],
+        100,
+        24,
+    );
+    p.wait_for("not staged · 1", 0, NEVER)
+        .expect("the changed file");
+    press(&mut p, b"2", "since HEAD · 1 file");
+    press(&mut p, b"1", "not staged · 1");
+    press(&mut p, b"r", "read 1 file again");
+    let kept = index_copies_under(state.path());
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(kept[0].starts_with("index.kept.") && kept[1].starts_with("index.source."));
+    quits_with_q(p);
+    assert_eq!(index_copies_under(state.path()), Vec::<String>::new());
+}
