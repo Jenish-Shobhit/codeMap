@@ -2795,7 +2795,6 @@ fn held_keys_change_nothing_in_the_real_popup(
 #[test]
 fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
     the_clock_set_to_the_real_time();
-    let world = keys_world();
     for (name, view) in [
         ("files, held keys", View::Files),
         ("status, held keys", View::Status),
@@ -2804,7 +2803,13 @@ fn keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page() {
         ("branches, held keys", View::Branches),
         ("worktrees, held keys", View::Worktrees),
     ] {
-        held_keys_change_nothing_in_the_real_popup(name, view, nowhere, &world);
+        let a_world_no_popup_has_run_in = keys_world();
+        held_keys_change_nothing_in_the_real_popup(
+            name,
+            view,
+            nowhere,
+            &a_world_no_popup_has_run_in,
+        );
     }
     let custom = custom_keys_world();
     let name = "customisations, held keys";
