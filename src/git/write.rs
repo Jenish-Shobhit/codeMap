@@ -374,16 +374,16 @@ fn feed(mut cmd: Command, input: &[u8]) -> Result<(), GitError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| super::not_started(&cmd, &e))?;
     let sent = match child.stdin.take() {
         Some(mut stdin) => stdin.write_all(input),
         None => Ok(()),
     };
     let output = child
         .wait_with_output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| super::not_started(&cmd, &e))?;
     stdout_of(output)?;
-    sent.map_err(|e| GitError(format!("git: {e}")))
+    sent.map_err(|e| super::not_started(&cmd, &e))
 }
 
 struct HunkWrite<'a> {
@@ -650,12 +650,12 @@ fn output_fed(mut cmd: Command, input: Vec<u8>) -> Result<Output, GitError> {
     let mut child = cmd
         .stdin(Stdio::piped())
         .spawn()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| super::not_started(&cmd, &e))?;
     let stdin = child.stdin.take();
     let writer = std::thread::spawn(move || stdin.map(|mut stdin| stdin.write_all(&input)));
     let output = child
         .wait_with_output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| super::not_started(&cmd, &e))?;
     let _ = writer.join();
     Ok(output)
 }

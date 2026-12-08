@@ -200,18 +200,28 @@ pub fn run_cmd(mut cmd: Command) -> Result<Vec<u8>, GitError> {
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| not_started(&cmd, &e))?;
-    stdout_of(output)
+    stdout_of(output).map_err(|said| failed(&cmd, said))
 }
 
 fn not_started(cmd: &Command, e: &std::io::Error) -> GitError {
-    let gone = cmd.get_current_dir().filter(|folder| !folder.is_dir());
-    GitError(match gone {
-        Some(folder) => format!(
-            "{NOT_SAID_BY_GIT}run git: the folder is gone · {}",
-            crate::util::shown_name(&folder.to_string_lossy())
-        ),
-        None => format!("{NOT_SAID_BY_GIT}run git: {e}"),
-    })
+    its_folder_is_gone(cmd).unwrap_or_else(|| GitError(format!("{NOT_SAID_BY_GIT}run git: {e}")))
+}
+
+fn failed(cmd: &Command, said: GitError) -> GitError {
+    its_folder_is_gone(cmd).unwrap_or(said)
+}
+
+fn its_folder_is_gone(cmd: &Command) -> Option<GitError> {
+    cmd.get_current_dir()
+        .filter(|folder| !folder.is_dir())
+        .map(the_folder_is_gone)
+}
+
+pub(crate) fn the_folder_is_gone(folder: &Path) -> GitError {
+    GitError(format!(
+        "{NOT_SAID_BY_GIT}run git: the folder is gone · {}",
+        crate::util::shown_name(&folder.to_string_lossy())
+    ))
 }
 
 fn stdout_of(output: Output) -> Result<Vec<u8>, GitError> {
@@ -464,7 +474,8 @@ fn with_warnings(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), GitError> {
         .output()
         .map_err(|e| not_started(&cmd, &e))?;
     let warnings = output.stderr.clone();
-    Ok((stdout_of(output)?, warnings))
+    let out = stdout_of(output).map_err(|said| failed(&cmd, said))?;
+    Ok((out, warnings))
 }
 
 pub fn list_files(looking: &Looking) -> Result<Vec<Listed>, GitError> {
@@ -526,7 +537,9 @@ pub fn ignored(looking: &Looking, paths: &[String]) -> Result<Vec<String>, GitEr
         Some(SOME_IGNORED | NONE_IGNORED) => Ok(nul_separated(&output.stdout)
             .filter_map(|path| path.strip_prefix(HERE).map(str::to_string))
             .collect()),
-        _ => stdout_of(output).map(|_| Vec::new()),
+        _ => stdout_of(output)
+            .map(|_| Vec::new())
+            .map_err(|said| failed(&cmd, said)),
     }
 }
 
@@ -1072,10 +1085,18 @@ enum CopyFailed {
 
 pub const NOT_SAID_BY_GIT: &str = "codeMap could not ";
 
+pub fn said_by_git(said: &str) -> bool {
+    !said.starts_with(NOT_SAID_BY_GIT)
+}
+
+pub fn refused_by_git(said: &str) -> bool {
+    said_by_git(said) || said.starts_with(NOT_FETCHED)
+}
+
 pub fn lead_for(said: &str) -> &'static str {
-    match said.starts_with(NOT_SAID_BY_GIT) {
-        true => "",
-        false => "git: ",
+    match said_by_git(said) {
+        true => "git: ",
+        false => "",
     }
 }
 
@@ -1661,6 +1682,101 @@ mod tests {
         assert!(said.0.starts_with("codeMap could not run git: "), "{said}");
         assert!(!said.0.contains("the folder is gone"), "{said}");
         assert_eq!(lead_for(&said.0), "");
+    }
+
+    fn a_git_that_says(scratch: &Scratch, name: &str, script: &str) -> std::ffi::OsString {
+        use std::os::unix::fs::PermissionsExt;
+        let programs = scratch.0.join(name);
+        std::fs::create_dir_all(&programs).unwrap();
+        let fake = programs.join("git");
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::join_paths([programs, PathBuf::from("/bin"), PathBuf::from("/usr/bin")]).unwrap()
+    }
+
+    #[test]
+    fn git_whose_folder_goes_while_it_runs_says_the_folder_is_gone_not_what_git_said() {
+        let scratch = Scratch::new("goes-while-it-runs");
+        let goes = a_git_that_says(
+            &scratch,
+            "goes",
+            "#!/bin/sh\nrm -rf \"$PWD\"\necho 'fatal: Unable to read current working directory' >&2\nexit 128\n",
+        );
+        let in_a_folder = |name: &str, programs: &std::ffi::OsString| {
+            let folder = scratch.0.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut cmd = git_cmd(&folder);
+            cmd.env("PATH", programs).arg("status");
+            (folder, cmd)
+        };
+        let (folder, cmd) = in_a_folder("read", &goes);
+        assert_eq!(run_cmd(cmd).unwrap_err(), the_folder_is_gone(&folder));
+        let (folder, cmd) = in_a_folder("listed", &goes);
+        assert_eq!(with_warnings(cmd).unwrap_err(), the_folder_is_gone(&folder));
+
+        let refuses = a_git_that_says(
+            &scratch,
+            "refuses",
+            "#!/bin/sh\necho 'fatal: bad object HEAD' >&2\nexit 128\n",
+        );
+        let (folder, cmd) = in_a_folder("stays", &refuses);
+        let said = run_cmd(cmd).unwrap_err();
+        assert!(folder.is_dir());
+        assert_eq!(said.0, "fatal: bad object HEAD");
+        assert_eq!(lead_for(&said.0), "git: ");
+        assert!(said_by_git(&said.0));
+        assert!(!said_by_git(&the_folder_is_gone(&folder).0));
+    }
+
+    #[test]
+    fn a_partial_clone_whose_folder_is_gone_says_only_that_the_folder_is_gone() {
+        let scratch = Scratch::new("partial-gone");
+        let partial = a_git_folder(&scratch, b"DIRC");
+        let packs = partial.objects_dir().join("pack");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(packs.join("pack-0123.promisor"), b"").unwrap();
+        let opened = |name: &str| {
+            let root = scratch.0.join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            let repo = RepoInfo {
+                root: root.clone(),
+                ..partial.clone()
+            };
+            (root, Looking::at(&repo, &scratch.0))
+        };
+        let goes = a_git_that_says(
+            &scratch,
+            "goes",
+            "#!/bin/sh\nrm -rf \"$PWD\"\necho 'fatal: Unable to read current working directory' >&2\nexit 128\n",
+        );
+        let refuses = a_git_that_says(
+            &scratch,
+            "refuses",
+            "#!/bin/sh\necho 'fatal: bad object HEAD' >&2\nexit 128\n",
+        );
+        let ran_with = |looking: &Looking, programs: &std::ffi::OsString| {
+            let mut cmd = looking.git().unwrap();
+            cmd.env("PATH", programs).arg("status");
+            looking.ran(cmd).unwrap_err()
+        };
+
+        let (root, looking) = opened("goes-while-it-runs");
+        assert_eq!(ran_with(&looking, &goes), the_folder_is_gone(&root));
+
+        let (root, looking) = opened("gone-before");
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = looking.run(&["status"]).unwrap_err();
+        assert_eq!(said, the_folder_is_gone(&root));
+        assert_eq!(lead_for(&said.0), "");
+        assert!(!refused_by_git(&said.0));
+
+        let (_, looking) = opened("stays");
+        let said = ran_with(&looking, &refuses);
+        assert_eq!(
+            said.0,
+            format!("{NOT_FETCHED}\ngit: fatal: bad object HEAD")
+        );
+        assert!(refused_by_git(&said.0));
     }
 
     struct Scratch(PathBuf);
