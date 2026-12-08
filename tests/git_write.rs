@@ -1791,9 +1791,9 @@ fn a_name_with_spaces_under_a_folder_named_like_a_file_is_staged_and_unstaged_al
             .collect()
     };
     for name in ["x b/y ", "end "] {
-        write::stage_file(p, &unstaged(p, name)).unwrap();
+        write::stage_file(&looking(p), &unstaged(p, name)).unwrap();
         assert_eq!(staged_now(p), [name], "staging {name:?}");
-        write::unstage_file(p, &staged(p, name)).unwrap();
+        write::unstage_file(&looking(p), &staged(p, name)).unwrap();
         assert_eq!(staged_now(p), none(), "unstaging {name:?}");
     }
     assert_eq!(text(in_index(p, "x")), "one\n");
