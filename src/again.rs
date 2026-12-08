@@ -75,6 +75,12 @@ impl App {
         self.key_thread_read.answered();
     }
 
+    pub(crate) fn says_a_key_was_not_taken(&self) -> bool {
+        self.message
+            .as_deref()
+            .is_some_and(|said| said.ends_with(crate::keys::NOT_TAKEN_WHILE_IT_READ))
+    }
+
     pub fn read_again(&mut self) -> bool {
         let Some(page) = Page::of(self) else {
             return false;

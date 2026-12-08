@@ -160,11 +160,7 @@ fn taken_while_a_page_reads(key: KeyEvent) -> bool {
 }
 
 fn not_taken_while_it_read(app: &mut App, key: KeyEvent) -> Action {
-    let said_already = app
-        .message
-        .as_deref()
-        .is_some_and(|said| said.ends_with(NOT_TAKEN_WHILE_IT_READ));
-    if said_already || asks_to_read_again(app, key) {
+    if app.says_a_key_was_not_taken() || asks_to_read_again(app, key) {
         return Action::None;
     }
     let Some(name) = crate::ui::help::name_here(app, &key) else {

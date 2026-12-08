@@ -18726,6 +18726,34 @@ fn keys_typed_while_status_review_or_branches_read_again_move_and_nothing_else_a
     assert_eq!(status_without_refreshing(p), before);
 }
 
+#[test]
+fn a_key_typed_while_review_reads_again_is_still_named_once_its_files_are_read() {
+    let (work, state) = work_repo();
+    let mut app = read_in_the_background(work.path(), &state, View::Changes);
+    let listed = app.diffs.len();
+    write(work.path(), "a-later.md", "written by the agent\n");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert!(app.read_on_the_key_thread());
+    for code in [KeyCode::Char(' '), KeyCode::Char('c')] {
+        typed_during_the_read(&mut app, code);
+        assert!(nothing_asked_or_typed(&app), "{code:?}");
+    }
+    polled_until(&mut app, "read the files again", |app| {
+        app.diffs.len() == listed + 1
+    });
+    let said = not_taken_while_it_read("space");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert!(nothing_asked_or_typed(&app));
+    let t = text(&mut app);
+    assert!(t.contains("space typed before"), "{t}");
+    assert!(t.contains("reviewed 0 of"), "{t}");
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    polled_until(&mut app, "said it read again", |app| app.message.is_some());
+    let said = format!("read {} files again", listed + 1);
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+}
+
 fn typed_before_the_frame(
     ahead: &mut codemap::ahead::TypedAhead,
     app: &mut App,

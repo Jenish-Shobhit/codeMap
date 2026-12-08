@@ -788,7 +788,7 @@ impl App {
                 self.diffs_loaded = true;
                 self.select_again(shown);
                 self.place_files();
-                if asked_again && self.diff_error.is_none() {
+                if asked_again && self.diff_error.is_none() && !self.says_a_key_was_not_taken() {
                     self.message = Some(Page::Review.read_again(self.diffs.len()));
                 }
             }
