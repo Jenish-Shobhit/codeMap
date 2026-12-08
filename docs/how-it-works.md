@@ -80,8 +80,22 @@ stash, no index changes and no objects.
   git checks every file once, not on every read. Before each read it
   compares the index byte for byte with the one the copy was made from, and
   makes the copy again when they differ; while an earlier read still uses
-  the old copy, it makes one for this read alone. It removes its copies when
-  it closes. A split index is copied again for every read.
+  the old copy, it makes one for this read alone. Git checks the files
+  against the kept copy with every stat field, even where
+  `core.trustctime=false` or `core.checkStat=minimal` would have it check
+  fewer, so a read there is stricter than plain git, never looser. A split
+  index is copied again for every read; when the git folder holds a
+  `sharedindex.*` file, codeMap asks git whether the index is split.
+- Reads through a copy keep a sparse index sparse. Any object git writes
+  while it reads goes to `index-copies/objects.<process>`, a folder only you
+  can open; your own objects are borrowed through
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`. When git must unfold a sparse index all
+  the same (a file present outside the sparse-checkout cone, or an older git),
+  it can still touch the time of objects your repository already holds, as
+  plain `git status` does there.
+- When the popup closes, with `q`, ctrl c or after an error, it removes its
+  copies and that folder, also those a read still uses. The next codeMap to
+  read there removes those of a popup that ended without closing.
 - The test suite fingerprints every file under `.git` before and after each
   read, after a walk through the Status tab that opens and cancels the commit
   box and the discard question, after a walk through the Branches tab that

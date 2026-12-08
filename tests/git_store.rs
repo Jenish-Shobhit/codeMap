@@ -555,16 +555,23 @@ fn the_index_copies_a_popup_kept_are_removed_when_it_ends_and_a_read_after_makes
         assert_eq!(paths, ["a.py"]);
     };
     read();
-    let ours = format!(".{}.", std::process::id());
-    let kept = names_under(&copies);
-    assert_eq!(kept.len(), 2, "{kept:?}");
-    assert!(kept.iter().all(|name| name.contains(&ours)), "{kept:?}");
-    git::forget_kept_index_copies();
+    let ours = std::process::id();
+    let made = names_under(&copies);
+    let serial = made[0].rsplit('.').next().unwrap();
+    assert_eq!(
+        made,
+        [
+            format!("index.kept.{ours}.{serial}"),
+            format!("index.source.{ours}.{serial}"),
+            format!("objects.{ours}")
+        ]
+    );
+    git::remove_this_popups_index_copies_under(state.path());
     assert!(
         names_under(&copies).is_empty(),
         "{:?}",
         names_under(&copies)
     );
     read();
-    assert_eq!(names_under(&copies).len(), 2);
+    assert_eq!(names_under(&copies).len(), 3, "{:?}", names_under(&copies));
 }

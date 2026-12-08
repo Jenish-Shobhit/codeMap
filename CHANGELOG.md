@@ -102,6 +102,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`M …GELOG.md`). A fact in a Customisations entry, such as its sections,
   now gives way a whole part or a whole word at a time, and ends with `…`
   to say there is more.
+- Closing the popup while a read still ran, with `q` or ctrl c, left its
+  copies of the index (`index.kept.*`, `index.source.*`) in the state folder
+  until the next popup read there. Closing now removes every copy the popup
+  made, also those a read still uses (#145).
+- A `sharedindex.*` file left in the git folder after split index was turned
+  off made every read copy the index again. codeMap now asks git whether the
+  index is split and keeps one copy, as for any other index (#145).
+- How it works now says that git checks a kept copy of the index with every
+  stat field, stricter than plain git with `core.trustctime=false` or
+  `core.checkStat=minimal` (#145).
+- Every read through a copy of the index keeps a sparse index sparse, and any
+  object git writes during it goes to a private folder in the state folder,
+  removed when the popup closes, never to the repository. The Files tree, too,
+  lists a sparse index without unfolding it.
 
 ## [0.3.0] - 2026-12-08
 

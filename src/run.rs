@@ -167,7 +167,6 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
         }
     }
     restore();
-    crate::git::forget_kept_index_copies();
     if trace.enabled {
         let line = format!(
             "codemap trace: setup {:.1} ms, first paint {:.1} ms, content {} ms\n",

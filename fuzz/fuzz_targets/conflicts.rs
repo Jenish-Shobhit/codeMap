@@ -3,7 +3,7 @@
 use codemap::git::conflict::{has_conflict_marks, is_conflict_mark, parse_unmerged};
 use codemap::git::graph::is_object_id;
 use codemap::git::progress::{self, Rebase, StateFiles};
-use codemap::git::submodule::{parse_status, paths_listed};
+use codemap::git::submodule::{GITMODULES, parse_status, paths_listed, staged_blob};
 use codemap::util::is_hidden_or_control;
 use libfuzzer_sys::fuzz_target;
 
@@ -61,6 +61,11 @@ fuzz_target!(|data: &[u8]| {
 
     let text = String::from_utf8_lossy(data);
     assert_eq!(has_conflict_marks(&text), text.lines().any(is_conflict_mark));
+
+    if let Some(blob) = staged_blob(data, GITMODULES) {
+        assert!(is_object_id(&blob), "{blob:?}");
+        assert!(text.contains(&format!(" {blob} 0\t{GITMODULES}")), "{blob:?}");
+    }
 
     let parts: Vec<&str> = text.split('\0').collect();
     let flags = data.first().copied().unwrap_or(0);
