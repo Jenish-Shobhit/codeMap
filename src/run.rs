@@ -409,7 +409,9 @@ fn open_outside(app: &App, opener: Opener, at: &Location) -> Result<String, Stri
                 .strip_prefix(&app.root)
                 .map_err(|_| "this file is not in the repository")?;
             let opener = app.settings.platform.opener();
-            open::github(repo, &inside.to_string_lossy(), at.dir, at.line, opener)
+            let looking = app.store.looking(repo);
+            let file = inside.to_string_lossy();
+            open::github(repo, &looking, &file, at.dir, at.line, opener)
         }
     }
 }

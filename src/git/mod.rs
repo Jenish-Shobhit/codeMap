@@ -36,7 +36,7 @@ impl std::fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
-pub fn git_cmd(cwd: &Path) -> Command {
+fn git_cmd(cwd: &Path) -> Command {
     let mut cmd = git_cmd_that_looks_up(cwd);
     looks_no_higher_than(&mut cmd, cwd);
     cmd
@@ -48,19 +48,138 @@ pub(crate) fn looks_no_higher_than(cmd: &mut Command, folder: &Path) {
     }
 }
 
+pub const POINT_GIT_ELSEWHERE: [&str; 18] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_QUARANTINE_PATH",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
+pub(crate) fn without_what_points_git_elsewhere(cmd: &mut Command) {
+    for inherited in POINT_GIT_ELSEWHERE {
+        cmd.env_remove(inherited);
+    }
+}
+
 fn git_cmd_that_looks_up(cwd: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
-        .env("LC_ALL", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
+        .env("LC_ALL", "C");
+    without_what_points_git_elsewhere(&mut cmd);
+    cmd.args(["-c", "core.quotePath=false", "-c", "color.ui=false"])
         .stdin(Stdio::null());
     cmd
+}
+
+pub const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+pub const NO_LAZY_FETCH: &str = "GIT_NO_LAZY_FETCH";
+
+fn neither_fetching_nor_running_hooks(cmd: &mut Command) {
+    cmd.env(NO_LAZY_FETCH, "1").args(NO_HOOKS);
+}
+
+pub fn git_that_writes(root: &Path) -> Command {
+    git_cmd(root)
+}
+
+pub fn git_in_codemaps_own_repository(cwd: &Path) -> Command {
+    let mut cmd = git_cmd(cwd);
+    neither_fetching_nor_running_hooks(&mut cmd);
+    cmd
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looking {
+    root: PathBuf,
+    objects: PathBuf,
+    scratch: PathBuf,
+}
+
+impl Looking {
+    pub fn at(repo: &RepoInfo, scratch: &Path) -> Looking {
+        Looking {
+            root: repo.root.clone(),
+            objects: repo.objects_dir(),
+            scratch: scratch.to_path_buf(),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn git(&self) -> Result<Command, GitError> {
+        let aside = objects_aside(&self.scratch)?;
+        let mut cmd = git_cmd(&self.root);
+        neither_fetching_nor_running_hooks(&mut cmd);
+        objects_kept_aside(&mut cmd, &aside, &self.objects);
+        Ok(cmd)
+    }
+
+    pub fn run(&self, args: &[&str]) -> Result<String, GitError> {
+        self.output(args)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
+    }
+
+    pub fn output(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        let mut cmd = self.git()?;
+        cmd.args(args);
+        self.ran(cmd)
+    }
+
+    pub fn ran(&self, cmd: Command) -> Result<Vec<u8>, GitError> {
+        run_cmd(cmd).map_err(|failed| self.said_after(failed))
+    }
+
+    fn said_after(&self, failed: GitError) -> GitError {
+        match failed.0.starts_with(NOT_SAID_BY_GIT) || !leaves_objects_on_a_remote(&self.objects) {
+            true => failed,
+            false => GitError(format!("{NOT_FETCHED} · {}", lead_for(&failed.0)) + &failed.0),
+        }
+    }
+}
+
+pub const NOT_FETCHED: &str =
+    "codeMap could not read it all: this clone left some files on its remote, and codeMap downloads nothing";
+
+const PROMISOR_PACK: &str = ".promisor";
+
+fn leaves_objects_on_a_remote(objects: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::fs::read_dir(objects.join("pack")).is_ok_and(|mut packs| {
+        packs.any(|pack| {
+            pack.is_ok_and(|pack| {
+                pack.file_name()
+                    .as_bytes()
+                    .ends_with(PROMISOR_PACK.as_bytes())
+            })
+        })
+    })
+}
+
+fn objects_aside(scratch: &Path) -> Result<PathBuf, GitError> {
+    let not_made = |failed: CopyFailed| failed.said_for_objects(scratch);
+    let folder = private_folder(scratch).map_err(not_made)?;
+    let aside = objects_kept_aside_in(&folder);
+    made_while_open(&folder, || made_private(&aside)).map_err(not_made)?;
+    Ok(aside)
 }
 
 pub fn run_cmd(mut cmd: Command) -> Result<Vec<u8>, GitError> {
@@ -95,16 +214,18 @@ fn stdout_of(output: Output) -> Result<Vec<u8>, GitError> {
     Ok(output.stdout)
 }
 
-pub fn run(cwd: &Path, args: &[&str]) -> Result<String, GitError> {
-    let mut cmd = git_cmd(cwd);
+fn finding_the_repository(mut cmd: Command, args: &[&str]) -> Result<String, GitError> {
+    neither_fetching_nor_running_hooks(&mut cmd);
     cmd.args(args);
     run_cmd(cmd).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+fn found_at(root: &Path, args: &[&str]) -> Result<String, GitError> {
+    finding_the_repository(git_cmd(root), args)
+}
+
 fn run_looking_up(cwd: &Path, args: &[&str]) -> Result<String, GitError> {
-    let mut cmd = git_cmd_that_looks_up(cwd);
-    cmd.args(args);
-    run_cmd(cmd).map(|out| String::from_utf8_lossy(&out).into_owned())
+    finding_the_repository(git_cmd_that_looks_up(cwd), args)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,11 +344,11 @@ fn bare(dir: &Path) -> Option<RepoInfo> {
 }
 
 fn found(root: PathBuf, git_dir: PathBuf, common_dir: PathBuf, bare: bool) -> RepoInfo {
-    let head = run(&root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+    let head = found_at(&root, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let branch = run(&root, &["symbolic-ref", "-q", "--short", "HEAD"])
+    let branch = found_at(&root, &["symbolic-ref", "-q", "--short", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -334,9 +455,9 @@ fn with_warnings(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), GitError> {
     Ok((stdout_of(output)?, warnings))
 }
 
-pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
+pub fn list_files(looking: &Looking) -> Result<Vec<Listed>, GitError> {
     let ls = |args: &[&str]| {
-        let mut cmd = git_cmd(root);
+        let mut cmd = looking.git()?;
         cmd.args(args);
         with_warnings(cmd)
     };
@@ -366,8 +487,8 @@ pub fn list_files(root: &Path) -> Result<Vec<Listed>, GitError> {
 
 const HERE: &str = "./";
 
-pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
-    let mut cmd = git_cmd(root);
+pub fn ignored(looking: &Looking, paths: &[String]) -> Result<Vec<String>, GitError> {
+    let mut cmd = looking.git()?;
     cmd.args(["check-ignore", "--no-index", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -477,25 +598,6 @@ pub fn walk(root: &Path, limit: usize) -> Vec<Listed> {
     walked.extend(unreadable);
     walked.sort_by(|a, b| a.path().cmp(b.path()));
     walked
-}
-
-pub fn diff_trees(root: &Path, from: &str, to: &str) -> Result<Vec<FileDiff>, GitError> {
-    let out = run(
-        root,
-        &[
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "-M",
-            "-U3",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            from,
-            to,
-        ],
-    )?;
-    Ok(diff::parse(&out))
 }
 
 const DIFF_FORMAT: [&str; 7] = [
@@ -647,11 +749,15 @@ fn alternate_entry(objects: &Path) -> std::ffi::OsString {
     std::ffi::OsString::from_vec(quoted)
 }
 
-fn objects_kept_aside(cmd: &mut Command, aside: &Path, info: &RepoInfo) {
+fn objects_kept_aside(cmd: &mut Command, aside: &Path, borrowed: &Path) {
     cmd.env("GIT_OBJECT_DIRECTORY", aside).env(
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        alternate_entry(&info.objects_dir()),
+        alternate_entry(borrowed),
     );
+}
+
+pub fn objects_borrowed_from(objects: &Path) -> std::ffi::OsString {
+    alternate_entry(objects)
 }
 
 fn filled(file: &mut std::fs::File, chunk: &mut [u8]) -> std::io::Result<usize> {
@@ -700,17 +806,16 @@ fn holds_a_shared_index(folder: &Path) -> bool {
     })
 }
 
-fn may_be_split(info: &RepoInfo, aside: &Path) -> bool {
+fn may_be_split(info: &RepoInfo, looking: &Looking) -> bool {
     let shared_index_beside =
         holds_a_shared_index(&info.git_dir) || holds_a_shared_index(&info.common_dir);
-    shared_index_beside && !git_says_the_index_is_whole(info, aside)
+    shared_index_beside && !git_says_the_index_is_whole(looking)
 }
 
-fn git_says_the_index_is_whole(info: &RepoInfo, aside: &Path) -> bool {
-    let mut cmd = git_cmd(&info.root);
-    objects_kept_aside(&mut cmd, aside, info);
-    cmd.args(["rev-parse", "--shared-index-path"]);
-    run_cmd(cmd).is_ok_and(|said| said.is_empty())
+fn git_says_the_index_is_whole(looking: &Looking) -> bool {
+    looking
+        .output(&["rev-parse", "--shared-index-path"])
+        .is_ok_and(|said| said.is_empty())
 }
 
 struct Kept {
@@ -796,7 +901,12 @@ fn shared(shelf: &Shelf, slot: &mut Slot, kept: Arc<Kept>) -> Share {
     }
 }
 
-fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Share>, CopyFailed> {
+fn share_of(
+    folder: &Path,
+    theirs: &Path,
+    info: &RepoInfo,
+    looking: &Looking,
+) -> Result<Option<Share>, CopyFailed> {
     let key = (folder.to_path_buf(), theirs.to_path_buf());
     let shelf = Arc::clone(locked(&SHELVES).entry(key).or_default());
     let mut slot = locked(&shelf);
@@ -813,7 +923,7 @@ fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Shar
     if let Some(old) = slot.kept.take() {
         old.remove();
     }
-    if may_be_split(info, &objects_kept_aside_in(folder)) {
+    if may_be_split(info, looking) {
         return Ok(None);
     }
     let Some(kept) = made_while_open(folder, || Kept::made(folder, theirs))? else {
@@ -933,8 +1043,8 @@ const EVERY_STAT_FIELD: [&str; 6] = [
 
 struct IndexCopy<'a> {
     info: &'a RepoInfo,
+    looking: Looking,
     path: PathBuf,
-    aside: PathBuf,
     share: Option<Share>,
 }
 
@@ -966,6 +1076,17 @@ impl CopyFailed {
                 scratch.display()
             ),
         })
+    }
+
+    fn said_for_objects(self, scratch: &Path) -> GitError {
+        let why = match self {
+            CopyFailed::Reading(why) => why,
+            CopyFailed::Writing(e) => e.to_string(),
+        };
+        GitError(format!(
+            "{NOT_SAID_BY_GIT}make a folder for git's objects in {}: {why}",
+            scratch.display()
+        ))
     }
 }
 
@@ -1010,24 +1131,23 @@ impl<'a> IndexCopy<'a> {
         let folder = private_folder(scratch).map_err(|failed| failed.said(scratch))?;
         remove_copies_of_ended_processes(scratch);
         remove_copies_of_ended_processes(&folder);
-        let aside = objects_kept_aside_in(&folder);
-        made_while_open(&folder, || made_private(&aside)).map_err(|failed| failed.said(scratch))?;
+        let looking = Looking::at(info, scratch);
         let theirs = info.git_dir.join("index");
-        match share_of(&folder, &theirs, info).map_err(|failed| failed.said(scratch))? {
+        match share_of(&folder, &theirs, info, &looking).map_err(|failed| failed.said(scratch))? {
             Some(share) => Ok(IndexCopy {
                 info,
+                looking,
                 path: share.kept.copy_path(),
-                aside,
                 share: Some(share),
             }),
-            None => Self::thrown_away_after(info, &folder, aside, kind, scratch),
+            None => Self::thrown_away_after(info, &folder, looking, kind, scratch),
         }
     }
 
     fn thrown_away_after(
         info: &'a RepoInfo,
         folder: &Path,
-        aside: PathBuf,
+        looking: Looking,
         kind: &str,
         scratch: &Path,
     ) -> Result<Self, GitError> {
@@ -1035,8 +1155,8 @@ impl<'a> IndexCopy<'a> {
         let name = format!("index.{kind}.{}.{serial}", std::process::id());
         let copy = IndexCopy {
             info,
+            looking,
             path: folder.join(name),
-            aside,
             share: None,
         };
         remove_with_its_lock(&copy.path);
@@ -1048,14 +1168,13 @@ impl<'a> IndexCopy<'a> {
     }
 
     fn git(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
-        let mut cmd = git_cmd(&self.info.root);
+        let mut cmd = self.looking.git()?;
         cmd.env("GIT_INDEX_FILE", &self.path).args(FOR_EVERY_COPY);
-        objects_kept_aside(&mut cmd, &self.aside, self.info);
         if self.share.is_some() {
             cmd.args(EVERY_STAT_FIELD);
         }
         cmd.args(args);
-        run_cmd(cmd)
+        self.looking.ran(cmd)
     }
 
     fn listed(&self, asked: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
@@ -1174,7 +1293,7 @@ pub fn diff_head(info: &RepoInfo, scratch: &Path) -> Result<Vec<FileDiff>, GitEr
             files.push(diff::added_file(&info.root, &rel));
         }
     } else {
-        for listed in list_files(&info.root)? {
+        for listed in list_files(&index.looking)? {
             if is_a_file_or_a_link(&info.root.join(listed.path())) {
                 files.push(diff::added_file(&info.root, listed.path()));
             }
@@ -1224,34 +1343,31 @@ pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
         conflicts,
         staged,
         unstaged,
-        tip: tip::tip(info),
-        doing: progress::doing(&info.root, &info.git_dir),
+        tip: tip::tip(&index.looking, info),
+        doing: progress::doing(&index.looking, &info.git_dir),
     })
 }
 
-pub fn show_commit(root: &Path, sha: &str) -> Result<Vec<FileDiff>, GitError> {
-    let out = run(
-        root,
-        &[
-            "show",
-            "--format=",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "-M",
-            "-U3",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--first-parent",
-            "--end-of-options",
-            sha,
-        ],
-    )?;
+pub fn show_commit(looking: &Looking, sha: &str) -> Result<Vec<FileDiff>, GitError> {
+    let out = looking.run(&[
+        "show",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        "-U3",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--first-parent",
+        "--end-of-options",
+        sha,
+    ])?;
     Ok(diff::parse(&out))
 }
 
 pub fn show_commit_paths(
-    root: &Path,
+    looking: &Looking,
     sha: &str,
     paths: &[String],
 ) -> Result<Vec<FileDiff>, GitError> {
@@ -1259,7 +1375,7 @@ pub fn show_commit_paths(
     args.extend(DIFF_FORMAT);
     args.extend(["--first-parent", "--end-of-options", sha, "--"]);
     args.extend(paths.iter().map(String::as_str));
-    Ok(diff::parse(&run(root, &args)?))
+    Ok(diff::parse(&looking.run(&args)?))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1273,10 +1389,12 @@ pub struct Worktree {
     pub prunable: Option<String>,
 }
 
-pub fn worktrees(root: &Path) -> Result<Vec<Worktree>, GitError> {
-    match run(root, &["worktree", "list", "--porcelain", "-z"]) {
+pub fn worktrees(looking: &Looking) -> Result<Vec<Worktree>, GitError> {
+    match looking.run(&["worktree", "list", "--porcelain", "-z"]) {
         Ok(out) => Ok(parse_worktrees_z(&out)),
-        Err(_) => run(root, &["worktree", "list", "--porcelain"]).map(|out| parse_worktrees(&out)),
+        Err(_) => looking
+            .run(&["worktree", "list", "--porcelain"])
+            .map(|out| parse_worktrees(&out)),
     }
 }
 

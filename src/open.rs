@@ -289,12 +289,14 @@ pub fn web_page(address: &str, opener: &str) -> Result<String, String> {
 
 pub fn github(
     repo: &RepoInfo,
+    looking: &crate::git::Looking,
     rel: &str,
     dir: bool,
     line: Option<u32>,
     opener: &str,
 ) -> Result<String, String> {
-    let remote = crate::git::run(&repo.root, &["remote", "get-url", "origin"])
+    let remote = looking
+        .run(&["remote", "get-url", "origin"])
         .map_err(|_| "this repository has no origin remote".to_string())?;
     let reference = repo
         .branch

@@ -5,7 +5,9 @@ use super::branch::{self, short_sha, Upstream};
 use super::conflict::{InConflict, Unmerged};
 use super::graph::{self, is_object_id, Commit, LOG_FORMAT};
 use super::progress::{self, Doing};
-use super::{discover, run, status, worktrees, FileDiff, FileStatus, GitError, RepoInfo, Worktree};
+use super::{
+    discover, status, worktrees, FileDiff, FileStatus, GitError, Looking, RepoInfo, Worktree,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -161,7 +163,7 @@ fn checkout(listed: Worktree, known: &Known, scratch: Scratch) -> Checkout {
     }
 }
 
-pub fn last_commits(root: &Path, heads: &[&str]) -> BTreeMap<String, Commit> {
+pub fn last_commits(looking: &Looking, heads: &[&str]) -> BTreeMap<String, Commit> {
     let shas: BTreeSet<&str> = heads
         .iter()
         .copied()
@@ -179,7 +181,8 @@ pub fn last_commits(root: &Path, heads: &[&str]) -> BTreeMap<String, Commit> {
     ];
     args.extend(shas);
     args.push("--");
-    run(root, &args)
+    looking
+        .run(&args)
         .map(|out| graph::parse_log(&out))
         .unwrap_or_default()
         .into_iter()
@@ -195,19 +198,19 @@ pub fn last_commits(root: &Path, heads: &[&str]) -> BTreeMap<String, Commit> {
         .collect()
 }
 
-pub fn read(root: &Path, scratch: Scratch) -> Result<Vec<Checkout>, GitError> {
-    let listed: Vec<Worktree> = worktrees(root)?
+pub fn read(looking: &Looking, scratch: Scratch) -> Result<Vec<Checkout>, GitError> {
+    let listed: Vec<Worktree> = worktrees(looking)?
         .into_iter()
         .filter(|worktree| !worktree.bare)
         .collect();
     let heads: Vec<&str> = listed.iter().filter_map(|w| w.head.as_deref()).collect();
     let known = Known {
-        upstreams: branch::local(root)
+        upstreams: branch::local(looking)
             .unwrap_or_default()
             .into_iter()
             .map(|branch| (branch.name, branch.upstream))
             .collect(),
-        last: last_commits(root, &heads),
+        last: last_commits(looking, &heads),
     };
     Ok(listed
         .into_iter()

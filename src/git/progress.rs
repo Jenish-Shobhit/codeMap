@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::graph::is_object_id;
-use super::run;
+use super::Looking;
 use crate::contents;
 use crate::util;
 
@@ -171,19 +171,17 @@ pub fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-pub fn name_of(root: &Path, sha: &str) -> String {
+pub fn name_of(looking: &Looking, sha: &str) -> String {
     let points_at = format!("--points-at={sha}");
-    let refs = run(
-        root,
-        &[
+    let refs = looking
+        .run(&[
             "for-each-ref",
             "--format=%(refname)",
             &points_at,
             "refs/heads/",
             "refs/remotes/",
-        ],
-    )
-    .unwrap_or_default();
+        ])
+        .unwrap_or_default();
     let names: Vec<&str> = refs.lines().collect();
     let local = names.iter().find_map(|r| r.strip_prefix("refs/heads/"));
     let remote = names
@@ -196,8 +194,8 @@ pub fn name_of(root: &Path, sha: &str) -> String {
     }
 }
 
-fn named(root: &Path, doing: Doing) -> Doing {
-    let name = |sha: String| name_of(root, &sha);
+fn named(looking: &Looking, doing: Doing) -> Doing {
+    let name = |sha: String| name_of(looking, &sha);
     match doing {
         Doing::Merging { with } => Doing::Merging {
             with: with.into_iter().map(name).collect(),
@@ -217,8 +215,8 @@ fn named(root: &Path, doing: Doing) -> Doing {
     }
 }
 
-pub fn doing(root: &Path, git_dir: &Path) -> Option<Doing> {
-    parse(&read(git_dir)).map(|doing| named(root, doing))
+pub fn doing(looking: &Looking, git_dir: &Path) -> Option<Doing> {
+    parse(&read(git_dir)).map(|doing| named(looking, doing))
 }
 
 pub fn subject_of(message: &str) -> Option<String> {
@@ -247,7 +245,7 @@ pub fn merge_parents(heads: &str) -> Option<Vec<&str>> {
         .then(|| lines.into_iter().take(MOST_HEADS).collect())
 }
 
-pub fn commits_a_merge(root: &Path, git_dir: &Path) -> bool {
+pub fn commits_a_merge(looking: &Looking, git_dir: &Path) -> bool {
     let read = |name: &str| text_of(&git_dir.join(name), STATE_FILE_BYTES);
     let Some(heads) = read("MERGE_HEAD") else {
         return false;
@@ -260,7 +258,9 @@ pub fn commits_a_merge(root: &Path, git_dir: &Path) -> bool {
     }
     let mut args = vec!["merge-base", "--independent", "HEAD"];
     args.extend(parents);
-    run(root, &args).is_ok_and(|kept| kept.lines().count() > 1)
+    looking
+        .run(&args)
+        .is_ok_and(|kept| kept.lines().count() > 1)
 }
 
 fn joined(names: &[String]) -> String {

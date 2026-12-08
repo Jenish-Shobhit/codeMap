@@ -478,18 +478,19 @@ impl App {
             self.mark_resolved(entry, target);
             return;
         }
-        let root = self.root.clone();
         let staged = self.status.selected_is_staged();
         if !staged && file.submodule.is_some_and(|inside| !inside.new_commits) {
             self.message = Some(inside_the_submodule("stage", &file.path));
             return;
         }
-        let result = match (staged, target) {
-            (false, Target::File) => write::stage_file(&root, &file),
-            (false, Target::Hunk(h)) => write::stage_hunk(&root, &file, h),
-            (true, Target::File) => write::unstage_file(&root, &file),
-            (true, Target::Hunk(h)) => write::unstage_hunk(&root, &file, h),
-        };
+        let result = self
+            .looking_or_why()
+            .and_then(|looking| match (staged, target) {
+                (false, Target::File) => write::stage_file(&looking, &file),
+                (false, Target::Hunk(h)) => write::stage_hunk(&looking, &file, h),
+                (true, Target::File) => write::unstage_file(&looking, &file),
+                (true, Target::Hunk(h)) => write::unstage_hunk(&looking, &file, h),
+            });
         let verb = if staged { "unstaged" } else { "staged" };
         let name = util::shown_name(&file.path);
         let done = match target {
@@ -508,7 +509,8 @@ impl App {
             ));
             return;
         }
-        if let Some(why) = write::resolve_stops_at(&self.root, &entry.file) {
+        if let Some(why) = self.stops_here(|looking| write::resolve_stops_at(looking, &entry.file))
+        {
             self.message = Some(why);
             return;
         }
@@ -529,7 +531,9 @@ impl App {
             (true, true) => format!("{path} kept"),
             (true, false) => format!("{path} marked as resolved"),
         };
-        let result = write::resolve_file(&self.root, &entry.file);
+        let result = self
+            .looking_or_why()
+            .and_then(|looking| write::resolve_file(&looking, &entry.file));
         let place = self.status.place();
         self.after_write(&place, result.map(|()| done));
     }
@@ -564,10 +568,10 @@ impl App {
 
     fn as_asked(&mut self, file: &FileDiff) -> Result<write::Expect, GitError> {
         let then = self.status.seen_when_asked.take();
-        let stops_at = match file.status {
-            FileStatus::Untracked => write::delete_stops_at(&self.root, &file.path),
-            _ => write::restore_stops_at(&self.root, file),
-        };
+        let stops_at = self.stops_here(|looking| match file.status {
+            FileStatus::Untracked => write::delete_stops_at(looking, &file.path),
+            _ => write::restore_stops_at(looking, file),
+        });
         if let Some(why) = stops_at {
             return Err(GitError(why));
         }
@@ -585,9 +589,9 @@ impl App {
         match asked {
             Discard::File(file) => {
                 let expect = self.as_asked(file)?;
-                write::discard_file_if(&self.root, file, expect)
+                write::discard_file_if(&self.looking_or_why()?, file, expect)
             }
-            Discard::Hunk(file, at) => write::discard_hunk(&self.root, file, *at),
+            Discard::Hunk(file, at) => write::discard_hunk(&self.looking_or_why()?, file, *at),
         }
     }
 
@@ -606,11 +610,15 @@ impl App {
             return Some(inside_the_submodule("discard", &file.path));
         }
         match target {
-            Target::Hunk(_) => write::discard_hunk_stops_at(&self.root, file),
-            Target::File if file.status == FileStatus::Untracked => {
-                write::delete_stops_at(&self.root, &file.path)
+            Target::Hunk(_) => {
+                self.stops_here(|looking| write::discard_hunk_stops_at(looking, file))
             }
-            Target::File if restores_from_index(file) => write::restore_stops_at(&self.root, file),
+            Target::File if file.status == FileStatus::Untracked => {
+                self.stops_here(|looking| write::delete_stops_at(looking, &file.path))
+            }
+            Target::File if restores_from_index(file) => {
+                self.stops_here(|looking| write::restore_stops_at(looking, file))
+            }
             Target::File => Some(format!(
                 "{} is new to the index · there is nothing to restore it from",
                 util::shown_name(&file.path)
@@ -699,7 +707,7 @@ impl App {
             }
         }
         self.commit.makes_a_merge = matches!(doing, Some(Doing::Merging { .. }))
-            && progress::commits_a_merge(&self.root, &repo.git_dir);
+            && progress::commits_a_merge(&self.store.looking(&repo), &repo.git_dir);
         self.commit.open();
     }
 

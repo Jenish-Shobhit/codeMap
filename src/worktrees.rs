@@ -6,6 +6,7 @@ use crate::again::{Page, ReadAgain};
 use crate::app::{App, Location, Msg, View};
 use crate::details::Details;
 use crate::git::worktree::{self, Checkout};
+use crate::git::RepoInfo;
 use crate::herdr::{Client, PluginContext};
 use crate::store::Store;
 use crate::util;
@@ -117,8 +118,9 @@ pub struct Listing {
     pub agents_known: bool,
 }
 
-pub fn read(root: &Path, store: &Store, client: Option<&Client>) -> Result<Listing, String> {
-    let checkouts = worktree::read(root, &|info| store.shadow(info).dir).map_err(|e| e.0)?;
+pub fn read(repo: &RepoInfo, store: &Store, client: Option<&Client>) -> Result<Listing, String> {
+    let looking = store.looking(repo);
+    let checkouts = worktree::read(&looking, &|info| store.shadow(info).dir).map_err(|e| e.0)?;
     let listed = client.and_then(|client| client.agent_list().ok());
     Ok(Listing {
         agents_known: listed.is_some(),
@@ -232,7 +234,7 @@ impl App {
         let store = self.store.clone();
         let client = self.client.clone();
         self.spawn(move |tx| {
-            let read = read(&repo.root, &store, client.as_ref());
+            let read = read(&repo, &store, client.as_ref());
             let _ = tx.send(Msg::Worktrees { ask, read });
         });
     }

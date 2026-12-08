@@ -841,9 +841,9 @@ impl App {
             return;
         }
         let root = self.root.clone();
-        let tracked = self.repo.is_some();
+        let looking = self.looking();
         self.spawn(move |tx| {
-            let mut files = crate::files::listing(&root, tracked);
+            let mut files = crate::files::listing(&root, looking.as_ref());
             let truncated = files.len() > MAX_FILES;
             files.truncate(MAX_FILES);
             let _ = tx.send(Msg::Files { files, truncated });
@@ -923,6 +923,25 @@ impl App {
         self.drain_if_sync();
     }
 
+    pub(crate) fn looking(&self) -> Option<git::Looking> {
+        self.repo.as_ref().map(|repo| self.store.looking(repo))
+    }
+
+    pub(crate) fn looking_or_why(&self) -> Result<git::Looking, git::GitError> {
+        self.looking()
+            .ok_or_else(|| git::not_the_repository_opened(&self.root))
+    }
+
+    pub(crate) fn stops_here(
+        &self,
+        check: impl FnOnce(&git::Looking) -> Option<String>,
+    ) -> Option<String> {
+        match self.looking_or_why() {
+            Ok(looking) => check(&looking),
+            Err(why) => Some(why.0),
+        }
+    }
+
     pub(crate) fn opened(&self) -> Option<&RepoInfo> {
         self.repo.as_ref().or(self.lost.as_ref())
     }
@@ -995,9 +1014,11 @@ impl App {
     }
 
     pub fn request_commit(&mut self, subject: String, body: String) {
-        let root = self.root.clone();
+        let Some(looking) = self.looking() else {
+            return;
+        };
         self.spawn(move |tx| {
-            let done = git::write::commit(&root, &subject, &body)
+            let done = git::write::commit(&looking, &subject, &body)
                 .map(|short| (short, subject))
                 .map_err(|e| e.0);
             let _ = tx.send(Msg::Committed(done));
@@ -1011,17 +1032,18 @@ impl App {
             return;
         };
         let reach = self.history.reach;
+        let looking = self.store.looking(&repo);
         self.spawn(move |tx| {
             let (commits, total) = if repo.head.is_none() {
                 (Ok(Vec::new()), 0)
             } else {
                 (
-                    graph::log_reaching(&repo.root, HISTORY_LIMIT, reach).map_err(|e| e.0),
-                    graph::count_reaching(&repo.root, reach),
+                    graph::log_reaching(&looking, HISTORY_LIMIT, reach).map_err(|e| e.0),
+                    graph::count_reaching(&looking, reach),
                 )
             };
-            let branches = graph::count_branches(&repo.root);
-            let worktrees = git::worktrees(&repo.root)
+            let branches = graph::count_branches(&looking);
+            let worktrees = git::worktrees(&looking)
                 .map(|listed| listed.iter().filter(|worktree| !worktree.bare).count())
                 .unwrap_or(0);
             let _ = tx.send(Msg::History {
@@ -1073,12 +1095,12 @@ impl App {
             self.request_file_commit_diff(sha);
             return;
         }
-        let Some(repo) = self.repo.clone() else {
+        let Some(looking) = self.looking() else {
             return;
         };
         self.history.loading_detail = true;
         self.spawn(move |tx| {
-            let r = git::show_commit(&repo.root, &sha).map_err(|e| e.0);
+            let r = git::show_commit(&looking, &sha).map_err(|e| e.0);
             let _ = tx.send(Msg::CommitDiff(sha, r));
         });
     }

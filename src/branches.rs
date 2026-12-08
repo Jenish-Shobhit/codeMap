@@ -7,7 +7,7 @@ use crate::gh::{PullRequest, PullRequests};
 use crate::git::branch::{self, short_name, short_sha, Branch, Branches, Deletion, Merged, Remote};
 use crate::git::progress::{self, Doing};
 use crate::git::refusal::{would_be_overwritten, Overwritten};
-use crate::git::{self, GitError};
+use crate::git::GitError;
 use crate::open;
 use crate::util;
 
@@ -216,17 +216,18 @@ impl App {
             return;
         };
         let asked_after = self.branches.reads;
+        let looking = self.store.looking(&repo);
         self.spawn(move |tx| {
-            let read = branch::list(&repo.root).map_err(|e| e.0);
+            let read = branch::list(&looking).map_err(|e| e.0);
             let _ = tx.send(Msg::Branches { asked_after, read });
         });
     }
 
     pub fn reload_branches(&mut self, select: Option<&str>) {
-        let Some(repo) = self.repo.clone() else {
+        let Some(looking) = self.looking() else {
             return;
         };
-        let read = branch::list(&repo.root).map_err(|e| e.0);
+        let read = branch::list(&looking).map_err(|e| e.0);
         self.branches.load(read, select);
         self.request_ahead();
     }
@@ -248,8 +249,9 @@ impl App {
         };
         self.branches.pulls = Pulls::Reading;
         let gh = self.gh.clone();
+        let looking = self.store.looking(&repo);
         self.spawn(move |tx| {
-            let read = gh.pull_requests(&repo.root).map_err(|e| e.why());
+            let read = gh.pull_requests(&looking).map_err(|e| e.why());
             let _ = tx.send(Msg::Pulls(read));
         });
     }
@@ -271,8 +273,9 @@ impl App {
         }
         self.branches.ahead.insert(name.clone(), Ahead::Reading);
         let read = self.branches.reads;
+        let looking = self.store.looking(&repo);
         self.spawn(move |tx| {
-            let found = branch::unique_commits(&repo.root, &name, &base, SHOWN_COMMITS);
+            let found = branch::unique_commits(&looking, &name, &base, SHOWN_COMMITS);
             let _ = tx.send(Msg::Ahead {
                 read,
                 branch: name,
@@ -337,7 +340,10 @@ impl App {
         if let Some(stopping) = doing.as_ref().filter(|doing| stops_a_merge(doing)) {
             return Some(under_way_refusal(stopping));
         }
-        match branch::conflicted(&self.root) {
+        match self
+            .looking()
+            .map_or(0, |looking| branch::conflicted(&looking))
+        {
             0 => None,
             files => Some(
                 doing
@@ -345,6 +351,10 @@ impl App {
                     .map_or_else(|| in_conflict_refusal(files), under_way_refusal),
             ),
         }
+    }
+
+    fn exact_name_stops_at(&self, name: &str) -> Option<String> {
+        self.stops_here(|looking| branch::exact_name_stops_at(looking, name))
     }
 
     fn stopped_by(&mut self, why: Option<String>) -> bool {
@@ -378,7 +388,7 @@ impl App {
         if self.stopped_by(self.switch_refusal()) {
             return;
         }
-        if self.stopped_by(branch::exact_name_stops_at(&self.root, &name)) {
+        if self.stopped_by(self.exact_name_stops_at(&name)) {
             return;
         }
         if self.agent_is_working() {
@@ -390,7 +400,9 @@ impl App {
 
     pub(crate) fn switch_to(&mut self, name: &str) {
         let shown = util::shown_name(name);
-        let result = branch::switch(&self.root, name)
+        let result = self
+            .looking_or_why()
+            .and_then(|looking| branch::switch(&looking, name))
             .map(|()| format!("switched to {shown}"))
             .map_err(|e| GitError(refused(&e.0, "switch", &shown)));
         self.after_branch_write(Some(name), result);
@@ -420,7 +432,9 @@ impl App {
         }
         let from = util::shown_name(&self.head_label());
         let shown = util::shown_name(name);
-        let result = branch::create(&self.root, name)
+        let result = self
+            .looking_or_why()
+            .and_then(|looking| branch::create(&looking, name))
             .map(|()| format!("created {shown} from {from} and switched to it"));
         self.after_branch_write(Some(name), result);
     }
@@ -443,7 +457,7 @@ impl App {
         if self.stopped_by(self.merge_refusal()) {
             return;
         }
-        if self.stopped_by(branch::exact_name_stops_at(&self.root, &name)) {
+        if self.stopped_by(self.exact_name_stops_at(&name)) {
             return;
         }
         self.confirm = Some(Ask::Merge {
@@ -456,7 +470,10 @@ impl App {
     pub(crate) fn merge(&mut self, name: &str) {
         let into = util::shown_name(&self.head_label());
         let shown = util::shown_name(name);
-        let result = branch::merge(&self.root, name).map(|merged| match merged {
+        let merged = self
+            .looking_or_why()
+            .and_then(|looking| branch::merge(&looking, name));
+        let result = merged.map(|merged| match merged {
             Merged::AlreadyUpToDate => format!("{into} already has everything on {shown}"),
             Merged::FastForward => format!("fast-forwarded {into} to {shown}"),
             Merged::Commit => format!("merged {shown} into {into}"),
@@ -483,7 +500,11 @@ impl App {
             self.message = Some(being_rebased(&name));
             return;
         }
-        match branch::deletion(&self.root, &name, self.settings.home.as_deref()) {
+        let home = self.settings.home.as_deref();
+        let asked = self
+            .looking_or_why()
+            .and_then(|looking| branch::deletion(&looking, &name, home));
+        match asked {
             Ok(deletion) => self.confirm = Some(Ask::Delete(deletion)),
             Err(e) => self.message = Some(util::kept_apart(&e.0)),
         }
@@ -496,7 +517,10 @@ impl App {
             short_sha(&asked.tip)
         );
         let home = self.settings.home.as_deref();
-        let result = branch::delete(&self.root, asked, home).map(|()| done);
+        let result = self
+            .looking_or_why()
+            .and_then(|looking| branch::delete(&looking, asked, home))
+            .map(|()| done);
         self.after_branch_write(None, result);
     }
 
@@ -506,7 +530,9 @@ impl App {
         if let Some(page) = pull_request {
             return Ok(page.to_string());
         }
-        let origin = git::run(&self.root, &["remote", "get-url", "origin"])
+        let origin = self
+            .looking_or_why()
+            .and_then(|looking| looking.run(&["remote", "get-url", "origin"]))
             .map_err(|_| "this repository has no origin remote · nothing to open")?;
         open::github_branch_url(&origin, name_on_origin(selected))
             .ok_or_else(|| "origin is not on GitHub · nothing to open".to_string())

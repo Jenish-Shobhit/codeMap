@@ -58,6 +58,10 @@ impl Store {
         format!("{name}-{}", &hash[..10])
     }
 
+    pub fn looking(&self, repo: &RepoInfo) -> git::Looking {
+        git::Looking::at(repo, &self.shadow(repo).dir)
+    }
+
     pub fn shadow(&self, repo: &RepoInfo) -> Shadow {
         let dir = self.root.join("repos").join(Self::repo_key(&repo.root));
         Shadow {
@@ -292,22 +296,23 @@ impl Shadow {
     }
 
     pub fn git(&self) -> Command {
-        let mut cmd = git::git_cmd(&self.work_tree);
+        let mut cmd = git::git_in_codemaps_own_repository(&self.work_tree);
         cmd.env("GIT_DIR", &self.git_dir)
             .env("GIT_WORK_TREE", &self.work_tree)
             .env("GIT_INDEX_FILE", self.index_file())
             .env("GIT_AUTHOR_NAME", "codeMap")
             .env("GIT_AUTHOR_EMAIL", "codemap@localhost")
             .env("GIT_COMMITTER_NAME", "codeMap")
-            .env("GIT_COMMITTER_EMAIL", "codemap@localhost")
-            .env_remove("GIT_OBJECT_DIRECTORY")
-            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+            .env("GIT_COMMITTER_EMAIL", "codemap@localhost");
         cmd
     }
 
     pub fn git_read(&self) -> Command {
         let mut cmd = self.git();
-        cmd.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.repo_objects);
+        cmd.env(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            git::objects_borrowed_from(&self.repo_objects),
+        );
         cmd
     }
 
@@ -330,7 +335,7 @@ impl Shadow {
     pub fn ensure(&self) -> Result<(), GitError> {
         fs::create_dir_all(&self.dir).map_err(|e| GitError(e.to_string()))?;
         if !self.exists() {
-            let mut cmd = git::git_cmd(&self.dir);
+            let mut cmd = git::git_in_codemaps_own_repository(&self.dir);
             cmd.args(["init", "-q", "--bare"]).arg(&self.git_dir);
             git::run_cmd(cmd)?;
             for (k, v) in [
@@ -342,7 +347,7 @@ impl Shadow {
                 ("maintenance.auto", "false"),
                 ("advice.addEmbeddedRepo", "false"),
             ] {
-                let mut cmd = git::git_cmd(&self.dir);
+                let mut cmd = git::git_in_codemaps_own_repository(&self.dir);
                 cmd.env("GIT_DIR", &self.git_dir).args(["config", k, v]);
                 git::run_cmd(cmd)?;
             }

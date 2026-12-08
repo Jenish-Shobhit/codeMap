@@ -126,13 +126,15 @@ fn not_a_file(dir: bool) -> Result<(), NoFile> {
 }
 
 fn read_file_log(
-    root: &std::path::Path,
+    looking: &git::Looking,
     path: &str,
     was: Option<&str>,
 ) -> Result<Vec<FileCommit>, String> {
-    let log = graph::file_log(root, path, HISTORY_LIMIT).map_err(|e| e.0)?;
+    let log = graph::file_log(looking, path, HISTORY_LIMIT).map_err(|e| e.0)?;
     match was {
-        Some(old) if log.is_empty() => graph::file_log(root, old, HISTORY_LIMIT).map_err(|e| e.0),
+        Some(old) if log.is_empty() => {
+            graph::file_log(looking, old, HISTORY_LIMIT).map_err(|e| e.0)
+        }
         _ => Ok(log),
     }
 }
@@ -281,11 +283,12 @@ impl App {
             file.path.clone(),
             file.renamed_in_the_tree.clone(),
         );
+        let looking = self.store.looking(&repo);
         self.spawn(move |tx| {
             let read = if repo.head.is_none() {
                 Ok(Vec::new())
             } else {
-                read_file_log(&repo.root, &path, was.as_deref())
+                read_file_log(&looking, &path, was.as_deref())
             };
             let _ = tx.send(Msg::FileHistory { ask, read });
         });
@@ -321,13 +324,13 @@ impl App {
     }
 
     pub(crate) fn request_file_commit_diff(&mut self, sha: String) {
-        let (Some(repo), Some(file)) = (self.repo.clone(), self.file_history.as_mut()) else {
+        let (Some(looking), Some(file)) = (self.looking(), self.file_history.as_mut()) else {
             return;
         };
         file.log.loading_detail = true;
         let (ask, paths) = (file.ask, file.paths_at(&sha));
         self.spawn(move |tx| {
-            let read = git::show_commit_paths(&repo.root, &sha, &paths).map_err(|e| e.0);
+            let read = git::show_commit_paths(&looking, &sha, &paths).map_err(|e| e.0);
             let _ = tx.send(Msg::FileCommitDiff { ask, sha, read });
         });
     }
@@ -560,11 +563,15 @@ impl App {
     }
 
     pub fn commit_link_for(&self, sha: &str) -> Result<String, String> {
-        let origin = git::run(&self.root, &["remote", "get-url", "origin"])
+        let looking = self
+            .looking_or_why()
+            .map_err(|_| "this repository has no origin remote · nothing to open")?;
+        let origin = looking
+            .run(&["remote", "get-url", "origin"])
             .map_err(|_| "this repository has no origin remote · nothing to open")?;
         let page = open::github_commit_url(&origin, sha)
             .ok_or("origin is not on GitHub · nothing to open")?;
-        match branch::on_origin(&self.root, sha) {
+        match branch::on_origin(&looking, sha) {
             Ok(true) => Ok(page),
             Ok(false) => Err("this commit is not on origin yet · nothing to open".into()),
             Err(e) => Err(util::kept_apart(&format!(

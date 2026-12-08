@@ -1,9 +1,7 @@
 pub mod check;
 
-use std::path::Path;
-
 use super::diff::unquote;
-use super::{run, GitError};
+use super::{GitError, Looking};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Commit {
@@ -236,11 +234,15 @@ impl Reach {
 pub const LOG_FORMAT: &str = "--format=%H%x00%P%x00%D%x00%an%x00%at%x00%s%x00%b%x00";
 const LOG_FIELDS: usize = 7;
 
-pub fn log(root: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
-    log_reaching(root, limit, Reach::AllBranches)
+pub fn log(looking: &Looking, limit: usize) -> Result<Vec<Commit>, GitError> {
+    log_reaching(looking, limit, Reach::AllBranches)
 }
 
-pub fn log_reaching(root: &Path, limit: usize, reach: Reach) -> Result<Vec<Commit>, GitError> {
+pub fn log_reaching(
+    looking: &Looking,
+    limit: usize,
+    reach: Reach,
+) -> Result<Vec<Commit>, GitError> {
     let n = format!("-n{limit}");
     let mut args = vec![
         "log",
@@ -251,25 +253,24 @@ pub fn log_reaching(root: &Path, limit: usize, reach: Reach) -> Result<Vec<Commi
         LOG_FORMAT,
     ];
     args.extend(reach.revisions());
-    Ok(parse_log(&run(root, &args)?))
+    Ok(parse_log(&looking.run(&args)?))
 }
 
-pub fn count_reaching(root: &Path, reach: Reach) -> usize {
+pub fn count_reaching(looking: &Looking, reach: Reach) -> usize {
     let mut args = vec!["rev-list", "--count"];
     args.extend(reach.revisions());
-    run(root, &args)
+    looking
+        .run(&args)
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
 }
 
-pub fn count_branches(root: &Path) -> usize {
-    run(
-        root,
-        &["for-each-ref", "--format=%(refname)", "refs/heads/"],
-    )
-    .map(|out| out.lines().filter(|line| !line.is_empty()).count())
-    .unwrap_or(0)
+pub fn count_branches(looking: &Looking) -> usize {
+    looking
+        .run(&["for-each-ref", "--format=%(refname)", "refs/heads/"])
+        .map(|out| out.lines().filter(|line| !line.is_empty()).count())
+        .unwrap_or(0)
 }
 
 pub fn parse_log(out: &str) -> Vec<Commit> {
@@ -329,23 +330,20 @@ pub fn renamed_from(paths: &[String]) -> Option<&str> {
     }
 }
 
-pub fn file_log(root: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>, GitError> {
+pub fn file_log(looking: &Looking, path: &str, limit: usize) -> Result<Vec<FileCommit>, GitError> {
     let n = format!("-n{limit}");
-    let out = run(
-        root,
-        &[
-            "--literal-pathspecs",
-            "log",
-            "--follow",
-            "--decorate=full",
-            "--no-show-signature",
-            "--name-status",
-            &n,
-            FILE_LOG_FORMAT,
-            "--",
-            path,
-        ],
-    )?;
+    let out = looking.run(&[
+        "--literal-pathspecs",
+        "log",
+        "--follow",
+        "--decorate=full",
+        "--no-show-signature",
+        "--name-status",
+        &n,
+        FILE_LOG_FORMAT,
+        "--",
+        path,
+    ])?;
     Ok(parse_file_log(&out, path))
 }
 
