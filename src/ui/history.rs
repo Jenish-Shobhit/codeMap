@@ -5,7 +5,7 @@ use ratatui::style::Color;
 use super::diff::{self, Painter};
 use super::parts::{self, Span};
 use super::{bold, commit_page, put, style, Areas, Line, Rail};
-use crate::app::{App, HISTORY_LIMIT};
+use crate::app::{App, Detail, HISTORY_LIMIT};
 use crate::git::graph::{self, Fit, Glyph, Mark, Reach, HEAD_COMMIT};
 use crate::git::{Commit, FileDiff};
 use crate::history::FileHistory;
@@ -48,6 +48,20 @@ fn history_read(app: &App) -> bool {
 fn said_in_the_body(buf: &mut Buffer, body: Rect, e: &str, t: &Theme) {
     let lead = crate::git::lead_for(e);
     super::said(buf, body, lead, e, style(t.del, t.body));
+}
+
+pub(super) fn unread_rows(
+    why: &str,
+    width: usize,
+    room: usize,
+    t: &Theme,
+    bg: Color,
+) -> Vec<Line<'static>> {
+    let lead = crate::git::lead_for(why);
+    parts::said_rows(lead, why, width, room.max(1), parts::Keep::First)
+        .into_iter()
+        .map(|row| Line::new().push(row, style(t.del, bg)))
+        .collect()
 }
 
 fn no_commits_touch(buf: &mut Buffer, body: Rect, file: &FileHistory, t: &Theme) {
@@ -266,11 +280,7 @@ pub fn render(buf: &mut Buffer, a: &Areas, app: &mut App) {
     }
     let shown = app.shown_history();
     let c = &shown.commits[shown.sel.min(shown.commits.len() - 1)];
-    let files = shown
-        .detail
-        .as_ref()
-        .filter(|(s, _)| *s == c.sha)
-        .map(|(_, d)| d.as_slice());
+    let files = shown.detail_of(&c.sha);
     side(
         buf,
         body,
@@ -307,16 +317,23 @@ fn opened_in_a_file(buf: &mut Buffer, body: Rect, app: &mut App) {
         .draw(buf, body.x, body.y, body.width);
     let area = diff::below(body, 2);
     let shown = app.shown_history();
-    let Some((_, files)) = shown.detail.as_ref().filter(|(s, _)| *s == c.sha) else {
-        put(
-            buf,
-            area.x,
-            area.y,
-            "reading the diff…",
-            style(t.muted, t.body),
-            area.width,
-        );
-        return;
+    let files = match shown.detail_of(&c.sha) {
+        Detail::Files(files) => files,
+        Detail::Unread(why) => {
+            said_in_the_body(buf, area, why, &t);
+            return;
+        }
+        Detail::Reading => {
+            put(
+                buf,
+                area.x,
+                area.y,
+                "reading the diff…",
+                style(t.muted, t.body),
+                area.width,
+            );
+            return;
+        }
     };
     let digits = diff::digits_of(files);
     let mut painter = Painter::new(
@@ -570,7 +587,7 @@ fn side(
     buf: &mut Buffer,
     body: Rect,
     c: &Commit,
-    files: Option<&[FileDiff]>,
+    files: Detail,
     in_a_file: bool,
     t: &Theme,
     paint: &RefCell<Paint>,
@@ -589,7 +606,10 @@ fn side(
         top.push(Line::new().extend(chips));
     }
     top.extend(notes_line(c, t, t.body));
-    let listed = files.map_or(1, |f| f.len().min(FILES_IN_THE_SIDE + 1));
+    let listed = match files {
+        Detail::Files(f) => f.len().min(FILES_IN_THE_SIDE + 1),
+        Detail::Reading | Detail::Unread(_) => 1,
+    };
     let below = match in_a_file {
         true => 2 + FEWEST_DIFF_LINES,
         false => 2 + listed + 1 + FEWEST_DIFF_LINES,
@@ -600,10 +620,19 @@ fn side(
         top.extend(body_preview(&c.body, w, room, t, t.body));
     }
     top.push(Line::new());
-    let Some(files) = files else {
-        top.push(Line::new().push("reading files…", style(t.muted, t.body)));
-        diff::draw_lines(buf, body, &top);
-        return;
+    let files = match files {
+        Detail::Files(files) => files,
+        Detail::Unread(why) => {
+            let room = h.saturating_sub(top.len());
+            top.extend(unread_rows(why, w, room, t, t.body));
+            diff::draw_lines(buf, body, &top);
+            return;
+        }
+        Detail::Reading => {
+            top.push(Line::new().push("reading files…", style(t.muted, t.body)));
+            diff::draw_lines(buf, body, &top);
+            return;
+        }
     };
     let shown_file = files.first();
     if in_a_file {

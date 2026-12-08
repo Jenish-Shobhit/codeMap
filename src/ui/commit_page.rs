@@ -8,7 +8,7 @@ use super::history::{self, FileColumns, Wanted};
 use super::parts;
 use super::text::{self, Fit};
 use super::{bold, put, style, Areas, Line};
-use crate::app::{App, Focus};
+use crate::app::{App, Detail, Focus};
 use crate::git::{graph, Commit, FileDiff};
 use crate::scroll::{At, Lines};
 use crate::theme::Theme;
@@ -62,7 +62,7 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
         .sel
         .min(app.history.commits.len().saturating_sub(1));
     let commit = app.history.commits.get(sel)?;
-    let files = app.open_commit_files();
+    let files = app.open_commit_detail();
     let chosen = Chosen {
         file: app.history.file,
         message: app.message_chosen(),
@@ -88,16 +88,26 @@ fn draw(buf: &mut Buffer, a: &Areas, app: &App) -> Option<Drawn> {
             seen: Some((width, 0)),
         });
     }
-    let Some(files) = files else {
-        put(
-            buf,
-            body.x,
-            body.y,
-            "reading the diff…",
-            style(t.muted, t.body),
-            body.width,
-        );
-        return None;
+    let files = match files {
+        Detail::Files(files) => files,
+        Detail::Unread(why) => {
+            if a.rail.width == 0 {
+                let lead = crate::git::lead_for(why);
+                super::said(buf, body, lead, why, style(t.del, t.body));
+            }
+            return None;
+        }
+        Detail::Reading => {
+            put(
+                buf,
+                body.x,
+                body.y,
+                "reading the diff…",
+                style(t.muted, t.body),
+                body.width,
+            );
+            return None;
+        }
     };
     let Some(file) = files.get(chosen.file) else {
         put(
@@ -258,7 +268,7 @@ pub fn merge_line(commit: &Commit, known: &[Commit]) -> Option<[String; 2]> {
 fn summary(
     commit: &Commit,
     merge: Option<[String; 2]>,
-    files: Option<&[FileDiff]>,
+    files: Detail,
     chosen: &Chosen,
     area: Rect,
     inset: usize,
@@ -300,7 +310,10 @@ fn summary(
         }
     }
     if commit.has_body() {
-        let file_rows = files.map_or(1, |f| f.len().clamp(1, FILE_ROWS_KEPT));
+        let file_rows = match files {
+            Detail::Files(f) => f.len().clamp(1, FILE_ROWS_KEPT),
+            Detail::Reading | Detail::Unread(_) => 1,
+        };
         let below = 1 + 1 + 1 + file_rows;
         let room = h.saturating_sub(lines.len() + 1 + below);
         if room >= FEWEST_BODY_ROWS {
@@ -312,9 +325,17 @@ fn summary(
     if commit.has_body() {
         lines.push(message_row(commit, chosen, t, bg));
     }
-    let Some(files) = files else {
-        lines.push(Line::new().push("reading files…", style(t.muted, bg)));
-        return lines;
+    let files = match files {
+        Detail::Files(files) => files,
+        Detail::Unread(why) => {
+            let room = h.saturating_sub(lines.len());
+            lines.extend(history::unread_rows(why, w, room, t, bg));
+            return lines;
+        }
+        Detail::Reading => {
+            lines.push(Line::new().push("reading files…", style(t.muted, bg)));
+            return lines;
+        }
     };
     if files.is_empty() {
         lines.push(Line::new().push("no files changed", style(t.muted, bg)));
