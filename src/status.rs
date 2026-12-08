@@ -707,7 +707,7 @@ impl App {
             }
         }
         self.commit.makes_a_merge = matches!(doing, Some(Doing::Merging { .. }))
-            && progress::commits_a_merge(&self.store.looking(&repo), &repo.git_dir);
+            && progress::commits_a_merge(&self.store.looking(repo), &repo.git_dir);
         self.commit.open();
     }
 
