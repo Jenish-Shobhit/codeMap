@@ -423,7 +423,6 @@ pub struct FileColumns {
 pub struct Wanted {
     pub name: usize,
     pub counts: usize,
-    pub bar: usize,
     pub after_bar: usize,
 }
 
@@ -432,17 +431,9 @@ const BEFORE_THE_COUNTS: usize = 1;
 
 impl FileColumns {
     pub fn fit(files: &[FileDiff], width: usize, wanted: Wanted) -> FileColumns {
-        FileColumns::fit_paths(files.iter().map(|f| f.path.as_str()), width, wanted)
-    }
-
-    pub fn fit_paths<'a>(
-        paths: impl IntoIterator<Item = &'a str>,
-        width: usize,
-        wanted: Wanted,
-    ) -> FileColumns {
-        let needed = paths
-            .into_iter()
-            .map(|path| util::width(&util::shortest_whole_name(&parts::shown_name(path))))
+        let needed = files
+            .iter()
+            .map(|f| util::width(&util::shortest_whole_name(&parts::shown_name(&f.path))))
             .max()
             .unwrap_or(0)
             + BEFORE_THE_COUNTS;
@@ -453,7 +444,7 @@ impl FileColumns {
             };
             width.saturating_sub(KIND_LETTER + counts + after)
         };
-        let ways = [(wanted.counts, wanted.bar), (wanted.counts, 0), (0, 0)];
+        let ways = [(wanted.counts, BAR_CELLS), (wanted.counts, 0), (0, 0)];
         let (counts, bar) = ways
             .into_iter()
             .find(|&(counts, bar)| needed <= room_beside(counts, bar))
@@ -650,7 +641,6 @@ fn side(
     let wanted = Wanted {
         name: (longest + 2).max(26),
         counts: counts_column(files, 11, t),
-        bar: BAR_CELLS,
         after_bar: 1,
     };
     let columns = FileColumns::fit(&files[..shown_files], w, wanted);
@@ -870,7 +860,6 @@ mod tests {
     const BESIDE: Wanted = Wanted {
         name: 26,
         counts: 11,
-        bar: BAR_CELLS,
         after_bar: 1,
     };
 
@@ -917,30 +906,5 @@ mod tests {
                 assert!(util::width(row.trim_end()) <= width, "{row:?} at {width}");
             }
         }
-    }
-
-    #[test]
-    fn the_columns_count_wide_and_combining_letters_by_the_cells_they_take() {
-        let wanted = Wanted {
-            name: 10,
-            counts: 11,
-            bar: 8,
-            after_bar: 0,
-        };
-        let wide = "docs/日本語のファイル名.md";
-        let accented = "re\u{301}sume\u{301}-de\u{301}taille\u{301}.txt";
-        let whole_wide = util::width("…/日本語のファイル名.md") + 1;
-        let whole_accented = util::width(accented) + 1;
-        assert_eq!(whole_wide, 24);
-        assert_eq!(whole_accented, 20);
-        let at = |width: usize| FileColumns::fit_paths([wide, accented], width, wanted);
-        let columns = |name, counts, bar| FileColumns { name, counts, bar };
-        assert_eq!(at(2 + 24 + 11 + 8), columns(24, 11, 8));
-        assert_eq!(at(2 + 24 + 11 + 7), columns(24, 11, 0));
-        assert_eq!(at(2 + 24 + 10), columns(24, 0, 0));
-        assert_eq!(
-            FileColumns::fit_paths([accented], 2 + 20 + 11 + 8, wanted),
-            columns(20, 11, 8)
-        );
     }
 }

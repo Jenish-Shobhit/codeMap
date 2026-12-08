@@ -323,7 +323,6 @@ fn summary(
     let wanted = Wanted {
         name: usize::MAX,
         counts: history::counts_column(files, COUNTS_WIDTH, t),
-        bar: history::BAR_CELLS,
         after_bar: AFTER_BAR,
     };
     let columns = FileColumns::fit(files, w, wanted);

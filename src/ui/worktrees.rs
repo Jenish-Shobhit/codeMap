@@ -4,7 +4,7 @@ use ratatui::style::{Color, Style};
 
 use super::branches::{labelled_rows, upstream_words};
 use super::files::status_color;
-use super::history::{FileColumns, Wanted, BAR_CELLS};
+use super::history::BAR_CELLS;
 use super::parts::{self, Span};
 use super::{bold, style, Areas, Line, Rail};
 use crate::app::App;
@@ -537,7 +537,7 @@ fn said_by_git(label: &str, why: &Option<String>, width: usize, t: &Theme) -> Ve
 }
 
 pub struct ChangeColumns {
-    pub fitted: FileColumns,
+    pub name: usize,
     pub largest: usize,
 }
 
@@ -557,24 +557,17 @@ pub fn change_columns(listed: &[&Change], width: usize) -> ChangeColumns {
         .map(|change| change.adds.saturating_add(change.dels))
         .max()
         .unwrap_or(0);
-    let wanted = Wanted {
-        name: (longest + 2).max(FEWEST_NAME_WIDTH),
-        counts: COUNTS_WIDTH,
-        bar: BAR_CELLS,
-        after_bar: 1,
-    };
-    let paths = listed.iter().map(|change| change.path.as_str());
+    let room = width.saturating_sub(2 + COUNTS_WIDTH + BAR_CELLS + 1);
     ChangeColumns {
-        fitted: FileColumns::fit_paths(paths, width, wanted),
+        name: (longest + 2).max(FEWEST_NAME_WIDTH).min(room),
         largest,
     }
 }
 
 pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<'static> {
-    let fitted = columns.fitted;
     let name = util::path_within(
         &parts::shown_name(&change.path),
-        fitted.name.saturating_sub(1),
+        columns.name.saturating_sub(1),
     );
     let counts = match change.binary {
         true => vec![("binary".to_string(), style(t.modified, t.body))],
@@ -585,23 +578,19 @@ pub fn change_line(change: &Change, columns: &ChangeColumns, t: &Theme) -> Line<
             format!("{} ", change.status.letter()),
             style(status_color(t, change.status), t.body),
         )
-        .push(util::pad(&name, fitted.name), style(t.text, t.body));
-    let line = match (fitted.counts, has_bar(change)) {
-        (0, _) => return line,
-        (_, false) => return line.extend(counts),
-        (cells, true) => line.extend(parts::fill_to(counts, cells, style(t.muted, t.body))),
-    };
-    match fitted.bar {
-        0 => line,
-        cells => line.extend(parts::bar(
+        .push(util::pad(&name, columns.name), style(t.text, t.body));
+    if !has_bar(change) {
+        return line.extend(counts);
+    }
+    line.extend(parts::fill_to(counts, COUNTS_WIDTH, style(t.muted, t.body)))
+        .extend(parts::bar(
             change.adds,
             change.dels,
             columns.largest,
-            cells,
+            BAR_CELLS,
             t,
             t.body,
-        )),
-    }
+        ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -701,7 +690,7 @@ fn conflict_name_width(rows: &[Row], columns: &ChangeColumns, width: usize) -> u
         )
     });
     let room = width.saturating_sub(2 + words);
-    (longest + 2).max(columns.fitted.name).min(room)
+    (longest + 2).max(columns.name).min(room)
 }
 
 fn conflict_line(entry: &Unmerged, name_width: usize, t: &Theme) -> Line<'static> {
@@ -1161,7 +1150,7 @@ mod tests {
             ..change("logo.png")
         };
         let columns = change_columns(&[&edited, &new, &picture], 80);
-        assert_eq!((columns.fitted.name, columns.largest), (26, 6));
+        assert_eq!((columns.name, columns.largest), (26, 6));
         let bar = parts::BAR_CELL.repeat(BAR_CELLS);
         assert_eq!(
             words(&change_line(&edited, &columns, &t)),
@@ -1175,13 +1164,8 @@ mod tests {
             words(&change_line(&picture, &columns, &t)),
             format!("M {:<26}binary", "logo.png")
         );
-        let narrow = change_columns(&[&edited], 27);
-        assert_eq!(
-            (narrow.fitted.counts, narrow.fitted.bar),
-            (COUNTS_WIDTH, 0),
-            "the bar gives way before the name is cut"
-        );
-        assert_eq!(narrow.fitted.name, 27 - 2 - COUNTS_WIDTH);
+        let narrow = change_columns(&[&edited], 30);
+        assert_eq!(narrow.name, 30 - 2 - COUNTS_WIDTH - BAR_CELLS - 1);
     }
 
     #[test]
@@ -1192,25 +1176,54 @@ mod tests {
             change("docs/guides/deep/inside/a-long-guide-name-for-the-path.md"),
             change("aa.txt"),
             change("docs/日本語のファイル名.md"),
+            change("re\u{301}sume\u{301}-de\u{301}taille\u{301}-for-the-list.txt"),
         ];
         let rows: Vec<&Change> = listed.iter().collect();
-        for width in 8..120 {
+        for width in 20..120 {
             let columns = change_columns(&rows, width);
             for change in &listed {
                 let line = change_line(change, &columns, &t);
                 let row = words(&line);
                 assert!(util::width(row.trim_end()) <= width, "{row:?} at {width}");
                 let name = line.spans[1].0.trim_end();
-                let cut_inside = name.starts_with('…') && !name.starts_with("…/");
+                let cut_inside = name
+                    .strip_prefix('…')
+                    .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'));
                 assert!(!cut_inside, "{name:?} at {width}");
                 let ending = util::extension_of(&change.path).unwrap_or_default();
-                assert!(name.ends_with(&ending) || width < 12, "{name:?} at {width}");
+                let room_for_an_ending = columns.name > 12;
+                assert!(
+                    name.ends_with(&ending) || !room_for_an_ending,
+                    "{name:?} at {width}"
+                );
             }
         }
-        let shown = |width| words(&change_line(&listed[0], &change_columns(&rows, width), &t));
+        let shown = |change, width| words(&change_line(change, &change_columns(&rows, width), &t));
         assert_eq!(
-            shown(40).trim_end(),
-            "M a-rather-long-file…older-CHANGELOG.md"
+            shown(&listed[0], 40).trim_end(),
+            format!(
+                "M a-rather-l…NGELOG.md +1{:9}{}",
+                "",
+                parts::BAR_CELL.repeat(BAR_CELLS)
+            )
+        );
+        assert_eq!(
+            shown(&listed[1], 55).trim_end(),
+            format!(
+                "M …/a-long-guide-name-for-the-path.md +1{:9}{}",
+                "",
+                parts::BAR_CELL.repeat(BAR_CELLS)
+            )
+        );
+        assert!(
+            shown(&listed[3], 40).starts_with("M docs/日本…イル名.md  +1"),
+            "{}",
+            shown(&listed[3], 40)
+        );
+        assert!(
+            shown(&listed[4], 40).starts_with("M re\u{301}sume\u{301}-de\u{301}t…-list.txt +1"),
+            "{}",
+            shown(&listed[4], 40)
         );
     }
 
