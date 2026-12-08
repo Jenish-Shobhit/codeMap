@@ -3734,3 +3734,68 @@ fn the_real_popup_keeps_its_copy_of_the_index_while_open_and_removes_it_when_it_
     quits_with_q(p);
     assert_eq!(index_copies_under(state.path()), Vec::<String>::new());
 }
+
+fn git_whose_status_read_waits_for(
+    gate: &std::path::Path,
+    asked: &std::path::Path,
+    stubs: &std::path::Path,
+) {
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  *\" ls-files -u -z \"*)\n    echo status >> '{}'\n    while [ ! -e '{}' ]; do sleep 0.01; done\n    ;;\nesac\nexec '{}' \"$@\"\n",
+        asked.display(),
+        gate.display(),
+        the_real_git().display()
+    );
+    executable(&stubs.join("git"), &script);
+}
+
+fn held_r_reads_once(p: &mut Pty, gate: &std::path::Path, asked: &std::path::Path, moved: &str) {
+    let before = times_asked(asked);
+    std::fs::remove_file(gate).unwrap();
+    p.send(b"r");
+    asked_until(asked, before + 1);
+    p.send(b"rrrrrrrrrrj");
+    std::fs::write(gate, "").unwrap();
+    let screen = wait_for_all(p, &[moved]);
+    assert_eq!(
+        times_asked(asked),
+        before + 1,
+        "one read for every r held while it read\n{screen}"
+    );
+    p.send(b"r");
+    asked_until(asked, before + 2);
+}
+
+#[test]
+fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_moves() {
+    let repo = repo_with(&[
+        ("one.txt", "one\n"),
+        ("three.txt", "three\n"),
+        ("two.txt", "two\n"),
+    ]);
+    let root = repo.path();
+    git(root, &["branch", "other"]);
+    git(root, &["branch", "side"]);
+    for name in ["one", "three", "two"] {
+        write(root, &format!("{name}.txt"), &format!("{name}\n{name} changed\n"));
+    }
+    let stubs = TempDir::new("pty-held-r-git");
+    let gate = stubs.path().join("open");
+    let asked = stubs.path().join("asked");
+    std::fs::write(&gate, "").unwrap();
+    git_whose_status_read_waits_for(&gate, &asked, stubs.path());
+    let state = TempDir::new("pty-held-r-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["not staged · 3", "one changed"]);
+
+    held_r_reads_once(&mut p, &gate, &asked, "three changed");
+    wait_for_all(&p, &["read 3 files again", "three changed"]);
+
+    press(&mut p, b"4", "local · 3");
+    let screen = wait_for_all(&p, &["main is the default branch"]);
+    println!("{screen}");
+    held_r_reads_once(&mut p, &gate, &asked, "other ");
+    let screen = wait_for_all(&p, &["read 3 branches again"]);
+    println!("{screen}");
+    quits_with_q(p);
+}
