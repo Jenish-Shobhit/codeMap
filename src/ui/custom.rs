@@ -172,10 +172,21 @@ fn hint_within(hint: &str, room: usize) -> Option<String> {
         .find(|shorter| util::width(shorter) <= room)
 }
 
+const MORE_PARTS: &str = " · …";
+
 fn fact_within(fact: &str, room: usize) -> String {
-    let first_part = fact.split(HINT_PARTS_BETWEEN).next().unwrap_or(fact);
-    hint_within(fact, room)
-        .or_else(|| hint_within(first_part, room))
+    let parts: Vec<&str> = fact.split(HINT_PARTS_BETWEEN).collect();
+    let first = parts.first().copied().unwrap_or(fact);
+    let fewer_parts = (1..parts.len())
+        .rev()
+        .map(|kept| format!("{}{MORE_PARTS}", parts[..kept].join(HINT_PARTS_BETWEEN)));
+    let the_first_part_alone = (parts.len() > 1).then(|| format!("{first}{MORE_WORDS}"));
+    let fewer_words = hint_longest_first(first).into_iter().skip(1);
+    std::iter::once(fact.to_string())
+        .chain(fewer_parts)
+        .chain(the_first_part_alone)
+        .chain(fewer_words)
+        .find(|shorter| util::width(shorter) <= room)
         .unwrap_or_else(|| util::truncate(fact, room))
 }
 
@@ -561,18 +572,20 @@ mod tests {
     }
 
     #[test]
-    fn a_fact_gives_way_a_whole_part_then_a_whole_word_and_never_cuts_a_word_that_fits() {
+    fn a_fact_gives_way_a_whole_part_then_a_whole_word_and_says_there_is_more() {
         let sections = "No comments in code · How changes land · Releases · 2 more";
         assert_eq!(fact_within(sections, 80), sections);
         assert_eq!(
             fact_within(sections, 45),
-            "No comments in code · How changes land"
+            "No comments in code · How changes land · …"
         );
-        assert_eq!(fact_within(sections, 30), "No comments in code");
+        assert_eq!(fact_within(sections, 30), "No comments in code · …");
+        assert_eq!(fact_within(sections, 22), "No comments in code…");
         assert_eq!(fact_within(sections, 18), "No comments in…");
         assert_eq!(fact_within(sections, 4), "No…");
         let wide = "日本語の見出し · Résumé détaillé";
-        assert_eq!(fact_within(wide, 14), "日本語の見出し");
+        assert_eq!(fact_within(wide, 18), "日本語の見出し · …");
+        assert_eq!(fact_within(wide, 15), "日本語の見出し…");
         assert_eq!(fact_within(wide, 13), "日本語の見出…");
         let accented = "Re\u{301}sume\u{301} de\u{301}taille\u{301}";
         assert_eq!(fact_within(accented, 15), accented);

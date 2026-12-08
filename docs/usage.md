@@ -173,7 +173,7 @@ Names are written in full. The list grows to fit its longest row, up to about
 two fifths of the popup; when a row still does not fit, its muted hint gives
 way before its name is cut in its middle. A fact on the right that does not
 fit, such as the sections of an instruction file, keeps its first whole parts
-or words.
+or words and ends with `…` to say there is more.
 
 Under the facts of an instruction file, skill, agent, command or memory file
 comes its text, with line numbers and in colours from your herdr theme:

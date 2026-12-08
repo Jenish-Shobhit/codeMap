@@ -100,7 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with no folder in its middle (`a-rather-lon…CHANGELOG.md`), so its start and
   its extension both show. Before, they showed only its end
   (`M …GELOG.md`). A fact in a Customisations entry, such as its sections,
-  now gives way a whole part or a whole word at a time.
+  now gives way a whole part or a whole word at a time, and ends with `…`
+  to say there is more.
 
 ## [0.3.0] - 2026-12-08
 

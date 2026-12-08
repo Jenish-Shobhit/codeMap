@@ -18552,6 +18552,18 @@ fn customisations_of_long_names() -> (TempDir, codemap::custom::Roots) {
     (tmp, roots)
 }
 
+fn a_fact_is_whole_or_says_there_is_more(fact: &str, shown: &str) -> bool {
+    let kept = shown
+        .strip_suffix(" · …")
+        .or_else(|| shown.strip_suffix('…'));
+    match kept {
+        None => shown == fact,
+        Some(kept) => fact
+            .strip_prefix(kept)
+            .is_some_and(|rest| rest.starts_with(' ')),
+    }
+}
+
 fn sections_shown(frame: &str) -> Option<String> {
     let row = frame.lines().find(|row| row.contains("Sections  "))?;
     let (_, after) = row.split_once("Sections  ")?;
@@ -18572,14 +18584,14 @@ fn the_details_of_a_customisation_cut_its_path_at_a_folder_and_its_facts_between
         );
         if let Some(shown) = sections_shown(&frame) {
             assert!(
-                a_hint_is_whole_or_cut_between_words(SECTIONS, &shown),
+                a_fact_is_whole_or_says_there_is_more(SECTIONS, &shown),
                 "{shown:?} at {w}x{h}\n{frame}"
             );
         }
     }
     assert_eq!(
         sections_shown(&ui::buffer_text(&draw(&mut app, 80, 24))).as_deref(),
-        Some("No comments in code")
+        Some("No comments in code · …")
     );
     while app.custom.selected().map(|item| item.name.as_str()) != Some(LONG_SKILL) {
         let before = app.custom.selected_index();
