@@ -502,7 +502,7 @@ fn name_and_words(name: &str, name_look: Style, words: Words, columns: Columns) 
             .saturating_sub(words.widest + 1)
             .max(name_wants),
     );
-    let name = util::truncate_left(name, name_column.saturating_sub(1));
+    let name = util::path_within(name, name_column.saturating_sub(1));
     let words_room = after_letter - name_column;
     vec![
         (util::pad(&name, name_column), name_look),
@@ -539,7 +539,7 @@ fn file_line(row: FileRow, columns: Columns, t: &Theme) -> Line<'static> {
         };
         return line.extend(name_and_words(&name_of(file), name_look, words, columns));
     }
-    let name = util::truncate_left(&name_of(file), columns.name_room());
+    let name = util::path_within(&name_of(file), columns.name_room());
     let mut line = line.push(util::pad(&name, columns.name), name_look);
     if columns.counts > 0 {
         let counts = counts_of(file, t, bg);

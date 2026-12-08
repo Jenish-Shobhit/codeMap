@@ -500,7 +500,7 @@ const BEFORE_WHAT_FOLLOWS: usize = 1;
 
 pub fn name_column(name: &str, width: usize) -> String {
     let room = width.saturating_sub(BEFORE_WHAT_FOLLOWS);
-    util::pad(&util::truncate(name, room), width)
+    util::pad(&util::path_within(name, room), width)
 }
 
 pub fn fill_to(spans: Vec<Span>, width: usize, look: Style) -> Vec<Span> {

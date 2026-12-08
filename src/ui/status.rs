@@ -159,7 +159,7 @@ fn path_cut_first(mut spans: Vec<Span>, width: usize) -> Vec<Span> {
     if room < FEWEST_PATH_CELLS {
         return parts::clip(spans, width);
     }
-    spans[0].0 = util::path_end(&path, room).unwrap_or_else(|| util::truncate_left(&path, room));
+    spans[0].0 = util::path_within(&path, room);
     spans
 }
 
@@ -581,8 +581,7 @@ pub(super) fn visible(
 }
 
 pub(super) fn folder_heading(name: &str, room: usize) -> String {
-    let name = parts::shown_name(name);
-    util::path_end(&name, room).unwrap_or_else(|| util::truncate_left(&name, room))
+    util::path_within(&parts::shown_name(name), room)
 }
 
 pub(super) fn folder_line(name: &str, more_above: bool, width: usize, t: &Theme) -> Line<'static> {
@@ -698,7 +697,7 @@ fn name_and_its_words(name: &str, words: &str, name_room: usize, width: usize) -
             words.to_string(),
         ],
         (false, true) => vec![name.to_string()],
-        (false, false) => vec![util::truncate(name, room)],
+        (false, false) => vec![util::path_within(name, room)],
     }
 }
 
@@ -856,11 +855,7 @@ fn alone_line(row: Alone, pieces: &[Piece], width: usize, t: &Theme) -> Line<'st
     });
     let (name, right) = fitted.unwrap_or_else(|| {
         let right = pieces_after_giving_up(pieces, most_given_up.saturating_sub(1), look);
-        let room = room_beside(&right);
-        let name = match row.unseen.folder {
-            true => util::truncate_left(&shown, room),
-            false => util::truncate(&shown, room),
-        };
+        let name = util::path_within(&shown, room_beside(&right));
         (name, right)
     });
     let left = vec![row.letter, (name, row.name_look)];
@@ -1773,7 +1768,7 @@ mod tests {
         assert_eq!(at("new·line.txt", 30), "new·line.txt both changed");
         assert_eq!(at("name with space.txt", 30), "name with space.txt");
         assert_eq!(at("name with space.txt", 21), "name with space.txt");
-        assert_eq!(at("name with space.txt", 12), "name with…");
+        assert_eq!(at("name with space.txt", 12), "name ….txt");
         for width in 0..40 {
             for name in ["uu.txt", "name with space.txt", "日本語のファイル名.txt"] {
                 let shown = name_and_its_words(name, "deleted by them", 8, width).concat();

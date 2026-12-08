@@ -528,7 +528,7 @@ fn said_beside_the_name(
     let cut = match util::path_end(&path, path_room) {
         Some(cut) => cut,
         None if on_its_own_row && path_room >= FEWEST_PATH_LETTERS => {
-            util::truncate_left(&path, path_room)
+            util::path_within(&path, path_room)
         }
         None => return None,
     };

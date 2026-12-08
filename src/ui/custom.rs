@@ -159,7 +159,7 @@ fn name_and_hint(name: &str, hint: &str, room: usize) -> (String, String) {
     let room_for_hint = room.checked_sub(util::width(name) + GAP);
     match room_for_hint.and_then(|left| hint_within(hint, left)) {
         Some(hint) => (name.to_string(), hint),
-        None => (util::truncate(name, room), String::new()),
+        None => (util::path_within(name, room), String::new()),
     }
 }
 
@@ -170,6 +170,13 @@ fn hint_within(hint: &str, room: usize) -> Option<String> {
     hint_longest_first(hint)
         .into_iter()
         .find(|shorter| util::width(shorter) <= room)
+}
+
+fn fact_within(fact: &str, room: usize) -> String {
+    let first_part = fact.split(HINT_PARTS_BETWEEN).next().unwrap_or(fact);
+    hint_within(fact, room)
+        .or_else(|| hint_within(first_part, room))
+        .unwrap_or_else(|| util::truncate(fact, room))
 }
 
 fn hint_longest_first(hint: &str) -> Vec<String> {
@@ -213,7 +220,7 @@ fn head(buf: &mut Buffer, body: Rect, t: &Theme, name: &str, rights: &[String]) 
         buf,
         body.x,
         body.y,
-        &util::truncate(name, name_room),
+        &util::path_within(name, name_room),
         bold(style(t.text, t.body)),
         name_room as u16,
     );
@@ -239,7 +246,7 @@ fn path_line(buf: &mut Buffer, body: Rect, t: &Theme, shown: &str) {
         buf,
         body.x,
         body.y + 1,
-        &util::truncate_left(&path, usize::from(body.width)),
+        &util::path_within(&path, usize::from(body.width)),
         style(t.muted, t.body),
         body.width,
     );
@@ -283,9 +290,10 @@ fn detail(buf: &mut Buffer, body: Rect, app: &mut App, item: &Item) {
         if y >= bottom {
             return;
         }
+        let room = width.saturating_sub(key_w + 2);
         Line::new()
             .push(util::pad(key, key_w + 2), style(t.muted, t.body))
-            .push(value.clone(), style(t.text, t.body))
+            .push(fact_within(value, room), style(t.text, t.body))
             .draw(buf, body.x, y, body.width);
         y += 1;
     }
@@ -465,10 +473,10 @@ mod tests {
         );
         let (cut, hint) = name_and_hint(name, "feedback", 20);
         assert_eq!((util::width(&cut), hint.as_str()), (20, ""));
-        assert!(cut.ends_with('…'));
+        assert_eq!(cut, "security-f…-released", "cut in its middle");
         assert_eq!(
-            name_and_hint("CLAUDE.md", "", 4),
-            ("CLA…".to_string(), String::new())
+            name_and_hint("CLAUDE.md", "", 7),
+            ("CLA….md".to_string(), String::new())
         );
     }
 
@@ -550,5 +558,30 @@ mod tests {
         assert_eq!(lines_shown(4, 4, 4), "line 4 of 4");
         assert_eq!(digits_for(7), 4);
         assert_eq!(digits_for(123_456), 6);
+    }
+
+    #[test]
+    fn a_fact_gives_way_a_whole_part_then_a_whole_word_and_never_cuts_a_word_that_fits() {
+        let sections = "No comments in code · How changes land · Releases · 2 more";
+        assert_eq!(fact_within(sections, 80), sections);
+        assert_eq!(
+            fact_within(sections, 45),
+            "No comments in code · How changes land"
+        );
+        assert_eq!(fact_within(sections, 30), "No comments in code");
+        assert_eq!(fact_within(sections, 18), "No comments in…");
+        assert_eq!(fact_within(sections, 4), "No…");
+        let wide = "日本語の見出し · Résumé détaillé";
+        assert_eq!(fact_within(wide, 14), "日本語の見出し");
+        assert_eq!(fact_within(wide, 13), "日本語の見出…");
+        let accented = "Re\u{301}sume\u{301} de\u{301}taille\u{301}";
+        assert_eq!(fact_within(accented, 15), accented);
+        assert_eq!(fact_within(accented, 14), "Re\u{301}sume\u{301}…");
+        for room in 0..70 {
+            for fact in [sections, wide, accented] {
+                let shown = fact_within(fact, room);
+                assert!(util::width(&shown) <= room, "{fact:?} in {room}: {shown:?}");
+            }
+        }
     }
 }
