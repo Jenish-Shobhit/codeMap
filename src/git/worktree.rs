@@ -112,7 +112,11 @@ impl Checkout {
 pub type Scratch<'a> = &'a dyn Fn(&RepoInfo) -> PathBuf;
 
 fn changes_in(folder: &Path, scratch: Scratch) -> Changes {
-    match changes_read_in(folder, scratch) {
+    missing_if_gone_meanwhile(changes_read_in(folder, scratch), folder)
+}
+
+fn missing_if_gone_meanwhile(read: Changes, folder: &Path) -> Changes {
+    match read {
         Changes::Unreadable(_) if !folder.is_dir() => Changes::Missing,
         read => read,
     }
@@ -366,5 +370,16 @@ mod tests {
             lost_while_read(&elsewhere, &other_missing),
             Some(crate::git::the_folder_is_gone(&elsewhere))
         );
+    }
+
+    #[test]
+    fn a_worktree_whose_folder_went_while_it_was_read_is_missing_not_unreadable() {
+        let here = std::env::temp_dir();
+        let gone = here.join("codemap-a-worktree-folder-that-went-away");
+        let said = || Changes::Unreadable("fatal: Unable to read current working directory".into());
+        assert_eq!(missing_if_gone_meanwhile(said(), &gone), Changes::Missing);
+        assert_eq!(missing_if_gone_meanwhile(said(), &here), said());
+        let read = Changes::Read(Uncommitted::default());
+        assert_eq!(missing_if_gone_meanwhile(read.clone(), &gone), read);
     }
 }

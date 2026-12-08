@@ -501,11 +501,33 @@ fn an_opened_commit_chooses_a_file_steps_into_its_diff_and_comes_back() {
     key(&mut app, KeyCode::Esc);
 }
 
+const ASKED_BEFORE: &str = "asked before this frame";
+
+fn asked_since_marked(app: &App) -> Option<String> {
+    let (_, why) = app.shown_history().unreadable_detail.clone()?;
+    (why != ASKED_BEFORE).then_some(why)
+}
+
+fn mark_asked(app: &mut App) {
+    if let Some((_, why)) = app.shown_history_mut().unreadable_detail.as_mut() {
+        *why = ASKED_BEFORE.to_string();
+    }
+}
+
 fn diff_cannot_be_read(app: &mut App) {
     let shown = app.shown_history_mut();
     shown.commits[shown.sel].sha = "0".repeat(40);
     text(app);
-    assert!(app.message.take().is_some(), "the error shows");
+    let said = asked_since_marked(app).expect("the error shows");
+    let (w, h) = (W, H);
+    assert_eq!(
+        said_in_the_panes(app, w, h, &first_words_shown(&said)),
+        1,
+        "where its files would be\n{}",
+        text(app)
+    );
+    assert_eq!(app.message, None, "and only there");
+    mark_asked(app);
 }
 
 #[test]
@@ -515,16 +537,24 @@ fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
     diff_cannot_be_read(&mut app);
     text(&mut app);
     text(&mut app);
-    assert_eq!(app.message, None, "no new ask on the next frames");
+    assert_eq!(
+        asked_since_marked(&app),
+        None,
+        "no new ask on the next frames"
+    );
     key(&mut app, KeyCode::Right);
     assert!(app.history.show_diff);
-    let said = app.message.clone().expect("opening it asks again");
-    let row = last_row_of_body(&mut app);
-    assert!(!row.is_empty() && said.ends_with(&row), "{row:?} {said:?}");
-    app.message = None;
+    let said = asked_since_marked(&app).expect("opening it asks again");
+    assert_eq!(
+        said_in_the_panes(&mut app, W, H, &first_words_shown(&said)),
+        1,
+        "{}",
+        text(&mut app)
+    );
+    mark_asked(&mut app);
     text(&mut app);
     text(&mut app);
-    assert_eq!(app.message, None);
+    assert_eq!(asked_since_marked(&app), None);
 
     let (repo, state) = file_history_repo();
     let mut app = app_at(repo.path(), &state, View::Status);
@@ -534,7 +564,11 @@ fn a_commit_whose_diff_cannot_be_read_is_asked_for_once() {
     diff_cannot_be_read(&mut app);
     text(&mut app);
     text(&mut app);
-    assert_eq!(app.message, None, "nor in the history of one file");
+    assert_eq!(
+        asked_since_marked(&app),
+        None,
+        "nor in the history of one file"
+    );
 }
 
 #[test]
@@ -19374,4 +19408,294 @@ fn a_rebase_stopped_at_25_of_50_keeps_its_file_in_conflict_on_every_row_at_every
             ),
         ],
     );
+}
+
+const FOLDER_GONE_AND_NAMED: &str = "codeMap could not run git: the folder is gone ·";
+const NO_LONGER_ITS_REPOSITORY_AND_NAMED: &str =
+    "codeMap could not run git: the folder is no longer the repository that was opened ·";
+const NEVER_SAID_WHEN_GIT_CANNOT_RUN: [&str; 9] = [
+    "git: git:",
+    "git: codeMap",
+    "fatal:",
+    "os error",
+    "reading files…",
+    "reading the diff…",
+    "is not a valid branch name",
+    "unreadable",
+    "folder missing",
+];
+
+fn opened_then_its_folder_goes(
+    view: View,
+    before: &[KeyCode],
+) -> (TempDir, TempDir, std::path::PathBuf, App) {
+    let parent = TempDir::new("folder-goes");
+    let repo = many_rows_repo();
+    let root = parent.path().join("r");
+    std::fs::rename(repo.path(), &root).unwrap();
+    let state = TempDir::new("folder-goes-state");
+    let mut app = app_at(&root, &state, view);
+    press(&mut app, before);
+    text(&mut app);
+    std::fs::remove_dir_all(&root).unwrap();
+    (parent, state, root, app)
+}
+
+fn opened_then_its_repository_goes(view: View, before: &[KeyCode]) -> (TempDir, TempDir, App) {
+    let repo = many_rows_repo();
+    let state = TempDir::new("repository-goes-state");
+    let mut app = app_at(repo.path(), &state, view);
+    press(&mut app, before);
+    text(&mut app);
+    std::fs::rename(repo.path().join(".git"), repo.path().join("git-elsewhere")).unwrap();
+    (repo, state, app)
+}
+
+fn row_between(buf: &ratatui::buffer::Buffer, from: u16, to: u16, y: u16) -> String {
+    (from..to.min(buf.area.width))
+        .map(|x| buf[(x, y)].symbol())
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+fn each_pane_joined(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let buf = draw(app, w, h);
+    let body = ui::page_areas(buf.area, app).body;
+    let joined = |from: u16, to: u16| {
+        let rows: Vec<String> = (0..h).map(|y| row_between(&buf, from, to, y)).collect();
+        rows_joined(&rows.join("\n"))
+    };
+    match body.width {
+        0 => vec![joined(0, w)],
+        _ => vec![joined(0, body.x), joined(body.x, w)],
+    }
+}
+
+fn said_in_the_panes(app: &mut App, w: u16, h: u16, said: &str) -> usize {
+    each_pane_joined(app, w, h)
+        .iter()
+        .map(|pane| pane.matches(said).count())
+        .sum()
+}
+
+fn said_once_at_every_size(app: &mut App, said: &str, what: &str) {
+    said_once_at(app, &EVERY_SIZE_DOWN_TO_40X8, said, what);
+}
+
+fn said_once_in_the_open_commit(app: &mut App, said: &str) {
+    let (roomy, cramped) = EVERY_SIZE_DOWN_TO_40X8.split_at(4);
+    said_once_at(app, roomy, said, "the open commit");
+    said_once_at(app, cramped, "codeMap could not run git", "the open commit");
+}
+
+fn said_once_at(app: &mut App, sizes: &[(u16, u16)], said: &str, what: &str) {
+    for &(w, h) in sizes {
+        let frame = ui::buffer_text(&draw(app, w, h));
+        assert_eq!(
+            said_in_the_panes(app, w, h, said),
+            1,
+            "{what} {w}x{h}: {said}\n{frame}"
+        );
+        for wrong in NEVER_SAID_WHEN_GIT_CANNOT_RUN {
+            assert!(!frame.contains(wrong), "{what} {w}x{h}: {wrong}\n{frame}");
+        }
+        for row in frame.lines() {
+            assert!(
+                codemap::util::width(row) <= w as usize,
+                "{what} {w}x{h}: {row:?}"
+            );
+        }
+    }
+}
+
+fn first_words_shown(said: &str) -> String {
+    let words = said.trim_start_matches("fatal:").trim_start();
+    words.chars().take(16).collect()
+}
+
+#[test]
+fn a_branch_key_whose_git_cannot_start_says_the_folder_is_gone_once_and_never_calls_a_name_invalid()
+{
+    let (_parent, _state, _root, mut app) =
+        opened_then_its_folder_goes(View::Branches, &[KeyCode::Char('k')]);
+    assert!(app
+        .branches
+        .selected()
+        .is_some_and(|branch| !branch.current));
+    key(&mut app, KeyCode::Enter);
+    assert!(nothing_asked_or_typed(&app));
+    let said = app.message.clone().unwrap_or_default();
+    assert!(said.starts_with(FOLDER_GONE_AND_NAMED), "{said}");
+    said_once_at_every_size(&mut app, FOLDER_GONE_AND_NAMED, "a switch");
+
+    key(&mut app, KeyCode::Char('n'));
+    assert_eq!(
+        app.input.as_ref().map(|typed| &typed.kind),
+        Some(&InputKind::BranchName)
+    );
+    typed(&mut app, "newb");
+    key(&mut app, KeyCode::Enter);
+    assert!(nothing_asked_or_typed(&app));
+    let said = app.message.clone().unwrap_or_default();
+    assert!(said.starts_with(FOLDER_GONE_AND_NAMED), "{said}");
+    assert_eq!(app.branches.error.as_ref(), Some(&said));
+    said_once_at_every_size(&mut app, FOLDER_GONE_AND_NAMED, "a new branch");
+}
+
+#[test]
+fn a_status_write_whose_folder_is_gone_says_so_once_in_the_body_as_every_page_does() {
+    let (_parent, _state, _root, mut app) = opened_then_its_folder_goes(View::Status, &[]);
+    key(&mut app, KeyCode::Char(' '));
+    let said = app.message.clone().unwrap_or_default();
+    assert!(said.starts_with(FOLDER_GONE_AND_NAMED), "{said}");
+    assert_eq!(app.status.error.as_ref(), Some(&said));
+    said_once_at_every_size(&mut app, FOLDER_GONE_AND_NAMED, "status");
+}
+
+fn in_the_box(frame: &str) -> String {
+    rows_joined(frame)
+        .replace(['│', '╭', '╰', '─', '╮', '╯'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_commit_whose_git_cannot_start_says_the_folder_is_gone_in_the_box_once() {
+    let (_parent, _state, _root, mut app) =
+        opened_then_its_folder_goes(View::Status, &[KeyCode::Char(' ')]);
+    key(&mut app, KeyCode::Char('c'));
+    assert!(app.commit.open, "one file is staged");
+    typed(&mut app, "a subject");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit.open, "the box keeps the draft");
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        let shown = in_the_box(&frame).matches(FOLDER_GONE_AND_NAMED).count();
+        let roomy = w >= 80;
+        assert!(
+            shown == 1 || (!roomy && shown == 0),
+            "{w}x{h}: {shown}\n{frame}"
+        );
+        for wrong in NEVER_SAID_WHEN_GIT_CANNOT_RUN {
+            assert!(!frame.contains(wrong), "{w}x{h}: {wrong}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn a_worktrees_read_that_lost_its_folder_says_so_for_the_whole_page_once() {
+    for (said, what) in [
+        (format!("{FOLDER_GONE_AND_NAMED} /work/gone/r"), "gone"),
+        (
+            format!("{NO_LONGER_ITS_REPOSITORY_AND_NAMED} /work/gone/r"),
+            "no longer its repository",
+        ),
+    ] {
+        let repo = many_rows_repo();
+        let state = TempDir::new("worktrees-read-lost");
+        let mut app = app_at(repo.path(), &state, View::Worktrees);
+        assert!(text(&mut app).contains("worktrees · 1"), "{what}");
+        let ask = app.worktrees.asks;
+        app.apply(Msg::Worktrees {
+            ask,
+            read: Err(said.clone()),
+        });
+        let start: String = said.chars().take(40).collect();
+        said_once_at_every_size(&mut app, &start, what);
+        assert!(!text(&mut app).contains("prune"), "{what}");
+    }
+}
+
+#[test]
+fn a_commit_whose_files_cannot_be_read_says_why_where_its_files_would_be_once() {
+    let repo = many_rows_repo();
+    let state = TempDir::new("files-unread");
+    let mut app = app_at(repo.path(), &state, View::History);
+    key(&mut app, KeyCode::Char('j'));
+    let sha = app.history.commits[app.history.sel].sha.clone();
+    app.history.detail = None;
+    let said = format!("{FOLDER_GONE} · /work/gone/r");
+    app.apply(Msg::CommitDiff(sha, Err(said.clone())));
+    assert_eq!(app.message, None, "said where the files would be");
+    let t = text(&mut app);
+    snapshot("history_files_unread", &t);
+    app.history.details = true;
+    said_once_at_every_size(&mut app, &said, "the side");
+
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    let sha = app.history.commits[app.history.sel].sha.clone();
+    app.history.detail = None;
+    app.apply(Msg::CommitDiff(sha, Err(said.clone())));
+    let t = text(&mut app);
+    snapshot("commit_page_files_unread", &t);
+    said_once_in_the_open_commit(&mut app, &said);
+    key(&mut app, KeyCode::Esc);
+
+    key(&mut app, KeyCode::Char('j'));
+    let other = app.history.commits[app.history.sel].sha.clone();
+    app.history.detail = None;
+    app.apply(Msg::CommitDiff(
+        other,
+        Err("fatal: bad object 0123abc".into()),
+    ));
+    let t = text(&mut app);
+    assert_eq!(
+        rows_joined(&t).matches("git: bad object 0123abc").count(),
+        1,
+        "{t}"
+    );
+    assert!(!t.contains("reading files…"), "{t}");
+
+    key(&mut app, KeyCode::Char('r'));
+    assert_eq!(
+        app.history.unreadable_detail, None,
+        "a history read again tries the files again"
+    );
+}
+
+#[test]
+fn moving_in_history_after_the_folder_is_gone_says_why_in_the_side_and_never_stays_reading() {
+    let (_parent, _state, _root, mut app) = opened_then_its_folder_goes(View::History, &[]);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.message, None);
+    app.history.details = true;
+    said_once_at_every_size(&mut app, FOLDER_GONE_AND_NAMED, "the side");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.commit_is_open());
+    said_once_in_the_open_commit(&mut app, FOLDER_GONE_AND_NAMED);
+}
+
+#[test]
+fn keys_in_a_folder_whose_repository_went_say_why_once_before_and_after_the_loss_is_found() {
+    let (_repo, _state, mut app) = opened_then_its_repository_goes(View::Status, &[]);
+    key(&mut app, KeyCode::Char(' '));
+    assert!(
+        app.lost.is_none(),
+        "found on a read again or a branch write"
+    );
+    let said = app.message.clone().unwrap_or_default();
+    assert_eq!(app.status.error.as_ref(), Some(&said));
+    said_once_at_every_size(&mut app, &first_words_shown(&said), "a status write");
+
+    key(&mut app, KeyCode::Char('4'));
+    key(&mut app, KeyCode::Char('n'));
+    typed(&mut app, "feat");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.lost.is_some(), "a branch write reads again");
+    assert_eq!(app.message, None, "the page says why");
+    said_once_at_every_size(&mut app, NO_LONGER_ITS_REPOSITORY_AND_NAMED, "a new branch");
+
+    let (_repo, _state, mut app) = opened_then_its_repository_goes(View::History, &[]);
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.message, None);
+    let sha = app.history.commits[app.history.sel].sha.clone();
+    let Some((of, why)) = app.history.unreadable_detail.clone() else {
+        panic!("the files of {sha} were read in a folder with no repository");
+    };
+    assert_eq!(of, sha);
+    app.history.details = true;
+    said_once_at_every_size(&mut app, &first_words_shown(&why), "the side");
 }

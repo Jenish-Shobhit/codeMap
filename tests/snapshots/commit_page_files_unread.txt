@@ -1,0 +1,50 @@
+  status   review   history   branches   worktrees                                                              9 commits · 6 branches · 1 worktree · HEAD main
+
+ 474e8d0
+ change 7
+ Test · 21 Sep 2026, 9:44 PM · 2 minutes ago
+
+ codeMap could not run git: the folder is gone ·
+ /work/gone/r
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
