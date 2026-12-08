@@ -1,0 +1,15 @@
+diff --git a/old  b/new 
+similarity index 100%
+rename from old 
+rename to new 
+diff --git a/one  b/x b/two 
+similarity index 75%
+copy from one 
+copy to x b/two 
+index 1111111..2222222 100644
+--- a/one 	
++++ b/x b/two 	
+@@ -1,2 +1,2 @@
+ a
+-b
++c
