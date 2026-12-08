@@ -609,6 +609,7 @@ pub(super) fn as_typed(root: &Path) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    super::looks_no_higher_than(&mut cmd, root);
     cmd
 }
 

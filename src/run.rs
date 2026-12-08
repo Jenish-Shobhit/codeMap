@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -12,6 +11,7 @@ use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::Rect;
 use ratatui::Terminal;
 
+use crate::ahead::{Typed, TypedAhead};
 use crate::app::{App, Location, Options};
 use crate::herdr::{self, PaneOpen};
 use crate::keys::{self, Action};
@@ -66,7 +66,7 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
     let follow_rx = if app.pinned { follow_events() } else { None };
 
     let mut dirty = false;
-    let mut typed = VecDeque::new();
+    let mut ahead = TypedAhead::default();
     loop {
         if app.poll() {
             dirty = true;
@@ -84,17 +84,20 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
                 dirty = true;
             }
         }
+        if ahead.before_the_frame(&mut app, typed_so_far)? {
+            dirty = true;
+        }
         if dirty {
             terminal.draw(|f| crate::ui::render(f, &mut app))?;
             dirty = false;
         }
-        let (event, waited) = match typed.pop_front() {
-            Some(event) => (event, true),
-            None if event::poll(Duration::from_millis(30))? => (event::read()?, false),
+        let typed = match ahead.next() {
+            Some(typed) => typed,
+            None if event::poll(Duration::from_millis(30))? => Typed::now(event::read()?),
             None => continue,
         };
-        match event {
-            Event::Key(k) => match typed_key(&mut app, k, waited, &mut typed)? {
+        match typed.event {
+            Event::Key(k) => match typed_key(&mut app, k, typed.during_a_read, &mut ahead)? {
                 Action::None => {}
                 Action::Redraw => dirty = true,
                 Action::Quit => break,
@@ -161,6 +164,7 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
                     dirty = true;
                 }
             },
+            Event::Paste(_) if typed.during_a_read => {}
             Event::Paste(text) => dirty |= keys::paste(&mut app, &text) == Action::Redraw,
             Event::Resize(_, _) => dirty = true,
             _ => {}
@@ -196,14 +200,14 @@ fn typed_key(
     app: &mut App,
     key: KeyEvent,
     typed_during_a_read: bool,
-    typed: &mut VecDeque<Event>,
+    ahead: &mut TypedAhead,
 ) -> io::Result<Action> {
     if typed_during_a_read {
         return Ok(keys::handle_typed_during_a_read(app, key));
     }
     let done = keys::handle(app, key);
     if app.read_on_the_key_thread() {
-        typed.extend(typed_so_far()?);
+        ahead.typed_during_a_read(typed_so_far()?);
     }
     Ok(done)
 }

@@ -37,6 +37,18 @@ impl std::fmt::Display for GitError {
 impl std::error::Error for GitError {}
 
 pub fn git_cmd(cwd: &Path) -> Command {
+    let mut cmd = git_cmd_that_looks_up(cwd);
+    looks_no_higher_than(&mut cmd, cwd);
+    cmd
+}
+
+pub(crate) fn looks_no_higher_than(cmd: &mut Command, folder: &Path) {
+    if let Some(above) = folder.parent().filter(|_| folder.is_absolute()) {
+        cmd.env("GIT_CEILING_DIRECTORIES", above);
+    }
+}
+
+fn git_cmd_that_looks_up(cwd: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -89,6 +101,12 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<String, GitError> {
     run_cmd(cmd).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+fn run_looking_up(cwd: &Path, args: &[&str]) -> Result<String, GitError> {
+    let mut cmd = git_cmd_that_looks_up(cwd);
+    cmd.args(args);
+    run_cmd(cmd).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoInfo {
     pub root: PathBuf,
@@ -114,6 +132,20 @@ impl RepoInfo {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.root.display().to_string())
     }
+
+    pub fn is_the_repository(&self, opened: &RepoInfo) -> bool {
+        self.root == opened.root
+            && self.git_dir == opened.git_dir
+            && self.common_dir == opened.common_dir
+            && self.bare == opened.bare
+    }
+}
+
+pub fn not_the_repository_opened(folder: &Path) -> GitError {
+    GitError(format!(
+        "{NOT_SAID_BY_GIT}run git: the folder is no longer the repository that was opened · {}",
+        crate::util::shown_name(&folder.to_string_lossy())
+    ))
 }
 
 pub fn discover(path: &Path) -> Result<RepoInfo, Option<GitError>> {
@@ -147,7 +179,7 @@ fn path_said(said: &str) -> &str {
 }
 
 fn one_path(dir: &Path, asked: &str) -> Result<String, GitError> {
-    run(dir, &["rev-parse", asked]).map(|said| path_said(&said).to_string())
+    run_looking_up(dir, &["rev-parse", asked]).map(|said| path_said(&said).to_string())
 }
 
 fn one_line_each(said: &str) -> Option<[String; 3]> {
@@ -157,7 +189,7 @@ fn one_line_each(said: &str) -> Option<[String; 3]> {
 }
 
 fn three_answers(dir: &Path, asked: [&str; 3]) -> Result<[String; 3], GitError> {
-    let said = run(dir, &["rev-parse", asked[0], asked[1], asked[2]])?;
+    let said = run_looking_up(dir, &["rev-parse", asked[0], asked[1], asked[2]])?;
     match one_line_each(&said) {
         Some(answers) => Ok(answers),
         None => Ok([

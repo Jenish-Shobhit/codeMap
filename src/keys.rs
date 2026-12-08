@@ -138,13 +138,50 @@ pub fn handle(app: &mut App, key: KeyEvent) -> Action {
     handled(app, key)
 }
 
+pub const NOT_TAKEN_WHILE_IT_READ: &str = "typed before the page was read again · nothing done";
+
 pub fn handle_typed_during_a_read(app: &mut App, key: KeyEvent) -> Action {
+    let Some(key) = let_through(key).filter(|key| key.kind != KeyEventKind::Release) else {
+        return Action::None;
+    };
+    if !taken_while_a_page_reads(key) {
+        return not_taken_while_it_read(app, key);
+    }
     let said_by_the_read = app.message.take();
     let done = handled(app, key);
     if app.message.is_none() {
         app.message = said_by_the_read;
     }
     done
+}
+
+fn taken_while_a_page_reads(key: KeyEvent) -> bool {
+    moved_by(as_on_a_page(key)).is_some() || crate::ui::help::helps_or_leaves(&key)
+}
+
+fn not_taken_while_it_read(app: &mut App, key: KeyEvent) -> Action {
+    let said_already = app
+        .message
+        .as_deref()
+        .is_some_and(|said| said.ends_with(NOT_TAKEN_WHILE_IT_READ));
+    if said_already || asks_to_read_again(app, key) {
+        return Action::None;
+    }
+    let Some(name) = crate::ui::help::name_here(app, &key) else {
+        return Action::None;
+    };
+    app.message = Some(format!("{name} {NOT_TAKEN_WHILE_IT_READ}"));
+    Action::Redraw
+}
+
+fn asks_to_read_again(app: &App, key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('r')
+        && !key.modifiers.contains(KeyModifiers::CONTROL)
+        && app.reads_again_here()
+}
+
+pub fn says_yes(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Char('y') && key.modifiers.is_empty() && key.kind == KeyEventKind::Press
 }
 
 fn handled(app: &mut App, key: KeyEvent) -> Action {
@@ -287,7 +324,7 @@ fn handle_now(app: &mut App, key: KeyEvent) -> Action {
                 None => Action::None,
             };
         }
-        KeyCode::Char('r') if !ctrl && app.reads_again_here() => {
+        _ if asks_to_read_again(app, key) => {
             let read = !still_reading(app) && app.read_again();
             return match read || had_message {
                 true => Action::Redraw,
@@ -406,10 +443,7 @@ pub fn paste(app: &mut App, text: &str) -> Action {
 }
 
 fn confirm_key(app: &mut App, key: KeyEvent) -> Action {
-    let yes = key.code == KeyCode::Char('y')
-        && key.modifiers.is_empty()
-        && key.kind == KeyEventKind::Press;
-    match app.answer(yes) {
+    match app.answer(says_yes(&key)) {
         Some(path) => Action::OwnApp(path),
         None => Action::Redraw,
     }

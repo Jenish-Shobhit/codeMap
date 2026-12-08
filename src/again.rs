@@ -1,5 +1,4 @@
 use crate::app::{App, View};
-use crate::git;
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,20 +79,24 @@ impl App {
         let Some(page) = Page::of(self) else {
             return false;
         };
-        let Some(repo) = self.repo.as_ref() else {
+        let Some(opened) = self.opened() else {
             return false;
         };
-        if repo.bare && page.needs_a_working_folder() {
+        if opened.bare && page.needs_a_working_folder() {
             return false;
         }
-        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| !asked.ask()) {
+        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| asked.is_out()) {
             return false;
+        }
+        self.rediscover();
+        if self.repo.is_none() {
+            return true;
+        }
+        if let Some(asked) = self.asked_on(page) {
+            asked.ask();
         }
         if page.reads_on_the_key_thread() {
             self.key_thread_read.ask();
-        }
-        if let Ok(repo) = git::discover(&self.root) {
-            self.repo = Some(repo);
         }
         match page {
             Page::Status => {

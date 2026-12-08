@@ -3907,6 +3907,21 @@ fn screen_once_it_holds(p: &Pty, what: &str, holds: impl Fn(&str) -> bool) -> St
     screen_where(p, &mut watch, what, holds)
 }
 
+fn rows_joined(screen: &str) -> String {
+    screen
+        .lines()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn says_it_is_no_longer_its_repository(p: &Pty) -> String {
+    screen_once_it_holds(p, NO_LONGER_ITS_REPOSITORY, |screen| {
+        rows_joined(screen).contains(NO_LONGER_ITS_REPOSITORY)
+    })
+}
+
 struct ReadsThatWait {
     pty: Pty,
     gate: std::path::PathBuf,
@@ -4105,51 +4120,17 @@ fn an_enter_sent_with_the_key_that_opens_the_real_commit_or_name_box_waits_for_t
     quits_with_q(p);
 }
 
-fn a_repository_inside_another() -> (TempDir, std::path::PathBuf) {
-    let outer = repo_with(&[("outer.txt", "outer\n")]);
-    let inner = outer.path().join("pkg");
-    std::fs::create_dir_all(&inner).unwrap();
-    git(&inner, &["init", "-q"]);
-    write(&inner, "f.txt", "the f.txt of pkg\n");
-    write(&inner, "pkg/f.txt", "the f.txt of pkg/pkg\n");
-    write(&inner, "m.txt", "m\n");
-    git(&inner, &["add", "-A"]);
-    git(&inner, &["commit", "-q", "-m", "inner"]);
-    write(&inner, "m.txt", "m\nm changed\n");
-    write(&inner, "u.txt", "untracked in pkg\n");
-    (outer, inner)
-}
-
-fn outer_untouched(outer: &std::path::Path) {
-    assert_eq!(git(outer, &["ls-files"]), "outer.txt\n");
-    assert_eq!(
-        git(outer, &["branch", "--format=%(refname:short)"]),
-        "main\n"
-    );
-    assert_eq!(git(outer, &["log", "--format=%s"]), "initial\n");
-}
-
-fn every_file_of_pkg_is_there(inner: &std::path::Path) {
-    for (rel, content) in [
-        ("f.txt", "the f.txt of pkg\n"),
-        ("pkg/f.txt", "the f.txt of pkg/pkg\n"),
-        ("m.txt", "m\nm changed\n"),
-        ("u.txt", "untracked in pkg\n"),
-    ] {
-        assert_eq!(std::fs::read_to_string(inner.join(rel)).unwrap(), content);
-    }
-}
-
 #[test]
 fn the_real_popup_reads_and_writes_only_the_repository_it_opened_on() {
-    let (outer, inner) = a_repository_inside_another();
-    let (mut p, _state) = popup_at(&inner, "status", 164, 34);
+    let nested = a_repository_inside_another();
+    let inner = &nested.inner;
+    let (mut p, _state) = popup_at(inner, "status", 164, 34);
     wait_for_all(&p, &["M m.txt", "? u.txt", "m changed"]);
     std::fs::remove_dir_all(inner.join(".git")).unwrap();
 
-    press(&mut p, b"r", NO_LONGER_ITS_REPOSITORY);
-    let screen = wait_for_all(&p, &[NO_LONGER_ITS_REPOSITORY]);
-    for row in ["f.txt", "u.txt", "m.txt", "outer", "git: "] {
+    p.send(b"r");
+    let screen = says_it_is_no_longer_its_repository(&p);
+    for row in ["f.txt", "u.txt", "m.txt", "outer", "git: codeMap"] {
         assert!(!screen.contains(row), "{row}\n{screen}");
     }
     for key in [b"x".as_slice(), b"y", b" ", b"c", b"j", b"x", b"y"] {
@@ -4157,39 +4138,42 @@ fn the_real_popup_reads_and_writes_only_the_repository_it_opened_on() {
     }
     every_key_before_this_one_was_read(&mut p);
     for tab in [b"2", b"3", b"4", b"5", b"1"] {
-        press(&mut p, tab, NO_LONGER_ITS_REPOSITORY);
-        let screen = wait_for_all(&p, &[NO_LONGER_ITS_REPOSITORY]);
-        for row in ["f.txt", "outer", "initial", "inner", "git: "] {
+        p.send(tab);
+        every_key_before_this_one_was_read(&mut p);
+        let screen = says_it_is_no_longer_its_repository(&p);
+        for row in ["f.txt", "outer", "initial", "inner", "git: codeMap"] {
             assert!(!screen.contains(row), "{row}\n{screen}");
         }
     }
     p.send(b"4");
     p.send(b"nfeat\r");
     every_key_before_this_one_was_read(&mut p);
-    every_file_of_pkg_is_there(&inner);
-    outer_untouched(outer.path());
+    nested.every_file_of_the_inner_repository_is_there();
+    nested.the_outer_repository_is_untouched();
     quits_with_q(p);
 }
 
 #[test]
 fn the_real_popup_writes_nothing_once_its_folder_has_no_repository_of_its_own() {
-    let (outer, inner) = a_repository_inside_another();
-    let (mut p, _state) = popup_at(&inner, "status", 164, 34);
+    let nested = a_repository_inside_another();
+    let inner = &nested.inner;
+    let (mut p, _state) = popup_at(inner, "status", 164, 34);
     wait_for_all(&p, &["M m.txt", "? u.txt", "m changed"]);
     std::fs::remove_dir_all(inner.join(".git")).unwrap();
 
     p.send(b" ");
     every_key_before_this_one_was_read(&mut p);
-    outer_untouched(outer.path());
+    nested.the_outer_repository_is_untouched();
     press(&mut p, b"4", "local · 1");
     press(&mut p, b"n", "new branch from");
     press(&mut p, b"feat", "› feat");
-    press(&mut p, b"\r", NO_LONGER_ITS_REPOSITORY);
+    p.send(b"\r");
+    says_it_is_no_longer_its_repository(&p);
     for key in [b"x".as_slice(), b"y", b"D", b"y", b"m", b"y", b"\r"] {
         p.send(key);
     }
     every_key_before_this_one_was_read(&mut p);
-    every_file_of_pkg_is_there(&inner);
-    outer_untouched(outer.path());
+    nested.every_file_of_the_inner_repository_is_there();
+    nested.the_outer_repository_is_untouched();
     quits_with_q(p);
 }
