@@ -95,7 +95,32 @@ its worktree; commits, merges and deleted branches in refs all worktrees share.
   (`a_branch_whose_name_reads_the_same_as_another_is_not_switched_merged_or_deleted`).
 
 Only a plain `y` answers yes; any other key or a paste is no
-(`only_y_discards`). A key held with `ctrl`, `alt` or another modifier does
+(`only_y_discards`). Only a key typed after the question is on screen answers
+it: what was typed before it was shown is dropped and the question waits
+(`the_real_questions_answer_only_to_a_key_sent_after_they_are_shown`). In the
+commit box and the boxes that name a branch or take a review comment, an
+`enter` typed before the box was shown, and every key after it, is dropped,
+so `enter` commits, creates or saves only once you have seen the box
+(`an_enter_sent_with_the_key_that_opens_the_real_commit_or_name_box_waits_for_the_box`).
+While `r` reads Status, Review or Branches again, the keys typed meanwhile
+that move act in order, `?`, `q`, `esc` and `ctrl c` act as always, and every
+other key and any paste does nothing, so no key acts on a row read after it
+was typed (`keys_typed_while_the_real_status_reads_again_move_and_nothing_else_acts`).
+
+A popup acts only on the repository it opened on. Every git command codeMap
+runs in it looks for a repository in the popup's folder and never above it
+(`GIT_CEILING_DIRECTORIES`), so a git command there never reaches a
+repository that holds the folder
+(`git_run_in_a_folder_whose_own_repository_is_gone_never_reaches_the_one_around_it`).
+When `r`, or a read after a write, finds the folder is no longer that
+repository (its `.git` gone, or pointing at another repository, the `.git`
+file of a linked worktree or submodule included), every Git page says
+`codeMap could not run git: the folder is no longer the repository that was
+opened`, shows none of the rows it read, and no key writes until `r` finds the
+same repository there again
+(`the_real_popup_reads_and_writes_only_the_repository_it_opened_on`). The
+same repository means the same folder, git directory and common directory: a
+switch, a rebase, an amend or `git init` run again keeps it. A key held with `ctrl`, `alt` or another modifier does
 only what the `?` box lists for it (`ctrl c`, `ctrl d`, `ctrl u`); held with
 any other key it does nothing, so it writes, opens and copies nothing
 (`keys_held_with_alt_or_ctrl_change_nothing_on_any_real_page`). codeMap asks the terminal for bracketed paste in every

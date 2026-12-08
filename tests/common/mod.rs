@@ -1002,3 +1002,50 @@ impl Drop for ModesTaken {
         }
     }
 }
+
+pub struct Nested {
+    pub outer: TempDir,
+    pub inner: PathBuf,
+}
+
+pub const FILES_OF_THE_INNER_REPOSITORY: [(&str, &str); 4] = [
+    ("f.txt", "the f.txt of pkg\n"),
+    ("pkg/f.txt", "the f.txt of pkg/pkg\n"),
+    ("m.txt", "m\nm changed\n"),
+    ("u.txt", "untracked in pkg\n"),
+];
+
+pub fn a_repository_inside_another() -> Nested {
+    let outer = repo_with(&[("outer.txt", "outer\n")]);
+    let inner = outer.path().join("pkg");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    write(&inner, "f.txt", "the f.txt of pkg\n");
+    write(&inner, "pkg/f.txt", "the f.txt of pkg/pkg\n");
+    write(&inner, "m.txt", "m\n");
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    write(&inner, "m.txt", "m\nm changed\n");
+    write(&inner, "u.txt", "untracked in pkg\n");
+    Nested { outer, inner }
+}
+
+impl Nested {
+    pub fn every_file_of_the_inner_repository_is_there(&self) {
+        for (rel, content) in FILES_OF_THE_INNER_REPOSITORY {
+            let read = std::fs::read_to_string(self.inner.join(rel));
+            assert_eq!(read.ok().as_deref(), Some(content), "{rel}");
+        }
+    }
+
+    pub fn the_outer_repository_is_untouched(&self) {
+        let outer = self.outer.path();
+        assert_eq!(git(outer, &["ls-files"]), "outer.txt\n");
+        assert_eq!(git(outer, &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(
+            git(outer, &["branch", "--format=%(refname:short)"]),
+            "main\n"
+        );
+        assert_eq!(git(outer, &["log", "--format=%s"]), "initial\n");
+    }
+}

@@ -3849,6 +3849,7 @@ fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_move
 
     held_r_reads_once(&mut p, &gate, &asked, "three changed");
     wait_for_all(&p, &["read 3 files again", "three changed"]);
+    every_key_before_this_one_was_read(&mut p);
 
     press(&mut p, b"4", "local · 3");
     wait_for_all(&p, &["main is the default branch"]);
@@ -3940,4 +3941,308 @@ fn the_real_popup_closed_while_a_read_still_runs_leaves_no_copy_of_the_index() {
         std::fs::write(&gate, "").unwrap();
         assert_eq!(left, Vec::<String>::new(), "{named} left them behind");
     }
+}
+
+const NOT_TAKEN_WHILE_IT_READ: &str = "typed before the page was read again · nothing done";
+const Y_BEFORE_THE_QUESTION: &str = "y typed before the question was shown · nothing done";
+const NO_LONGER_ITS_REPOSITORY: &str = "the folder is no longer the repository that was opened";
+
+fn every_key_before_this_one_was_read(p: &mut Pty) {
+    press(p, b"?", "close, even while typing");
+    press_until_gone(
+        p,
+        ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
+        "close, even while typing",
+    );
+}
+
+fn screen_once_it_holds(p: &Pty, what: &str, holds: impl Fn(&str) -> bool) -> String {
+    let mut watch = Watch::new(p.cols, p.rows);
+    screen_where(p, &mut watch, what, holds)
+}
+
+fn rows_joined(screen: &str) -> String {
+    screen
+        .lines()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn says_it_is_no_longer_its_repository(p: &Pty) -> String {
+    says_it_is_no_longer_its_repository_and_shows_none_of(p, &[])
+}
+
+fn says_it_is_no_longer_its_repository_and_shows_none_of(p: &Pty, rows: &[&str]) -> String {
+    screen_once_it_holds(p, NO_LONGER_ITS_REPOSITORY, |screen| {
+        rows_joined(screen).contains(NO_LONGER_ITS_REPOSITORY)
+            && !rows.iter().any(|row| screen.contains(row))
+    })
+}
+
+struct ReadsThatWait {
+    pty: Pty,
+    gate: std::path::PathBuf,
+    asked: std::path::PathBuf,
+    _stubs: TempDir,
+    _state: TempDir,
+}
+
+impl ReadsThatWait {
+    fn on_status(root: &std::path::Path) -> Self {
+        let stubs = TempDir::new("pty-typed-during-a-read-git");
+        let gate = stubs.path().join("open");
+        let asked = stubs.path().join("asked");
+        std::fs::write(&gate, "").unwrap();
+        git_whose_status_read_waits_for(&gate, &asked, stubs.path());
+        let state = TempDir::new("pty-typed-during-a-read-state");
+        let pty = status_page_with_git(root, &stubs, &state);
+        ReadsThatWait {
+            pty,
+            gate,
+            asked,
+            _stubs: stubs,
+            _state: state,
+        }
+    }
+
+    fn r_then(&mut self, meanwhile: impl FnOnce(&mut Pty)) {
+        let before = times_asked(&self.asked);
+        std::fs::remove_file(&self.gate).unwrap();
+        self.pty.send(b"r");
+        asked_until(&self.asked, before + 1);
+        meanwhile(&mut self.pty);
+        std::fs::write(&self.gate, "").unwrap();
+    }
+}
+
+#[test]
+fn keys_typed_while_the_real_status_reads_again_move_and_nothing_else_acts() {
+    let repo = repo_with(&[("a.txt", "a\n"), ("b.txt", "b\n")]);
+    let root = repo.path();
+    write(root, "a.txt", "a\na changed\n");
+    write(root, "u.txt", "untracked\n");
+    write(root, "v.txt", "untracked too\n");
+    let mut reads = ReadsThatWait::on_status(root);
+    wait_for_all(&reads.pty, &["not staged · 3", "a changed"]);
+
+    reads.r_then(|p| {
+        git(root, &["checkout", "--", "a.txt"]);
+        p.send(b"x");
+        p.send(b"y");
+        p.send(b" ");
+        p.send(&pasted("y"));
+    });
+    let p = &mut reads.pty;
+    let screen = wait_for_all(p, &[&format!("x {NOT_TAKEN_WHILE_IT_READ}")]);
+    assert!(!screen.contains("y deletes"), "{screen}");
+    every_key_before_this_one_was_read(p);
+    let screen = wait_for_all(p, &["not staged · 2", "? u.txt", "? v.txt"]);
+    assert!(!screen.contains("y deletes"), "{screen}");
+    assert_eq!(status_without_refreshing(root), "?? u.txt\n?? v.txt\n");
+
+    reads.r_then(|p| p.send(b"rj"));
+    wait_for_all(&reads.pty, &["read 2 files again", "untracked too"]);
+    reads.r_then(|p| p.send(b"k?"));
+    let p = &mut reads.pty;
+    wait_for_all(p, &["close, even while typing"]);
+    press_until_gone(
+        p,
+        ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
+        "close, even while typing",
+    );
+    screen_once_it_holds(p, "k moved back to u.txt", |screen| {
+        screen.contains("+ untracked") && !screen.contains("untracked too")
+    });
+    assert_eq!(status_without_refreshing(root), "?? u.txt\n?? v.txt\n");
+    reads.r_then(|p| p.send(b"q"));
+    assert!(reads.pty.wait_exit(NEVER).expect("q quits").success());
+}
+
+#[test]
+fn keys_typed_while_the_real_branches_and_review_read_again_move_and_nothing_else_acts() {
+    let repo = repo_with(&[("f.txt", "f\n")]);
+    let root = repo.path();
+    git(root, &["branch", "other"]);
+    git(root, &["checkout", "-q", "-b", "side"]);
+    commit_file(root, "side.txt", "side\n", "work only on side");
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "f.txt", "f\nf changed\n");
+    let mut reads = ReadsThatWait::on_status(root);
+    wait_for_all(&reads.pty, &["not staged · 1", "f changed"]);
+    press(&mut reads.pty, b"4", "local · 3");
+    press(&mut reads.pty, b"j", "no commits that main does not have");
+
+    reads.r_then(|p| {
+        git(root, &["branch", "-D", "other"]);
+        p.send(b"Dy");
+    });
+    let p = &mut reads.pty;
+    wait_for_all(p, &[&format!("D {NOT_TAKEN_WHILE_IT_READ}"), "local · 2"]);
+    every_key_before_this_one_was_read(p);
+    let screen = wait_for_all(p, &["local · 2", "side"]);
+    assert!(!screen.contains("delete the branch"), "{screen}");
+    assert_eq!(
+        git(root, &["branch", "--format=%(refname:short)"]),
+        "main\nside\n"
+    );
+
+    press(p, b"2", "0 of 1 reviewed");
+    reads.r_then(|p| p.send(b" c"));
+    let p = &mut reads.pty;
+    wait_for_all(p, &[&format!("space {NOT_TAKEN_WHILE_IT_READ}")]);
+    every_key_before_this_one_was_read(p);
+    let screen = wait_for_all(p, &["0 of 1 reviewed"]);
+    assert!(!screen.contains("comment on"), "{screen}");
+    quits_with_q(reads.pty);
+}
+
+#[test]
+fn the_real_questions_answer_only_to_a_key_sent_after_they_are_shown() {
+    let repo = repo_with(&[("f.txt", "one\n"), ("g.txt", "keep\n")]);
+    let root = repo.path();
+    git(root, &["branch", "other"]);
+    write(root, "f.txt", "one\ntwo\n");
+    let (mut p, _state) = popup_at(root, "status", 120, 24);
+    wait_for_all(&p, &["M f.txt", "+ two"]);
+
+    p.send(b"xy");
+    wait_for_all(&p, &["in f.txt?", "y discards", Y_BEFORE_THE_QUESTION]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("f.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    press(&mut p, b"y", "discarded the changes to f.txt");
+    assert_eq!(
+        std::fs::read_to_string(root.join("f.txt")).unwrap(),
+        "one\n"
+    );
+
+    write(root, "u.txt", "scratch\n");
+    press(&mut p, b"r", "? u.txt");
+    p.send(b"xyyy");
+    wait_for_all(
+        &p,
+        &["delete the untracked file u.txt?", Y_BEFORE_THE_QUESTION],
+    );
+    assert!(root.join("u.txt").exists());
+    press(&mut p, b"y", "deleted u.txt");
+    assert!(!root.join("u.txt").exists());
+
+    press(&mut p, b"4", "local · 2");
+    press(&mut p, b"j", "no commits that main does not have");
+    p.send(b"Dy");
+    wait_for_all(&p, &["delete the branch other?", Y_BEFORE_THE_QUESTION]);
+    assert_eq!(
+        git(root, &["branch", "--format=%(refname:short)"]),
+        "main\nother\n"
+    );
+    press(&mut p, b"y", "deleted other");
+    assert_eq!(
+        git(root, &["branch", "--format=%(refname:short)"]),
+        "main\n"
+    );
+    quits_with_q(p);
+}
+
+#[test]
+fn an_enter_sent_with_the_key_that_opens_the_real_commit_or_name_box_waits_for_the_box() {
+    let repo = repo_with(&[("app.py", "x = 1\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    write(root, "app.py", "x = 2\n");
+    git(root, &["add", "app.py"]);
+    let head = git(root, &["rev-parse", "HEAD"]);
+    let (mut p, _state) = popup_at(root, "status", 120, 24);
+    p.wait_for(" staged · 1", 0, NEVER)
+        .expect("the staged file");
+
+    p.send(b"cfix: typed ahead\r");
+    wait_for_all(&p, &["subject  fix: typed ahead"]);
+    press(&mut p, b"!", "subject  fix: typed ahead!");
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), head, "nothing committed");
+    press(&mut p, b"\r", "committed ");
+    assert_eq!(message_of_head(root), "fix: typed ahead!\n");
+
+    press(&mut p, b"4", "local · 1");
+    p.send(b"nfeat/ahead\rjj");
+    wait_for_all(&p, &["› feat/ahead"]);
+    press(&mut p, b"x", "› feat/aheadx");
+    assert_eq!(
+        git(root, &["branch", "--format=%(refname:short)"]),
+        "main\n"
+    );
+    press(&mut p, b"\x7f", "› feat/ahead█");
+    press(
+        &mut p,
+        b"\r",
+        "created feat/ahead from main and switched to it",
+    );
+    assert_eq!(
+        git(root, &["branch", "--format=%(refname:short)"]),
+        "feat/ahead\nmain\n"
+    );
+    quits_with_q(p);
+}
+
+#[test]
+fn the_real_popup_reads_and_writes_only_the_repository_it_opened_on() {
+    let nested = a_repository_inside_another();
+    let inner = &nested.inner;
+    let (mut p, _state) = popup_at(inner, "status", 164, 34);
+    wait_for_all(&p, &["M m.txt", "? u.txt", "m changed"]);
+    std::fs::remove_dir_all(inner.join(".git")).unwrap();
+
+    p.send(b"r");
+    let old_rows = [
+        "f.txt",
+        "u.txt",
+        "m.txt",
+        "outer",
+        "initial",
+        "inner",
+        "git: codeMap",
+    ];
+    says_it_is_no_longer_its_repository_and_shows_none_of(&p, &old_rows);
+    for key in [b"x".as_slice(), b"y", b" ", b"c", b"j", b"x", b"y"] {
+        p.send(key);
+    }
+    every_key_before_this_one_was_read(&mut p);
+    for tab in [b"2", b"3", b"4", b"5", b"1"] {
+        p.send(tab);
+        every_key_before_this_one_was_read(&mut p);
+        says_it_is_no_longer_its_repository_and_shows_none_of(&p, &old_rows);
+    }
+    p.send(b"4");
+    p.send(b"nfeat\r");
+    every_key_before_this_one_was_read(&mut p);
+    nested.every_file_of_the_inner_repository_is_there();
+    nested.the_outer_repository_is_untouched();
+    quits_with_q(p);
+}
+
+#[test]
+fn the_real_popup_writes_nothing_once_its_folder_has_no_repository_of_its_own() {
+    let nested = a_repository_inside_another();
+    let inner = &nested.inner;
+    let (mut p, _state) = popup_at(inner, "status", 164, 34);
+    wait_for_all(&p, &["M m.txt", "? u.txt", "m changed"]);
+    std::fs::remove_dir_all(inner.join(".git")).unwrap();
+
+    p.send(b" ");
+    every_key_before_this_one_was_read(&mut p);
+    nested.the_outer_repository_is_untouched();
+    press(&mut p, b"4", "local · 1");
+    press(&mut p, b"n", "new branch from");
+    press(&mut p, b"feat", "› feat");
+    p.send(b"\r");
+    says_it_is_no_longer_its_repository(&p);
+    for key in [b"x".as_slice(), b"y", b"D", b"y", b"m", b"y", b"\r"] {
+        p.send(key);
+    }
+    every_key_before_this_one_was_read(&mut p);
+    nested.every_file_of_the_inner_repository_is_there();
+    nested.the_outer_repository_is_untouched();
+    quits_with_q(p);
 }

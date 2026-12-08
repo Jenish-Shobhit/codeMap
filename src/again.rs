@@ -1,5 +1,4 @@
 use crate::app::{App, View};
-use crate::git;
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,24 +75,35 @@ impl App {
         self.key_thread_read.answered();
     }
 
+    pub(crate) fn says_a_key_was_not_taken(&self) -> bool {
+        self.message
+            .as_deref()
+            .is_some_and(|said| said.ends_with(crate::keys::NOT_TAKEN_WHILE_IT_READ))
+    }
+
     pub fn read_again(&mut self) -> bool {
         let Some(page) = Page::of(self) else {
             return false;
         };
-        let Some(repo) = self.repo.as_ref() else {
+        let Some(opened) = self.opened() else {
             return false;
         };
-        if repo.bare && page.needs_a_working_folder() {
+        if opened.bare && page.needs_a_working_folder() {
             return false;
         }
-        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| !asked.ask()) {
+        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| asked.is_out())
+        {
             return false;
+        }
+        self.rediscover();
+        if self.repo.is_none() {
+            return true;
+        }
+        if let Some(asked) = self.asked_on(page) {
+            asked.ask();
         }
         if page.reads_on_the_key_thread() {
             self.key_thread_read.ask();
-        }
-        if let Ok(repo) = git::discover(&self.root) {
-            self.repo = Some(repo);
         }
         match page {
             Page::Status => {

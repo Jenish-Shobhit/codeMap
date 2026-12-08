@@ -519,11 +519,38 @@ fn as_said_here(line: KeyLine, at: Shown) -> KeyLine {
     }
 }
 
+const HELP_OR_LEAVE: [KeyLine; 2] = [
+    both("?   q   esc", "this list, close, step back"),
+    both("ctrl c", "close, even while typing"),
+];
+
+fn is_the_key(listed: &KeyEvent, key: &KeyEvent) -> bool {
+    let ctrl = |key: &KeyEvent| key.modifiers.contains(KeyModifiers::CONTROL);
+    listed.code == key.code && ctrl(listed) == ctrl(key)
+}
+
+pub fn helps_or_leaves(key: &KeyEvent) -> bool {
+    HELP_OR_LEAVE
+        .iter()
+        .flat_map(|line| key_names(line.keys))
+        .filter_map(|name| named_key(&name))
+        .any(|listed| is_the_key(&listed, key))
+}
+
+pub fn name_here(app: &App, key: &KeyEvent) -> Option<String> {
+    let here = pane(app);
+    help_rows(app)
+        .into_iter()
+        .filter_map(|row| match row {
+            HelpRow::Line(line) if line.works_in(here) => Some(line),
+            _ => None,
+        })
+        .flat_map(|line| key_names(line.keys))
+        .find(|name| named_key(name).is_some_and(|listed| is_the_key(&listed, key)))
+}
+
 fn every_page(tab: Option<&'static str>) -> Vec<KeyLine> {
-    let mut lines = vec![
-        both("?   q   esc", "this list, close, step back"),
-        both("ctrl c", "close, even while typing"),
-    ];
+    let mut lines = HELP_OR_LEAVE.to_vec();
     lines.extend(tab.map(|does| both("tab", does)));
     lines.push(both("p   T", "pin beside the agent, open in a tab"));
     lines
@@ -1032,5 +1059,31 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "docs/keys.md misses {missing:#?}");
+    }
+
+    #[test]
+    fn the_keys_that_help_or_leave_are_the_ones_every_page_lists_for_it() {
+        let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let shifted_question = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        for key in [
+            plain(KeyCode::Char('?')),
+            plain(KeyCode::Char('q')),
+            plain(KeyCode::Esc),
+            ctrl('c'),
+            shifted_question,
+        ] {
+            assert!(helps_or_leaves(&key), "{key:?}");
+        }
+        for key in [
+            plain(KeyCode::Char('c')),
+            plain(KeyCode::Char('x')),
+            plain(KeyCode::Char('y')),
+            plain(KeyCode::Enter),
+            plain(KeyCode::Tab),
+            ctrl('q'),
+        ] {
+            assert!(!helps_or_leaves(&key), "{key:?}");
+        }
     }
 }

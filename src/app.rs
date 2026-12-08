@@ -267,6 +267,29 @@ impl Msg {
                 | Msg::BlameDiff { .. }
         )
     }
+
+    fn read_in_the_repository(&self) -> bool {
+        match self {
+            Msg::Changes(_)
+            | Msg::Status(_)
+            | Msg::History { .. }
+            | Msg::CommitDiff(..)
+            | Msg::FileHistory { .. }
+            | Msg::FileCommitDiff { .. }
+            | Msg::Blame { .. }
+            | Msg::BlameDiff { .. }
+            | Msg::Branches { .. }
+            | Msg::Ahead { .. }
+            | Msg::Pulls(_)
+            | Msg::Worktrees { .. } => true,
+            Msg::Repo(_)
+            | Msg::Files { .. }
+            | Msg::Lines(_)
+            | Msg::Custom { .. }
+            | Msg::Committed(_)
+            | Msg::Notice(_) => false,
+        }
+    }
 }
 
 pub struct ChangeSet {
@@ -412,6 +435,7 @@ pub struct App {
     pub repo: Option<RepoInfo>,
     pub repo_known: bool,
     pub repo_error: Option<String>,
+    pub lost: Option<RepoInfo>,
     pub agent: Option<AgentInfo>,
     pub scope: Scope,
     pub scope_info: ScopeInfo,
@@ -498,6 +522,7 @@ impl App {
             repo: None,
             repo_known: false,
             repo_error: None,
+            lost: None,
             agent,
             scope,
             scope_info: ScopeInfo::default(),
@@ -606,7 +631,7 @@ impl App {
     }
 
     pub fn not_a_repo(&self) -> bool {
-        self.repo_known && self.repo.is_none()
+        self.repo_known && self.repo.is_none() && self.lost.is_none()
     }
 
     pub fn is_bare(&self) -> bool {
@@ -689,6 +714,9 @@ impl App {
     }
 
     pub fn apply(&mut self, msg: Msg) {
+        if self.lost.is_some() && msg.read_in_the_repository() {
+            return;
+        }
         if msg.carries_diffs() {
             self.paint.get_mut().forget();
         }
@@ -760,7 +788,7 @@ impl App {
                 self.diffs_loaded = true;
                 self.select_again(shown);
                 self.place_files();
-                if asked_again && self.diff_error.is_none() {
+                if asked_again && self.diff_error.is_none() && !self.says_a_key_was_not_taken() {
                     self.message = Some(Page::Review.read_again(self.diffs.len()));
                 }
             }
@@ -895,10 +923,67 @@ impl App {
         self.drain_if_sync();
     }
 
-    pub(crate) fn reload_git(&mut self) {
-        if let Ok(repo) = git::discover(&self.root) {
-            self.repo = Some(repo);
+    pub(crate) fn opened(&self) -> Option<&RepoInfo> {
+        self.repo.as_ref().or(self.lost.as_ref())
+    }
+
+    pub(crate) fn rediscover(&mut self) {
+        let Some(opened) = self.opened().cloned() else {
+            return;
+        };
+        if !self.root.is_dir() {
+            return;
         }
+        match git::discover(&self.root) {
+            Ok(found) if found.is_the_repository(&opened) => {
+                self.repo = Some(found);
+                if self.lost.take().is_some() {
+                    self.read_every_page_again();
+                }
+            }
+            Ok(_) | Err(None) => self.lose_the_repository(opened),
+            Err(Some(_)) => {}
+        }
+    }
+
+    fn read_every_page_again(&mut self) {
+        self.request_status();
+        self.request_changes();
+        self.request_history();
+        self.request_branches();
+        self.worktrees.outdated = true;
+    }
+
+    fn lose_the_repository(&mut self, opened: RepoInfo) {
+        let said = git::not_the_repository_opened(&self.root).0;
+        self.repo = None;
+        self.lost = Some(opened);
+        self.confirm = None;
+        self.blame = None;
+        self.status.load(Err(said.clone()));
+        self.diffs.clear();
+        self.listed_for_their_conflict.clear();
+        self.diff_error = Some(said.clone());
+        self.diffs_loaded = true;
+        self.changes.again.answered();
+        self.history.again.answered();
+        self.history.unread(said.clone());
+        self.history_loaded = true;
+        if let Some(file) = self.file_history.as_mut() {
+            file.loaded = true;
+            file.log.again.answered();
+            file.log.unread(said.clone());
+            file.paths.clear();
+            file.copied.clear();
+        }
+        self.branches.load(Err(said.clone()), None);
+        self.worktrees.again.answered();
+        let showing = self.root.clone();
+        self.worktrees.load(Err(said), &showing);
+    }
+
+    pub(crate) fn reload_git(&mut self) {
+        self.rediscover();
         self.reload_status();
         self.request_changes();
         self.request_history();
