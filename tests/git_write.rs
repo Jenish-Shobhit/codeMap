@@ -1614,3 +1614,94 @@ fn a_commit_message_reaches_git_whole_however_long_and_however_it_is_spelled() {
         "every byte, the combining accents as typed"
     );
 }
+
+#[test]
+fn git_run_in_a_folder_whose_own_repository_is_gone_never_reaches_the_one_around_it() {
+    let nested = a_repository_inside_another();
+    let (outer, inner) = (nested.outer.path(), nested.inner.as_path());
+    commits_as_test(outer);
+    let opened = git::discover(inner).unwrap();
+    assert_eq!(git::discover(&inner.join("pkg")).unwrap().root, inner);
+    let m = unstaged(inner, "m.txt");
+    std::fs::remove_dir_all(inner.join(".git")).unwrap();
+    write(outer, "outer.txt", "outer changed\n");
+    git(outer, &["add", "outer.txt"]);
+    let head = git(outer, &["rev-parse", "HEAD"]);
+
+    let found = git::discover(inner).unwrap();
+    assert_eq!(found.root, outer);
+    assert!(!found.is_the_repository(&opened));
+    assert!(git::run(inner, &["status", "--porcelain"]).is_err());
+    assert!(write::stage_file(inner, &m).is_err());
+    assert!(write::commit(inner, "typed in the popup", "").is_err());
+    assert!(git::branch::create(inner, "feat").is_err());
+    assert!(write::delete_untracked(inner, "u.txt").is_err());
+    assert_eq!(git(outer, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        git(outer, &["diff", "--cached", "--name-only"]),
+        "outer.txt\n"
+    );
+    assert_eq!(
+        git(outer, &["branch", "--format=%(refname:short)"]),
+        "main\n"
+    );
+    nested.every_file_of_the_inner_repository_is_there();
+
+    let said = git::not_the_repository_opened(inner).0;
+    assert_eq!(git::lead_for(&said), "");
+    let folder = codemap::util::shown_name(&inner.to_string_lossy());
+    assert_eq!(
+        said,
+        format!(
+            "codeMap could not run git: the folder is no longer the repository that was opened · {folder}"
+        )
+    );
+}
+
+#[test]
+fn a_repository_stays_the_one_opened_through_a_switch_an_amend_a_rebase_and_git_init_again() {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    let root = repo.path();
+    commits_as_test(root);
+    let opened = git::discover(root).unwrap();
+    let still_the_one = || git::discover(root).unwrap().is_the_repository(&opened);
+
+    git(root, &["checkout", "-q", "-b", "side"]);
+    assert!(still_the_one(), "a switch");
+    commit_file(root, "b.txt", "b\n", "on side");
+    git(root, &["commit", "-q", "--amend", "-m", "amended"]);
+    assert!(still_the_one(), "an amend");
+    git(root, &["rebase", "-q", "--force-rebase", "main"]);
+    assert!(still_the_one(), "a rebase");
+    git(root, &["init", "-q"]);
+    assert!(still_the_one(), "git init again");
+    std::fs::rename(root.join(".git"), root.join("git-for-a-moment")).unwrap();
+    std::fs::rename(root.join("git-for-a-moment"), root.join(".git")).unwrap();
+    assert!(still_the_one(), ".git gone for a moment");
+
+    let place = TempDir::new("checkouts-of-the-same");
+    let linked = place.path().join("linked");
+    let linked_s = linked.display().to_string();
+    git(root, &["worktree", "add", "-q", "-b", "linked", &linked_s]);
+    let checkout = git::discover(&linked).unwrap();
+    assert!(!checkout.is_the_repository(&opened), "another checkout");
+    assert!(checkout.is_the_repository(&checkout));
+}
+
+#[test]
+fn a_linked_worktree_whose_git_file_names_another_repository_is_not_the_one_opened() {
+    let mine = repo_with(&[("a.txt", "a\n")]);
+    let theirs = repo_with(&[("b.txt", "b\n")]);
+    let place = TempDir::new("repointed-worktree");
+    let (here, there) = (place.path().join("here"), place.path().join("there"));
+    for (repo, folder) in [(&mine, &here), (&theirs, &there)] {
+        let folder_s = folder.display().to_string();
+        git(repo.path(), &["worktree", "add", "-q", &folder_s]);
+    }
+    let opened = git::discover(&here).unwrap();
+    let pointer = std::fs::read_to_string(there.join(".git")).unwrap();
+    std::fs::write(here.join(".git"), pointer).unwrap();
+    let found = git::discover(&here).unwrap();
+    assert_eq!(found.root, opened.root, "the same folder");
+    assert!(!found.is_the_repository(&opened));
+}

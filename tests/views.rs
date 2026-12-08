@@ -18153,7 +18153,7 @@ fn typed_during_the_read(app: &mut App, code: KeyCode) -> Action {
 }
 
 #[test]
-fn keys_typed_while_status_or_branches_read_act_after_it_but_r_reads_no_more() {
+fn moves_typed_while_status_or_branches_read_act_after_it_but_r_reads_no_more() {
     let (repo, state) = work_repo();
     let p = repo.path();
     let mut app = work_app(p, &state);
@@ -18618,5 +18618,456 @@ fn the_details_of_a_customisation_cut_its_path_at_a_folder_and_its_facts_between
                 "{word:?} at {w}x{h}\n{frame}"
             );
         }
+    }
+}
+
+fn nothing_asked_or_typed(app: &App) -> bool {
+    app.confirm.is_none() && app.input.is_none() && !app.commit.open
+}
+
+fn not_taken_while_it_read(name: &str) -> String {
+    format!("{name} {}", keys::NOT_TAKEN_WHILE_IT_READ)
+}
+
+fn branch_names(root: &std::path::Path) -> String {
+    git(root, &["branch", "--format=%(refname:short)"])
+}
+
+#[test]
+fn keys_typed_while_status_review_or_branches_read_again_move_and_nothing_else_acts() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    write(p, "u.txt", "untracked\n");
+    let state = TempDir::new("typed-during-a-read-acts-not");
+    let before = status_without_refreshing(p);
+
+    let mut app = app_at(p, &state, View::Status);
+    let first = selected_status_path(&app);
+    key(&mut app, KeyCode::Char('r'));
+    assert!(app.read_on_the_key_thread());
+    for code in [
+        KeyCode::Char('x'),
+        KeyCode::Char('y'),
+        KeyCode::Char(' '),
+        KeyCode::Char('c'),
+        KeyCode::Char('e'),
+        KeyCode::Char('o'),
+        KeyCode::Char('2'),
+        KeyCode::Enter,
+        KeyCode::Char('r'),
+    ] {
+        typed_during_the_read(&mut app, code);
+        assert!(nothing_asked_or_typed(&app), "{code:?}");
+        assert_eq!(app.page(), View::Status, "{code:?}");
+        assert_eq!(selected_status_path(&app), first, "{code:?}");
+    }
+    let said = not_taken_while_it_read("x");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()), "said once");
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(frame.contains("x typed before"), "{w}x{h}\n{frame}");
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= w as usize, "{w}x{h}: {row:?}");
+        }
+    }
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('j')),
+        Action::Redraw
+    );
+    assert_ne!(selected_status_path(&app), first, "j moved");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    typed_during_the_read(&mut app, KeyCode::Char('?'));
+    assert!(app.show_help, "? opens the list of keys");
+    typed_during_the_read(&mut app, KeyCode::Esc);
+    assert!(!app.show_help);
+    assert_eq!(status_without_refreshing(p), before);
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('q')),
+        Action::Quit
+    );
+
+    let mut app = app_at(p, &state, View::Branches);
+    key(&mut app, KeyCode::Home);
+    let selected = app.branches.selected().map(|b| b.name.clone());
+    key(&mut app, KeyCode::Char('r'));
+    for code in [
+        KeyCode::Char('D'),
+        KeyCode::Char('y'),
+        KeyCode::Enter,
+        KeyCode::Char('n'),
+        KeyCode::Char('m'),
+        KeyCode::Char('y'),
+    ] {
+        typed_during_the_read(&mut app, code);
+        assert!(nothing_asked_or_typed(&app), "{code:?}");
+    }
+    let said = not_taken_while_it_read("D");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert_eq!(app.branches.selected().map(|b| b.name.clone()), selected);
+    assert_eq!(git(p, &["rev-parse", "--abbrev-ref", "HEAD"]), "main\n");
+    assert_eq!(
+        branch_names(p),
+        "branch-1\nbranch-2\nbranch-3\nbranch-4\nbranch-5\nmain\n"
+    );
+    typed_during_the_read(&mut app, KeyCode::Char('j'));
+    assert_ne!(app.branches.selected().map(|b| b.name.clone()), selected);
+
+    let mut app = app_at(p, &state, View::Changes);
+    key(&mut app, KeyCode::Char('r'));
+    assert!(app.read_on_the_key_thread());
+    for code in [KeyCode::Char(' '), KeyCode::Char('c'), KeyCode::Char('x')] {
+        typed_during_the_read(&mut app, code);
+        assert!(nothing_asked_or_typed(&app), "{code:?}");
+    }
+    let said = app.message.clone().unwrap_or_default();
+    assert!(said.ends_with(keys::NOT_TAKEN_WHILE_IT_READ), "{said}");
+    let t = text(&mut app);
+    assert!(t.contains("reviewed 0 of 9 hunks"), "{t}");
+    assert_eq!(status_without_refreshing(p), before);
+}
+
+fn typed_before_the_frame(
+    ahead: &mut codemap::ahead::TypedAhead,
+    app: &mut App,
+    typed: &[KeyCode],
+) -> bool {
+    let typed: Vec<crossterm::event::Event> = typed
+        .iter()
+        .map(|code| crossterm::event::Event::Key(KeyEvent::new(*code, KeyModifiers::NONE)))
+        .collect();
+    ahead
+        .before_the_frame(app, move || Ok::<_, ()>(typed))
+        .unwrap()
+}
+
+fn nothing_more_is_read_before_the_frame(ahead: &mut codemap::ahead::TypedAhead, app: &mut App) {
+    let read = ahead.before_the_frame(app, || -> Result<Vec<crossterm::event::Event>, ()> {
+        panic!("what is typed now is typed after the box was shown")
+    });
+    assert_eq!(read, Ok(false));
+}
+
+fn said_once_the_kept_keys_are_taken(
+    ahead: &mut codemap::ahead::TypedAhead,
+    app: &mut App,
+) -> bool {
+    let said = ahead.before_the_frame(app, || -> Result<Vec<crossterm::event::Event>, ()> {
+        panic!("the box was shown")
+    });
+    said == Ok(true) && app.message.as_deref() == Some(codemap::ahead::ENTER_BEFORE_THE_BOX)
+}
+
+fn kept_for_the_box(ahead: &mut codemap::ahead::TypedAhead) -> Vec<KeyCode> {
+    std::iter::from_fn(|| ahead.next())
+        .map(|typed| {
+            assert!(!typed.during_a_read);
+            match typed.event {
+                crossterm::event::Event::Key(key) => key.code,
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_question_answers_only_to_a_key_typed_after_it_was_shown() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    write(p, "u.txt", "scratch\n");
+    let state = TempDir::new("answers-after-the-question");
+    let mut app = app_at(p, &state, View::Status);
+    let mut ahead = codemap::ahead::TypedAhead::default();
+    let y = KeyCode::Char('y');
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+
+    assert_eq!(selected_status_path(&app), "f1.txt");
+    key(&mut app, KeyCode::Char('x'));
+    assert!(typed_before_the_frame(&mut ahead, &mut app, &[y, y]));
+    assert_eq!(kept_for_the_box(&mut ahead), Vec::<KeyCode>::new());
+    assert!(app.confirm.is_some(), "the question waits");
+    let t = text(&mut app);
+    for shown in [
+        "in f1.txt?",
+        "y discards",
+        codemap::ahead::Y_BEFORE_THE_QUESTION,
+    ] {
+        assert!(t.contains(shown), "{shown}\n{t}");
+    }
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+    assert_eq!(std::fs::read_to_string(p.join("f1.txt")).unwrap(), "two\n");
+    key(&mut app, y);
+    assert!(app.confirm.is_none());
+    assert_eq!(std::fs::read_to_string(p.join("f1.txt")).unwrap(), "one\n");
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+
+    key(&mut app, KeyCode::End);
+    assert_eq!(selected_status_path(&app), "u.txt");
+    key(&mut app, KeyCode::Char('x'));
+    assert!(typed_before_the_frame(
+        &mut ahead,
+        &mut app,
+        &[KeyCode::Char('j'), y]
+    ));
+    assert_eq!(kept_for_the_box(&mut ahead), Vec::<KeyCode>::new());
+    assert!(text(&mut app).contains("delete the untracked file u.txt?"));
+    assert!(p.join("u.txt").exists());
+    key(&mut app, y);
+    assert!(!p.join("u.txt").exists());
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+
+    key(&mut app, KeyCode::Char('4'));
+    key(&mut app, KeyCode::Home);
+    key(&mut app, KeyCode::Char('D'));
+    assert!(typed_before_the_frame(&mut ahead, &mut app, &[y]));
+    assert!(text(&mut app).contains("delete the branch branch-1?"));
+    assert!(branch_names(p).starts_with("branch-1\n"));
+    key(&mut app, y);
+    assert!(branch_names(p).starts_with("branch-2\n"));
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+
+    key(&mut app, KeyCode::Home);
+    key(&mut app, KeyCode::Char('D'));
+    assert!(typed_before_the_frame(
+        &mut ahead,
+        &mut app,
+        &[KeyCode::Enter]
+    ));
+    assert!(app.confirm.is_some());
+    assert_ne!(
+        app.message.as_deref(),
+        Some(codemap::ahead::Y_BEFORE_THE_QUESTION),
+        "only a y would have said yes"
+    );
+}
+
+#[test]
+fn an_enter_typed_before_the_commit_or_name_box_was_shown_commits_and_creates_nothing() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    git(p, &["add", "f1.txt"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    let state = TempDir::new("enter-before-the-box");
+    let mut app = app_at(p, &state, View::Status);
+    let mut ahead = codemap::ahead::TypedAhead::default();
+    let (f, i, x, j) = (
+        KeyCode::Char('f'),
+        KeyCode::Char('i'),
+        KeyCode::Char('x'),
+        KeyCode::Char('j'),
+    );
+
+    key(&mut app, KeyCode::Char('c'));
+    assert!(app.commit.open);
+    assert!(typed_before_the_frame(
+        &mut ahead,
+        &mut app,
+        &[f, i, x, KeyCode::Enter, j]
+    ));
+    for code in kept_for_the_box(&mut ahead) {
+        key(&mut app, code);
+    }
+    assert!(said_once_the_kept_keys_are_taken(&mut ahead, &mut app));
+    let t = text(&mut app);
+    assert!(t.contains("subject  fix"), "{t}");
+    assert!(t.contains(codemap::ahead::ENTER_BEFORE_THE_BOX), "{t}");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), head, "nothing committed");
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(git(p, &["log", "-1", "--format=%s"]), "fix\n");
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+
+    key(&mut app, KeyCode::Char('4'));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(typed_before_the_frame(
+        &mut ahead,
+        &mut app,
+        &[f, x, KeyCode::Enter, j, KeyCode::Enter]
+    ));
+    for code in kept_for_the_box(&mut ahead) {
+        key(&mut app, code);
+    }
+    assert!(said_once_the_kept_keys_are_taken(&mut ahead, &mut app));
+    assert_eq!(
+        app.input.as_ref().map(|input| input.text.as_str()),
+        Some("fx")
+    );
+    assert!(!branch_names(p).contains("fx"));
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut app);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(git(p, &["rev-parse", "--abbrev-ref", "HEAD"]), "fx\n");
+
+    let mut files = app_at(p, &state, View::Files);
+    key(&mut files, KeyCode::Char('/'));
+    assert!(files.input.is_some());
+    nothing_more_is_read_before_the_frame(&mut ahead, &mut files);
+}
+
+const NO_LONGER_THE_REPOSITORY: &str = "the folder is no longer the repository that was opened";
+
+fn rows_joined(frame: &str) -> String {
+    frame
+        .lines()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn says_it_is_no_longer_the_repository_and_shows_nothing_of_it(app: &mut App, view: View) {
+    let old_rows = [
+        "f.txt",
+        "m.txt",
+        "u.txt",
+        "outer",
+        "initial",
+        "inner",
+        "git: codeMap",
+    ];
+    let t = text(app);
+    assert!(
+        rows_joined(&t).contains(NO_LONGER_THE_REPOSITORY),
+        "{view:?}\n{t}"
+    );
+    for (w, h) in EVERY_SIZE_DOWN_TO_40X8 {
+        let frame = ui::buffer_text(&draw(app, w, h));
+        assert!(frame.contains("codeMap could"), "{view:?} {w}x{h}\n{frame}");
+        for row in frame.lines() {
+            assert!(codemap::util::width(row) <= w as usize, "{w}x{h}: {row:?}");
+        }
+        for old in old_rows {
+            assert!(!frame.contains(old), "{view:?} {w}x{h}: {old}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_that_is_no_longer_the_repository_opened_says_so_on_every_git_page_and_writes_nothing() {
+    let nested = a_repository_inside_another();
+    let inner = nested.inner.clone();
+    let state = TempDir::new("no-longer-the-repository");
+    let mut app = app_at(&inner, &state, View::Status);
+    assert!(text(&mut app).contains("m changed"));
+    std::fs::rename(inner.join(".git"), inner.join("git-elsewhere")).unwrap();
+
+    key(&mut app, KeyCode::Char('r'));
+    assert!(app.repo.is_none() && app.lost.is_some());
+    assert!(!app.not_a_repo(), "it was a repository");
+    for (tab, view) in [
+        ('2', View::Changes),
+        ('3', View::History),
+        ('4', View::Branches),
+        ('5', View::Worktrees),
+        ('1', View::Status),
+    ] {
+        key(&mut app, KeyCode::Char(tab));
+        assert_eq!(app.page(), view);
+        says_it_is_no_longer_the_repository_and_shows_nothing_of_it(&mut app, view);
+        for code in [
+            KeyCode::Char('x'),
+            KeyCode::Char(' '),
+            KeyCode::Char('c'),
+            KeyCode::Char('D'),
+            KeyCode::Char('n'),
+            KeyCode::Char('m'),
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+        ] {
+            key(&mut app, code);
+            assert!(nothing_asked_or_typed(&app), "{view:?} {code:?}");
+        }
+        key(&mut app, KeyCode::Char('r'));
+        assert!(app.lost.is_some());
+    }
+    nested.every_file_of_the_inner_repository_is_there();
+    nested.the_outer_repository_is_untouched();
+
+    std::fs::rename(inner.join("git-elsewhere"), inner.join(".git")).unwrap();
+    key(&mut app, KeyCode::Char('r'));
+    assert!(
+        app.repo.is_some() && app.lost.is_none(),
+        "the same one again"
+    );
+    let t = text(&mut app);
+    assert!(t.contains("M m.txt") && t.contains("m changed"), "{t}");
+    key(&mut app, KeyCode::Char('3'));
+    assert!(
+        text(&mut app).contains("inner"),
+        "every page reads it again"
+    );
+}
+
+#[test]
+fn a_popup_keeps_its_repository_through_a_switch_a_rebase_an_amend_and_git_init_again() {
+    let repo = many_rows_repo();
+    let p = repo.path();
+    let state = TempDir::new("keeps-its-repository");
+    let mut app = app_at(p, &state, View::Status);
+    let read_again_and_still_shows = |app: &mut App, row: &str| {
+        key(app, KeyCode::Char('r'));
+        assert!(app.repo.is_some() && app.lost.is_none(), "{row}");
+        let t = text(app);
+        assert!(t.contains(row), "{row}\n{t}");
+        assert!(!rows_joined(&t).contains(NO_LONGER_THE_REPOSITORY), "{t}");
+    };
+
+    git(p, &["checkout", "-q", "branch-1"]);
+    read_again_and_still_shows(&mut app, "branch-1");
+    git(p, &["commit", "-q", "-a", "-m", "to amend"]);
+    git(p, &["commit", "-q", "--amend", "-m", "amended"]);
+    read_again_and_still_shows(&mut app, "amended");
+    write(p, "f2.txt", "three\n");
+    git(
+        p,
+        &["rebase", "-q", "--autostash", "--force-rebase", "branch-2"],
+    );
+    read_again_and_still_shows(&mut app, "M f2.txt");
+    git(p, &["init", "-q"]);
+    read_again_and_still_shows(&mut app, "M f2.txt");
+
+    std::fs::rename(p.join(".git"), p.join("git-for-a-moment")).unwrap();
+    key(&mut app, KeyCode::Char('r'));
+    let t = text(&mut app);
+    assert!(rows_joined(&t).contains(NO_LONGER_THE_REPOSITORY), "{t}");
+    assert!(!t.contains("f2.txt"), "{t}");
+    std::fs::rename(p.join("git-for-a-moment"), p.join(".git")).unwrap();
+    read_again_and_still_shows(&mut app, "M f2.txt");
+    git(p, &["checkout", "-q", "--", "f2.txt"]);
+
+    key(&mut app, KeyCode::Char('4'));
+    key(&mut app, KeyCode::Home);
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.branches.selected().map(|b| b.name.as_str()),
+        Some("branch-3")
+    );
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(git(p, &["rev-parse", "--abbrev-ref", "HEAD"]), "branch-3\n");
+    assert!(app.repo.is_some() && app.lost.is_none());
+    read_again_and_still_shows(&mut app, "branch-3");
+}
+
+#[test]
+fn a_linked_worktree_whose_git_file_names_another_repository_shows_nothing_of_either() {
+    let mine = repo_with(&[("a.txt", "a\n")]);
+    let theirs = repo_with(&[("b.txt", "b\n")]);
+    let place = TempDir::new("repointed-worktree-popup");
+    let (here, there) = (place.path().join("here"), place.path().join("there"));
+    for (repo, folder) in [(&mine, &here), (&theirs, &there)] {
+        let folder_s = folder.display().to_string();
+        git(repo.path(), &["worktree", "add", "-q", &folder_s]);
+    }
+    write(&here, "a.txt", "a changed here\n");
+    let state = TempDir::new("repointed-worktree-popup-state");
+    let mut app = app_at(&here, &state, View::Status);
+    assert!(text(&mut app).contains("a changed here"));
+    let pointer = std::fs::read_to_string(there.join(".git")).unwrap();
+    std::fs::write(here.join(".git"), pointer).unwrap();
+
+    key(&mut app, KeyCode::Char('r'));
+    let t = text(&mut app);
+    assert!(rows_joined(&t).contains(NO_LONGER_THE_REPOSITORY), "{t}");
+    for old in ["a.txt", "b.txt", "a changed here"] {
+        assert!(!t.contains(old), "{old}\n{t}");
     }
 }

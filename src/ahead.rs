@@ -58,6 +58,7 @@ impl Typed {
 pub struct TypedAhead {
     waiting: VecDeque<Typed>,
     last: Waits,
+    unsaid: Option<&'static str>,
 }
 
 impl TypedAhead {
@@ -81,12 +82,48 @@ impl TypedAhead {
         let opened = now != Waits::ForKeys && now != self.last;
         self.last = now;
         if !opened {
-            return Ok(false);
+            return Ok(self.say_once_the_kept_keys_are_taken(app));
         }
         let mut typed: Vec<Typed> = self.waiting.drain(..).collect();
         typed.extend(typed_so_far()?.into_iter().map(Typed::now));
-        self.waiting = kept_for_the_box(app, now, typed).into();
+        let kept = self.kept_for_the_box(app, now, typed);
+        self.waiting = kept.into();
+        self.say_once_the_kept_keys_are_taken(app);
         Ok(true)
+    }
+
+    fn say_once_the_kept_keys_are_taken(&mut self, app: &mut App) -> bool {
+        if !self.waiting.is_empty() {
+            return false;
+        }
+        let Some(said) = self.unsaid.take() else {
+            return false;
+        };
+        app.message = Some(said.into());
+        true
+    }
+
+    fn kept_for_the_box(
+        &mut self,
+        app: &mut App,
+        opened: Waits,
+        mut typed: Vec<Typed>,
+    ) -> Vec<Typed> {
+        match opened {
+            Waits::ForKeys => typed,
+            Waits::ForAnAnswer => {
+                if would_have_said_yes(&typed) {
+                    app.message = Some(Y_BEFORE_THE_QUESTION.into());
+                }
+                Vec::new()
+            }
+            Waits::ForWordsThenEnter => {
+                if cut_at_the_first_enter(&mut typed) {
+                    self.unsaid = Some(ENTER_BEFORE_THE_BOX);
+                }
+                typed
+            }
+        }
     }
 }
 
@@ -106,24 +143,6 @@ fn cut_at_the_first_enter(typed: &mut Vec<Typed>) -> bool {
 
 fn would_have_said_yes(typed: &[Typed]) -> bool {
     typed.iter().filter_map(Typed::key).any(keys::says_yes)
-}
-
-fn kept_for_the_box(app: &mut App, opened: Waits, mut typed: Vec<Typed>) -> Vec<Typed> {
-    match opened {
-        Waits::ForKeys => typed,
-        Waits::ForAnAnswer => {
-            if would_have_said_yes(&typed) {
-                app.message = Some(Y_BEFORE_THE_QUESTION.into());
-            }
-            Vec::new()
-        }
-        Waits::ForWordsThenEnter => {
-            if cut_at_the_first_enter(&mut typed) {
-                app.message = Some(ENTER_BEFORE_THE_BOX.into());
-            }
-            typed
-        }
-    }
 }
 
 #[cfg(test)]

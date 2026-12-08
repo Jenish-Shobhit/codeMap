@@ -931,6 +931,9 @@ impl App {
         let Some(opened) = self.opened().cloned() else {
             return;
         };
+        if !self.root.is_dir() {
+            return;
+        }
         match git::discover(&self.root) {
             Ok(found) if found.is_the_repository(&opened) => {
                 self.repo = Some(found);

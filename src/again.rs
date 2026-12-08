@@ -85,7 +85,8 @@ impl App {
         if opened.bare && page.needs_a_working_folder() {
             return false;
         }
-        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| asked.is_out()) {
+        if self.key_thread_read.is_out() || self.asked_on(page).is_some_and(|asked| asked.is_out())
+        {
             return false;
         }
         self.rediscover();

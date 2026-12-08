@@ -3849,6 +3849,7 @@ fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_move
 
     held_r_reads_once(&mut p, &gate, &asked, "three changed");
     wait_for_all(&p, &["read 3 files again", "three changed"]);
+    every_key_before_this_one_was_read(&mut p);
 
     press(&mut p, b"4", "local · 3");
     wait_for_all(&p, &["main is the default branch"]);
@@ -3917,8 +3918,13 @@ fn rows_joined(screen: &str) -> String {
 }
 
 fn says_it_is_no_longer_its_repository(p: &Pty) -> String {
+    says_it_is_no_longer_its_repository_and_shows_none_of(p, &[])
+}
+
+fn says_it_is_no_longer_its_repository_and_shows_none_of(p: &Pty, rows: &[&str]) -> String {
     screen_once_it_holds(p, NO_LONGER_ITS_REPOSITORY, |screen| {
         rows_joined(screen).contains(NO_LONGER_ITS_REPOSITORY)
+            && !rows.iter().any(|row| screen.contains(row))
     })
 }
 
@@ -4055,7 +4061,10 @@ fn the_real_questions_answer_only_to_a_key_sent_after_they_are_shown() {
         "one\ntwo\n"
     );
     press(&mut p, b"y", "discarded the changes to f.txt");
-    assert_eq!(std::fs::read_to_string(root.join("f.txt")).unwrap(), "one\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("f.txt")).unwrap(),
+        "one\n"
+    );
 
     write(root, "u.txt", "scratch\n");
     press(&mut p, b"r", "? u.txt");
@@ -4112,7 +4121,11 @@ fn an_enter_sent_with_the_key_that_opens_the_real_commit_or_name_box_waits_for_t
         "main\n"
     );
     press(&mut p, b"\x7f", "› feat/ahead█");
-    press(&mut p, b"\r", "created feat/ahead from main and switched to it");
+    press(
+        &mut p,
+        b"\r",
+        "created feat/ahead from main and switched to it",
+    );
     assert_eq!(
         git(root, &["branch", "--format=%(refname:short)"]),
         "feat/ahead\nmain\n"
@@ -4129,10 +4142,16 @@ fn the_real_popup_reads_and_writes_only_the_repository_it_opened_on() {
     std::fs::remove_dir_all(inner.join(".git")).unwrap();
 
     p.send(b"r");
-    let screen = says_it_is_no_longer_its_repository(&p);
-    for row in ["f.txt", "u.txt", "m.txt", "outer", "git: codeMap"] {
-        assert!(!screen.contains(row), "{row}\n{screen}");
-    }
+    let old_rows = [
+        "f.txt",
+        "u.txt",
+        "m.txt",
+        "outer",
+        "initial",
+        "inner",
+        "git: codeMap",
+    ];
+    says_it_is_no_longer_its_repository_and_shows_none_of(&p, &old_rows);
     for key in [b"x".as_slice(), b"y", b" ", b"c", b"j", b"x", b"y"] {
         p.send(key);
     }
@@ -4140,10 +4159,7 @@ fn the_real_popup_reads_and_writes_only_the_repository_it_opened_on() {
     for tab in [b"2", b"3", b"4", b"5", b"1"] {
         p.send(tab);
         every_key_before_this_one_was_read(&mut p);
-        let screen = says_it_is_no_longer_its_repository(&p);
-        for row in ["f.txt", "outer", "initial", "inner", "git: codeMap"] {
-            assert!(!screen.contains(row), "{row}\n{screen}");
-        }
+        says_it_is_no_longer_its_repository_and_shows_none_of(&p, &old_rows);
     }
     p.send(b"4");
     p.send(b"nfeat\r");
