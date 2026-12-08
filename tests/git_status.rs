@@ -2090,3 +2090,49 @@ fn a_repository_whose_path_holds_a_colon_reads_as_git_does() {
         ["staged M a.txt", "unstaged M b.txt"]
     );
 }
+
+#[test]
+fn a_name_with_spaces_at_its_ends_is_renamed_only_when_git_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let changed = [
+        "end ",
+        " start",
+        "x b/y",
+        "x b/y ",
+        "tab\there ",
+        "q\"uote ",
+    ];
+    let mut files: Vec<(&str, &str)> = changed.iter().map(|name| (*name, "a\n")).collect();
+    files.extend([("mode ", "m\n"), ("old ", "one\ntwo\nthree\nfour\n")]);
+    let repo = repo_with(&files);
+    let p = repo.path();
+    for name in changed {
+        write(p, name, "a\nb\n");
+    }
+    let mode = p.join("mode ");
+    std::fs::set_permissions(&mode, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(p, &["mv", "old ", "new "]);
+    let status = status_of(p);
+    let named = |f: &FileDiff| (f.path.clone(), f.status.letter(), f.old_path.clone());
+    let mut unstaged: Vec<(String, char, Option<String>)> =
+        status.unstaged.iter().map(named).collect();
+    unstaged.sort();
+    let mut expected: Vec<(String, char, Option<String>)> = changed
+        .iter()
+        .chain(&["mode "])
+        .map(|name| (name.to_string(), FileStatus::Modified.letter(), None))
+        .collect();
+    expected.sort();
+    assert_eq!(unstaged, expected);
+    let mode_change = status.unstaged.iter().find(|f| f.path == "mode ").unwrap();
+    assert_eq!(mode_change.mode_change(), Some((0o100644, 0o100755)));
+    let staged: Vec<(String, char, Option<String>)> = status.staged.iter().map(named).collect();
+    assert_eq!(
+        staged,
+        [(
+            "new ".to_string(),
+            FileStatus::Renamed.letter(),
+            Some("old ".to_string())
+        )]
+    );
+}

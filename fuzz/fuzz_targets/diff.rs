@@ -67,6 +67,17 @@ fn check_kinds(file: &FileDiff) {
     }
 }
 
+fn check_renamed_only_when_git_says_so(file: &FileDiff) {
+    if let Some(old) = &file.old_path {
+        assert!(
+            matches!(file.status, FileStatus::Renamed | FileStatus::Copied),
+            "{old:?} -> {:?} is {:?}",
+            file.path,
+            file.status
+        );
+    }
+}
+
 fn check_joined_halves(files: &[FileDiff]) {
     for pair in files.windows(2) {
         let (gone, came) = (&pair[0], &pair[1]);
@@ -132,6 +143,7 @@ fuzz_target!(|data: &[u8]| {
         check_views(file, lines);
         check_patches(file, data);
         check_kinds(file);
+        check_renamed_only_when_git_says_so(file);
         check_painting(file);
     }
 });

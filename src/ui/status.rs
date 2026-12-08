@@ -1162,21 +1162,33 @@ const BETWEEN: &str = " · ";
 enum Wording {
     Full,
     NewInShort,
+    ConflictsInShort,
 }
+
+const SHORTER_WORDINGS: [Wording; 2] = [Wording::NewInShort, Wording::ConflictsInShort];
 
 struct Count {
     n: usize,
-    words: [&'static str; 2],
+    said: [String; 3],
     color: Color,
 }
 
 impl Count {
-    fn said(&self, wording: Wording) -> String {
-        let words = match wording {
-            Wording::Full => self.words[0],
-            Wording::NewInShort => self.words[1],
+    fn in_words(n: usize, words: &str, color: Color) -> Count {
+        Count {
+            n,
+            said: std::array::from_fn(|_| format!("{n} {words}")),
+            color,
+        }
+    }
+
+    fn said(&self, wording: Wording) -> &str {
+        let at = match wording {
+            Wording::Full => 0,
+            Wording::NewInShort => 1,
+            Wording::ConflictsInShort => 2,
         };
-        format!("{} {words}", self.n)
+        &self.said[at]
     }
 }
 
@@ -1186,54 +1198,65 @@ fn counts_in(counts: &[&Count], wording: Wording, t: &Theme) -> Vec<Span> {
         if k > 0 {
             spans.push((BETWEEN.to_string(), style(t.muted, t.rail)));
         }
-        spans.push((count.said(wording), style(count.color, t.rail)));
+        spans.push((count.said(wording).to_string(), style(count.color, t.rail)));
     }
     spans
 }
 
+fn given_up_in_turn(counts: &[Count]) -> Vec<Vec<usize>> {
+    let nothing: Vec<usize> = (0..counts.len()).filter(|&k| counts[k].n == 0).collect();
+    let something_from_the_right = (0..counts.len())
+        .rev()
+        .filter(|&k| counts[k].n > 0)
+        .map(|k| vec![k]);
+    std::iter::once(nothing)
+        .filter(|nothing| !nothing.is_empty())
+        .chain(something_from_the_right)
+        .collect()
+}
+
 fn kept_longest_first(counts: &[Count]) -> Vec<(Vec<&Count>, Wording)> {
     let every: Vec<&Count> = counts.iter().collect();
-    let mut steps = vec![
-        (every.clone(), Wording::Full),
-        (every.clone(), Wording::NewInShort),
-    ];
-    let from_the_right = (0..counts.len()).rev();
-    let zeros_first = from_the_right
-        .clone()
-        .filter(|&k| counts[k].n == 0)
-        .chain(from_the_right.filter(|&k| counts[k].n > 0));
+    let mut steps = vec![(every.clone(), Wording::Full)];
+    steps.extend(SHORTER_WORDINGS.map(|wording| (every.clone(), wording)));
     let mut given_up = Vec::new();
-    for k in zeros_first.take(counts.len().saturating_sub(1)) {
-        given_up.push(k);
-        let kept = (0..counts.len())
+    for turn in given_up_in_turn(counts) {
+        given_up.extend(turn);
+        let kept: Vec<&Count> = (0..counts.len())
             .filter(|at| !given_up.contains(at))
             .map(|at| &counts[at])
             .collect();
-        steps.push((kept, Wording::NewInShort));
+        if kept.is_empty() {
+            break;
+        }
+        steps.extend(SHORTER_WORDINGS.map(|wording| (kept.clone(), wording)));
     }
     steps
 }
 
+fn conflict_count(n: usize, t: &Theme) -> Count {
+    let said = crate::git::progress::in_conflict_longest_first(n);
+    let long = said.first().cloned().unwrap_or_default();
+    let short = said.last().cloned().unwrap_or_default();
+    Count {
+        n,
+        said: [long.clone(), long, short],
+        color: t.conflict,
+    }
+}
+
 fn counts_line(status: &StatusState, width: usize, t: &Theme) -> Option<Line<'static>> {
     let [in_conflict, staged, _, new] = changed_counts(status);
-    let conflict = Count {
-        n: in_conflict,
-        words: ["in conflict"; 2],
-        color: t.conflict,
-    };
-    let staged = Count {
-        n: staged,
-        words: ["staged"; 2],
-        color: t.add,
-    };
-    let not_staged = Count {
-        n: status.unstaged.len(),
-        words: ["not staged"; 2],
-        color: t.modified,
-    };
+    let conflict = conflict_count(in_conflict, t);
+    let staged = Count::in_words(staged, "staged", t.add);
+    let not_staged = Count::in_words(status.unstaged.len(), "not staged", t.modified);
     let new = Count {
         n: new,
-        words: ["of them new", "new"],
+        said: [
+            format!("{new} of them new"),
+            format!("{new} new"),
+            format!("{new} new"),
+        ],
         color: t.renamed,
     };
     let counts: Vec<Count> = [conflict, staged, not_staged, new]
@@ -1711,11 +1734,17 @@ mod tests {
         let steps = [
             (60, "17 in conflict · 0 staged · 1 not staged"),
             (40, "17 in conflict · 0 staged · 1 not staged"),
-            (39, "17 in conflict · 1 not staged"),
+            (39, "17 conflicts · 0 staged · 1 not staged"),
+            (38, "17 conflicts · 0 staged · 1 not staged"),
+            (37, "17 in conflict · 1 not staged"),
             (29, "17 in conflict · 1 not staged"),
-            (28, "17 in conflict"),
+            (28, "17 conflicts · 1 not staged"),
+            (27, "17 conflicts · 1 not staged"),
+            (26, "17 in conflict"),
             (14, "17 in conflict"),
-            (13, ""),
+            (13, "17 conflicts"),
+            (12, "17 conflicts"),
+            (11, ""),
             (0, ""),
         ];
         for (width, said) in steps {
@@ -1735,12 +1764,34 @@ mod tests {
     }
 
     #[test]
+    fn counts_of_nothing_go_together_and_before_any_count_of_something() {
+        let state = with_conflicts(1, &[], &[]);
+        let steps = [
+            (39, "1 in conflict · 0 staged · 0 not staged"),
+            (38, "1 conflict · 0 staged · 0 not staged"),
+            (36, "1 conflict · 0 staged · 0 not staged"),
+            (35, "1 in conflict"),
+            (27, "1 in conflict"),
+            (13, "1 in conflict"),
+            (12, "1 conflict"),
+            (10, "1 conflict"),
+            (9, ""),
+        ];
+        for (width, said) in steps {
+            assert_eq!(counts_at(&state, width), said, "at {width}");
+        }
+        let state = with_conflicts(0, &[], &["f.txt"]);
+        assert_eq!(counts_at(&state, 30), "0 staged · 1 not staged");
+        assert_eq!(counts_at(&state, 20), "1 not staged");
+    }
+
+    #[test]
     fn every_count_keeps_its_word_and_its_colour_at_any_width() {
         let t = Theme::from_config_text("");
         let mut state = with_conflicts(17, &["a.txt"], &["f.txt", "g.txt"]);
         state.unstaged[1].status = FileStatus::Untracked;
-        let words = ["in conflict", "not staged", "staged", "new"];
-        let colors = [t.conflict, t.modified, t.add, t.renamed];
+        let words = ["in conflict", "conflicts", "not staged", "staged", "new"];
+        let colors = [t.conflict, t.conflict, t.modified, t.add, t.renamed];
         for width in 0..80 {
             let Some(line) = counts_line(&state, width, &t) else {
                 continue;

@@ -4246,3 +4246,46 @@ fn the_real_popup_writes_nothing_once_its_folder_has_no_repository_of_its_own() 
     nested.the_outer_repository_is_untouched();
     quits_with_q(p);
 }
+
+fn a_merge_stopped_on_17_files_with_one_more_changed() -> TempDir {
+    let names: Vec<String> = (0..17).map(|n| format!("c{n:02}.txt")).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "base\n")).collect();
+    files.push(("clean.txt", "one\n"));
+    let repo = repo_with(&files);
+    let p = repo.path();
+    commits_as_test(p);
+    git(p, &["checkout", "-q", "-b", "other"]);
+    for name in &names {
+        write(p, name, "theirs\n");
+    }
+    git(p, &["commit", "-q", "-am", "theirs"]);
+    git(p, &["checkout", "-q", "main"]);
+    for name in &names {
+        write(p, name, "ours\n");
+    }
+    git(p, &["commit", "-q", "-am", "ours"]);
+    assert!(!git_output(p, &["merge", "-q", "other"]).status.success());
+    write(p, "clean.txt", "two\n");
+    repo
+}
+
+#[test]
+fn the_real_popup_at_80_columns_names_the_files_in_conflict_on_every_row_of_a_merge() {
+    let repo = a_merge_stopped_on_17_files_with_one_more_changed();
+    let (mut p, _state) = popup_at(repo.path(), "status", 80, 24);
+    wait_for_all(
+        &p,
+        &["merging · 17 in conflict", "17 conflicts · 1 not staged"],
+    );
+    press(&mut p, b"4", "merging · 17 conflicts");
+    let branches = wait_for_all(&p, &["● main", "merging other · 17 files in conflict"]);
+    let row = branches
+        .lines()
+        .find(|row| row.contains("● main"))
+        .unwrap_or_default();
+    assert!(row.contains("main    merging · 17 conflicts"), "{branches}");
+    press(&mut p, b"5", "main   17 in conflict");
+    let worktrees = wait_for_all(&p, &["merging other · 17 files in conflict"]);
+    assert!(!worktrees.contains("1 file +1"), "{worktrees}");
+    quits_with_q(p);
+}

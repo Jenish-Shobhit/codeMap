@@ -1029,7 +1029,7 @@ mod tests {
             ),
             "{seen:#?}"
         );
-        let alone = "rebasing 25/50";
+        let alone = "rebasing · 1 conflict";
         let room_for_it = util::width(INDENT)
             + CHIP_PADDING
             + FEWEST_CHIP_LETTERS
@@ -1038,14 +1038,29 @@ mod tests {
         for width in room_for_it..140 {
             let shown = row(width);
             assert!(shown.contains("rebasing"), "{width}: {shown:?}");
+        }
+        for width in 10..140 {
+            let shown = row(width);
             assert!(
-                !shown.ends_with("in conflict") || shown.contains("rebasing"),
-                "{width}: {shown:?}"
+                !shown.contains("rebasing") || shown.contains(" conflict"),
+                "the file in conflict is named whenever the rebase is: {width}: {shown:?}"
+            );
+        }
+        let narrowest_words = util::width(INDENT)
+            + CHIP_PADDING
+            + FEWEST_CHIP_LETTERS
+            + util::width(GAP)
+            + util::width("1 conflict");
+        for width in narrowest_words..room_for_it {
+            let shown = row(width);
+            assert!(
+                shown.ends_with("1 in conflict") || shown.ends_with("1 conflict"),
+                "the file in conflict is the last to go: {width}: {shown:?}"
             );
         }
         let at_33 = row(33);
         assert!(
-            at_33.contains(" featu…-name "),
+            at_33.contains(" featur…-name ") && at_33.ends_with("   1 in conflict"),
             "the chip is cut in its middle: {at_33:?}"
         );
     }

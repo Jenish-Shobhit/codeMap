@@ -1074,14 +1074,21 @@ mod tests {
             chip: 7,
             age: AGE_WIDTH,
         };
-        let said = [
-            "rebasing onto main · 25 of 50 · 1 file in conflict",
-            "rebasing · 25 of 50 · 1 in conflict",
-            "rebasing 25/50 · 1 in conflict",
-            "rebasing · 1 in conflict",
-            "rebasing 25/50",
-            "rebasing",
-        ];
+        let doing = Doing::Rebasing {
+            branch: None,
+            onto: Some("main".into()),
+            step: Some(progress::Step { at: 25, of: 50 }),
+        };
+        let said = progress::under_way_longest_first(Some(&doing), 1);
+        assert_eq!(
+            said[0],
+            "rebasing onto main · 25 of 50 · 1 file in conflict"
+        );
+        let shortest_with_the_verb = said
+            .iter()
+            .rposition(|words| words.starts_with("rebasing"))
+            .expect("a form with the verb");
+        assert_eq!(said[shortest_with_the_verb], "rebasing · 1 conflict");
         let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
         let alone = |words: usize| MARK + TRAILING + AFTER_NAME + FEWEST_NAME_LETTERS + words;
         let everything = widest.beside_the_name() + 20 + GAP + widths[0];
@@ -1113,11 +1120,12 @@ mod tests {
             let used =
                 way.columns.beside_the_name() + way.columns.name + words_width(&way, &widths);
             assert!(used <= width.max(MARK + TRAILING), "{width}: {way:?}");
-            if alone(widths[4]) <= width {
+            let verb_kept = shortest_with_the_verb;
+            if alone(widths[verb_kept]) <= width {
                 assert!(
-                    way.said.is_some_and(|at| at <= 4),
+                    way.said.is_some_and(|at| at <= verb_kept),
                     "{width}: room for {:?} alone, so it is said",
-                    said[4]
+                    said[verb_kept]
                 );
             }
             if let Some(at) = way.said.filter(|at| *at > 0) {

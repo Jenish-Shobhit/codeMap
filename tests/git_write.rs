@@ -1705,3 +1705,29 @@ fn a_linked_worktree_whose_git_file_names_another_repository_is_not_the_one_open
     assert_eq!(found.root, opened.root, "the same folder");
     assert!(!found.is_the_repository(&opened));
 }
+
+#[test]
+fn a_name_with_spaces_under_a_folder_named_like_a_file_is_staged_and_unstaged_alone() {
+    let names = ["x", "x b/y ", "end "];
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (*name, "one\n")).collect();
+    let repo = repo_with(&files);
+    let p = repo.path();
+    for name in names {
+        write(p, name, "two\n");
+    }
+    let staged_now = |p: &Path| -> Vec<String> {
+        status_of(p)
+            .staged
+            .iter()
+            .map(|file| file.path.clone())
+            .collect()
+    };
+    for name in ["x b/y ", "end "] {
+        write::stage_file(p, &unstaged(p, name)).unwrap();
+        assert_eq!(staged_now(p), [name], "staging {name:?}");
+        write::unstage_file(p, &staged(p, name)).unwrap();
+        assert_eq!(staged_now(p), none(), "unstaging {name:?}");
+    }
+    assert_eq!(text(in_index(p, "x")), "one\n");
+    assert_eq!(text(on_disk(p, "x")), "two\n");
+}

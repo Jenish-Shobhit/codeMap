@@ -467,10 +467,10 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
             if let Some(f) = cur.take() {
                 files.push(f);
             }
-            let (a, b) = split_git_header(rest);
+            let (_, b) = split_git_header(rest);
             cur = Some(FileDiff {
-                path: b.clone(),
-                old_path: if a != b { Some(a) } else { None },
+                path: b,
+                old_path: None,
                 status: FileStatus::Modified,
                 binary: false,
                 hunks: Vec::new(),
@@ -675,7 +675,6 @@ fn parse_range(s: &str) -> Option<(u32, u32)> {
 }
 
 fn split_git_header(rest: &str) -> (String, String) {
-    let rest = rest.trim();
     if rest.starts_with('"') {
         let mut parts = Vec::new();
         let mut buf = String::new();
@@ -996,6 +995,61 @@ Binary files a/logo.png and b/logo.png differ
         assert_eq!(find_middle_split("ab b/ab"), Some(2));
         assert_eq!(find_middle_split("ab b/abc"), None);
         assert_eq!(find_middle_split("a b"), None);
+    }
+
+    fn changed_with_header(header: &str, name_on_the_lines: &str) -> String {
+        let tab = if name_on_the_lines.contains(' ') {
+            "\t"
+        } else {
+            ""
+        };
+        format!(
+            "diff --git {header}\nindex 1111111..2222222 100644\n--- a/{name_on_the_lines}{tab}\n+++ b/{name_on_the_lines}{tab}\n@@ -1 +1,2 @@\n a\n+b\n"
+        )
+    }
+
+    #[test]
+    fn a_name_with_spaces_at_its_ends_is_not_renamed_from_itself() {
+        for name in ["end ", " start", "x b/y", "x b/y ", " b/ ", "two  spaces  "] {
+            let header = format!("a/{name} b/{name}");
+            assert_eq!(
+                split_git_header(&header),
+                (name.to_string(), name.to_string()),
+                "{header:?}"
+            );
+            let files = parse(&changed_with_header(&header, name));
+            assert_eq!(files.len(), 1, "{name:?}");
+            assert_eq!(files[0].path, name, "{name:?}");
+            assert_eq!(files[0].old_path, None, "{name:?}");
+            assert_eq!(files[0].status, FileStatus::Modified, "{name:?}");
+            let mode_alone = parse(&format!(
+                "diff --git {header}\nold mode 100644\nnew mode 100755\n"
+            ));
+            assert_eq!(mode_alone[0].path, name, "{name:?}");
+            assert_eq!(mode_alone[0].old_path, None, "{name:?}");
+        }
+        for (header, name) in [
+            ("\"a/tab\\there \" \"b/tab\\there \"", "tab\there "),
+            ("\"a/q\\\"uote \" \"b/q\\\"uote \"", "q\"uote "),
+        ] {
+            let files = parse(&format!(
+                "diff --git {header}\nold mode 100644\nnew mode 100755\n"
+            ));
+            assert_eq!(files[0].path, name, "{header:?}");
+            assert_eq!(files[0].old_path, None, "{header:?}");
+        }
+        let renamed = parse(
+            "diff --git a/old  b/new \nsimilarity index 100%\nrename from old \nrename to new \n",
+        );
+        assert_eq!(renamed[0].status, FileStatus::Renamed);
+        assert_eq!(renamed[0].old_path.as_deref(), Some("old "));
+        assert_eq!(renamed[0].path, "new ");
+        let copied = parse(
+            "diff --git a/one  b/x b/two \nsimilarity index 100%\ncopy from one \ncopy to x b/two \n",
+        );
+        assert_eq!(copied[0].status, FileStatus::Copied);
+        assert_eq!(copied[0].old_path.as_deref(), Some("one "));
+        assert_eq!(copied[0].path, "x b/two ");
     }
 
     #[test]

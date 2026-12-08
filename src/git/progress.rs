@@ -296,6 +296,7 @@ enum Said {
 enum Files {
     InFull,
     InConflict,
+    Conflicts,
     Unsaid,
 }
 
@@ -304,7 +305,15 @@ fn files_said(in_conflict: usize, files: Files) -> Option<String> {
         (0, _) | (_, Files::Unsaid) => None,
         (n, Files::InFull) => Some(util::plural(n, "file in conflict", "files in conflict")),
         (n, Files::InConflict) => Some(format!("{n} in conflict")),
+        (n, Files::Conflicts) => Some(util::plural(n, "conflict", "conflicts")),
     }
+}
+
+pub fn in_conflict_longest_first(in_conflict: usize) -> Vec<String> {
+    [Files::InConflict, Files::Conflicts]
+        .into_iter()
+        .filter_map(|files| files_said(in_conflict, files))
+        .collect()
 }
 
 fn name_cuts(doing: Option<&Doing>) -> Vec<Said> {
@@ -329,15 +338,22 @@ pub fn under_way_longest_first(doing: Option<&Doing>, in_conflict: usize) -> Vec
     let shorter = [
         said(Said::WithoutName, Files::InConflict),
         said(Said::StepInShort, Files::InConflict),
+        said(Said::StepInShort, Files::Conflicts),
         said(Said::VerbAlone, Files::InConflict),
-        said(Said::StepInShort, Files::Unsaid),
+        said(Said::VerbAlone, Files::Conflicts),
     ];
-    let last = match doing {
-        Some(doing) => Some(doing.verb().to_string()),
-        None => files_said(in_conflict, Files::InConflict),
+    let last_to_go = match in_conflict {
+        0 => vec![
+            said(Said::StepInShort, Files::Unsaid),
+            said(Said::VerbAlone, Files::Unsaid),
+        ],
+        _ => in_conflict_longest_first(in_conflict)
+            .into_iter()
+            .map(Some)
+            .collect(),
     };
     let mut kept: Vec<String> = Vec::new();
-    for words in named.chain(shorter).chain([last]).flatten() {
+    for words in named.chain(shorter).chain(last_to_go).flatten() {
         let narrower = kept
             .last()
             .is_none_or(|before| util::width(&words) < util::width(before));
@@ -621,8 +637,14 @@ mod tests {
                 "merging other · 1 file in conflict",
                 "merging · 1 file in conflict",
                 "merging · 1 in conflict",
-                "merging"
+                "merging · 1 conflict",
+                "1 in conflict",
+                "1 conflict",
             ]
+        );
+        assert_eq!(
+            under_way_longest_first(Some(&merging), 0),
+            ["merging other", "merging"]
         );
         let rebasing = Doing::Rebasing {
             branch: some("topic"),
@@ -645,7 +667,7 @@ mod tests {
         );
         assert_eq!(
             under_way_longest_first(None, 3),
-            ["3 files in conflict", "3 in conflict"]
+            ["3 files in conflict", "3 in conflict", "3 conflicts"]
         );
         assert!(under_way_longest_first(None, 0).is_empty());
         assert_eq!(under_way(None, 0), None);
@@ -670,22 +692,35 @@ mod tests {
         assert!(said.contains(&"rebasing fe…ch · 25 of 50 · 1 file in conflict".to_string()));
         assert!(!said.iter().any(|words| words.contains("rebasing f…h")));
         assert_eq!(
-            said[said.len() - 6..],
+            said[said.len() - 8..],
             [
                 "rebasing · 25 of 50 · 1 file in conflict",
                 "rebasing · 25 of 50 · 1 in conflict",
                 "rebasing 25/50 · 1 in conflict",
+                "rebasing 25/50 · 1 conflict",
                 "rebasing · 1 in conflict",
-                "rebasing 25/50",
-                "rebasing",
+                "rebasing · 1 conflict",
+                "1 in conflict",
+                "1 conflict",
             ]
         );
         let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
         assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
     }
 
+    fn counts_with_whole_words(words: &str, in_conflict: usize) -> bool {
+        let forms = [
+            util::plural(in_conflict, "file in conflict", "files in conflict"),
+            format!("{in_conflict} in conflict"),
+            util::plural(in_conflict, "conflict", "conflicts"),
+        ];
+        forms
+            .iter()
+            .any(|form| words == form.as_str() || words.ends_with(&format!(" · {form}")))
+    }
+
     #[test]
-    fn what_is_under_way_is_the_last_thing_a_short_row_gives_up() {
+    fn the_files_in_conflict_go_last_and_what_is_under_way_just_before_them() {
         let every = [
             Doing::Merging {
                 with: vec!["b1".into(), "b2".into(), "b3".into()],
@@ -707,21 +742,36 @@ mod tests {
             Doing::Bisecting,
         ];
         for doing in &every {
+            assert_eq!(
+                under_way_longest_first(Some(doing), 0)
+                    .last()
+                    .map(String::as_str),
+                Some(doing.verb())
+            );
             for in_conflict in [0, 1, 17] {
                 let said = under_way_longest_first(Some(doing), in_conflict);
-                assert_eq!(said.last().map(String::as_str), Some(doing.verb()));
-                assert!(
-                    said.iter().all(|words| words.starts_with(doing.verb())),
-                    "{said:#?}"
-                );
                 let widths: Vec<usize> = said.iter().map(|words| util::width(words)).collect();
                 assert!(widths.windows(2).all(|pair| pair[0] > pair[1]), "{said:#?}");
-                let count_without_its_words = |words: &&String| {
-                    words.contains(" conflict") && !words.contains(" in conflict")
-                };
+                if in_conflict == 0 {
+                    assert!(
+                        said.iter().all(|words| words.starts_with(doing.verb())),
+                        "{said:#?}"
+                    );
+                    continue;
+                }
                 assert!(
-                    !said.iter().any(|words| count_without_its_words(&words)),
-                    "{said:#?}"
+                    said.iter()
+                        .all(|words| counts_with_whole_words(words, in_conflict)),
+                    "the files in conflict are named in every form: {said:#?}"
+                );
+                let [.., with_the_verb, files_alone, shortest] = said.as_slice() else {
+                    panic!("{said:#?}");
+                };
+                assert!(with_the_verb.starts_with(doing.verb()), "{said:#?}");
+                assert_eq!(files_alone, &format!("{in_conflict} in conflict"));
+                assert_eq!(
+                    shortest,
+                    &util::plural(in_conflict, "conflict", "conflicts")
                 );
             }
         }
@@ -735,11 +785,59 @@ mod tests {
             [
                 "applying patches · 1 of 3 · 1 in conflict",
                 "applying patches 1/3 · 1 in conflict",
+                "applying patches 1/3 · 1 conflict",
                 "applying patches · 1 in conflict",
-                "applying patches 1/3",
-                "applying patches",
+                "applying patches · 1 conflict",
+                "1 in conflict",
+                "1 conflict",
             ]
         );
+    }
+
+    #[test]
+    fn the_shorter_count_of_files_in_conflict_is_tried_before_any_fact_is_given_up() {
+        let merging = Doing::Merging {
+            with: vec!["other".into()],
+        };
+        assert_eq!(
+            under_way_longest_first(Some(&merging), 17),
+            [
+                "merging other · 17 files in conflict",
+                "merging · 17 files in conflict",
+                "merging · 17 in conflict",
+                "merging · 17 conflicts",
+                "17 in conflict",
+                "17 conflicts",
+            ]
+        );
+        let rebasing = Doing::Rebasing {
+            branch: None,
+            onto: some("main"),
+            step: Some(Step { at: 25, of: 50 }),
+        };
+        assert_eq!(
+            under_way_longest_first(Some(&rebasing), 1),
+            [
+                "rebasing onto main · 25 of 50 · 1 file in conflict",
+                "rebasing · 25 of 50 · 1 file in conflict",
+                "rebasing · 25 of 50 · 1 in conflict",
+                "rebasing 25/50 · 1 in conflict",
+                "rebasing 25/50 · 1 conflict",
+                "rebasing · 1 in conflict",
+                "rebasing · 1 conflict",
+                "1 in conflict",
+                "1 conflict",
+            ]
+        );
+        assert_eq!(
+            in_conflict_longest_first(1),
+            ["1 in conflict", "1 conflict"]
+        );
+        assert_eq!(
+            in_conflict_longest_first(17),
+            ["17 in conflict", "17 conflicts"]
+        );
+        assert!(in_conflict_longest_first(0).is_empty());
     }
 
     #[test]
