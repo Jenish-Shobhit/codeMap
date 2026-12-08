@@ -16,7 +16,7 @@ fn discover_reports_root_head_and_branch() {
     assert!(info.head.is_some());
     assert_eq!(info.branch.as_deref(), Some("main"));
     assert!(!info.is_empty());
-    let files = git::list_files(repo.path()).unwrap();
+    let files = git::list_files(&looking(repo.path())).unwrap();
     assert_eq!(files, vec![git::Listed::Path("src/app.py".into())]);
 }
 
@@ -115,9 +115,9 @@ fn shadow_store_writes_nothing_into_the_repo() {
     let paths: Vec<&str> = head_diff.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, vec!["a.py", "b/c.py", "untracked.py"]);
     assert_eq!(head_diff[2].status, FileStatus::Added);
-    let _ = git::list_files(repo.path()).unwrap();
-    let _ = git::graph::log(repo.path(), 100).unwrap();
-    let _ = git::worktrees(repo.path()).unwrap();
+    let _ = git::list_files(&looking(repo.path())).unwrap();
+    let _ = git::graph::log(&looking(repo.path()), 100).unwrap();
+    let _ = git::worktrees(&looking(repo.path())).unwrap();
     let _ = git::discover(repo.path()).unwrap();
 
     write(repo.path(), "b/c.py", "def f():\n    pass\n");
@@ -182,7 +182,12 @@ fn empty_repo_snapshots_against_the_empty_tree() {
     let diff = shadow.diff(&empty, &now.tree).unwrap();
     assert_eq!(diff.len(), 1);
     assert_eq!(diff[0].status, FileStatus::Added);
-    assert_eq!(git::graph::log(t.path(), 10).unwrap_or_default().len(), 0);
+    assert_eq!(
+        git::graph::log(&looking(t.path()), 10)
+            .unwrap_or_default()
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -203,7 +208,7 @@ fn graph_of_branches_and_merge() {
     );
     common::git(p, &["tag", "v0.1.0"]);
 
-    let commits = git::graph::log(p, 100).unwrap();
+    let commits = git::graph::log(&looking(p), 100).unwrap();
     assert_eq!(commits.len(), 4);
     assert!(commits[0].is_head());
     assert!(commits[0].labels().iter().any(|l| l == "main"));
@@ -219,7 +224,7 @@ fn graph_of_branches_and_merge() {
         "{text:?}"
     );
 
-    let merge_files = git::show_commit(p, &commits[0].sha).unwrap();
+    let merge_files = git::show_commit(&looking(p), &commits[0].sha).unwrap();
     assert_eq!(merge_files.len(), 1);
     assert_eq!(merge_files[0].path, "b.txt");
 }
@@ -240,7 +245,7 @@ fn worktrees_are_listed() {
             wt_path.to_str().unwrap(),
         ],
     );
-    let list = git::worktrees(repo.path()).unwrap();
+    let list = git::worktrees(&looking(repo.path())).unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[1].branch.as_deref(), Some("agent-branch"));
     let info = git::discover(&wt_path).unwrap();
@@ -378,7 +383,7 @@ fn the_listing_marks_every_kind_of_entry_without_following_links() {
     let base = root.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(codemap::files::listing(&base, true));
+        let _ = tx.send(codemap::files::listing(&base, Some(&looking(&base))));
     });
     let mut listed = rx
         .recv_timeout(std::time::Duration::from_secs(20))
@@ -411,7 +416,8 @@ fn the_listing_marks_every_kind_of_entry_without_following_links() {
 }
 
 fn listed_with_words(root: &std::path::Path, tracked: bool) -> Vec<(String, String)> {
-    let mut listed = codemap::files::listing(root, tracked);
+    let looked = tracked.then(|| looking(root));
+    let mut listed = codemap::files::listing(root, looked.as_deref());
     listed.sort_by(|a, b| a.0.cmp(&b.0));
     listed
         .into_iter()
@@ -465,7 +471,7 @@ fn a_folder_that_cannot_be_read_is_listed_and_counted_as_no_files() {
             plain("tracked/in.txt"),
         ]
     );
-    let tree = codemap::files::Tree::of(codemap::files::listing(root, true));
+    let tree = codemap::files::Tree::of(codemap::files::listing(root, Some(&looking(root))));
     assert_eq!(tree.len(), 4);
     assert_eq!(tree.count_under("deep"), 0);
     assert_eq!(tree.unread_folders_under("deep"), 1);
@@ -510,7 +516,7 @@ fn a_repository_inside_that_is_not_tracked_reads_apart_from_a_submodule() {
     git(root, &["update-index", "--add", "--cacheinfo", &gitlink]);
     std::fs::create_dir_all(root.join("vendor/lib")).unwrap();
     write(root, "plain/p.txt", "p\n");
-    let mut listed = codemap::files::listing(root, true);
+    let mut listed = codemap::files::listing(root, Some(&looking(root)));
     listed.sort_by(|a, b| a.0.cmp(&b.0));
     let shown: Vec<(&str, String)> = listed
         .iter()

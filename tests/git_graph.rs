@@ -261,7 +261,7 @@ fn repo_of_every_shape() -> TempDir {
 fn a_real_history_with_an_octopus_an_orphan_and_a_side_branch_is_drawn_right() {
     let repo = repo_of_every_shape();
     let p = repo.path();
-    let all = graph::log(p, 100).unwrap();
+    let all = graph::log(&looking(p), 100).unwrap();
     assert_eq!(all.len(), 8);
     let text = drawn(&all);
     let octopus = all
@@ -274,14 +274,14 @@ fn a_real_history_with_an_octopus_an_orphan_and_a_side_branch_is_drawn_right() {
     assert_eq!(roots, 2);
 
     for limit in 1..all.len() {
-        let cut = graph::log(p, limit).unwrap();
+        let cut = graph::log(&looking(p), limit).unwrap();
         assert_eq!(cut.len(), limit);
         let rows = assert_drawn_right(&cut);
         let open_below = rows.last().unwrap().slots.iter().filter(|j| j.down).count();
         assert!(limit == all.len() || open_below > 0 || cut.last().unwrap().parents.is_empty());
     }
 
-    let only = graph::log_reaching(p, 100, graph::Reach::OnlyHead).unwrap();
+    let only = graph::log_reaching(&looking(p), 100, graph::Reach::OnlyHead).unwrap();
     assert_eq!(
         only.len(),
         6,
@@ -292,6 +292,12 @@ fn a_real_history_with_an_octopus_an_orphan_and_a_side_branch_is_drawn_right() {
         .iter()
         .any(|c| c.subject == "fix: side" || c.subject == "docs: start the pages"));
     drawn(&only);
-    assert_eq!(graph::count_reaching(p, graph::Reach::OnlyHead), 6);
-    assert_eq!(graph::count_reaching(p, graph::Reach::AllBranches), 8);
+    assert_eq!(
+        graph::count_reaching(&looking(p), graph::Reach::OnlyHead),
+        6
+    );
+    assert_eq!(
+        graph::count_reaching(&looking(p), graph::Reach::AllBranches),
+        8
+    );
 }

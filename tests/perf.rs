@@ -76,7 +76,7 @@ fn history_of_2000_commits_renders_within_150ms() {
     big_history(t.path());
     let state = TempDir::new("perf-history-state");
     let t0 = Instant::now();
-    let commits = git::graph::log(t.path(), 2000).unwrap();
+    let commits = git::graph::log(&looking(t.path()), 2000).unwrap();
     let t_log = t0.elapsed();
     let rows = git::graph::layout(&commits);
     let t_layout = t0.elapsed();

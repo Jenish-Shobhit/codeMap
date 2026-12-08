@@ -149,15 +149,20 @@ impl Looking {
     }
 
     fn said_after(&self, failed: GitError) -> GitError {
-        match failed.0.starts_with(NOT_SAID_BY_GIT) || !leaves_objects_on_a_remote(&self.objects) {
+        let codemaps_own = failed.0.starts_with(NOT_SAID_BY_GIT);
+        match codemaps_own || !leaves_objects_on_a_remote(&self.objects) {
             true => failed,
-            false => GitError(format!("{NOT_FETCHED} · {}", lead_for(&failed.0)) + &failed.0),
+            false => GitError(format!(
+                "{NOT_FETCHED}\n{}{}",
+                lead_for(&failed.0),
+                failed.0
+            )),
         }
     }
 }
 
 pub const NOT_FETCHED: &str =
-    "codeMap could not read it all: this clone left some files on its remote, and codeMap downloads nothing";
+    "codeMap could not read it: this partial clone may lack it, and codeMap downloads nothing";
 
 const PROMISOR_PACK: &str = ".promisor";
 
@@ -1628,7 +1633,13 @@ mod tests {
     fn git_that_cannot_start_says_so_once_in_codemaps_own_words() {
         let scratch = Scratch::new("gone");
         let gone = scratch.0.join("r\u{202e}x");
-        let said = run(&gone, &["status"]).unwrap_err();
+        let opened = RepoInfo {
+            root: gone.clone(),
+            ..a_git_folder(&scratch, b"DIRC")
+        };
+        let said = Looking::at(&opened, &scratch.0)
+            .run(&["status"])
+            .unwrap_err();
         let shown = crate::util::shown_name(&gone.to_string_lossy());
         assert!(shown.ends_with("/r·x"), "{shown}");
         assert_eq!(
@@ -1786,7 +1797,8 @@ mod tests {
         let (info, folder) = (info.clone(), folder.to_path_buf());
         std::thread::spawn(move || {
             let theirs = info.git_dir.join("index");
-            let share = share_of(&folder, &theirs, &info).unwrap();
+            let looking = Looking::at(&info, folder.parent().unwrap());
+            let share = share_of(&folder, &theirs, &info, &looking).unwrap();
             share.map(|share| share.kept.copy_path())
         })
         .join()
@@ -1799,10 +1811,14 @@ mod tests {
         let info = a_git_folder(&scratch, b"DIRC one");
         let folder = private_folder(&scratch.0).unwrap();
         let theirs = info.git_dir.join("index");
-        let first = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        let first = share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+            .unwrap()
+            .unwrap();
         let old_copy = first.kept.copy_path();
         assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
-        let second = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        let second = share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+            .unwrap()
+            .unwrap();
         assert_eq!(second.kept.copy_path(), old_copy);
         assert_eq!(
             shared_in_another_thread(&info, &folder),
@@ -1810,7 +1826,11 @@ mod tests {
         );
         std::fs::write(&theirs, b"DIRC two").unwrap();
         assert_eq!(shared_in_another_thread(&info, &folder), None);
-        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
+        assert!(
+            share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(std::fs::read(&old_copy).unwrap(), b"DIRC one");
         drop(first);
         assert_eq!(shared_in_another_thread(&info, &folder), None);
@@ -1829,13 +1849,31 @@ mod tests {
         let theirs = info.git_dir.join("index");
         let shared_index = info.git_dir.join("sharedindex.0123");
         std::fs::write(&shared_index, b"").unwrap();
-        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
+        assert!(
+            share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+                .unwrap()
+                .is_none()
+        );
         std::fs::remove_file(&shared_index).unwrap();
         std::fs::remove_file(&theirs).unwrap();
-        assert!(share_of(&folder, &theirs, &info).unwrap().is_none());
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        assert!(
+            share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+                .unwrap()
+                .is_none()
+        );
+        let kept: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with(OBJECTS_KEPT_ASIDE))
+            .collect();
+        assert_eq!(kept, Vec::<String>::new());
         std::fs::write(&theirs, b"DIRC").unwrap();
-        assert!(share_of(&folder, &theirs, &info).unwrap().is_some());
+        assert!(
+            share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
@@ -1916,7 +1954,9 @@ mod tests {
         std::fs::create_dir_all(aside.join("ab")).unwrap();
         std::fs::write(aside.join("ab").join("cdef"), b"an object").unwrap();
         let theirs = info.git_dir.join("index");
-        let in_use = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        let in_use = share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+            .unwrap()
+            .unwrap();
         let ours = std::process::id();
         let other = u32::MAX;
         let lock = format!("{}.lock", in_use.kept.copy);
@@ -1944,7 +1984,9 @@ mod tests {
         left.sort();
         assert_eq!(left, others);
         drop(in_use);
-        let again = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        let again = share_of(&folder, &theirs, &info, &Looking::at(&info, &scratch.0))
+            .unwrap()
+            .unwrap();
         assert_eq!(std::fs::read(again.kept.copy_path()).unwrap(), b"DIRC one");
     }
 

@@ -786,10 +786,19 @@ mod tests {
     #[test]
     fn a_name_that_starts_with_a_dash_is_never_passed_to_git() {
         let nowhere = Path::new("/codemap-test/not-a-repository");
+        let opened = super::super::RepoInfo {
+            root: nowhere.to_path_buf(),
+            git_dir: nowhere.join(".git"),
+            common_dir: nowhere.join(".git"),
+            head: None,
+            branch: None,
+            bare: false,
+        };
+        let nowhere = Looking::at(&opened, &nowhere.join("scratch"));
         for refused in [
-            switch(nowhere, "--detach").map(drop),
-            merge(nowhere, "-s").map(drop),
-            deletion(nowhere, "-D", None).map(drop),
+            switch(&nowhere, "--detach").map(drop),
+            merge(&nowhere, "-s").map(drop),
+            deletion(&nowhere, "-D", None).map(drop),
         ] {
             assert!(refused.unwrap_err().0.contains("starts with a dash"));
         }

@@ -1424,21 +1424,21 @@ fn each_write_key_makes_the_kept_copy_again_and_the_status_is_what_git_says() {
             .unwrap()
     };
     let before = reader.reads_as_git_does();
-    git::write::stage_file(p, &row(&before, "c.txt")).unwrap();
+    git::write::stage_file(&looking(p), &row(&before, "c.txt")).unwrap();
     let staged = reader.reads_as_git_does();
     assert!(status_lines(&staged).contains(&"staged M c.txt".to_string()));
-    git::write::unstage_file(p, &row(&staged, "c.txt")).unwrap();
+    git::write::unstage_file(&looking(p), &row(&staged, "c.txt")).unwrap();
     let unstaged = reader.reads_as_git_does();
     assert!(status_lines(&unstaged).contains(&"unstaged M c.txt".to_string()));
-    git::write::discard_file(p, &row(&unstaged, "c.txt")).unwrap();
+    git::write::discard_file(&looking(p), &row(&unstaged, "c.txt")).unwrap();
     let discarded = reader.reads_as_git_does();
     assert_eq!(status_lines(&discarded), ["untracked new.txt"]);
-    git::write::stage_file(p, &row(&discarded, "new.txt")).unwrap();
+    git::write::stage_file(&looking(p), &row(&discarded, "new.txt")).unwrap();
     assert_eq!(
         status_lines(&reader.reads_as_git_does()),
         ["staged A new.txt"]
     );
-    git::write::commit(p, "add new", "").unwrap();
+    git::write::commit(&looking(p), "add new", "").unwrap();
     assert!(status_lines(&reader.reads_as_git_does()).is_empty());
     git(p, &["switch", "-q", "-c", "side", "HEAD~1"]);
     assert!(status_lines(&reader.reads_as_git_does()).is_empty());
@@ -1798,7 +1798,8 @@ impl Reader {
             "{blamed}: {blame:?}"
         );
         let store = Store::new(self._state.path());
-        let checkouts = git::worktree::read(&self.info.root, &|info| store.shadow(info).dir);
+        let checkouts =
+            git::worktree::read(&looking(&self.info.root), &|info| store.shadow(info).dir);
         assert!(!checkouts.unwrap().is_empty());
     }
 

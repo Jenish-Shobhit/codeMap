@@ -129,7 +129,7 @@ fn gh_is_run_in_the_repository_with_its_prompts_off_and_no_input() {
 } > "$here/seen"
 exec cat "$here/pull-requests.json""#,
     );
-    let pulls = gh.pull_requests(&remoted.root).unwrap();
+    let pulls = gh.pull_requests(&looking(&remoted.root)).unwrap();
     assert_eq!(pulls.len(), 4);
     assert_eq!(pulls["feat/ahead"].number, 14);
     let seen = std::fs::read_to_string(bin.path().join("seen")).unwrap();
@@ -151,7 +151,7 @@ fn a_gh_that_is_not_installed_is_a_reason_not_an_error() {
         Path::new("codemap-test-no-such-gh-on-the-path").to_path_buf(),
     ] {
         assert_eq!(
-            Gh::at(program).pull_requests(&remoted.root),
+            Gh::at(program).pull_requests(&looking(&remoted.root)),
             Err(Unavailable::NotInstalled)
         );
     }
@@ -167,7 +167,7 @@ fn a_gh_that_fails_says_why_in_plain_words() {
             bin.path(),
             &format!("echo '[]'\necho '{stderr}' >&2\nexit {code}"),
         );
-        gh.pull_requests(&remoted.root).unwrap_err()
+        gh.pull_requests(&looking(&remoted.root)).unwrap_err()
     };
     let not_signed_in = failing(
         "To get started with GitHub CLI, please run:  gh auth login",
@@ -196,7 +196,7 @@ fn a_gh_that_prints_something_else_is_unreadable() {
     let bin = TempDir::new("gh-garbage");
     for printed in ["", "<html>503</html>", "{\"data\": null}"] {
         let gh = gh_printing(bin.path(), printed);
-        let unreadable = gh.pull_requests(&remoted.root).unwrap_err();
+        let unreadable = gh.pull_requests(&looking(&remoted.root)).unwrap_err();
         assert_eq!(unreadable, Unavailable::Unreadable, "{printed:?}");
         assert_eq!(
             unreadable.why(),
@@ -206,7 +206,7 @@ fn a_gh_that_prints_something_else_is_unreadable() {
     let cannot_run = TempDir::new("gh-not-a-program");
     write(cannot_run.path(), "gh", "not a program\n");
     let refused = Gh::at(cannot_run.path().join("gh"))
-        .pull_requests(&remoted.root)
+        .pull_requests(&looking(&remoted.root))
         .unwrap_err();
     assert!(matches!(refused, Unavailable::NotStarted(_)), "{refused:?}");
     assert!(
@@ -233,7 +233,7 @@ echo '[]'"#,
     );
     assert_eq!(
         quick_until_told
-            .pull_requests(&remoted.root)
+            .pull_requests(&looking(&remoted.root))
             .map(|p| p.len()),
         Ok(0),
         "the same program answers when it is quick"
@@ -244,7 +244,7 @@ echo '[]'"#,
         ..quick_until_told
     };
     let started = Instant::now();
-    let timed_out = slow.pull_requests(&remoted.root).unwrap_err();
+    let timed_out = slow.pull_requests(&looking(&remoted.root)).unwrap_err();
     let took = started.elapsed();
     assert_eq!(timed_out, Unavailable::TimedOut(Duration::from_millis(300)));
     assert!(
@@ -275,7 +275,7 @@ fn a_repository_without_a_remote_never_runs_gh() {
     let local = repo_with(&[("a.py", "x = 1\n")]);
     let bin = TempDir::new("gh-unused");
     let gh = fake_gh(bin.path(), "touch \"$(dirname \"$0\")/ran\"\necho '[]'");
-    let no_remote = gh.pull_requests(local.path()).unwrap_err();
+    let no_remote = gh.pull_requests(&looking(local.path())).unwrap_err();
     assert_eq!(no_remote, Unavailable::NoRemote);
     assert_eq!(no_remote.why(), "this repository has no remote");
     assert!(!bin.path().join("ran").exists());
@@ -287,9 +287,9 @@ fn asking_gh_writes_nothing_into_the_repository() {
     let bin = TempDir::new("gh-reads");
     let before = (fingerprint(&remoted.root), tree_bytes(&remoted.root));
     let gh = gh_printing(bin.path(), &pull_requests());
-    gh.pull_requests(&remoted.root).unwrap();
+    gh.pull_requests(&looking(&remoted.root)).unwrap();
     Gh::at(bin.path().join("missing"))
-        .pull_requests(&remoted.root)
+        .pull_requests(&looking(&remoted.root))
         .unwrap_err();
     assert_eq!(
         before,

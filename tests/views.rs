@@ -1163,7 +1163,7 @@ fn files_with_the_marks_held_back(pm: &PmRepo) -> (App, Msg) {
         focus: Focus::Rail,
         ..Default::default()
     };
-    let files = codemap::files::listing(&pm.root, true);
+    let files = codemap::files::listing(&pm.root, Some(&looking(&pm.root)));
     app.apply(Msg::Files {
         files,
         truncated: false,

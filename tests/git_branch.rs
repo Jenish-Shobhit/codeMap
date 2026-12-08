@@ -6,7 +6,7 @@ use codemap::git::branch::{self, Branch, Deletion, Merged, Remote, Unique, Upstr
 use common::*;
 
 fn named(root: &Path, name: &str) -> Branch {
-    branch::list(root)
+    branch::list(&looking(root))
         .unwrap()
         .local
         .into_iter()
@@ -55,7 +55,7 @@ fn tracking(name: &str, ahead: usize, behind: usize) -> Option<Upstream> {
 fn the_list_gives_each_branch_its_upstream_and_how_far_apart_they_are() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
-    let read = branch::list(p).unwrap();
+    let read = branch::list(&looking(p)).unwrap();
     let listed: Vec<&str> = read.local.iter().map(|b| b.name.as_str()).collect();
     assert_eq!(
         listed,
@@ -132,7 +132,11 @@ fn a_detached_head_has_no_current_branch() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
     git(p, &["switch", "-q", "--detach"]);
-    assert!(branch::list(p).unwrap().local.iter().all(|b| !b.current));
+    assert!(branch::list(&looking(p))
+        .unwrap()
+        .local
+        .iter()
+        .all(|b| !b.current));
 }
 
 #[test]
@@ -140,7 +144,7 @@ fn a_repository_with_no_commits_has_no_branches_and_no_default() {
     let unborn = TempDir::new("branch-unborn");
     git(unborn.path(), &["init", "-q"]);
     assert_eq!(
-        branch::list(unborn.path()).unwrap(),
+        branch::list(&looking(unborn.path())).unwrap(),
         branch::Branches::default()
     );
 }
@@ -150,58 +154,59 @@ fn the_default_branch_is_where_origin_head_points_then_main_then_master() {
     let remoted = repo_with_origin();
     let p = remoted.root.as_path();
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/main")
     );
     git(p, &["switch", "-q", "-c", "trunk"]);
     git(p, &["push", "-q", "origin", "trunk"]);
     git(p, &["remote", "set-head", "origin", "trunk"]);
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/trunk"),
         "origin/HEAD outranks a branch called main"
     );
     git(p, &["switch", "-q", "main"]);
     git(p, &["branch", "-q", "-D", "trunk"]);
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/remotes/origin/trunk"),
         "the remote-tracking branch when there is no local one"
     );
     git(p, &["remote", "set-head", "origin", "--delete"]);
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/main")
     );
 
     let local = repo_with(&[("a.py", "x = 1\n")]);
     let p = local.path();
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/main")
     );
     git(p, &["branch", "-q", "-m", "master"]);
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/master")
     );
     git(p, &["branch", "-q", "main"]);
     assert_eq!(
-        branch::default_branch(p).as_deref(),
+        branch::default_branch(&looking(p)).as_deref(),
         Some("refs/heads/main"),
         "main outranks master"
     );
     git(p, &["branch", "-q", "-D", "main"]);
     git(p, &["branch", "-q", "-m", "develop"]);
-    assert_eq!(branch::default_branch(p), None);
+    assert_eq!(branch::default_branch(&looking(p)), None);
 }
 
 #[test]
 fn the_commits_a_branch_has_that_the_default_branch_does_not() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
-    let unique =
-        |name: &str, shown| branch::unique_commits(p, name, "refs/heads/main", shown).unwrap();
+    let unique = |name: &str, shown| {
+        branch::unique_commits(&looking(p), name, "refs/heads/main", shown).unwrap()
+    };
     let subjects = |found: &Unique| -> Vec<String> {
         found.commits.iter().map(|c| c.subject.clone()).collect()
     };
@@ -226,10 +231,15 @@ fn the_commits_a_branch_has_that_the_default_branch_does_not() {
     );
     assert_eq!(unique("merged", 30), Unique::default());
     assert_eq!(unique("feat/both", 30).total, 3);
-    let against_the_remote =
-        branch::unique_commits(p, "feat/ahead", "refs/remotes/origin/feat/ahead", 30).unwrap();
+    let against_the_remote = branch::unique_commits(
+        &looking(p),
+        "feat/ahead",
+        "refs/remotes/origin/feat/ahead",
+        30,
+    )
+    .unwrap();
     assert_eq!(against_the_remote.total, 2);
-    assert!(branch::unique_commits(p, "no-such-branch", "refs/heads/main", 30).is_err());
+    assert!(branch::unique_commits(&looking(p), "no-such-branch", "refs/heads/main", 30).is_err());
 }
 
 fn told(found: &Unique) -> Vec<String> {
@@ -271,7 +281,7 @@ fn a_branch_is_compared_with_main_from_where_the_two_parted() {
     commit_file(p, "keep.py", "A\nb\nc\n", "fix: main changes keep too");
     git(p, &["branch", "-q", "same", "main"]);
     let before = everything(p);
-    let found = branch::unique_commits(p, "feat/files", "refs/heads/main", 30).unwrap();
+    let found = branch::unique_commits(&looking(p), "feat/files", "refs/heads/main", 30).unwrap();
     assert_eq!((found.total, found.behind), (2, 2));
     assert_eq!(
         told(&found),
@@ -284,9 +294,9 @@ fn a_branch_is_compared_with_main_from_where_the_two_parted() {
         ],
         "biggest first, and main's own change to keep.py is not in it"
     );
-    let merged = branch::unique_commits(p, "main", "refs/heads/feat/files", 30).unwrap();
+    let merged = branch::unique_commits(&looking(p), "main", "refs/heads/feat/files", 30).unwrap();
     assert_eq!((merged.total, merged.behind), (2, 2));
-    let same = branch::unique_commits(p, "same", "refs/heads/main", 30).unwrap();
+    let same = branch::unique_commits(&looking(p), "same", "refs/heads/main", 30).unwrap();
     assert_eq!(same, Unique::default());
     assert_eq!(before, everything(p), "comparing writes nothing");
 }
@@ -298,7 +308,7 @@ fn a_branch_with_no_commit_in_common_with_main_still_counts_its_commits() {
     git(p, &["switch", "-q", "--orphan", "pages"]);
     commit_file(p, "index.html", "<p>hi</p>\n", "docs: a page");
     git(p, &["switch", "-q", "-f", "main"]);
-    let found = branch::unique_commits(p, "pages", "refs/heads/main", 30).unwrap();
+    let found = branch::unique_commits(&looking(p), "pages", "refs/heads/main", 30).unwrap();
     assert_eq!((found.total, found.behind, found.commits.len()), (1, 1, 1));
     assert!(found.files.is_err(), "{:?}", found.files);
 }
@@ -307,13 +317,13 @@ fn a_branch_with_no_commit_in_common_with_main_still_counts_its_commits() {
 fn switching_checks_out_the_branch() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
-    branch::switch(p, "local-only").unwrap();
+    branch::switch(&looking(p), "local-only").unwrap();
     assert_eq!(current(p), "local-only");
     assert_eq!(
         std::fs::read_to_string(p.join("notes.md")).unwrap(),
         "note 3\n"
     );
-    branch::switch(p, "feat/ahead").unwrap();
+    branch::switch(&looking(p), "feat/ahead").unwrap();
     assert_eq!(current(p), "feat/ahead");
     assert!(!p.join("notes.md").exists());
 }
@@ -324,7 +334,7 @@ fn switching_is_refused_when_local_changes_would_be_overwritten() {
     let p = remoted.root.as_path();
     write(p, "notes.md", "mine, not committed\n");
     let before = everything(p);
-    let err = branch::switch(p, "local-only").unwrap_err();
+    let err = branch::switch(&looking(p), "local-only").unwrap_err();
     assert!(err.0.contains("notes.md"), "git names the file: {err}");
     assert_eq!(current(p), "main");
     assert!(before == everything(p), "nothing changed");
@@ -335,7 +345,7 @@ fn switching_is_refused_when_local_changes_would_be_overwritten() {
     git(p, &["switch", "-q", "main"]);
     write(p, "app.py", "x = 9\n");
     let before = everything(p);
-    let err = branch::switch(p, "edits-app").unwrap_err();
+    let err = branch::switch(&looking(p), "edits-app").unwrap_err();
     assert!(err.0.contains("app.py"), "git names the file: {err}");
     assert_eq!(current(p), "main");
     assert_eq!(
@@ -352,7 +362,7 @@ fn switching_to_a_branch_another_worktree_has_is_refused_by_git() {
     let p = remoted.root.as_path();
     let elsewhere = worktree_on(&remoted, "local-only");
     let head = std::fs::read(p.join(".git/HEAD")).unwrap();
-    let err = branch::switch(p, "local-only").unwrap_err();
+    let err = branch::switch(&looking(p), "local-only").unwrap_err();
     assert!(
         err.0.contains("local-only") && err.0.contains(elsewhere.to_str().unwrap()),
         "git names the branch and the worktree: {err}"
@@ -367,8 +377,8 @@ fn switching_never_guesses_a_branch_from_a_remote_one() {
     let p = remoted.root.as_path();
     git(p, &["push", "-q", "origin", "main:only-on-the-remote"]);
     let before = names(p);
-    assert!(branch::switch(p, "only-on-the-remote").is_err());
-    assert!(branch::switch(p, "no-such-branch").is_err());
+    assert!(branch::switch(&looking(p), "only-on-the-remote").is_err());
+    assert!(branch::switch(&looking(p), "no-such-branch").is_err());
     assert_eq!((names(p), current(p)), (before, "main".to_string()));
 }
 
@@ -378,7 +388,7 @@ fn creating_a_branch_starts_it_at_head_and_switches_to_it() {
     let p = remoted.root.as_path();
     git(p, &["switch", "-q", "local-only"]);
     write(p, "app.py", "x = 2\n");
-    branch::create(p, "feat/new-one").unwrap();
+    branch::create(&looking(p), "feat/new-one").unwrap();
     assert_eq!(current(p), "feat/new-one");
     assert_eq!(tip(p, "feat/new-one"), tip(p, "local-only"));
     assert_eq!(
@@ -407,7 +417,7 @@ fn a_name_git_would_not_take_creates_nothing() {
         "tilde~1",
         "",
     ] {
-        let err = branch::create(p, name).unwrap_err();
+        let err = branch::create(&looking(p), name).unwrap_err();
         assert!(
             err.0
                 .ends_with("is not a valid branch name: nothing created"),
@@ -415,7 +425,7 @@ fn a_name_git_would_not_take_creates_nothing() {
         );
     }
     assert_eq!(
-        branch::create(p, "two words").unwrap_err().0,
+        branch::create(&looking(p), "two words").unwrap_err().0,
         "\"two words\" is not a valid branch name: nothing created"
     );
     assert!(before == everything(p));
@@ -429,7 +439,7 @@ fn a_name_that_exists_creates_nothing() {
     let before = everything(p);
     for name in ["local-only", "main", "feat/both"] {
         assert_eq!(
-            branch::create(p, name).unwrap_err().0,
+            branch::create(&looking(p), name).unwrap_err().0,
             format!("a branch named {name} already exists: nothing created")
         );
     }
@@ -441,7 +451,7 @@ fn the_first_branch_of_a_repository_with_no_commits_can_be_renamed_by_creating()
     let unborn = TempDir::new("branch-create-unborn");
     let p = unborn.path();
     git(p, &["init", "-q"]);
-    branch::create(p, "trunk").unwrap();
+    branch::create(&looking(p), "trunk").unwrap();
     assert_eq!(git(p, &["symbolic-ref", "HEAD"]).trim(), "refs/heads/trunk");
 }
 
@@ -449,14 +459,20 @@ fn the_first_branch_of_a_repository_with_no_commits_can_be_renamed_by_creating()
 fn merging_a_branch_that_is_ahead_fast_forwards() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
-    assert_eq!(branch::merge(p, "local-only").unwrap(), Merged::FastForward);
+    assert_eq!(
+        branch::merge(&looking(p), "local-only").unwrap(),
+        Merged::FastForward
+    );
     assert_eq!(tip(p, "main"), tip(p, "local-only"));
     assert_eq!(current(p), "main");
     assert_eq!(
-        branch::merge(p, "local-only").unwrap(),
+        branch::merge(&looking(p), "local-only").unwrap(),
         Merged::AlreadyUpToDate
     );
-    assert_eq!(branch::merge(p, "merged").unwrap(), Merged::AlreadyUpToDate);
+    assert_eq!(
+        branch::merge(&looking(p), "merged").unwrap(),
+        Merged::AlreadyUpToDate
+    );
 }
 
 #[test]
@@ -465,7 +481,10 @@ fn merging_a_branch_that_diverged_makes_a_merge_commit_without_an_editor() {
     let p = remoted.root.as_path();
     commit_file(p, "app.py", "x = 2\n", "fix: main moves on");
     let ours = tip(p, "main");
-    assert_eq!(branch::merge(p, "local-only").unwrap(), Merged::Commit);
+    assert_eq!(
+        branch::merge(&looking(p), "local-only").unwrap(),
+        Merged::Commit
+    );
     assert_eq!(
         git(p, &["log", "-1", "--format=%P"]).trim(),
         format!("{ours} {}", tip(p, "local-only"))
@@ -488,7 +507,7 @@ fn a_merge_that_conflicts_is_left_as_git_left_it() {
     commit_file(p, "notes.md", "the note on main\n", "docs: a note on main");
     let ours = tip(p, "main");
     assert_eq!(
-        branch::merge(p, "local-only").unwrap(),
+        branch::merge(&looking(p), "local-only").unwrap(),
         Merged::Conflicts(1)
     );
     assert_eq!(tip(p, "main"), ours, "no commit was made");
@@ -501,7 +520,7 @@ fn a_merge_that_conflicts_is_left_as_git_left_it() {
     );
 
     let stopped = everything(p);
-    let err = branch::merge(p, "feat/ahead").unwrap_err();
+    let err = branch::merge(&looking(p), "feat/ahead").unwrap_err();
     assert!(
         !err.0.trim().is_empty(),
         "a merge during a merge fails in git's own words"
@@ -520,7 +539,7 @@ fn a_merge_a_hook_refuses_to_commit_is_left_unfinished_as_git_left_it() {
         "#!/bin/sh\necho 'lint: merges need a ticket' >&2\nexit 1\n",
     );
     let ours = tip(p, "main");
-    let Merged::Unfinished(why) = branch::merge(p, "local-only").unwrap() else {
+    let Merged::Unfinished(why) = branch::merge(&looking(p), "local-only").unwrap() else {
         panic!("the hook lets no merge commit through");
     };
     assert!(why.contains("lint: merges need a ticket"), "{why}");
@@ -540,7 +559,7 @@ fn a_merge_git_refuses_leaves_the_branch_the_index_and_the_files_alone() {
     write(p, "notes.md", "mine, not committed\n");
     let (mut git_dir, status) = fingerprint(p);
     let tree = tree_bytes(p);
-    let err = branch::merge(p, "local-only").unwrap_err();
+    let err = branch::merge(&looking(p), "local-only").unwrap_err();
     assert!(err.0.contains("notes.md"), "git names the file: {err}");
     let (mut after, status_after) = fingerprint(p);
     assert_ne!(
@@ -560,11 +579,11 @@ fn a_branch_does_not_merge_into_itself() {
     let p = remoted.root.as_path();
     let before = everything(p);
     assert_eq!(
-        branch::merge(p, "main").unwrap_err().0,
+        branch::merge(&looking(p), "main").unwrap_err().0,
         "main is the current branch: a branch does not merge into itself"
     );
     assert_eq!(
-        branch::merge(p, "no-such-branch").unwrap_err().0,
+        branch::merge(&looking(p), "no-such-branch").unwrap_err().0,
         "there is no branch named no-such-branch"
     );
     assert!(before == everything(p));
@@ -576,13 +595,13 @@ fn a_name_that_is_also_a_tag_is_not_merged_by_guessing() {
     let p = remoted.root.as_path();
     git(p, &["tag", "local-only", "feat/ahead"]);
     let before = everything(p);
-    let err = branch::merge(p, "local-only").unwrap_err();
+    let err = branch::merge(&looking(p), "local-only").unwrap_err();
     assert!(err.0.contains("also names another ref"), "{err}");
     assert!(before == everything(p));
 }
 
 fn asked(root: &Path, name: &str) -> Deletion {
-    branch::deletion(root, name, None).unwrap()
+    branch::deletion(&looking(root), name, None).unwrap()
 }
 
 #[test]
@@ -598,7 +617,7 @@ fn deleting_a_merged_branch_loses_nothing() {
             only_here: 0
         }
     );
-    branch::delete(p, &merged, None).unwrap();
+    branch::delete(&looking(p), &merged, None).unwrap();
     assert_eq!(names(p), ["feat/ahead", "feat/both", "local-only", "main"]);
     assert_eq!(current(p), "main");
 }
@@ -627,7 +646,7 @@ fn a_squash_merged_branch_whose_tip_is_still_on_the_remote_loses_nothing() {
     );
     let squashed = asked(p, "feat/squashed");
     assert_eq!(squashed.only_here, 0, "origin/feat/squashed has the tip");
-    branch::delete(p, &squashed, None).unwrap();
+    branch::delete(&looking(p), &squashed, None).unwrap();
     assert!(!names(p).contains(&"feat/squashed".to_string()));
     assert_eq!(
         tip(p, "refs/remotes/origin/feat/squashed"),
@@ -670,7 +689,7 @@ fn the_commits_only_on_a_branch_are_counted_against_every_other_branch() {
         "what origin/feat/both has beyond it does not count"
     );
     assert_eq!(asked(p, "merged").only_here, 0);
-    assert_eq!(branch::only_here(p, "main").unwrap(), 0);
+    assert_eq!(branch::only_here(&looking(p), "main").unwrap(), 0);
 
     git(p, &["tag", "kept", "local-only"]);
     assert_eq!(
@@ -706,7 +725,7 @@ fn deleting_an_unpushed_branch_removes_it_and_only_it() {
         (3, tip(p, "local-only").as_str())
     );
     let tree = tree_bytes(p);
-    branch::delete(p, &unpushed, None).unwrap();
+    branch::delete(&looking(p), &unpushed, None).unwrap();
     assert_eq!(names(p), ["feat/ahead", "feat/both", "main", "merged"]);
     assert_eq!(tree, tree_bytes(p), "the working tree is not touched");
     assert_eq!(
@@ -722,7 +741,7 @@ fn the_current_branch_is_never_deleted() {
     let p = remoted.root.as_path();
     let before = everything(p);
     assert_eq!(
-        branch::deletion(p, "main", None).unwrap_err().0,
+        branch::deletion(&looking(p), "main", None).unwrap_err().0,
         "main is the current branch: switch to another one before deleting it"
     );
     let forged = Deletion {
@@ -730,7 +749,7 @@ fn the_current_branch_is_never_deleted() {
         tip: tip(p, "main"),
         only_here: 0,
     };
-    assert!(branch::delete(p, &forged, None)
+    assert!(branch::delete(&looking(p), &forged, None)
         .unwrap_err()
         .0
         .contains("is the current branch"));
@@ -743,14 +762,14 @@ fn a_branch_checked_out_in_another_worktree_is_never_deleted() {
     let p = remoted.root.as_path();
     let elsewhere = worktree_on(&remoted, "local-only");
     let before = everything(p);
-    let err = branch::deletion(p, "local-only", None).unwrap_err();
+    let err = branch::deletion(&looking(p), "local-only", None).unwrap_err();
     assert!(
         err.0.starts_with("local-only is checked out in ")
             && err.0.ends_with("elsewhere: nothing deleted"),
         "{err}"
     );
     assert_eq!(
-        branch::deletion(p, "local-only", elsewhere.parent())
+        branch::deletion(&looking(p), "local-only", elsewhere.parent())
             .unwrap_err()
             .0,
         "local-only is checked out in ~/elsewhere: nothing deleted"
@@ -760,7 +779,7 @@ fn a_branch_checked_out_in_another_worktree_is_never_deleted() {
         tip: tip(p, "local-only"),
         only_here: 3,
     };
-    assert!(branch::delete(p, &forged, None).is_err());
+    assert!(branch::delete(&looking(p), &forged, None).is_err());
     assert!(before == everything(p));
     assert_eq!(current(&elsewhere), "local-only");
 }
@@ -774,7 +793,7 @@ fn a_branch_that_changed_after_the_question_is_not_deleted() {
     git(p, &["branch", "-q", "-f", "merged", "local-only"]);
     git(p, &["branch", "-q", "-D", "local-only"]);
     assert_eq!(
-        branch::delete(p, &seen, None).unwrap_err().0,
+        branch::delete(&looking(p), &seen, None).unwrap_err().0,
         "merged changed since the question was asked: nothing deleted"
     );
     assert!(names(p).contains(&"merged".to_string()));
@@ -783,14 +802,17 @@ fn a_branch_that_changed_after_the_question_is_not_deleted() {
     assert_eq!(seen.only_here, 3);
     git(p, &["branch", "-q", "holds-them-too", "merged"]);
     assert!(
-        branch::delete(p, &seen, None).is_err(),
+        branch::delete(&looking(p), &seen, None).is_err(),
         "the same tip with another count is another question"
     );
     let safe = asked(p, "merged");
     assert_eq!(safe.only_here, 0);
-    branch::delete(p, &safe, None).unwrap();
+    branch::delete(&looking(p), &safe, None).unwrap();
     assert!(!names(p).contains(&"merged".to_string()));
-    assert!(branch::deletion(p, "merged", None).is_err(), "it is gone");
+    assert!(
+        branch::deletion(&looking(p), "merged", None).is_err(),
+        "it is gone"
+    );
 }
 
 #[test]
@@ -798,22 +820,22 @@ fn a_name_with_unusual_characters_is_taken_as_that_one_branch() {
     let remoted = branches_repo();
     let p = remoted.root.as_path();
     for name in ["feat/{x}+y@z#1!", "fïx/ünï-côdé", "feat/ahead-2", "x"] {
-        branch::create(p, name).unwrap();
+        branch::create(&looking(p), name).unwrap();
         assert_eq!(current(p), name);
         commit_file(p, "odd.py", &format!("{name}\n"), "feat: an odd name");
         assert_eq!(named(p, name).tip, tip(p, "HEAD"));
-        branch::switch(p, "main").unwrap();
+        branch::switch(&looking(p), "main").unwrap();
         assert_eq!(asked(p, name).only_here, 1, "{name}");
-        let unique = branch::unique_commits(p, name, "refs/heads/main", 30).unwrap();
+        let unique = branch::unique_commits(&looking(p), name, "refs/heads/main", 30).unwrap();
         assert_eq!(unique.total, 1, "{name}");
         assert_eq!(
-            branch::merge(p, name).unwrap(),
+            branch::merge(&looking(p), name).unwrap(),
             Merged::FastForward,
             "{name}"
         );
         let merged = asked(p, name);
         assert_eq!(merged.only_here, 0, "{name}");
-        branch::delete(p, &merged, None).unwrap();
+        branch::delete(&looking(p), &merged, None).unwrap();
         assert!(!names(p).contains(&name.to_string()), "{name}");
     }
     assert_eq!(
@@ -848,18 +870,18 @@ fn reading_the_branches_writes_nothing_into_the_repository() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     write(p, "app.py", "x = 3\n");
     let before = everything(p);
-    let read = branch::list(p).unwrap();
+    let read = branch::list(&looking(p)).unwrap();
     for b in &read.local {
-        branch::unique_commits(p, &b.name, "refs/heads/main", 30).unwrap();
-        branch::only_here(p, &b.name).unwrap();
-        let _ = branch::deletion(p, &b.name, None);
-        branch::find(p, &b.name).unwrap();
+        branch::unique_commits(&looking(p), &b.name, "refs/heads/main", 30).unwrap();
+        branch::only_here(&looking(p), &b.name).unwrap();
+        let _ = branch::deletion(&looking(p), &b.name, None);
+        branch::find(&looking(p), &b.name).unwrap();
     }
-    branch::default_branch(p);
+    branch::default_branch(&looking(p));
     for refused in ["two words", "main", "@{-1}"] {
-        branch::create(p, refused).unwrap_err();
+        branch::create(&looking(p), refused).unwrap_err();
     }
-    branch::merge(p, "main").unwrap_err();
+    branch::merge(&looking(p), "main").unwrap_err();
     assert!(before == everything(p), "looking changed the repository");
 }
 
@@ -879,7 +901,7 @@ fn a_branch_whose_name_reads_the_same_as_another_is_not_switched_merged_or_delet
     commit_file(root, "b.txt", "b\n", "only here");
     git(root, &["switch", "-q", &home]);
     branch_named_in_bytes(root, b"b\xff");
-    let listed = branch::list(root).unwrap().local;
+    let listed = branch::list(&looking(root)).unwrap().local;
     let same = listed
         .iter()
         .filter(|b| b.name == BRANCH_THAT_READS_THE_SAME)
@@ -887,9 +909,11 @@ fn a_branch_whose_name_reads_the_same_as_another_is_not_switched_merged_or_delet
     assert_eq!(same, 2, "{listed:?}");
     let before = (every_ref(root), tip(root, "HEAD"), current(root));
     for refused in [
-        branch::switch(root, BRANCH_THAT_READS_THE_SAME).map(|()| "switched".to_string()),
-        branch::merge(root, BRANCH_THAT_READS_THE_SAME).map(|merged| format!("{merged:?}")),
-        branch::deletion(root, BRANCH_THAT_READS_THE_SAME, None).map(|asked| format!("{asked:?}")),
+        branch::switch(&looking(root), BRANCH_THAT_READS_THE_SAME).map(|()| "switched".to_string()),
+        branch::merge(&looking(root), BRANCH_THAT_READS_THE_SAME)
+            .map(|merged| format!("{merged:?}")),
+        branch::deletion(&looking(root), BRANCH_THAT_READS_THE_SAME, None)
+            .map(|asked| format!("{asked:?}")),
     ] {
         let why = refused.unwrap_err().0;
         assert!(why.contains("is not the exact name"), "{why}");
@@ -904,10 +928,10 @@ fn a_branch_whose_name_holds_the_mark_itself_is_switched_to_and_deleted() {
     commits_as_test(root);
     let home = current(root);
     git(root, &["branch", BRANCH_THAT_READS_THE_SAME]);
-    branch::switch(root, BRANCH_THAT_READS_THE_SAME).unwrap();
+    branch::switch(&looking(root), BRANCH_THAT_READS_THE_SAME).unwrap();
     assert_eq!(current(root), BRANCH_THAT_READS_THE_SAME);
-    branch::switch(root, &home).unwrap();
-    let asked = branch::deletion(root, BRANCH_THAT_READS_THE_SAME, None).unwrap();
-    branch::delete(root, &asked, None).unwrap();
+    branch::switch(&looking(root), &home).unwrap();
+    let asked = branch::deletion(&looking(root), BRANCH_THAT_READS_THE_SAME, None).unwrap();
+    branch::delete(&looking(root), &asked, None).unwrap();
     assert!(!names(root).contains(&BRANCH_THAT_READS_THE_SAME.to_string()));
 }

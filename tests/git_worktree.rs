@@ -12,7 +12,7 @@ use serde_json::json;
 
 fn read(root: &Path, state: &TempDir) -> Vec<Checkout> {
     let store = Store::new(state.path());
-    worktree::read(root, &|info| store.shadow(info).dir).unwrap()
+    worktree::read(&looking(root), &|info| store.shadow(info).dir).unwrap()
 }
 
 fn at<'a>(checkouts: &'a [Checkout], folder: &Path) -> &'a Checkout {
@@ -97,9 +97,9 @@ fn each_worktree_knows_the_last_commit_of_its_head() {
     );
     let docs = at(&checkouts, &repo.docs).last.clone().unwrap();
     assert!(docs.refs.is_empty() && docs.body.is_empty());
-    assert!(worktree::last_commits(&repo.main, &[]).is_empty());
+    assert!(worktree::last_commits(&looking(&repo.main), &[]).is_empty());
     let refused = worktree::last_commits(
-        &repo.main,
+        &looking(&repo.main),
         &["--all", "HEAD", "0000000000000000000000000000000000000000"],
     );
     assert!(
@@ -266,7 +266,7 @@ fn a_bare_repository_lists_only_its_worktrees() {
         ],
     );
     write(&checked_out, "a.py", "x = 2\n");
-    assert_eq!(git::worktrees(&checked_out).unwrap().len(), 2);
+    assert_eq!(git::worktrees(&looking(&checked_out)).unwrap().len(), 2);
     let checkouts = read(&checked_out, &state);
     assert_eq!(
         checkouts.len(),
@@ -302,7 +302,7 @@ fn outside_a_repository_there_is_nothing_to_list() {
     let plain = TempDir::new("worktree-plain");
     let state = TempDir::new("worktree-plain-state");
     let store = Store::new(state.path());
-    let read = worktree::read(plain.path(), &|info| store.shadow(info).dir);
+    let read = worktree::read(&looking(plain.path()), &|info| store.shadow(info).dir);
     assert!(read.unwrap_err().0.contains("not a git repository"));
 }
 
@@ -382,7 +382,8 @@ fn reading_the_worktrees_writes_nothing_in_any_of_them() {
     let state = TempDir::new("worktree-quiet-state");
     let store = Store::new(state.path());
     for from in repo.present() {
-        let listing = worktrees::read(from, &store, None).unwrap();
+        let opened = codemap::git::discover(from).unwrap();
+        let listing = worktrees::read(&opened, &store, None).unwrap();
         assert_eq!(listing.entries.len(), 4);
         assert!(!listing.agents_known, "no herdr was asked");
         assert!(listing.entries.iter().all(|e| e.agents.is_empty()));
@@ -501,7 +502,7 @@ fn a_worktree_whose_folder_name_holds_a_line_break_is_read_like_any_other() {
     let found = git::discover(&odd).expect("the folder is a worktree");
     assert_eq!(found.root, odd);
     assert_eq!(found.branch.as_deref(), Some("nlb"));
-    let branches = git::branch::local(&repo.main).unwrap();
+    let branches = git::branch::local(&looking(&repo.main)).unwrap();
     let nlb = branches
         .iter()
         .find(|branch| branch.name == "nlb")
