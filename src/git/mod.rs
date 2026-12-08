@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::contents::Unread;
 
@@ -336,7 +336,7 @@ const HERE: &str = "./";
 
 pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     let mut cmd = git_cmd(root);
-    cmd.args(["check-ignore", "-z", "--stdin"])
+    cmd.args(["check-ignore", "--no-index", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -516,9 +516,8 @@ fn process_of_objects(file_name: &str) -> Option<u32> {
 }
 
 fn owner_of(file_name: &str) -> Option<u32> {
-    process_of_objects(file_name).or_else(|| {
-        process_of_copy(file_name.strip_suffix(LOCK).unwrap_or(file_name))
-    })
+    process_of_objects(file_name)
+        .or_else(|| process_of_copy(file_name.strip_suffix(LOCK).unwrap_or(file_name)))
 }
 
 fn objects_kept_aside_in(folder: &Path) -> PathBuf {
@@ -617,8 +616,10 @@ fn alternate_entry(objects: &Path) -> std::ffi::OsString {
 }
 
 fn objects_kept_aside(cmd: &mut Command, aside: &Path, info: &RepoInfo) {
-    cmd.env("GIT_OBJECT_DIRECTORY", aside)
-        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate_entry(&info.objects_dir()));
+    cmd.env("GIT_OBJECT_DIRECTORY", aside).env(
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        alternate_entry(&info.objects_dir()),
+    );
 }
 
 fn filled(file: &mut std::fs::File, chunk: &mut [u8]) -> std::io::Result<usize> {
@@ -783,7 +784,7 @@ fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Shar
     if may_be_split(info, &objects_kept_aside_in(folder)) {
         return Ok(None);
     }
-    let Some(kept) = Kept::made(folder, theirs)? else {
+    let Some(kept) = made_while_open(folder, || Kept::made(folder, theirs))? else {
         return Ok(None);
     };
     let kept = Arc::new(kept);
@@ -798,30 +799,84 @@ impl Drop for Share {
     }
 }
 
+struct Making {
+    closed: bool,
+    now: usize,
+    folders: BTreeSet<PathBuf>,
+}
+
+static MAKING: Mutex<Making> = Mutex::new(Making {
+    closed: false,
+    now: 0,
+    folders: BTreeSet::new(),
+});
+
+static MADE: Condvar = Condvar::new();
+
+struct StillMaking;
+
+impl Drop for StillMaking {
+    fn drop(&mut self) {
+        let mut making = locked(&MAKING);
+        making.now = making.now.saturating_sub(1);
+        MADE.notify_all();
+    }
+}
+
+fn made_while_open<T>(
+    folder: &Path,
+    make: impl FnOnce() -> Result<T, CopyFailed>,
+) -> Result<T, CopyFailed> {
+    let still_making = {
+        let mut making = locked(&MAKING);
+        if making.closed {
+            return Err(CopyFailed::Writing(std::io::Error::other(
+                "the popup is closing",
+            )));
+        }
+        making.now += 1;
+        making.folders.insert(folder.to_path_buf());
+        StillMaking
+    };
+    let made = make();
+    drop(still_making);
+    made
+}
+
 pub fn remove_this_popups_index_copies() {
-    remove_this_popups_copies_in(|_| true);
+    let folders = {
+        let mut making = locked(&MAKING);
+        making.closed = true;
+        while making.now > 0 {
+            making = MADE.wait(making).unwrap_or_else(PoisonError::into_inner);
+        }
+        std::mem::take(&mut making.folders)
+    };
+    remove_this_popups_copies_in(&folders);
 }
 
 pub fn remove_this_popups_index_copies_under(state: &Path) {
-    remove_this_popups_copies_in(|folder| folder.starts_with(state));
+    let folders: BTreeSet<PathBuf> = locked(&MAKING)
+        .folders
+        .iter()
+        .filter(|folder| folder.starts_with(state))
+        .cloned()
+        .collect();
+    remove_this_popups_copies_in(&folders);
 }
 
-fn remove_this_popups_copies_in(chosen: impl Fn(&Path) -> bool) {
-    let (folders, shelves): (BTreeSet<PathBuf>, Vec<Shelf>) = {
-        let all = locked(&SHELVES);
-        let under: Vec<(&ShelfKey, &Shelf)> = all
-            .iter()
-            .filter(|((folder, _), _)| chosen(folder))
-            .collect();
-        let folders = under.iter().map(|((folder, _), _)| folder.clone()).collect();
-        (folders, under.into_iter().map(|(_, shelf)| shelf.clone()).collect())
-    };
+fn remove_this_popups_copies_in(folders: &BTreeSet<PathBuf>) {
+    let shelves: Vec<Shelf> = locked(&SHELVES)
+        .iter()
+        .filter(|((folder, _), _)| folders.contains(folder))
+        .map(|(_, shelf)| Arc::clone(shelf))
+        .collect();
     for shelf in shelves {
         locked(&shelf).kept = None;
     }
     let this_popup = std::process::id();
     for folder in folders {
-        remove_copies_of(&folder, |owner| owner == this_popup);
+        remove_copies_of(folder, |owner| owner == this_popup);
     }
 }
 
@@ -924,7 +979,7 @@ impl<'a> IndexCopy<'a> {
         remove_copies_of_ended_processes(scratch);
         remove_copies_of_ended_processes(&folder);
         let aside = objects_kept_aside_in(&folder);
-        made_private(&aside).map_err(|failed| failed.said(scratch))?;
+        made_while_open(&folder, || made_private(&aside)).map_err(|failed| failed.said(scratch))?;
         let theirs = info.git_dir.join("index");
         match share_of(&folder, &theirs, info).map_err(|failed| failed.said(scratch))? {
             Some(share) => Ok(IndexCopy {
@@ -953,8 +1008,10 @@ impl<'a> IndexCopy<'a> {
             share: None,
         };
         remove_with_its_lock(&copy.path);
-        copy_with_its_time(&info.git_dir.join("index"), &copy.path)
-            .map_err(|failed| failed.said(scratch))?;
+        made_while_open(folder, || {
+            copy_with_its_time(&info.git_dir.join("index"), &copy.path)
+        })
+        .map_err(|failed| failed.said(scratch))?;
         Ok(copy)
     }
 
@@ -1656,6 +1713,89 @@ mod tests {
         let mut kept = vec![names[3].clone(), names[4].clone()];
         kept.sort();
         assert_eq!(left, kept);
+    }
+
+    #[test]
+    fn every_file_and_folder_a_popup_makes_is_known_by_its_process() {
+        assert_eq!(owner_of("index.kept.12.3"), Some(12));
+        assert_eq!(owner_of("index.source.12.3"), Some(12));
+        assert_eq!(owner_of("index.status.12.3"), Some(12));
+        assert_eq!(owner_of("index.kept.12.3.lock"), Some(12));
+        assert_eq!(owner_of("objects.12"), Some(12));
+        for other in [
+            "objects",
+            "objects.",
+            "objects.12.3",
+            "objects.12.lock",
+            "objects.x",
+            "objects.+12",
+            "objects.4294967296",
+            "old.objects.12",
+            "index-copies",
+            "index.kept.12.3.lock.lock",
+            "notes.txt",
+        ] {
+            assert_eq!(owner_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_folder_of_objects_is_handed_to_git_so_it_reads_the_whole_path() {
+        use std::ffi::OsString;
+        let entry = |path: &str| alternate_entry(Path::new(path));
+        assert_eq!(
+            entry("/repo/.git/objects"),
+            OsString::from("/repo/.git/objects")
+        );
+        assert_eq!(
+            entry("/a:b/.git/objects"),
+            OsString::from("\"/a:b/.git/objects\"")
+        );
+        assert_eq!(entry("#repo/objects"), OsString::from("\"#repo/objects\""));
+        assert_eq!(entry("\"q\\b:c"), OsString::from("\"\\\"q\\\\b:c\""));
+        assert_eq!(entry("/plain\\back"), OsString::from("/plain\\back"));
+    }
+
+    #[test]
+    fn closing_removes_every_copy_of_this_popup_also_one_a_read_still_uses() {
+        let scratch = Scratch::new("closing");
+        let info = a_git_folder(&scratch, b"DIRC one");
+        let folder = private_folder(&scratch.0).unwrap();
+        let aside = objects_kept_aside_in(&folder);
+        made_while_open(&folder, || made_private(&aside)).unwrap();
+        std::fs::create_dir_all(aside.join("ab")).unwrap();
+        std::fs::write(aside.join("ab").join("cdef"), b"an object").unwrap();
+        let theirs = info.git_dir.join("index");
+        let in_use = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        let ours = std::process::id();
+        let other = u32::MAX;
+        let lock = format!("{}.lock", in_use.kept.copy);
+        let others = [
+            format!("index.kept.{other}.1"),
+            "notes.txt".to_string(),
+            format!("objects.{other}"),
+        ];
+        for name in [
+            format!("index.status.{ours}.7"),
+            format!("index.head.{ours}.8.lock"),
+            lock,
+        ]
+        .iter()
+        .chain(&others)
+        {
+            std::fs::write(folder.join(name), b"x").unwrap();
+        }
+        remove_this_popups_index_copies_under(&scratch.0);
+        let mut left: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, others);
+        drop(in_use);
+        let again = share_of(&folder, &theirs, &info).unwrap().unwrap();
+        assert_eq!(std::fs::read(again.kept.copy_path()).unwrap(), b"DIRC one");
     }
 
     #[test]
