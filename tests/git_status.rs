@@ -1506,6 +1506,7 @@ fn reads_racing_a_write_never_show_an_index_older_than_the_last_write_before_the
     let reader = Reader::of(p);
     reader.reads_as_git_does();
     const WRITES: usize = 10;
+    let next = TempDir::new("written-whole-then-moved-in");
     let written = std::sync::atomic::AtomicUsize::new(0);
     let staged_generation = |status: &Status| -> usize {
         status
@@ -1533,7 +1534,9 @@ fn reads_racing_a_write_never_show_an_index_older_than_the_last_write_before_the
             })
             .collect();
         for generation in 1..=WRITES {
-            write(p, "f.txt", &format!("gen {generation:02}\n"));
+            let whole = next.path().join("f.txt");
+            std::fs::write(&whole, format!("gen {generation:02}\n")).unwrap();
+            std::fs::rename(&whole, p.join("f.txt")).unwrap();
             git(p, &["add", "f.txt"]);
             written.store(generation, std::sync::atomic::Ordering::SeqCst);
         }
@@ -2231,6 +2234,34 @@ fn no_read_runs_a_hook_of_the_repository_and_each_reads_as_git_does() {
     git(p, &["status", "--porcelain"]);
     let ran = std::fs::read_to_string(&mark).unwrap_or_default();
     assert!(ran.contains("post-index-change"), "{ran:?}");
+}
+
+#[test]
+fn no_read_runs_a_hook_set_in_config() {
+    let repo = copied_with_one_change();
+    let p = repo.path();
+    let marks = TempDir::new("config-hook-marks");
+    let mark = marks.path().join("ran");
+    let leaves_a_mark = format!("echo ran >> '{}'", mark.display());
+    index_times_out_of_date(p);
+    for event in ["post-index-change", "reference-transaction"] {
+        let named = format!("hook.marks-{event}");
+        git(p, &["config", &format!("{named}.event"), event]);
+        git(p, &["config", &format!("{named}.command"), &leaves_a_mark]);
+    }
+    let reader = Reader::of(p);
+    for _ in 0..2 {
+        reader.every_read_through_a_copy("b.txt");
+        reader.every_read_of_the_files_and_the_history();
+        assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+    }
+    git(p, &["status", "--porcelain"]);
+    let git_ran_it = std::fs::read_to_string(&mark).is_ok();
+    if git_version() < (2, 55) {
+        eprintln!("this git is older than 2.55 and runs no hook set in config");
+        return;
+    }
+    assert!(git_ran_it, "plain git status runs the hook set in config");
 }
 
 fn git_version() -> (u32, u32) {

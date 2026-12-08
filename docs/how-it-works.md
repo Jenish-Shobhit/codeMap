@@ -95,7 +95,9 @@ stash, no index changes and no objects.
   plain `git status` does there. Every read keeps its objects there, Files
   and History included.
 - Reads and snapshots run no hook: each git command they run starts with
-  `-c core.hooksPath=/dev/null`. Every git command codeMap runs drops the
+  `-c core.hooksPath=/dev/null`, and turns off the two events a read or a
+  snapshot can reach, `post-index-change` and `reference-transaction`, for
+  the hooks git 2.55 and later lets you set in config. Every git command codeMap runs drops the
   variables that would point git at another repository, index or object
   folder, such as `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY`, so
   it reads the repository the popup shows whatever its environment holds.

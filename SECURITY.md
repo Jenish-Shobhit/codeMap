@@ -43,7 +43,11 @@ no file and run no writing git command in the repository: reads that compare wit
 object git writes while it reads goes to a private folder of the
 [state directory](#turn-checkpoints-and-other-state), and
 snapshots go to a separate git directory. Reads and snapshots run no hook:
-each git command they run starts with `-c core.hooksPath=/dev/null`
+each git command they run starts with `-c core.hooksPath=/dev/null`, and
+with `-c hook.post-index-change.enabled=false` and
+`-c hook.reference-transaction.enabled=false` for the hooks git 2.55 and
+later lets you set in config, those two being the events a read or a snapshot
+can reach
 (`no_read_runs_a_hook_of_the_repository_and_each_reads_as_git_does`). Every
 git command codeMap runs drops the variables that would point git at another
 repository, index or object folder (`GIT_DIR`, `GIT_WORK_TREE`,

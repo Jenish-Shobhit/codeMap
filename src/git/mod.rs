@@ -88,7 +88,14 @@ fn git_cmd_that_looks_up(cwd: &Path) -> Command {
     cmd
 }
 
-pub const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+pub const NO_HOOKS: [&str; 6] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "hook.post-index-change.enabled=false",
+    "-c",
+    "hook.reference-transaction.enabled=false",
+];
 pub const NO_LAZY_FETCH: &str = "GIT_NO_LAZY_FETCH";
 
 fn neither_fetching_nor_running_hooks(cmd: &mut Command) {
