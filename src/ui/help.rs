@@ -1060,4 +1060,30 @@ mod tests {
         }
         assert!(missing.is_empty(), "docs/keys.md misses {missing:#?}");
     }
+
+    #[test]
+    fn the_keys_that_help_or_leave_are_the_ones_every_page_lists_for_it() {
+        let plain = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let shifted_question = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        for key in [
+            plain(KeyCode::Char('?')),
+            plain(KeyCode::Char('q')),
+            plain(KeyCode::Esc),
+            ctrl('c'),
+            shifted_question,
+        ] {
+            assert!(helps_or_leaves(&key), "{key:?}");
+        }
+        for key in [
+            plain(KeyCode::Char('c')),
+            plain(KeyCode::Char('x')),
+            plain(KeyCode::Char('y')),
+            plain(KeyCode::Enter),
+            plain(KeyCode::Tab),
+            ctrl('q'),
+        ] {
+            assert!(!helps_or_leaves(&key), "{key:?}");
+        }
+    }
 }
