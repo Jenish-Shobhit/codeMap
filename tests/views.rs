@@ -13673,8 +13673,8 @@ fn a_worktree_in_the_middle_of_a_merge_is_not_clean_on_the_worktrees_page() {
 
     let at_80 = text_at(&mut app, 80, 24);
     assert!(
-        row_with(&at_80, "linkedb  ").contains("linkedb   merging"),
-        "what is under way is the last to go\n{at_80}"
+        row_with(&at_80, "linkedb  ").contains("linkedb   1 in conflict"),
+        "the file in conflict is the last to go\n{at_80}"
     );
     let list_alone = text_at(&mut app, 60, 12);
     assert!(
@@ -13734,10 +13734,17 @@ fn the_branches_page_says_a_merge_is_under_way_and_refuses_before_git_runs() {
         colour_at(&mut app, "merging other · 1 file in conflict"),
         Some(theme.conflict)
     );
-    for (w, h) in [(80u16, 24u16), (60, 12), (40, 8)] {
+    for (w, h, said) in [
+        (80u16, 24u16, "1 in conflict"),
+        (60, 12, "merging other · 1 file in conflict"),
+        (40, 8, "merging · 1 in conflict"),
+    ] {
         let frame = text_at(&mut app, w, h);
         let row = row_with(&frame, "● linkedb");
-        assert!(row.contains("linkedb    merging"), "{w}x{h}\n{frame}");
+        assert!(
+            row.contains(&format!("linkedb    {said}")),
+            "{w}x{h}\n{frame}"
+        );
         for row in frame.lines() {
             assert!(codemap::util::width(row) <= usize::from(w), "{row:?}");
         }
@@ -14236,7 +14243,7 @@ fn the_count_line_and_the_progress_row_shorten_in_steps_that_keep_every_number_w
         (100, short, "merging · 2 files in conflict"),
         (80, short, "merging · 2 in conflict"),
         (NARROW_W, whole, merging),
-        (40, short, merging),
+        (40, "2 conflicts · 1 staged · 0 not staged", merging),
     ];
     for (w, counts, progress) in steps {
         let rows = rail_rows_at(&mut app, w, 30);
@@ -14291,7 +14298,7 @@ fn a_rebase_gives_up_its_base_then_the_middle_of_the_branch_and_keeps_the_number
         progress_at(&mut app, 100),
         "rebasing · 1 of 1 · 1 in conflict"
     );
-    assert_eq!(progress_at(&mut app, 76), "rebasing · 1 in conflict");
+    assert_eq!(progress_at(&mut app, 76), "rebasing 1/1 · 1 conflict");
     for w in [40, 120] {
         assert_eq!(
             progress_at(&mut app, w),
@@ -15321,16 +15328,28 @@ fn said_in_full_in(body: &[String], room: usize, full: &str, said: &str) {
     }
 }
 
-fn the_verb_is_in_its_row(rows: &[String], verb: &str, said: &str, frame: &str) {
-    let with_it: Vec<&String> = rows.iter().filter(|row| row.contains(verb)).collect();
+fn what_is_under_way_is_in_its_row(
+    rows: &[String],
+    verb: &str,
+    in_conflict: usize,
+    said: &str,
+    frame: &str,
+) {
+    let counted = |row: &str| {
+        in_conflict > 0 && row.contains(&format!(" {in_conflict} ")) && row.contains(" conflict")
+    };
+    let with_it: Vec<&String> = rows
+        .iter()
+        .filter(|row| row.contains(verb) || counted(row))
+        .collect();
     assert!(
         !with_it.is_empty(),
-        "{said}: no row of the list says {verb:?}\n{frame}"
+        "{said}: no row of the list says {verb:?} or its files in conflict\n{frame}"
     );
-    for row in rows {
+    for row in rows.iter().filter(|row| row.contains(verb)) {
         assert!(
-            !row.contains("conflict") || row.contains(verb),
-            "{said}: a row counts conflicts without saying what is under way: {row:?}\n{frame}"
+            in_conflict == 0 || counted(row),
+            "{said}: a row says what is under way without its files in conflict: {row:?}\n{frame}"
         );
     }
 }
@@ -15369,7 +15388,9 @@ fn check_branches_page(stopped: &Stopped, said: &str) {
         let rail = rail_width(&app, w, h);
         let said = format!("{said} branches {w}x{h}");
         every_part_whole(&frame, rail, w, &said);
-        the_verb_is_in_its_row(&rail_rows(&frame, rail), verb, &said, &frame);
+        let in_conflict = app.status.conflicts.len();
+        let rows = rail_rows(&frame, rail);
+        what_is_under_way_is_in_its_row(&rows, verb, in_conflict, &said, &frame);
         if rail < usize::from(w) {
             said_in_full_in(
                 &details_rows(&frame, rail),
@@ -15402,13 +15423,15 @@ fn check_worktrees_page(stopped: &Stopped, said: &str) {
     };
     let full = uncommitted.under_way().expect("words for it");
     let verb = uncommitted.doing.as_ref().expect("under way").verb();
+    let in_conflict = uncommitted.conflicts.len();
     for w in WIDTHS_TO_CHECK {
         let h = height_for(w);
         let frame = text_at(&mut app, w, h);
         let rail = rail_width(&app, w, h);
         let said = format!("{said} worktrees {w}x{h}");
         every_part_whole(&frame, rail, w, &said);
-        the_verb_is_in_its_row(&rail_rows(&frame, rail), verb, &said, &frame);
+        let rows = rail_rows(&frame, rail);
+        what_is_under_way_is_in_its_row(&rows, verb, in_conflict, &said, &frame);
         if rail < usize::from(w) {
             said_in_full_in(
                 &details_rows(&frame, rail),
@@ -15458,18 +15481,22 @@ fn a_rebase_of_a_long_branch_name_keeps_its_step_and_cuts_the_name_in_its_middle
         let state = TempDir::new("long-rebase-state");
         let mut app = loaded(git_options(&stopped.here, &state, View::Branches, no_gh()));
         select_branch(&mut app, name);
-        let frame = text_at(&mut app, 80, 24);
-        let rail = rail_width(&app, 80, 24);
-        let row = rail_rows(&frame, rail)
-            .into_iter()
-            .find(|row| row.contains("rebasing"))
-            .unwrap_or_else(|| panic!("{frame}"));
-        assert!(
-            row.contains("featur") && row.contains("…-rows"),
-            "{row:?}\n{frame}"
-        );
-        assert!(!row.contains(name), "{row:?}");
-        assert!(row.contains("rebasing"), "{row:?}");
+        for (w, h, cut, said) in [
+            (80, 24, "featur…e-rows", "1 in conflict"),
+            (120, 30, "feat…ows", "rebasing 25/50 · 1 conflict"),
+        ] {
+            let frame = text_at(&mut app, w, h);
+            let rail = rail_width(&app, w, h);
+            let row = rail_rows(&frame, rail)
+                .into_iter()
+                .find(|row| row.contains(" conflict"))
+                .unwrap_or_else(|| panic!("{frame}"));
+            assert_eq!(
+                row.trim(),
+                format!("{cut}    {said}"),
+                "the name is cut in its middle and the file in conflict stays\n{frame}"
+            );
+        }
         let wide = text_at(&mut app, 164, 34);
         assert!(
             !rail_rows(&wide, rail_width(&app, 164, 34))
@@ -16428,10 +16455,10 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
     assert_eq!(app.status.conflicts.len(), 17);
     let steps = [
         (120, "17 in conflict · 0 staged · 1 not staged"),
-        (80, "17 in conflict"),
-        (76, "17 in conflict"),
+        (80, "17 conflicts · 1 not staged"),
+        (76, "17 conflicts · 1 not staged"),
         (60, "17 in conflict · 0 staged · 1 not staged"),
-        (40, "17 in conflict · 1 not staged"),
+        (40, "17 conflicts · 0 staged · 1 not staged"),
     ];
     for (w, said) in steps {
         let rows = rail_rows_at(&mut app, w, 24);
@@ -16442,12 +16469,12 @@ fn the_count_line_has_its_words_at_80_columns_with_files_in_conflict() {
         );
     }
     let t = dracula();
-    assert_eq!(
-        fg_in_row(&mut app, 80, 24, " 17 in conflict", "17"),
-        t.conflict
-    );
-    let row = "17 in conflict · 1 not staged";
+    let row = "17 conflicts · 1 not staged";
     for (number, color) in [("17", t.conflict), ("1 not", t.modified)] {
+        assert_eq!(fg_in_row(&mut app, 80, 24, row, number), color);
+    }
+    let row = "17 conflicts · 0 staged · 1 not staged";
+    for (number, color) in [("17", t.conflict), ("0 staged", t.add)] {
         assert_eq!(fg_in_row(&mut app, 40, 24, row, number), color);
     }
 }
@@ -19098,4 +19125,253 @@ fn a_linked_worktree_whose_git_file_names_another_repository_shows_nothing_of_ei
     for old in ["a.txt", "b.txt", "a changed here"] {
         assert!(!t.contains(old), "{old}\n{t}");
     }
+}
+
+const SIZES_A_STOP_IS_READ_AT: [(u16, u16); 6] =
+    [(80, 24), (100, 30), (120, 30), (164, 34), (60, 12), (40, 8)];
+
+struct RowsOfAStop {
+    progress: String,
+    counts: String,
+    branch: String,
+    worktree: String,
+}
+
+fn said_in_a_part(part: &str, forms: &[String]) -> Option<String> {
+    forms
+        .iter()
+        .filter(|form| part == form.as_str() || part.starts_with(&format!("{form} · ")))
+        .max_by_key(|form| form.len())
+        .cloned()
+}
+
+fn the_one_row_saying_it(rows: &[String], forms: &[String], page: &str) -> String {
+    let said: Vec<String> = rows
+        .iter()
+        .filter_map(|row| {
+            parts_of(row)
+                .into_iter()
+                .skip(1)
+                .find_map(|part| said_in_a_part(part, forms))
+        })
+        .collect();
+    assert_eq!(said.len(), 1, "{page}: {said:?}\n{}", rows.join("\n"));
+    said[0].clone()
+}
+
+const COUNTED_IN_WORDS: [&str; 7] = [
+    "in conflict",
+    "conflicts",
+    "conflict",
+    "not staged",
+    "staged",
+    "of them new",
+    "new",
+];
+
+fn every_count_has_its_number_and_whole_words(line: &str, at: &str) {
+    for part in line.split(" · ") {
+        let (number, words) = part
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("a bare number {part:?} in {line:?} at {at}"));
+        assert!(number.parse::<usize>().is_ok(), "{line:?} at {at}");
+        assert!(COUNTED_IN_WORDS.contains(&words), "{line:?} at {at}");
+        let plural_agrees = match words {
+            "conflict" => number == "1",
+            "conflicts" => number != "1",
+            _ => true,
+        };
+        assert!(plural_agrees, "{line:?} at {at}");
+    }
+}
+
+fn without_the_rebased_branch(
+    doing: &codemap::git::progress::Doing,
+) -> codemap::git::progress::Doing {
+    use codemap::git::progress::Doing;
+    match doing {
+        Doing::Rebasing { onto, step, .. } => Doing::Rebasing {
+            branch: None,
+            onto: onto.clone(),
+            step: *step,
+        },
+        other => other.clone(),
+    }
+}
+
+fn rows_of_a_stop(
+    status: &mut App,
+    branches: &mut App,
+    worktrees: &mut App,
+    (w, h): (u16, u16),
+) -> RowsOfAStop {
+    let doing = status.status.doing.clone().expect("something is under way");
+    let in_conflict = status.status.conflicts.len();
+    let forms_of =
+        |doing| codemap::git::progress::under_way_longest_first(Some(doing), in_conflict);
+    let forms = forms_of(&doing);
+    let branch_forms = forms_of(&without_the_rebased_branch(&doing));
+    let at = format!("{w}x{h}");
+    let rows = rail_rows_at(status, w, h);
+    let progress = rows
+        .iter()
+        .map(|row| row.trim())
+        .find(|row| forms.iter().any(|form| form == row))
+        .unwrap_or_else(|| panic!("no progress row at {at}\n{}", rows.join("\n")))
+        .to_string();
+    let counts = rows
+        .iter()
+        .map(|row| row.trim())
+        .find(|row| row.starts_with(&format!("{in_conflict} ")) && row.contains("conflict"))
+        .unwrap_or_else(|| panic!("no count line at {at}\n{}", rows.join("\n")))
+        .to_string();
+    every_count_has_its_number_and_whole_words(&counts, &at);
+    let branch = the_one_row_saying_it(
+        &rail_rows_at(branches, w, h),
+        &branch_forms,
+        &format!("branches {at}"),
+    );
+    let worktree = the_one_row_saying_it(
+        &rail_rows_at(worktrees, w, h),
+        &forms,
+        &format!("worktrees {at}"),
+    );
+    let in_words = codemap::git::progress::in_conflict_longest_first(in_conflict);
+    let in_full = format!("{in_conflict} file");
+    for said in [&progress, &branch, &worktree] {
+        let named =
+            said.contains(&in_full) || in_words.iter().any(|count| said.ends_with(count.as_str()));
+        assert!(
+            named,
+            "the files in conflict are named whenever the stop is: {said:?} at {at}"
+        );
+        assert!(!said.contains('…'), "{said:?} at {at}");
+    }
+    RowsOfAStop {
+        progress,
+        counts,
+        branch,
+        worktree,
+    }
+}
+
+fn the_three_pages_of(here: &std::path::Path, main: &std::path::Path) -> [App; 3] {
+    let state = TempDir::new("stop-pages-state");
+    let status = loaded(git_options(here, &state, View::Status, no_gh()));
+    let mut branches = loaded(git_options(here, &state, View::Branches, no_gh()));
+    let mut worktrees = loaded(git_options(main, &state, View::Worktrees, no_gh()));
+    let rebased = status
+        .status
+        .doing
+        .as_ref()
+        .and_then(|doing| doing.rebased_branch())
+        .map(str::to_string);
+    if let Some(rebased) = rebased {
+        select_branch(&mut branches, &rebased);
+    }
+    select_worktree(&mut worktrees, here);
+    [status, branches, worktrees]
+}
+
+type RowsAtOneSize<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+fn every_row_of_a_stop_at(
+    here: &std::path::Path,
+    main: &std::path::Path,
+    expected: [RowsAtOneSize; 6],
+) {
+    let [mut status, mut branches, mut worktrees] = the_three_pages_of(here, main);
+    let sizes = SIZES_A_STOP_IS_READ_AT.into_iter().zip(expected);
+    for (size, (progress, counts, branch, worktree)) in sizes {
+        let rows = rows_of_a_stop(&mut status, &mut branches, &mut worktrees, size);
+        let at = format!("{}x{}", size.0, size.1);
+        assert_eq!(rows.progress, progress, "status at {at}");
+        assert_eq!(rows.counts, counts, "count line at {at}");
+        assert_eq!(rows.branch, branch, "branches at {at}");
+        assert_eq!(rows.worktree, worktree, "worktrees at {at}");
+    }
+    for w in 40..=170 {
+        for h in [24, 30] {
+            rows_of_a_stop(&mut status, &mut branches, &mut worktrees, (w, h));
+        }
+    }
+}
+
+#[test]
+fn a_merge_with_17_files_in_conflict_names_them_on_every_row_at_every_size() {
+    let (repo, _state) = seventeen_files_in_conflict();
+    let whole = "merging other · 17 files in conflict";
+    let counted = "17 in conflict · 0 staged · 1 not staged";
+    every_row_of_a_stop_at(
+        repo.path(),
+        repo.path(),
+        [
+            (
+                "merging · 17 in conflict",
+                "17 conflicts · 1 not staged",
+                "merging · 17 conflicts",
+                "17 in conflict",
+            ),
+            (
+                "merging · 17 files in conflict",
+                "17 in conflict · 1 not staged",
+                "merging · 17 in conflict",
+                "merging · 17 conflicts",
+            ),
+            (
+                whole,
+                counted,
+                "merging · 17 files in conflict",
+                "merging · 17 files in conflict",
+            ),
+            (whole, counted, whole, whole),
+            (whole, counted, whole, whole),
+            (
+                whole,
+                "17 conflicts · 0 staged · 1 not staged",
+                "merging · 17 in conflict",
+                "merging · 17 in conflict",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_rebase_stopped_at_25_of_50_keeps_its_file_in_conflict_on_every_row_at_every_size() {
+    let stopped = stopped_in(Stop::Rebase, false, "topic");
+    let counted = "1 in conflict · 0 staged · 0 not staged";
+    let in_full = "rebasing topic onto main · 25 of 50 · 1 file in conflict";
+    let without_its_name = "rebasing · 25 of 50 · 1 file in conflict";
+    every_row_of_a_stop_at(
+        &stopped.here,
+        &stopped.main,
+        [
+            (
+                "rebasing 25/50 · 1 conflict",
+                "1 in conflict",
+                "rebasing · 1 conflict",
+                "1 in conflict",
+            ),
+            (
+                "rebasing 25/50 · 1 in conflict",
+                "1 in conflict",
+                "rebasing · 1 conflict",
+                "1 in conflict",
+            ),
+            (
+                without_its_name,
+                counted,
+                "rebasing 25/50 · 1 in conflict",
+                "rebasing 25/50 · 1 conflict",
+            ),
+            (in_full, counted, without_its_name, without_its_name),
+            (in_full, counted, without_its_name, without_its_name),
+            (
+                "rebasing · 25 of 50 · 1 in conflict",
+                "1 conflict · 0 staged · 0 not staged",
+                "rebasing · 1 in conflict",
+                "rebasing · 1 conflict",
+            ),
+        ],
+    );
 }
