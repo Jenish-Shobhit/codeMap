@@ -4341,3 +4341,147 @@ fn the_real_popups_read_their_own_repository_whatever_git_variables_they_inherit
     assert_eq!(std::fs::read_to_string(&mark).ok(), None);
     assert_eq!(fingerprint(elsewhere.path()), untouched_elsewhere);
 }
+
+const CODEMAP_COULD_NOT_RUN_GIT: &str = "codeMap could not run git:";
+const AT_80_AND_164_COLUMNS: [(u16, u16); 2] = [(80, 24), (164, 34)];
+const NEVER_SHOWN_ONCE_GIT_CANNOT_RUN: [&str; 7] = [
+    "git: git:",
+    "git: codeMap",
+    "fatal:",
+    "os error",
+    "is not a valid branch name",
+    "unreadable",
+    "folder missing",
+];
+
+fn a_repository_in_a_folder_that_will_go(parent: &TempDir) -> std::path::PathBuf {
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    commits_as_test(repo.path());
+    commit_file(repo.path(), "b.txt", "b\n", "the second commit");
+    write(repo.path(), "a.txt", "a changed\n");
+    let root = parent.path().join("r");
+    std::fs::rename(repo.path(), &root).unwrap();
+    root
+}
+
+fn without_borders(rows: &str) -> String {
+    rows_joined(rows)
+        .replace(['│', '╭', '╰', '─', '╮', '╯'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn said_from_where_it_starts(screen: &str) -> Option<String> {
+    let rows: Vec<&str> = screen.lines().collect();
+    let (at, column) = rows.iter().enumerate().find_map(|(at, row)| {
+        row.find(CODEMAP_COULD_NOT_RUN_GIT)
+            .map(|byte| (at, row[..byte].chars().count()))
+    })?;
+    let pane: Vec<String> = rows[at..]
+        .iter()
+        .map(|row| row.chars().skip(column).collect())
+        .collect();
+    Some(without_borders(&pane.join("\n")))
+}
+
+fn says_once_the_folder_is_gone(p: &Pty, never_shown: &[&str]) -> String {
+    let screen = screen_once_it_holds(p, THE_FOLDER_IS_GONE, |screen| {
+        said_from_where_it_starts(screen).is_some_and(|said| said.starts_with(THE_FOLDER_IS_GONE))
+            && !never_shown.iter().any(|wrong| screen.contains(wrong))
+    });
+    assert_eq!(
+        screen.matches(CODEMAP_COULD_NOT_RUN_GIT).count(),
+        1,
+        "said once\n{screen}"
+    );
+    for wrong in NEVER_SHOWN_ONCE_GIT_CANNOT_RUN.iter().chain(never_shown) {
+        assert!(!screen.contains(wrong), "{wrong}\n{screen}");
+    }
+    screen
+}
+
+fn says_once_the_folder_is_gone_after_every_key_was_read(p: &mut Pty, never_shown: &[&str]) {
+    says_once_the_folder_is_gone(p, never_shown);
+    every_key_before_this_one_was_read(p);
+    says_once_the_folder_is_gone(p, never_shown);
+}
+
+#[test]
+fn the_real_popup_says_once_that_its_folder_is_gone_after_a_stage_and_a_worktrees_read() {
+    for (cols, rows) in AT_80_AND_164_COLUMNS {
+        let parent = TempDir::new("pty-gone-stage");
+        let root = a_repository_in_a_folder_that_will_go(&parent);
+        let (mut p, _state) = popup_at(&root, "status", cols, rows);
+        wait_for_all(&p, &["not staged · 1"]);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        p.send(b" ");
+        says_once_the_folder_is_gone_after_every_key_was_read(&mut p, &[]);
+        p.send(b"5");
+        says_once_the_folder_is_gone_after_every_key_was_read(&mut p, &["a.txt"]);
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn the_real_popup_says_once_that_its_folder_is_gone_when_a_new_branch_is_asked_for() {
+    for (cols, rows) in AT_80_AND_164_COLUMNS {
+        let parent = TempDir::new("pty-gone-branch");
+        let root = a_repository_in_a_folder_that_will_go(&parent);
+        let (mut p, _state) = popup_at(&root, "branches", cols, rows);
+        wait_for_all(&p, &["● main"]);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        press(&mut p, b"n", "new branch from");
+        press(&mut p, b"newb", "› newb");
+        p.send(b"\r");
+        says_once_the_folder_is_gone_after_every_key_was_read(&mut p, &["› newb"]);
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn the_real_popup_says_why_the_files_of_a_commit_cannot_be_read_once_its_folder_is_gone() {
+    for (cols, rows) in AT_80_AND_164_COLUMNS {
+        let parent = TempDir::new("pty-gone-history");
+        let root = a_repository_in_a_folder_that_will_go(&parent);
+        let (mut p, _state) = popup_at(&root, "history", cols, rows);
+        wait_for_all(&p, &["the second commit", "initial", "b.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        p.send(b"j");
+        says_once_the_folder_is_gone_after_every_key_was_read(&mut p, &["reading files…"]);
+        p.send(b"\r");
+        says_once_the_folder_is_gone_after_every_key_was_read(
+            &mut p,
+            &["reading files…", "reading the diff…", "the second commit"],
+        );
+        quits_with_q(p);
+    }
+}
+
+#[test]
+fn the_real_commit_box_says_once_that_its_folder_is_gone_and_keeps_the_subject() {
+    for (cols, rows) in AT_80_AND_164_COLUMNS {
+        let parent = TempDir::new("pty-gone-commit");
+        let root = a_repository_in_a_folder_that_will_go(&parent);
+        let (mut p, _state) = popup_at(&root, "status", cols, rows);
+        wait_for_all(&p, &["not staged · 1"]);
+        press(&mut p, b" ", "staged a.txt");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        press(&mut p, b"c", "commit to main");
+        press(&mut p, b"a subject", "subject  a subject");
+        p.send(b"\r");
+        says_once_the_folder_is_gone(&p, &[]);
+        p.send(b"\t");
+        says_once_the_folder_is_gone(&p, &["a subject█"]);
+        press_until_gone(
+            &mut p,
+            ESC_THAT_CANNOT_RUN_INTO_THE_NEXT_KEY,
+            "commit to main",
+        );
+        quits_with_q(p);
+    }
+}
