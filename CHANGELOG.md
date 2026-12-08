@@ -83,6 +83,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `space` on a file in conflict in Review's list said nothing. It now says
   what it says in the diff: `f.txt is in conflict: resolve it first, then
   review it` (#136).
+- `r` held on Status, Review or Branches read the page once for every press,
+  one read after another, and the popup answered nothing until all had run.
+  Now an `r` typed before the read is back does nothing there too, as on the
+  other pages, and the keys typed meanwhile still act once it is back
+  (#134).
+- `r` after the repository's folder was removed said
+  `git: git: No such file or directory`, as if git were missing, and History
+  kept its old commits under a title that counted them. Every page now says
+  `codeMap could not run git: the folder is gone` and names the folder.
+  History and a file's history drop the commits they can no longer read.
+  Only what git itself said starts with `git:` (#134).
 
 ## [0.3.0] - 2026-12-08
 

@@ -3789,3 +3789,102 @@ fn the_real_popups_mark_a_conflict_u_and_say_why_space_waits_from_the_review_lis
     press(&mut p, b" ", "f.txt is in conflict: resolve it first");
     quits_with_q(p);
 }
+
+fn git_whose_status_read_waits_for(
+    gate: &std::path::Path,
+    asked: &std::path::Path,
+    stubs: &std::path::Path,
+) {
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in\n  *\" ls-files -u -z \"*)\n    echo status >> '{}'\n    while [ ! -e '{}' ]; do sleep 0.01; done\n    ;;\nesac\nexec '{}' \"$@\"\n",
+        asked.display(),
+        gate.display(),
+        the_real_git().display()
+    );
+    executable(&stubs.join("git"), &script);
+}
+
+fn held_r_reads_once(p: &mut Pty, gate: &std::path::Path, asked: &std::path::Path, moved: &str) {
+    let before = times_asked(asked);
+    std::fs::remove_file(gate).unwrap();
+    p.send(b"r");
+    asked_until(asked, before + 1);
+    p.send(b"rrrrrrrrrrj");
+    std::fs::write(gate, "").unwrap();
+    let screen = wait_for_all(p, &[moved]);
+    assert_eq!(
+        times_asked(asked),
+        before + 1,
+        "one read for every r held while it read\n{screen}"
+    );
+    p.send(b"r");
+    asked_until(asked, before + 2);
+}
+
+#[test]
+fn r_held_on_the_real_status_and_branches_reads_once_and_a_j_after_it_still_moves() {
+    let repo = repo_with(&[
+        ("one.txt", "one\n"),
+        ("three.txt", "three\n"),
+        ("two.txt", "two\n"),
+    ]);
+    let root = repo.path();
+    git(root, &["branch", "other"]);
+    git(root, &["branch", "side"]);
+    for name in ["one", "three", "two"] {
+        write(
+            root,
+            &format!("{name}.txt"),
+            &format!("{name}\n{name} changed\n"),
+        );
+    }
+    let stubs = TempDir::new("pty-held-r-git");
+    let gate = stubs.path().join("open");
+    let asked = stubs.path().join("asked");
+    std::fs::write(&gate, "").unwrap();
+    git_whose_status_read_waits_for(&gate, &asked, stubs.path());
+    let state = TempDir::new("pty-held-r-state");
+    let mut p = status_page_with_git(root, &stubs, &state);
+    wait_for_all(&p, &["not staged · 3", "one changed"]);
+
+    held_r_reads_once(&mut p, &gate, &asked, "three changed");
+    wait_for_all(&p, &["read 3 files again", "three changed"]);
+
+    press(&mut p, b"4", "local · 3");
+    wait_for_all(&p, &["main is the default branch"]);
+    held_r_reads_once(&mut p, &gate, &asked, "no commits that main does not have");
+    wait_for_all(&p, &["read 3 branches again", "against main"]);
+    quits_with_q(p);
+}
+
+const THE_FOLDER_IS_GONE: &str = "codeMap could not run git: the folder is gone";
+
+#[test]
+fn r_after_the_real_folder_is_gone_says_so_once_and_history_keeps_no_old_commit() {
+    let parent = TempDir::new("pty-folder-gone");
+    let repo = repo_with(&[("a.txt", "a\n")]);
+    commit_file(repo.path(), "b.txt", "b\n", "the second commit");
+    write(repo.path(), "a.txt", "a changed\n");
+    let root = parent.path().join("r");
+    std::fs::rename(repo.path(), &root).unwrap();
+    let (mut p, _state) = popup_at(&root, "status", 120, 24);
+    wait_for_all(&p, &["not staged · 1"]);
+    press(&mut p, b"3", "the second commit");
+    press(&mut p, b"1", "not staged · 1");
+    std::fs::remove_dir_all(&root).unwrap();
+
+    press(&mut p, b"r", THE_FOLDER_IS_GONE);
+    let screen = wait_for_all(&p, &[THE_FOLDER_IS_GONE]);
+    for doubled in ["git: git:", "git: codeMap", "os error"] {
+        assert!(!screen.contains(doubled), "{doubled}\n{screen}");
+    }
+    assert!(!screen.contains("a.txt"), "{screen}");
+
+    press(&mut p, b"3", "the second commit");
+    press_until_gone(&mut p, b"r", "the second commit");
+    let screen = wait_for_all(&p, &["history · all branches", THE_FOLDER_IS_GONE]);
+    for wrong in ["git: codeMap", "initial", "1 commit", "reading files…"] {
+        assert!(!screen.contains(wrong), "{wrong}\n{screen}");
+    }
+    quits_with_q(p);
+}

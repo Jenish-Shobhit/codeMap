@@ -63,7 +63,7 @@ pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     app.worktrees
         .error
         .as_ref()
-        .map(|e| ("git: ", e.clone(), t.del))
+        .map(|e| (crate::git::lead_for(e), e.clone(), t.del))
 }
 
 fn muted(text: impl Into<String>, t: &Theme) -> Line<'static> {
@@ -721,7 +721,7 @@ fn changes_lines(checkout: &Checkout, width: usize, room: usize, t: &Theme) -> V
     let uncommitted = match &checkout.changes {
         Changes::Missing => return Vec::new(),
         Changes::Unreadable(why) => {
-            let said = format!("git: {}", parts::shown(why));
+            let said = format!("{}{}", crate::git::lead_for(why), parts::shown(why));
             return vec![Line::new().push(said, style(t.del, t.body))];
         }
         Changes::Read(uncommitted) => uncommitted,

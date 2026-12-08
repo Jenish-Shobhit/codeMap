@@ -61,11 +61,12 @@ pub(super) fn notice(app: &App) -> Option<(&'static str, String, Color)> {
     app.branches
         .error
         .as_ref()
-        .map(|e| ("git: ", e.clone(), t.del))
+        .map(|e| (crate::git::lead_for(e), e.clone(), t.del))
 }
 
 fn git_said(said: &str, width: usize, room: usize, t: &Theme) -> Vec<Line<'static>> {
-    parts::said_rows("git: ", said, width, room.max(1), parts::Keep::First)
+    let lead = crate::git::lead_for(said);
+    parts::said_rows(lead, said, width, room.max(1), parts::Keep::First)
         .into_iter()
         .map(|row| Line::new().push(row, style(t.del, t.body)))
         .collect()

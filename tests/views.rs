@@ -18123,3 +18123,153 @@ fn a_customisation_hint_is_whole_or_cut_between_words_at_every_size() {
         }
     }
 }
+
+fn typed_during_the_read(app: &mut App, code: KeyCode) -> Action {
+    keys::handle_typed_during_a_read(app, KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+#[test]
+fn keys_typed_while_status_or_branches_read_act_after_it_but_r_reads_no_more() {
+    let (repo, state) = work_repo();
+    let p = repo.path();
+    let mut app = work_app(p, &state);
+    let first = selected_status_path(&app);
+    assert!(!app.read_on_the_key_thread());
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert!(app.read_on_the_key_thread(), "it read on the key's thread");
+    let said = app.message.clone().expect("it says what it read");
+    write(p, "later.md", "written by the agent\n");
+
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('r')),
+        Action::None
+    );
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('j')),
+        Action::Redraw
+    );
+    assert_ne!(selected_status_path(&app), first, "j moved");
+    assert_eq!(app.message.as_deref(), Some(said.as_str()), "{said}");
+    let t = text(&mut app);
+    assert!(!t.contains("later.md"), "one read\n{t}");
+    assert!(t.contains(&said), "{t}");
+
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    let t = text(&mut app);
+    assert!(t.contains("? later.md"), "an r typed after it reads\n{t}");
+
+    let rows = many_rows_repo();
+    let rows_state = TempDir::new("typed-during-a-branches-read");
+    let mut app = app_at(rows.path(), &rows_state, View::Branches);
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    let said = app.message.clone().expect("it says what it read");
+    git(rows.path(), &["branch", "a-new-branch"]);
+    assert_eq!(
+        typed_during_the_read(&mut app, KeyCode::Char('r')),
+        Action::None
+    );
+    assert_eq!(app.message.as_deref(), Some(said.as_str()));
+    assert!(!text(&mut app).contains("a-new-branch"), "one read");
+    assert_eq!(key(&mut app, KeyCode::Char('r')), Action::Redraw);
+    assert!(text(&mut app).contains("a-new-branch"));
+
+    let mut history = app_at(rows.path(), &rows_state, View::History);
+    assert_eq!(key(&mut history, KeyCode::Char('r')), Action::Redraw);
+    assert!(!history.read_on_the_key_thread(), "history reads elsewhere");
+}
+
+const FOLDER_GONE: &str = "codeMap could not run git: the folder is gone";
+
+#[test]
+fn r_after_the_folder_is_gone_says_so_in_one_plain_line_on_every_page() {
+    for (view, old) in [
+        (View::Status, "f1.txt"),
+        (View::Changes, "f1.txt"),
+        (View::History, "change 8"),
+        (View::Branches, "branch-1"),
+        (View::Worktrees, "f1.txt"),
+    ] {
+        let parent = TempDir::new("folder-gone");
+        let repo = many_rows_repo();
+        let root = parent.path().join("r");
+        std::fs::rename(repo.path(), &root).unwrap();
+        let state = TempDir::new("folder-gone-state");
+        let mut app = app_at(&root, &state, view);
+        assert!(text(&mut app).contains(old), "{view:?}");
+        std::fs::remove_dir_all(&root).unwrap();
+
+        key(&mut app, KeyCode::Char('r'));
+        let t = text(&mut app);
+        assert!(t.contains(FOLDER_GONE), "{view:?}\n{t}");
+        for doubled in ["git: git:", "git: codeMap", "os error"] {
+            assert!(!t.contains(doubled), "{view:?}: {doubled}\n{t}");
+        }
+        assert!(!t.contains(old), "{view:?}: an old row {old}\n{t}");
+        assert!(!t.contains("reading"), "{view:?}\n{t}");
+    }
+
+    let parent = TempDir::new("folder-gone-file");
+    let repo = many_rows_repo();
+    let root = parent.path().join("r");
+    std::fs::rename(repo.path(), &root).unwrap();
+    let state = TempDir::new("folder-gone-file-state");
+    let mut app = app_at(&root, &state, View::Files);
+    app.select_path("f0.txt");
+    key(&mut app, KeyCode::Char('L'));
+    assert!(text(&mut app).contains("change 8"));
+    std::fs::remove_dir_all(&root).unwrap();
+    key(&mut app, KeyCode::Char('r'));
+    let t = text(&mut app);
+    assert!(t.contains(FOLDER_GONE), "{t}");
+    assert!(
+        !t.contains("change 8") && !t.contains("git: codeMap"),
+        "{t}"
+    );
+}
+
+#[test]
+fn a_history_that_cannot_be_read_again_shows_no_old_commits_and_says_why() {
+    let repo = many_rows_repo();
+    let state = TempDir::new("history-read-again-fails");
+    let mut app = app_at(repo.path(), &state, View::History);
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Enter]);
+    assert!(app.commit_is_open());
+    let said = format!("{FOLDER_GONE} · /work/gone/r");
+    let reach = app.history.reach;
+    app.apply(Msg::History {
+        reach,
+        commits: Err(said.clone()),
+        total: 0,
+        branches: 0,
+        worktrees: 0,
+    });
+    assert!(
+        !app.commit_is_open(),
+        "the open commit is gone with its list"
+    );
+    let t = text(&mut app);
+    assert_eq!(t.matches(&said).count(), 1, "said once\n{t}");
+    assert!(t.contains("history · all branches"), "{t}");
+    for wrong in [
+        "git: codeMap",
+        "change 7",
+        "0 commits",
+        "0 branches",
+        "no commits yet",
+        "reading files…",
+    ] {
+        assert!(!t.contains(wrong), "{wrong}\n{t}");
+    }
+    snapshot("history_read_again_fails", &t);
+    for (w, h) in [(80, 24), (60, 12), (40, 8)] {
+        let small = ui::buffer_text(&draw(&mut app, w, h));
+        assert!(small.contains("codeMap could"), "{w}x{h}\n{small}");
+        for row in small.lines() {
+            assert!(codemap::util::width(row) <= w as usize, "{w}x{h}: {row:?}");
+        }
+    }
+
+    key(&mut app, KeyCode::Char('j'));
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.commit_is_open(), "nothing to open");
+}

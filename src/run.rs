@@ -1,10 +1,11 @@
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event};
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEvent};
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{cursor, execute};
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -65,6 +66,7 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
     let follow_rx = if app.pinned { follow_events() } else { None };
 
     let mut dirty = false;
+    let mut typed = VecDeque::new();
     loop {
         if app.poll() {
             dirty = true;
@@ -86,11 +88,13 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
             terminal.draw(|f| crate::ui::render(f, &mut app))?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(30))? {
-            continue;
-        }
-        match event::read()? {
-            Event::Key(k) => match keys::handle(&mut app, k) {
+        let (event, waited) = match typed.pop_front() {
+            Some(event) => (event, true),
+            None if event::poll(Duration::from_millis(30))? => (event::read()?, false),
+            None => continue,
+        };
+        match event {
+            Event::Key(k) => match typed_key(&mut app, k, waited, &mut typed)? {
                 Action::None => {}
                 Action::Redraw => dirty = true,
                 Action::Quit => break,
@@ -186,6 +190,30 @@ pub fn run(opts: Options, settings: Settings, trace: Trace) -> io::Result<i32> {
         }
     }
     Ok(0)
+}
+
+fn typed_key(
+    app: &mut App,
+    key: KeyEvent,
+    typed_during_a_read: bool,
+    typed: &mut VecDeque<Event>,
+) -> io::Result<Action> {
+    if typed_during_a_read {
+        return Ok(keys::handle_typed_during_a_read(app, key));
+    }
+    let done = keys::handle(app, key);
+    if app.read_on_the_key_thread() {
+        typed.extend(typed_so_far()?);
+    }
+    Ok(done)
+}
+
+fn typed_so_far() -> io::Result<Vec<Event>> {
+    let mut typed = Vec::new();
+    while event::poll(Duration::ZERO)? {
+        typed.push(event::read()?);
+    }
+    Ok(typed)
 }
 
 fn follow_events() -> Option<std::sync::mpsc::Receiver<herdr::PluginContext>> {

@@ -56,8 +56,19 @@ pub fn run_cmd(mut cmd: Command) -> Result<Vec<u8>, GitError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     stdout_of(output)
+}
+
+fn not_started(cmd: &Command, e: &std::io::Error) -> GitError {
+    let gone = cmd.get_current_dir().filter(|folder| !folder.is_dir());
+    GitError(match gone {
+        Some(folder) => format!(
+            "{NOT_SAID_BY_GIT}run git: the folder is gone · {}",
+            crate::util::shown_name(&folder.to_string_lossy())
+        ),
+        None => format!("{NOT_SAID_BY_GIT}run git: {e}"),
+    })
 }
 
 fn stdout_of(output: Output) -> Result<Vec<u8>, GitError> {
@@ -282,7 +293,7 @@ fn with_warnings(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), GitError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     let warnings = output.stderr.clone();
     Ok((stdout_of(output)?, warnings))
 }
@@ -324,7 +335,7 @@ pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| GitError(format!("git: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| not_started(&cmd, &e))?;
     let input: Vec<u8> = paths
         .iter()
         .flat_map(|path| HERE.bytes().chain(path.bytes()).chain([0]))
@@ -337,7 +348,7 @@ pub fn ignored(root: &Path, paths: &[String]) -> Result<Vec<String>, GitError> {
     });
     let output = child
         .wait_with_output()
-        .map_err(|e| GitError(format!("git: {e}")))?;
+        .map_err(|e| not_started(&cmd, &e))?;
     let _ = writer.join();
     const SOME_IGNORED: i32 = 0;
     const NONE_IGNORED: i32 = 1;
@@ -1280,6 +1291,27 @@ mod tests {
             three("/a/return\r\n/g\n.git\n").map(|lines| lines[0].clone()),
             Some("/a/return\r".to_string())
         );
+    }
+
+    #[test]
+    fn git_that_cannot_start_says_so_once_in_codemaps_own_words() {
+        let scratch = Scratch::new("gone");
+        let gone = scratch.0.join("r\u{202e}x");
+        let said = run(&gone, &["status"]).unwrap_err();
+        let shown = crate::util::shown_name(&gone.to_string_lossy());
+        assert!(shown.ends_with("/r·x"), "{shown}");
+        assert_eq!(
+            said.0,
+            format!("codeMap could not run git: the folder is gone · {shown}")
+        );
+        assert_eq!(lead_for(&said.0), "");
+
+        let mut nowhere = git_cmd(&scratch.0);
+        nowhere.env("PATH", scratch.0.join("no-programs-here"));
+        let said = run_cmd(nowhere).unwrap_err();
+        assert!(said.0.starts_with("codeMap could not run git: "), "{said}");
+        assert!(!said.0.contains("the folder is gone"), "{said}");
+        assert_eq!(lead_for(&said.0), "");
     }
 
     struct Scratch(PathBuf);
