@@ -658,7 +658,13 @@ fn the_body_says(app: &App, said: &str) -> bool {
         View::Worktrees => worktrees::notice(app),
         _ => None,
     };
-    notice.is_some_and(|(_, in_the_body, _)| util::kept_apart(&in_the_body) == said)
+    let details_seen = !app.narrow || pane_alone(app) == help::Pane::Body;
+    let in_the_details = branches::failed_in_the_details(app).filter(|_| details_seen);
+    notice
+        .map(|(_, in_the_body, _)| in_the_body)
+        .into_iter()
+        .chain(in_the_details)
+        .any(|in_the_body| util::kept_apart(&in_the_body) == said)
 }
 
 fn typed_prompt(app: &App, kind: &InputKind) -> (String, &'static str) {

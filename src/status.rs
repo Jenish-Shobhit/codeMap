@@ -463,9 +463,6 @@ impl App {
     fn after_write(&mut self, place: &Place, result: Result<String, GitError>) {
         self.reload_status();
         self.status.restore(place);
-        if result.is_err() && self.lost.is_some() {
-            return;
-        }
         self.message = Some(match result {
             Ok(done) => done,
             Err(e) => util::kept_apart(&e.0),

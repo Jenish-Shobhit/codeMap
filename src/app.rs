@@ -290,29 +290,6 @@ impl Msg {
             | Msg::Notice(_) => false,
         }
     }
-
-    fn failed_in_the_repository(&self) -> bool {
-        match self {
-            Msg::Changes(set) => set.diffs.is_err(),
-            Msg::Status(read) => read.is_err(),
-            Msg::History { commits, .. } => commits.is_err(),
-            Msg::CommitDiff(_, read)
-            | Msg::FileCommitDiff { read, .. }
-            | Msg::BlameDiff { read, .. } => read.is_err(),
-            Msg::FileHistory { read, .. } => read.is_err(),
-            Msg::Blame { read, .. } => read.is_err(),
-            Msg::Branches { read, .. } => read.is_err(),
-            Msg::Ahead { found, .. } => found.is_err(),
-            Msg::Worktrees { read, .. } => read.is_err(),
-            Msg::Repo(_)
-            | Msg::Files { .. }
-            | Msg::Lines(_)
-            | Msg::Custom { .. }
-            | Msg::Committed(_)
-            | Msg::Pulls(_)
-            | Msg::Notice(_) => false,
-        }
-    }
 }
 
 pub struct ChangeSet {
@@ -751,14 +728,6 @@ impl App {
         if self.lost.is_some() && msg.read_in_the_repository() {
             return;
         }
-        let failed = msg.failed_in_the_repository();
-        self.take(msg);
-        if failed {
-            self.rediscover();
-        }
-    }
-
-    fn take(&mut self, msg: Msg) {
         if msg.carries_diffs() {
             self.paint.get_mut().forget();
         }
@@ -954,9 +923,6 @@ impl App {
         self.status
             .load(git::status(&repo, &scratch).map_err(|e| e.0));
         self.review_the_files_in_conflict();
-        if self.status.error.is_some() {
-            self.rediscover();
-        }
     }
 
     pub fn reload_review(&mut self) {
