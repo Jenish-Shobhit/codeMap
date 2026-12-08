@@ -12,7 +12,7 @@ pub mod tip;
 pub mod worktree;
 pub mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -502,20 +502,50 @@ fn digits(part: &str) -> Option<&str> {
     (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then_some(part)
 }
 
-fn remove_copies_of_ended_processes(scratch: &Path) {
-    let Ok(entries) = std::fs::read_dir(scratch) else {
+const OBJECTS_KEPT_ASIDE: &str = "objects.";
+
+fn process_of_objects(file_name: &str) -> Option<u32> {
+    digits(file_name.strip_prefix(OBJECTS_KEPT_ASIDE)?)?
+        .parse()
+        .ok()
+}
+
+fn owner_of(file_name: &str) -> Option<u32> {
+    process_of_objects(file_name).or_else(|| {
+        process_of_copy(file_name.strip_suffix(LOCK).unwrap_or(file_name))
+    })
+}
+
+fn objects_kept_aside_in(folder: &Path) -> PathBuf {
+    folder.join(format!("{OBJECTS_KEPT_ASIDE}{}", std::process::id()))
+}
+
+fn remove_entry(path: &Path) {
+    match std::fs::symlink_metadata(path) {
+        Ok(about) if about.is_dir() => {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
+}
+
+fn remove_copies_of(folder: &Path, whose: impl Fn(u32) -> bool) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let copy = name
-            .to_str()
-            .map(|name| name.strip_suffix(LOCK).unwrap_or(name));
-        let owner = copy.and_then(process_of_copy);
-        if owner.is_some_and(|process| !is_running(process)) {
-            let _ = std::fs::remove_file(entry.path());
+        if name.to_str().and_then(owner_of).is_some_and(&whose) {
+            remove_entry(&entry.path());
         }
     }
+}
+
+fn remove_copies_of_ended_processes(scratch: &Path) {
+    remove_copies_of(scratch, |process| !is_running(process));
 }
 
 const LOCK: &str = ".lock";
@@ -535,28 +565,55 @@ const COPIES_FOLDER: &str = "index-copies";
 const OWN_FOLDER_MODE: u32 = 0o700;
 
 fn private_folder(scratch: &Path) -> Result<PathBuf, CopyFailed> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::create_dir_all(scratch).map_err(CopyFailed::Writing)?;
     let folder = scratch.join(COPIES_FOLDER);
+    made_private(&folder)?;
+    Ok(folder)
+}
+
+fn made_private(folder: &Path) -> Result<(), CopyFailed> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     match std::fs::DirBuilder::new()
         .mode(OWN_FOLDER_MODE)
-        .create(&folder)
+        .create(folder)
     {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
             return Err(CopyFailed::Writing(e))
         }
         _ => {}
     }
-    let about = std::fs::symlink_metadata(&folder).map_err(CopyFailed::Writing)?;
+    let about = std::fs::symlink_metadata(folder).map_err(CopyFailed::Writing)?;
     if !about.is_dir() {
         let not_a_folder = std::io::Error::from_raw_os_error(libc::ENOTDIR);
         return Err(CopyFailed::Writing(not_a_folder));
     }
     if about.permissions().mode() & 0o777 != OWN_FOLDER_MODE {
         let own = std::fs::Permissions::from_mode(OWN_FOLDER_MODE);
-        std::fs::set_permissions(&folder, own).map_err(CopyFailed::Writing)?;
+        std::fs::set_permissions(folder, own).map_err(CopyFailed::Writing)?;
     }
-    Ok(folder)
+    Ok(())
+}
+
+fn alternate_entry(objects: &Path) -> std::ffi::OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let bytes = objects.as_os_str().as_bytes();
+    if !bytes.contains(&b':') && !bytes.starts_with(b"\"") && !bytes.starts_with(b"#") {
+        return objects.as_os_str().to_os_string();
+    }
+    let mut quoted = vec![b'"'];
+    for &byte in bytes {
+        if byte == b'"' || byte == b'\\' {
+            quoted.push(b'\\');
+        }
+        quoted.push(byte);
+    }
+    quoted.push(b'"');
+    std::ffi::OsString::from_vec(quoted)
+}
+
+fn objects_kept_aside(cmd: &mut Command, aside: &Path, info: &RepoInfo) {
+    cmd.env("GIT_OBJECT_DIRECTORY", aside)
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate_entry(&info.objects_dir()));
 }
 
 fn filled(file: &mut std::fs::File, chunk: &mut [u8]) -> std::io::Result<usize> {
@@ -605,8 +662,17 @@ fn holds_a_shared_index(folder: &Path) -> bool {
     })
 }
 
-fn may_be_split(info: &RepoInfo) -> bool {
-    holds_a_shared_index(&info.git_dir) || holds_a_shared_index(&info.common_dir)
+fn may_be_split(info: &RepoInfo, aside: &Path) -> bool {
+    let shared_index_beside =
+        holds_a_shared_index(&info.git_dir) || holds_a_shared_index(&info.common_dir);
+    shared_index_beside && !git_says_the_index_is_whole(info, aside)
+}
+
+fn git_says_the_index_is_whole(info: &RepoInfo, aside: &Path) -> bool {
+    let mut cmd = git_cmd(&info.root);
+    objects_kept_aside(&mut cmd, aside, info);
+    cmd.args(["rev-parse", "--shared-index-path"]);
+    run_cmd(cmd).is_ok_and(|said| said.is_empty())
 }
 
 struct Kept {
@@ -709,7 +775,7 @@ fn share_of(folder: &Path, theirs: &Path, info: &RepoInfo) -> Result<Option<Shar
     if let Some(old) = slot.kept.take() {
         old.remove();
     }
-    if may_be_split(info) {
+    if may_be_split(info, &objects_kept_aside_in(folder)) {
         return Ok(None);
     }
     let Some(kept) = Kept::made(folder, theirs)? else {
@@ -727,16 +793,38 @@ impl Drop for Share {
     }
 }
 
-pub fn forget_kept_index_copies() {
-    let shelves: Vec<Shelf> = locked(&SHELVES).values().cloned().collect();
+pub fn remove_this_popups_index_copies() {
+    remove_this_popups_copies_in(|_| true);
+}
+
+pub fn remove_this_popups_index_copies_under(state: &Path) {
+    remove_this_popups_copies_in(|folder| folder.starts_with(state));
+}
+
+fn remove_this_popups_copies_in(chosen: impl Fn(&Path) -> bool) {
+    let (folders, shelves): (BTreeSet<PathBuf>, Vec<Shelf>) = {
+        let all = locked(&SHELVES);
+        let under: Vec<(&ShelfKey, &Shelf)> = all
+            .iter()
+            .filter(|((folder, _), _)| chosen(folder))
+            .collect();
+        let folders = under.iter().map(|((folder, _), _)| folder.clone()).collect();
+        (folders, under.into_iter().map(|(_, shelf)| shelf.clone()).collect())
+    };
     for shelf in shelves {
-        let mut slot = locked(&shelf);
-        if slot.readers > 0 {
-            continue;
-        }
-        if let Some(kept) = slot.kept.take() {
-            kept.remove();
-        }
+        locked(&shelf).kept = None;
+    }
+    let this_popup = std::process::id();
+    for folder in folders {
+        remove_copies_of(&folder, |owner| owner == this_popup);
+    }
+}
+
+pub struct IndexCopiesRemovedWhenDropped;
+
+impl Drop for IndexCopiesRemovedWhenDropped {
+    fn drop(&mut self) {
+        remove_this_popups_index_copies();
     }
 }
 
@@ -754,6 +842,7 @@ const EVERY_STAT_FIELD: [&str; 6] = [
 struct IndexCopy<'a> {
     info: &'a RepoInfo,
     path: PathBuf,
+    aside: PathBuf,
     share: Option<Share>,
 }
 
@@ -829,20 +918,24 @@ impl<'a> IndexCopy<'a> {
         let folder = private_folder(scratch).map_err(|failed| failed.said(scratch))?;
         remove_copies_of_ended_processes(scratch);
         remove_copies_of_ended_processes(&folder);
+        let aside = objects_kept_aside_in(&folder);
+        made_private(&aside).map_err(|failed| failed.said(scratch))?;
         let theirs = info.git_dir.join("index");
         match share_of(&folder, &theirs, info).map_err(|failed| failed.said(scratch))? {
             Some(share) => Ok(IndexCopy {
                 info,
                 path: share.kept.copy_path(),
+                aside,
                 share: Some(share),
             }),
-            None => Self::thrown_away_after(info, &folder, kind, scratch),
+            None => Self::thrown_away_after(info, &folder, aside, kind, scratch),
         }
     }
 
     fn thrown_away_after(
         info: &'a RepoInfo,
         folder: &Path,
+        aside: PathBuf,
         kind: &str,
         scratch: &Path,
     ) -> Result<Self, GitError> {
@@ -851,6 +944,7 @@ impl<'a> IndexCopy<'a> {
         let copy = IndexCopy {
             info,
             path: folder.join(name),
+            aside,
             share: None,
         };
         remove_with_its_lock(&copy.path);
@@ -862,11 +956,26 @@ impl<'a> IndexCopy<'a> {
     fn git(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let mut cmd = git_cmd(&self.info.root);
         cmd.env("GIT_INDEX_FILE", &self.path).args(FOR_EVERY_COPY);
+        objects_kept_aside(&mut cmd, &self.aside, self.info);
         if self.share.is_some() {
             cmd.args(EVERY_STAT_FIELD);
         }
         cmd.args(args);
         run_cmd(cmd)
+    }
+
+    fn listed(&self, asked: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
+        let after = match paths.is_empty() {
+            true => Vec::new(),
+            false => [&["--"], paths].concat(),
+        };
+        let keeping_a_sparse_index_sparse = [&["ls-files"], asked, &["--sparse"], &after].concat();
+        self.git(&keeping_a_sparse_index_sparse)
+            .or_else(|_| self.git(&[&["ls-files"], asked, &after].concat()))
+    }
+
+    fn unmerged(&self) -> Result<Vec<u8>, GitError> {
+        self.listed(&["-u", "-z"], &[])
     }
 
     fn diff(&self, against: &[&str]) -> Result<Vec<FileDiff>, GitError> {
@@ -906,12 +1015,22 @@ impl<'a> IndexCopy<'a> {
         Ok(files)
     }
 
+    fn gitmodules(&self) -> Option<String> {
+        match self.listed(&["--stage", "-z"], &[submodule::GITMODULES]) {
+            Ok(listed) => submodule::staged_blob(&listed, submodule::GITMODULES),
+            Err(_) => Some(format!(":{}", submodule::GITMODULES)),
+        }
+    }
+
     fn submodules(&self) -> Vec<submodule::Entry> {
+        let Some(gitmodules) = self.gitmodules() else {
+            return Vec::new();
+        };
         let listed = self.git(&[
             "config",
             "-z",
             "--blob",
-            ":.gitmodules",
+            &gitmodules,
             "--get-regexp",
             r"^submodule\..*\.path$",
         ]);
@@ -993,7 +1112,7 @@ pub struct Status {
 
 pub fn status(info: &RepoInfo, scratch: &Path) -> Result<Status, GitError> {
     let index = IndexCopy::new(info, scratch, "status")?;
-    let unmerged = conflict::parse_unmerged(&index.git(&["ls-files", "-u", "-z"])?);
+    let unmerged = conflict::parse_unmerged(&index.unmerged()?);
     let mut staged = index.diff(STAGED_DIFF)?;
     let mut unstaged = index.diff(UNSTAGED_DIFF)?;
     let conflicts = conflict::take_conflicts(&info.root, unmerged, &mut unstaged);

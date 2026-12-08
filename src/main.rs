@@ -122,6 +122,7 @@ fn ui(args: Args, t0: Instant) -> i32 {
         enabled: args.trace || std::env::var_os("CODEMAP_TRACE_FILE").is_some(),
         t0,
     };
+    let _when_the_popup_ends = codemap::git::IndexCopiesRemovedWhenDropped;
     match run::run(opts, Settings::from_env(), trace) {
         Ok(code) => code,
         Err(e) => {

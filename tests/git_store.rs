@@ -559,7 +559,7 @@ fn the_index_copies_a_popup_kept_are_removed_when_it_ends_and_a_read_after_makes
     let kept = names_under(&copies);
     assert_eq!(kept.len(), 2, "{kept:?}");
     assert!(kept.iter().all(|name| name.contains(&ours)), "{kept:?}");
-    git::forget_kept_index_copies();
+    git::remove_this_popups_index_copies_under(state.path());
     assert!(
         names_under(&copies).is_empty(),
         "{:?}",
