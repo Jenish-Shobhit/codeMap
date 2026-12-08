@@ -320,6 +320,9 @@ impl App {
         self.reload_git();
         self.reload_branches(select.filter(|_| result.is_ok()));
         self.drain_if_sync();
+        if result.is_err() && self.lost.is_some() {
+            return;
+        }
         let (Ok(said) | Err(GitError(said))) = result;
         self.message = Some(util::kept_apart(&said));
     }
